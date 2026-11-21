@@ -69,6 +69,9 @@
     const resizer = sdoc.createElement('div'); resizer.className = 'fxd-resizer'; resizer.title = '拖动调整宽度';
     dock.append(resizer, host); // the chat keeps its own handlers; only its place on screen moves
     editorHost.after(dock);
+    // 记忆 sits with 上传 and 新对话 under the input box
+    const memory = panel.querySelector('.nf-xiaotao-memory-control'), newChat = panel.querySelector('.nf-xiaotao-compose-actions button[title^="新对话"]');
+    if (memory && newChat) newChat.after(memory);
     const closeButton = panel.querySelector('.nf-xiaotao-header .nf-xiaotao-icon');
     if (closeButton) {closeButton.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15M8 10l2 2-2 2"/></svg>'; closeButton.title = '收起'; closeButton.setAttribute('aria-label', '收起对话');}
 
