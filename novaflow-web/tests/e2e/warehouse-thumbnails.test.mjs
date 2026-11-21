@@ -13,12 +13,12 @@ function boot() {
 }
 test('thumbnail cache respects count and byte limits and replacement accounting', () => {
   const api = boot();
-  for (let i = 0; i < 200; i++) api.cacheThumbnail(String(i), { blob: { size: 100 } });
-  assert.equal(api.thumbnailCache.size, 160);
-  assert.equal(api.bytes(), 16000);
-  api.cacheThumbnail('199', { blob: { size: 200 } });
-  assert.equal(api.bytes(), 16100);
-  api.cacheThumbnail('large', { blob: { size: 25 * 1024 * 1024 } });
+  for (let i = 0; i < 300; i++) api.cacheThumbnail(String(i), { blob: { size: 100 } });
+  assert.equal(api.thumbnailCache.size, 240);
+  assert.equal(api.bytes(), 24000);
+  api.cacheThumbnail('299', { blob: { size: 200 } });
+  assert.equal(api.bytes(), 24100);
+  api.cacheThumbnail('large', { blob: { size: 65 * 1024 * 1024 } });
   assert.equal(api.bytes(), 0);
 });
 test('cache identity changes when the source file changes', () => {

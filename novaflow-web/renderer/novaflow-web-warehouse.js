@@ -9,7 +9,7 @@
   let db, directory = null, permission = 'prompt', lastError = '', panel, status, listing, preview, previousFocus;
   let serial = Promise.resolve(), previewUrl = '', busy = false, feedback = '';
   let folderLabel, connectionLabel, errorLabel, summary, breadcrumbs, search, sort, viewer, warehouseTitle;
-  let folderTrail = [], entries = [], filter = 'all', listingVersion = 0, thumbnailObserver;
+  let folderTrail = [], entries = [], filter = 'all', listingVersion = 0, thumbnailObserver, listingSignature = '', listingFresh = false;
   const thumbnailUrls = new Set();
   const thumbnailCache = new Map(), thumbnailFolders = new WeakMap(), thumbnailCancels = new Set();
   let thumbnailBytes = 0, thumbnailFolderId = 0, thumbnailRunning = 0;
@@ -26,7 +26,8 @@
     const old = thumbnailCache.get(key);
     if (old) thumbnailBytes -= old.blob.size;
     thumbnailCache.delete(key); thumbnailCache.set(key, value); thumbnailBytes += value.blob.size;
-    while (thumbnailCache.size > 160 || thumbnailBytes > 24 * 1024 * 1024) {
+    // Holds every card the list can show (200) so reopening or rescanning never decodes a video twice.
+    while (thumbnailCache.size > 240 || thumbnailBytes > 64 * 1024 * 1024) {
       const oldest = thumbnailCache.keys().next().value;
       thumbnailBytes -= thumbnailCache.get(oldest).blob.size; thumbnailCache.delete(oldest);
     }
@@ -524,10 +525,15 @@
       }
     } catch (error) { lastError = '读取文件夹失败：' + error.message; tell(); }
     if (version !== listingVersion) return;
+    // A rescan that finds the same files keeps the cards as they are: rebuilding hundreds of cards (and their
+    // thumbnails) on every window focus is what made a full warehouse lag.
+    const signature = (folderTrail.at(-1) || directory)?.name + '|' + found.map(item => item.name + ':' + (item.size || 0) + ':' + (item.modified || 0)).join('|') + '|' + [...records.values()].filter(item => item.blob).length;
+    if (signature === listingSignature && listing.childElementCount && panel && !panel.hidden && listingFresh) { entries = found; return; }
+    listingSignature = signature; listingFresh = true;
     entries = found; renderList();
   }
   function close() {
-    panel.hidden = true; clearPreview(); clearThumbnails(); ++listingVersion;
+    panel.hidden = true; clearPreview(); clearThumbnails(); ++listingVersion; listingFresh = false;
     if (previousFocus && previousFocus.isConnected) previousFocus.focus();
   }
   async function open() {
@@ -654,7 +660,9 @@
       const previewClose = action(viewer, '', () => { clearPreview(); panel.querySelector('[data-warehouse-action="close"]').focus(); });
       previewClose.className = 'nf-wh-close'; previewClose.setAttribute('aria-label', '关闭预览'); icon('close', previewClose);
       preview = node('div', null, viewer); preview.className = 'nf-wh-preview';
-      root.addEventListener('focus', () => { if (!panel.hidden) void enqueue(async () => { await flushNow(); await refreshList(); }).catch(error => { lastError = error.message; tell(); }); });
+      // Focus moves between the editor and the docked chat all the time: rescan at most every 3 s.
+      let focusScan = 0;
+      root.addEventListener('focus', () => { if (panel.hidden || Date.now() - focusScan < 3000) return; focusScan = Date.now(); void enqueue(async () => { await flushNow(); await refreshList(); }).catch(error => { lastError = error.message; tell(); }); });
       panel.addEventListener('keydown', event => {
         if (event.key === 'Escape') { event.stopPropagation(); if (!viewer.hidden) clearPreview(); else close(); }
         if (event.key === 'Tab') {
