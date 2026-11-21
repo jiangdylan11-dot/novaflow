@@ -45,8 +45,8 @@ const invoke = async (agent, f, request) => {
 };
 test('chat and creation system text stays byte-identical',()=>{
   const sha=value=>createHash('sha256').update(value).digest('hex');
-  assert.equal(sha(FLASH_CHAT_AGENT_SYSTEM),'66af68d3c3aebe8efb0abec824fe52f9d3b95da3211c9327876cb10fefc33f86');
-  assert.equal(sha(FLASH_CREATION_AGENT_SYSTEM),'fbad9f88081d7ce264b5a98f494dd195a4612cf790dc289a205a5709453ee084');
+  assert.equal(sha(FLASH_CHAT_AGENT_SYSTEM),'44e4e71bbb088f485b909cc5073ece42164e4ccdb55a2d818879a2f6384d3375');
+  assert.equal(sha(FLASH_CREATION_AGENT_SYSTEM),'2cd7a2c43052b5cc98a95952206ba7c4ef32537f46c7a74a37536b6cbbb05e60');
 });
 test('native write and generation tools return bounded application actions while prompt-only stays separate',async()=>{
   for(const [name,action] of [['propose_art_direction','prompt'],['apply_art_direction','apply'],['generate_art_image','generate']]) {
