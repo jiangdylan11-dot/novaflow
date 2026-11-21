@@ -31,13 +31,13 @@
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-panel{position:absolute!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;max-height:none!important;transform:none!important;border:1px solid transparent!important;border-radius:12px!important;box-shadow:none!important;background:#161616!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header{box-sizing:border-box;flex:0 0 57px;height:57px;padding:10px 8px 10px 12px;border-bottom:1px solid #2b2b2b;cursor:default}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-title{gap:8px}
-#foart-xiaotao-dock #nf-xiaotao-art-root .fxd-avatar{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:26px;height:26px;border-radius:50%;background:#242424;color:#c7c7c7}
-#foart-xiaotao-dock #nf-xiaotao-art-root .fxd-avatar svg{width:20px;height:20px;display:block}
+#foart-xiaotao-dock #nf-xiaotao-art-root .fxd-avatar{display:block;flex:0 0 auto;width:28px;height:28px;border-radius:50%}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot .fxd-avatar{width:30px;height:30px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-model-trigger>.nf-xiaotao-model-note,#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-model-trigger .nf-xiaotao-model-sizer .nf-xiaotao-model-note{display:none!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header strong{font-size:13px;font-weight:600;color:#e8eaed}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-messages{padding:12px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant{position:relative;margin-left:34px;max-width:calc(100% - 34px);border-color:#2b2b2b;background:#1d1d1d}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant::before{content:'';position:absolute;left:-35px;top:0;width:26px;height:26px;border-radius:50%;background:#242424 var(--fxd-avatar) center/20px 20px no-repeat}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant::before{content:'';position:absolute;left:-35px;top:0;width:28px;height:28px;border-radius:50%;background:var(--fxd-avatar) center/cover no-repeat}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-status{color:#9c9c9c;padding:0 12px 6px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-compose{border-top:1px solid #2b2b2b;padding:10px 10px 10px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-input-box{border-color:#2f2f2f;background:#1d1d1d}
@@ -52,7 +52,6 @@
 #foart-xiaotao-dock[data-state="open"] #nf-xiaotao-art-root .nf-xiaotao-robot{display:none!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot{position:absolute!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;transform:none!important;width:100%!important;height:100%!important;padding:0!important;gap:6px!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;border:0!important;border-radius:12px!important;background:transparent!important;color:#9c9c9c!important;box-shadow:none!important;cursor:pointer!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot:hover{background:#1b1b1b!important;color:#e8eaed!important}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot svg{width:22px!important;height:22px!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot-label{font-size:11px;font-weight:500;line-height:1;color:inherit}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot-state{display:none!important}
 `;
@@ -74,13 +73,13 @@
     const resizer = sdoc.createElement('div'); resizer.className = 'fxd-resizer'; resizer.title = '拖动调整宽度';
     dock.append(resizer, host); // the chat keeps its own handlers; only its place on screen moves
     editorHost.after(dock);
-    // 桃子's avatar: one plain peach, readable at 20 px. It replaces the robot in the strip, the title and the replies.
-    const PEACH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.2C7.6 4.9 3 8 3.5 13c.4 4.4 4 7.5 8.5 7.5s8.1-3.1 8.5-7.5C21 8 16.4 4.9 12 7.2z" fill="#F2A37F"/><path d="M12 7.6c-1.5 3-1.5 7.6 0 11.4" fill="none" stroke="#D7795A" stroke-width="1.5" stroke-linecap="round"/><path d="M12.4 7.1c.5-2.8 2.9-4.3 5.8-4-.6 2.8-2.9 4.2-5.8 4z" fill="#1EA672"/></svg>';
-    const peach = () => {const box = root.document.createElement('span'); box.innerHTML = PEACH; return box.firstChild;};
-    const robotIcon = host.querySelector('.nf-xiaotao-robot svg'); if (robotIcon) robotIcon.replaceWith(peach());
+    // 桃子's avatar (Dylan's picture, cut round): the strip, the title and every reply use it.
+    const AVATAR = new URL('xiaotao-avatar.png', root.location.href).href;
+    const avatarImage = () => {const image = root.document.createElement('img'); image.className = 'fxd-avatar'; image.src = AVATAR; image.alt = ''; image.draggable = false; return image;};
+    const robotIcon = host.querySelector('.nf-xiaotao-robot svg'); if (robotIcon) robotIcon.replaceWith(avatarImage());
     const titleBox = panel.querySelector('.nf-xiaotao-title');
-    if (titleBox && !titleBox.querySelector('.fxd-avatar')) {const avatar = root.document.createElement('span'); avatar.className = 'fxd-avatar'; avatar.append(peach()); titleBox.prepend(avatar);}
-    dock.style.setProperty('--fxd-avatar', 'url("data:image/svg+xml,' + encodeURIComponent(PEACH.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ')) + '")');
+    if (titleBox && !titleBox.querySelector('.fxd-avatar')) titleBox.prepend(avatarImage());
+    dock.style.setProperty('--fxd-avatar', 'url("' + AVATAR + '")');
     // 记忆 sits with 上传 and 新对话 under the input box
     const memory = panel.querySelector('.nf-xiaotao-memory-control'), newChat = panel.querySelector('.nf-xiaotao-compose-actions button[title^="新对话"]');
     if (memory && newChat) newChat.after(memory);
