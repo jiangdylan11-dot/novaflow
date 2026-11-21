@@ -530,7 +530,7 @@
     copy.type = 'button';
     copy.setAttribute('aria-label', message.role === 'user' ? '复制你的消息' : textPrompt ? '复制小桃的完整提示词' : '复制小桃的回复');
     copy.onclick = () => void copyText(textPrompt ? textPrompt[1] : message.content, copy, body);
-    label.append(el('span', '', message.role === 'user' ? '你' : '小桃AI'), copy);
+    label.append(el('span', '', message.role === 'user' ? '你' : '桃子'), copy);
     const body=renderMessageMarkdown(doc, message.content);
     bubble.append(label, body);
     if (message.attachments?.length) {
@@ -614,7 +614,7 @@
     function context() {
       const rt = runtime(); if (!rt?.captureContext) fail('绘图页面尚未就绪，请稍后再试');
       rt.capturePrompt?.(); const value = rt.captureContext();
-      if (value.generationSurface !== 'drawing' || !value.state.active) fail('请回到绘图页面使用小桃AI');
+      if (value.generationSurface !== 'drawing' || !value.state.active) fail('请回到绘图页面使用桃子');
       return value;
     }
     function clearPrepared() {applied = null; runtime()?.clearAgentPrepared?.();}
@@ -2786,7 +2786,7 @@
         const uploadCurrent=()=>operation===serial&&!stopped&&state.provider==='api'&&state.modelId===uploadModel&&typeof uploadOwner?.current==='function'&&uploadOwner.current()===true;
         activeChatHasImages=mode==='chat' && images.length>0;
         const payload = {requestId:activeRequest, provider:state.provider, ...selectedModelPayload(state.modelId), ...selectedPricingPayload(), mode, promptLanguage:mode==='creation'?'zh-CN':'en', conversationId:capabilityOnly?undefined:state.conversationId || undefined, message:requestMessage+((turnReading?.kind==='talk'||/积分|多少钱|扣了|扣费|费用|价格|收费|花了/.test(message))&&state.provider==='api'?chargeFacts():''), history:capabilityOnly&&!promptConversation?[]:memoryHistory(copy(state.history)), artContext:operationTextOnly?{}:copy(snapshot.artContext), images, ...(state.provider === 'api' ? {uploads:capabilityOnly?[]:requestUploads.filter(file=>!reverseImage||images.some(image=>image.name===file.name)).map(({kind, name}) => ({kind, name}))} : communityUploads() ? {uploads:qwenUsesUploads ? communityUploads() : []} : {}), ...(contextFingerprint ? {contextFingerprint} : {}), ...(operationVision&&images.length?{imageSessionGuard:uploadCurrent,confirmImageUpload:async info=>uploadCurrent()&&await onlineBusinessUi(uploadModel).confirmImageUpload(info)&&uploadCurrent()}:{})};
-        if (typeof api()?.artAgentChat !== 'function') fail('小桃AI接口尚未就绪，请刷新官网页面并检查 Foart状态');
+        if (typeof api()?.artAgentChat !== 'function') fail('桃子接口尚未就绪，请刷新官网页面并检查 Foart状态');
         const deviceEpoch=localCapabilityEpoch;
         if(state.provider==='local' && state.modelId==='qwen3.5-9b-heretic')state.qwenExecutionDevice=null;
         if(billing){billing.inFlight=true;publishBilling(billing);}
@@ -3620,11 +3620,11 @@
     const el = (tag, cls, text) => {const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n;};
     const fab = el('button', 'nf-xiaotao-launcher nf-xiaotao-robot'); fab.type = 'button'; fab.setAttribute('data-novaflow-keep-radius', '1'); fab.setAttribute('aria-expanded', 'false'); fab.setAttribute('aria-controls', 'nf-xiaotao-art-panel');
     fab.innerHTML = '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 6v7M13 32H7v13h7m37-13h6v13h-7M23 54v5m18-5v5" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><circle class="nf-xiaotao-antenna" cx="32" cy="5" r="3"/><rect x="12" y="14" width="40" height="41" rx="14" fill="#3b3b3b" stroke="currentColor" stroke-width="2"/><rect x="18" y="23" width="28" height="20" rx="8" fill="#202020"/><g class="nf-xiaotao-eyes"><circle cx="25" cy="32" r="3"/><circle cx="39" cy="32" r="3"/></g><path d="M27 47h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-    const robotLabel = el('span', 'nf-xiaotao-robot-label', '小桃AI'), robotState = el('span', 'nf-xiaotao-robot-state', '待机'); fab.append(robotLabel, robotState);
+    const robotLabel = el('span', 'nf-xiaotao-robot-label', '桃子'), robotState = el('span', 'nf-xiaotao-robot-state', '待机'); fab.append(robotLabel, robotState);
     const ICONS={upload:'<path d="M12 5v14M5 12h14"/>',newChat:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',send:'<path d="M21.5 2.5 10.8 13.2"/><path d="M21.5 2.5 14.7 21.5l-3.9-8.3-8.3-3.9Z" fill="currentColor"/>'};
     const iconButton=(button,name,label)=>{button.classList.add('nf-xiaotao-icon-button');button.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ICONS[name]+'</svg>';button.title=label;button.setAttribute('aria-label',label);return button;};
-    const panel = el('aside', 'nf-xiaotao-panel'); panel.id = 'nf-xiaotao-art-panel'; panel.hidden = true; panel.setAttribute('aria-label', '小桃AI对话');
-    const header = el('header', 'nf-xiaotao-header'), title = el('div','nf-xiaotao-title'), titleText = el('strong','','小桃AI'), close = el('button', 'nf-xiaotao-icon', '×'); close.type = 'button'; close.setAttribute('aria-label', '关闭对话');
+    const panel = el('aside', 'nf-xiaotao-panel'); panel.id = 'nf-xiaotao-art-panel'; panel.hidden = true; panel.setAttribute('aria-label', '桃子对话');
+    const header = el('header', 'nf-xiaotao-header'), title = el('div','nf-xiaotao-title'), titleText = el('strong','','桃子'), close = el('button', 'nf-xiaotao-icon', '×'); close.type = 'button'; close.setAttribute('aria-label', '关闭对话');
     title.append(titleText);
     // 小桃记忆: the account's own preferences, shown and managed here.
     const memoryToggle = el('button', 'nf-xiaotao-memory-toggle', '记忆'); memoryToggle.type = 'button'; memoryToggle.title = '小桃记住的偏好'; memoryToggle.setAttribute('aria-expanded', 'false');
@@ -3682,9 +3682,9 @@
     mediaPromptActions.append(mediaPromptApply,mediaPromptCancel,mediaPromptUndo);mediaPromptPanel.append(mediaPromptText,mediaPromptActions);
     const tools = el('div', 'nf-xiaotao-tools');
     const status = el('div', 'nf-xiaotao-status'); status.setAttribute('role', 'status'); const error = el('p', 'nf-xiaotao-error'); error.setAttribute('role', 'alert');
-    const footer = el('form', 'nf-xiaotao-compose'), input = el('textarea'); input.rows = 3; input.placeholder = '有什么需要小桃AI帮助的？'; input.setAttribute('aria-label', '给智能助手的消息');
+    const footer = el('form', 'nf-xiaotao-compose'), input = el('textarea'); input.rows = 3; input.placeholder = '有什么需要桃子帮助的？'; input.setAttribute('aria-label', '给智能助手的消息');
     const footerActions = el('div', 'nf-xiaotao-compose-actions'), providers = el('div', 'nf-xiaotao-brains'), modelSelect = el('select', 'nf-xiaotao-model-select'), newConversation = el('button', ''), stop = el('button', ''), send = el('button', 'nf-xiaotao-primary nf-xiaotao-send');
-    modelSelect.setAttribute('aria-label','选择小桃AI模型');
+    modelSelect.setAttribute('aria-label','选择桃子模型');
     // The native select stays as an internal compatibility mirror.  The visible
     // listbox is rendered inside the panel, avoiding the embedded editor's
     // native-popup compositor ordering issue.
@@ -3695,8 +3695,8 @@
       for (const id of group.ids) {const model=CHAT_MODELS[id], option=el('option','',model.label + (model.available ? '' : ' · 未开通')); option.value=id;modelOptions.set(id,option);node.append(option);}
       modelSelect.append(node);
     }
-    const picker=createModelPicker(doc,{label:'选择小桃AI模型',menuLabel:'小桃AI模型',listboxId:'nf-xiaotao-model-listbox',optionIdPrefix:'nf-xiaotao-model-option-',
-      describe:id=>modelOptionInfo(controller,id),current:()=>controller.state.modelId,emptyName:'此前模型已移除 · 请选择',emptyAria:'选择小桃AI模型，此前模型已移除',
+    const picker=createModelPicker(doc,{label:'选择桃子模型',menuLabel:'桃子模型',listboxId:'nf-xiaotao-model-listbox',optionIdPrefix:'nf-xiaotao-model-option-',
+      describe:id=>modelOptionInfo(controller,id),current:()=>controller.state.modelId,emptyName:'此前模型已移除 · 请选择',emptyAria:'选择桃子模型，此前模型已移除',
       isShown:()=>open,choose:id=>chooseModel(id),
       beforeOpen:()=>{refreshModelOptions();const rect=panel.getBoundingClientRect();panel.style.setProperty('--nf-xiaotao-menu-left',rect.left+'px');panel.style.setProperty('--nf-xiaotao-menu-top',rect.top+'px');panel.classList.add('nf-xiaotao-menu-open');modelViewportWidth=root.innerWidth;modelViewportHeight=root.innerHeight;positionModelMenu();},
       beforeClose:()=>drag.reclamp(),onClose:()=>panel.classList.remove('nf-xiaotao-menu-open')});
@@ -3862,7 +3862,7 @@
       const warm = state.localSession?.state === 'warm' && state.localSession.modelLoaded === true;
       titleText.title = state.provider === 'api' ? '在线智能' : state.modelId !== 'next' ? CHAT_MODELS[state.modelId]?.label || '本地模型' : warm ? '本地智能 · 上次已就绪' : '本地智能';
       const activity = state.generating || state.applying ? 'working' : state.pending ? 'thinking' : 'idle';
-      fab.dataset.state = activity; robotState.textContent = activity === 'working' ? '工作中' : state.provider === 'local' && state.pending ? ({loading:'加载中',analyzing:'分析中',releasing:'释放中'}[state.operation?.phase] || {loading:'加载中',answering:'回答中',releasing:'释放中',warm:'准备回答'}[state.localSession?.state] || '连接中') : state.pending ? '回答中' : state.confirmation ? '等待确认' : state.provider === 'local' && warm ? '上次已就绪' : '待机'; fab.setAttribute('aria-label','小桃AI，'+robotState.textContent+'，点击聊天，可拖动');
+      fab.dataset.state = activity; robotState.textContent = activity === 'working' ? '工作中' : state.provider === 'local' && state.pending ? ({loading:'加载中',analyzing:'分析中',releasing:'释放中'}[state.operation?.phase] || {loading:'加载中',answering:'回答中',releasing:'释放中',warm:'准备回答'}[state.localSession?.state] || '连接中') : state.pending ? '回答中' : state.confirmation ? '等待确认' : state.provider === 'local' && warm ? '上次已就绪' : '待机'; fab.setAttribute('aria-label','桃子，'+robotState.textContent+'，点击聊天，可拖动');
       tools.textContent = [...new Set(state.toolTrace.map(step => ({get_art_context:'已读取当前绘图',propose_art_direction:'已整理完整提示词',apply_art_direction:'模型请求写入提示框',generate_art_image:'模型请求绘图执行',apply_prompt_completed:'已写入提示框',generate_completed:'已完成实际生图'}[step.name] || '')).filter(Boolean))].join(' · ');
       status.textContent = state.modelId==='qwen3.5-9b-heretic' && !controller.modelAvailable(state.modelId) && !state.pending
         ? (state.qwen35CpuTrialChecked===true?'当前无可用节点 · 未提交，不扣积分。':'设备待检测 · 未提交，不扣积分。')

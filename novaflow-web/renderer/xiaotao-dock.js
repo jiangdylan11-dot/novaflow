@@ -72,7 +72,7 @@
     const resizer = sdoc.createElement('div'); resizer.className = 'fxd-resizer'; resizer.title = '拖动调整宽度';
     dock.append(resizer, host); // the chat keeps its own handlers; only its place on screen moves
     editorHost.after(dock);
-    // the title keeps 小桃AI with the robot as its avatar
+    // the title keeps the name with the robot as its avatar
     const titleBox = panel.querySelector('.nf-xiaotao-title'), robotIcon = host.querySelector('.nf-xiaotao-robot svg');
     if (titleBox && robotIcon && !titleBox.querySelector('.fxd-avatar')) {const avatar = root.document.createElement('span'); avatar.className = 'fxd-avatar'; avatar.append(robotIcon.cloneNode(true)); titleBox.prepend(avatar);}
     // 小桃's replies carry the same avatar in front of the bubble
