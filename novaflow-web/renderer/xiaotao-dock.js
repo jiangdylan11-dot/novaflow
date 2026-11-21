@@ -44,6 +44,7 @@
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-greeting{display:none!important}
 #foart-xiaotao-runtime{position:fixed;top:0;right:20px;height:54px;z-index:32;display:flex;align-items:center}
 #foart-editor-host[hidden]~#foart-xiaotao-runtime{display:none}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-memory-check{display:none!important}
 #foart-xiaotao-dock :focus,#foart-xiaotao-dock :focus-visible{outline:none!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header .nf-xiaotao-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:transparent;color:#9c9c9c}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header .nf-xiaotao-icon:hover{background:#242424;color:#e8eaed}
@@ -72,11 +73,13 @@
     const resizer = sdoc.createElement('div'); resizer.className = 'fxd-resizer'; resizer.title = '拖动调整宽度';
     dock.append(resizer, host); // the chat keeps its own handlers; only its place on screen moves
     editorHost.after(dock);
-    // the title keeps the name with the robot as its avatar
-    const titleBox = panel.querySelector('.nf-xiaotao-title'), robotIcon = host.querySelector('.nf-xiaotao-robot svg');
-    if (titleBox && robotIcon && !titleBox.querySelector('.fxd-avatar')) {const avatar = root.document.createElement('span'); avatar.className = 'fxd-avatar'; avatar.append(robotIcon.cloneNode(true)); titleBox.prepend(avatar);}
-    // 小桃's replies carry the same avatar in front of the bubble
-    if (robotIcon) {const markup = new root.XMLSerializer().serializeToString(robotIcon).split('currentColor').join('#c7c7c7').split('class="nf-xiaotao-eyes"').join('fill="#c7c7c7"').split('class="nf-xiaotao-antenna"').join('fill="#c7c7c7"'); dock.style.setProperty('--fxd-avatar', 'url("data:image/svg+xml,' + encodeURIComponent(markup) + '")');}
+    // 桃子's avatar: one plain peach, readable at 20 px. It replaces the robot in the strip, the title and the replies.
+    const PEACH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.2C7.6 4.9 3 8 3.5 13c.4 4.4 4 7.5 8.5 7.5s8.1-3.1 8.5-7.5C21 8 16.4 4.9 12 7.2z" fill="#F2A37F"/><path d="M12 7.6c-1.5 3-1.5 7.6 0 11.4" fill="none" stroke="#D7795A" stroke-width="1.5" stroke-linecap="round"/><path d="M12.4 7.1c.5-2.8 2.9-4.3 5.8-4-.6 2.8-2.9 4.2-5.8 4z" fill="#1EA672"/></svg>';
+    const peach = () => {const box = root.document.createElement('span'); box.innerHTML = PEACH; return box.firstChild;};
+    const robotIcon = host.querySelector('.nf-xiaotao-robot svg'); if (robotIcon) robotIcon.replaceWith(peach());
+    const titleBox = panel.querySelector('.nf-xiaotao-title');
+    if (titleBox && !titleBox.querySelector('.fxd-avatar')) {const avatar = root.document.createElement('span'); avatar.className = 'fxd-avatar'; avatar.append(peach()); titleBox.prepend(avatar);}
+    dock.style.setProperty('--fxd-avatar', 'url("data:image/svg+xml,' + encodeURIComponent(PEACH.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ')) + '")');
     // 记忆 sits with 上传 and 新对话 under the input box
     const memory = panel.querySelector('.nf-xiaotao-memory-control'), newChat = panel.querySelector('.nf-xiaotao-compose-actions button[title^="新对话"]');
     if (memory && newChat) newChat.after(memory);
