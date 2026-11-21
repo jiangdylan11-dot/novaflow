@@ -1430,6 +1430,14 @@
       const key = (screen.kind || screenKind(screen.rgb)) === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1;
       for (let p = 0, i = 0; p < brush.length; p++, i += 4) if (brush[p] > 0) despillPixel(out, i, key, o1, o2, brush[p]);
     }
+    // 修复 strokes bring the frame's own colour back (undoing the edge clean-up there too).
+    const restore = options.brushRestore;
+    if (restore && restore.length === alpha.length) {
+      for (let p = 0, i = 0; p < restore.length; p++, i += 4) {
+        const s = restore[p];
+        if (s > 0) for (let c = 0; c < 3; c++) out[i + c] = Math.round(out[i + c] * (1 - s) + frame.data[i + c] * s);
+      }
+    }
     return typeof ImageData === "function" ? new ImageData(out, frame.width, frame.height) : { width: frame.width, height: frame.height, data: out };
   }
 
@@ -1595,8 +1603,11 @@
       // not what the user sees under the brush; mix the source colour in by
       // how much of the remaining transparency the stroke fills: a full
       // restore is the source colour, a light touch barely tints.
-      if (next > old && original) {
-        const share = clamp((next - old) / Math.max(1, 255 - old));
+      // A restore stroke also takes back what the matte did to the colour of an opaque part of the
+      // subject (a medallion recoloured as light): the stroke's strength brings the source colour
+      // back, even where the opacity did not change (user, 2026-11-21: 修复 did nothing there).
+      if (value > .5 && original) {
+        const share = Math.max(clamp((next - old) / Math.max(1, 255 - old)), clamp((2 * value - 1) * coverage));
         for (let c = 0; c < 3; c++) result.data[i + c] = Math.round(result.data[i + c] * (1 - share) + original[i + c] * share);
       }
       if (k > 0) despillPixel(result.data, i, key, o1, o2, k * covered);

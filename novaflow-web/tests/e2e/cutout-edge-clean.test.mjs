@@ -129,7 +129,10 @@ test('cutout pipeline treats 边缘净化 like 保留投影 for cached frames', 
 test('the prebuilt bundle and brand runtime carry the 边缘净化 switch', () => {
   const bundle = read('renderer/assets/index-BbIa-2NM.js');
   assert.equal(bundle.split('nf_cutout_clean_edges').length - 1, 0, 'not persisted');
-  assert.equal(bundle.split('[nfCleanEdges,nfSetCleanEdges]=(0,_.useState)(!1)').length - 1, 1, 'starts off every time');
+  // 2026-11-21 (user): on by default in AI抠图, back on every time it opens; 色键 keeps it off.
+  assert.equal(bundle.split('[nfCleanEdges,nfSetCleanEdges]=(0,_.useState)(!0)').length - 1, 1, 'starts on');
+  assert.ok(bundle.includes('"data-novaflow-video-cutout":`1`,onClick:()=>{Vn&&(nfSetCleanEdges(!0),'), 'AI抠图 opens with it on');
+  assert.ok(bundle.includes('"data-novaflow-video-cutout-key":`1`,onClick:()=>{Vn&&(nfSetCleanEdges(!1),'), '色键 opens with it off');
   assert.equal(bundle.split('cleanEdges:nfCleanEdges').length - 1, 2, 'pipeline and renderAsync options');
   assert.equal(bundle.split('nfGreenScreen,nfPreserveShadow,nfCleanEdges').length - 1, 4, 'cache key and effect dependencies');
   assert.ok(bundle.includes('"aria-label":`边缘净化`') && bundle.includes('"data-novaflow-edge-clean":`1`'), 'switch markup');

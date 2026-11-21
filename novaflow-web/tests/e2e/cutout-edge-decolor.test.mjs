@@ -114,10 +114,28 @@ test('the bundle wires 边缘去色 and the 去色 brush', () => {
   assert.equal(bundle.split('nfSetSheer(!1),nfSetEdgeDecolor(!0),').length - 1, 2, 'reset on every open');
   assert.ok(bundle.includes('"data-novaflow-edge-decolor":`1`'), 'switch');
   assert.ok(bundle.includes('edgeDecolor:nfEdgeDecolor&&nfCutoutMode!==`key`'), 'render option');
-  assert.ok(bundle.includes('decolorFrame(t,b,{subjectMask:nfSubjectMask,edgeDecolor:nfEdgeDecolor,brushDecolor:nfDec})'), '光效 off result');
+  assert.ok(bundle.includes('decolorFrame(t,b,{subjectMask:nfSubjectMask,edgeDecolor:nfEdgeDecolor,brushDecolor:nfDec,brushRestore:nfRes})'), '光效 off result');
   assert.ok(bundle.includes('children:`去色`') && bundle.includes('Ke(`decolor`)'), '去色 brush button');
   assert.ok(bundle.includes('e.mode===`decolor`?`destination-over`:`source-over`'), 'painted behind');
   assert.ok(read('renderer/ai-sequence-green-screen-matting.js').includes('edgeDecolor:!!options.edgeDecolor'), 'reaches the workers');
   assert.ok(read('renderer/ai-sequence-cutout-pipeline.js').includes('!!options.edgeDecolor!==!!edgeDecolor'), 'prewarm cache honours the switch');
   assert.ok(read('renderer/brush-tool-bar.js').includes('擦除|修复|去色'), 'top brush bar shows 去色');
+});
+
+// 2026-11-21 (live 2.0.414, user's screen recording): parts of the subject the matte recoloured but
+// left opaque could not be repaired: 修复 only brought colour back where it added opacity.
+test('修复 brings the source colour back on an opaque, recoloured pixel', () => {
+  const M = loadMatting();
+  const original = new Uint8ClampedArray([86, 179, 138, 255, 86, 179, 138, 255]);
+  const result = { screen: { kind: 'green', rgb: [17, 238, 49] }, alpha: new Uint8ClampedArray([255, 255]), data: new Uint8ClampedArray([189, 206, 255, 255, 189, 206, 255, 255]) };
+  M.applyBrush(result, new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 0]), original);
+  assert.deepEqual([...result.data.slice(0, 4)], [86, 179, 138, 255], 'restored to the frame colour');
+  assert.deepEqual([...result.data.slice(4, 8)], [189, 206, 255, 255], 'untouched without a stroke');
+});
+
+test('修复 with 光效 off undoes the edge clean-up under the stroke', () => {
+  const W = 4, H = 1, data = new Uint8ClampedArray([60, 200, 60, 255, 60, 200, 60, 255, 60, 200, 60, 255, 60, 200, 60, 255]);
+  const out = loadMatting().decolorFrame({ width: W, height: H, data }, new Uint8ClampedArray([255, 255, 255, 255]), { edgeDecolor: false, screen: { kind: 'green', rgb: [17, 238, 49] }, brushDecolor: new Float32Array([1, 1, 0, 0]), brushRestore: new Float32Array([0, 1, 0, 0]) }).data;
+  assert.ok(cast(out, 0) <= 1, '去色 alone takes the green out');
+  assert.deepEqual([...out.slice(4, 8)], [60, 200, 60, 255], '修复 on top brings the frame colour back');
 });
