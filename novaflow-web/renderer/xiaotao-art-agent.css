@@ -143,8 +143,8 @@
 #nf-xiaotao-art-root .nf-xiaotao-compose-actions .nf-xiaotao-icon-button:hover:not(:disabled) { background:#333333; color:#ffffff; }
 #nf-xiaotao-art-root .nf-xiaotao-compose-actions .nf-xiaotao-icon-button:disabled { opacity:.45; cursor:default; }
 #nf-xiaotao-art-root .nf-xiaotao-compose-actions .nf-xiaotao-icon-button:focus-visible { outline:2px solid #9be4cd; outline-offset:1px; }
-#nf-xiaotao-art-root .nf-xiaotao-compose-actions .nf-xiaotao-send { width:34px; background:#285a49; color:#ffffff; }
-#nf-xiaotao-art-root .nf-xiaotao-compose-actions .nf-xiaotao-send:hover:not(:disabled) { background:#2e6853; }
+#nf-xiaotao-art-root .nf-xiaotao-compose-actions .nf-xiaotao-send { width:34px; background:#1EA672; color:#ffffff; }
+#nf-xiaotao-art-root .nf-xiaotao-compose-actions .nf-xiaotao-send:hover:not(:disabled) { background:#24b682; }
 #nf-xiaotao-art-root .nf-xiaotao-compose-actions .nf-xiaotao-icon-button[hidden] { display:none; }
 
 /* Each turn's settled charge sits right under the reply it paid for. */
