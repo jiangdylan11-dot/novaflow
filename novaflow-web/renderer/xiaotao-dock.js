@@ -35,7 +35,8 @@
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-model-trigger>.nf-xiaotao-model-note,#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-model-trigger .nf-xiaotao-model-sizer .nf-xiaotao-model-note{display:none!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header strong{font-size:13px;font-weight:600;color:#e8eaed}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-messages{padding:12px}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant{border-color:#2b2b2b;background:#1d1d1d}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant{position:relative;margin-left:34px;max-width:calc(100% - 34px);border-color:#2b2b2b;background:#1d1d1d}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant::before{content:'';position:absolute;left:-35px;top:0;width:26px;height:26px;border-radius:50%;background:#242424 var(--fxd-avatar) center/20px 20px no-repeat}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-status{color:#9c9c9c;padding:0 12px 6px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-compose{border-top:1px solid #2b2b2b;padding:10px 10px 10px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-input-box{border-color:#2f2f2f;background:#1d1d1d}
@@ -74,6 +75,8 @@
     // the title keeps 小桃AI with the robot as its avatar
     const titleBox = panel.querySelector('.nf-xiaotao-title'), robotIcon = host.querySelector('.nf-xiaotao-robot svg');
     if (titleBox && robotIcon && !titleBox.querySelector('.fxd-avatar')) {const avatar = root.document.createElement('span'); avatar.className = 'fxd-avatar'; avatar.append(robotIcon.cloneNode(true)); titleBox.prepend(avatar);}
+    // 小桃's replies carry the same avatar in front of the bubble
+    if (robotIcon) {const markup = new root.XMLSerializer().serializeToString(robotIcon).split('currentColor').join('#c7c7c7').split('class="nf-xiaotao-eyes"').join('fill="#c7c7c7"').split('class="nf-xiaotao-antenna"').join('fill="#c7c7c7"'); dock.style.setProperty('--fxd-avatar', 'url("data:image/svg+xml,' + encodeURIComponent(markup) + '")');}
     // 记忆 sits with 上传 and 新对话 under the input box
     const memory = panel.querySelector('.nf-xiaotao-memory-control'), newChat = panel.querySelector('.nf-xiaotao-compose-actions button[title^="新对话"]');
     if (memory && newChat) newChat.after(memory);
