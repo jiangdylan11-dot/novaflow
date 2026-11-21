@@ -31,13 +31,13 @@
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-panel{position:absolute!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;max-height:none!important;transform:none!important;border:1px solid transparent!important;border-radius:12px!important;box-shadow:none!important;background:#161616!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header{box-sizing:border-box;flex:0 0 57px;height:57px;padding:10px 8px 10px 12px;border-bottom:1px solid #2b2b2b;cursor:default}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-title{gap:8px}
-#foart-xiaotao-dock #nf-xiaotao-art-root .fxd-avatar{display:block;flex:0 0 auto;width:28px;height:28px;border-radius:50%}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot .fxd-avatar{width:30px;height:30px}
+#foart-xiaotao-dock #nf-xiaotao-art-root .fxd-avatar{display:block;flex:0 0 auto;width:30px;height:30px;object-fit:contain}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot .fxd-avatar{width:34px;height:34px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-model-trigger>.nf-xiaotao-model-note,#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-model-trigger .nf-xiaotao-model-sizer .nf-xiaotao-model-note{display:none!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header strong{font-size:13px;font-weight:600;color:#e8eaed}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-messages{padding:12px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant{position:relative;margin-left:34px;max-width:calc(100% - 34px);border-color:#2b2b2b;background:#1d1d1d}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant::before{content:'';position:absolute;left:-35px;top:0;width:28px;height:28px;border-radius:50%;background:var(--fxd-avatar) center/cover no-repeat}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant::before{content:'';position:absolute;left:-35px;top:0;width:30px;height:30px;background:var(--fxd-avatar) center/contain no-repeat}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-status{color:#9c9c9c;padding:0 12px 6px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-compose{border-top:1px solid #2b2b2b;padding:10px 10px 10px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-input-box{border-color:#2f2f2f;background:#1d1d1d}
@@ -75,8 +75,8 @@
     const resizer = sdoc.createElement('div'); resizer.className = 'fxd-resizer'; resizer.title = '拖动调整宽度';
     dock.append(resizer, host); // the chat keeps its own handlers; only its place on screen moves
     editorHost.after(dock);
-    // 桃子's avatar (Dylan's picture, cut round): the strip, the title and every reply use it.
-    const AVATAR = new URL('xiaotao-avatar.png', root.location.href).href;
+    // 桃子's avatar (Dylan's peach with headphones, transparent): the strip, the title and every reply use it.
+    const AVATAR = new URL('xiaotao-avatar.png?v=2', root.location.href).href;
     const avatarImage = () => {const image = root.document.createElement('img'); image.className = 'fxd-avatar'; image.src = AVATAR; image.alt = ''; image.draggable = false; return image;};
     const robotIcon = host.querySelector('.nf-xiaotao-robot svg'); if (robotIcon) robotIcon.replaceWith(avatarImage());
     const titleBox = panel.querySelector('.nf-xiaotao-title');
