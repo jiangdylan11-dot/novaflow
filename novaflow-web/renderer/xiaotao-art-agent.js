@@ -3682,7 +3682,7 @@
     mediaPromptActions.append(mediaPromptApply,mediaPromptCancel,mediaPromptUndo);mediaPromptPanel.append(mediaPromptText,mediaPromptActions);
     const tools = el('div', 'nf-xiaotao-tools');
     const status = el('div', 'nf-xiaotao-status'); status.setAttribute('role', 'status'); const error = el('p', 'nf-xiaotao-error'); error.setAttribute('role', 'alert');
-    const footer = el('form', 'nf-xiaotao-compose'), input = el('textarea'); input.rows = 3; input.placeholder = '有什么需要我帮助的？'; input.setAttribute('aria-label', '给智能助手的消息');
+    const footer = el('form', 'nf-xiaotao-compose'), input = el('textarea'); input.rows = 3; input.placeholder = '有什么需要小桃AI帮助的？'; input.setAttribute('aria-label', '给智能助手的消息');
     const footerActions = el('div', 'nf-xiaotao-compose-actions'), providers = el('div', 'nf-xiaotao-brains'), modelSelect = el('select', 'nf-xiaotao-model-select'), newConversation = el('button', ''), stop = el('button', ''), send = el('button', 'nf-xiaotao-primary nf-xiaotao-send');
     modelSelect.setAttribute('aria-label','选择小桃AI模型');
     // The native select stays as an internal compatibility mirror.  The visible

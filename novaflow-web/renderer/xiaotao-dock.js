@@ -29,6 +29,7 @@
 #foart-xiaotao-dock #nf-xiaotao-art-root{position:absolute!important;inset:62px 10px 10px 0!important;z-index:1!important;border-radius:12px;background:#161616;font-size:13px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-panel{position:absolute!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;max-height:none!important;transform:none!important;border:1px solid transparent!important;border-radius:12px!important;box-shadow:none!important;background:#161616!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header{box-sizing:border-box;flex:0 0 57px;height:57px;padding:10px 8px 10px 12px;border-bottom:1px solid #2b2b2b;cursor:default}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-title>strong{display:none}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header strong{font-size:13px;font-weight:600;color:#e8eaed}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-messages{padding:12px}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant{border-color:#2b2b2b;background:#1d1d1d}
