@@ -4,7 +4,7 @@
 // context; the 动画 editor starts collapsed so its timeline and property panels are not squeezed.
 (function (root) {
   'use strict';
-  const KEY = 'foart.xiaotao.dock.v1', STRIP = 44, MIN = 280, DEFAULT = 320;
+  const KEY = 'foart.xiaotao.dock.v1', STRIP = 54, MIN = 280, DEFAULT = 320;
   let shell = null;
   try {if (root.parent && root.parent !== root && root.parent.document.getElementById('foart-editor-host')) shell = root.parent;} catch {}
   if (!shell) return; // a standalone editor keeps the floating robot
@@ -16,26 +16,37 @@
   const maxWidth = () => Math.max(MIN, Math.min(600, Math.round(shell.innerWidth * 0.45)));
   const clamp = width => Math.max(MIN, Math.min(maxWidth(), Math.round(width)));
 
+  // Same look as the editor's own panels: the top bar runs on above it, the chat is a #161616 card with 12px
+  // corners standing 8px under the bar and 10px off the edges, on the page's #242424 ground.
   const CSS = `
-#foart-xiaotao-dock{position:fixed;top:0;right:0;bottom:0;z-index:31;width:var(--fxd-width,${DEFAULT}px);background:#1e1e1e;border-left:1px solid #333;box-sizing:border-box}
+#foart-xiaotao-dock{position:fixed;top:0;right:0;bottom:0;z-index:31;width:var(--fxd-width,${DEFAULT}px);background:linear-gradient(#101113 0 54px,#242424 54px);box-sizing:border-box}
 #foart-editor-host[hidden]~#foart-xiaotao-dock{display:none}
 #foart-editor-host[style*="visibility: hidden"]~#foart-xiaotao-dock{visibility:hidden}
-#foart-xiaotao-dock[data-state="collapsed"]{width:${STRIP}px}
-#foart-xiaotao-dock .fxd-resizer{position:absolute;left:-4px;top:0;bottom:0;width:8px;z-index:3;cursor:col-resize}
-#foart-xiaotao-dock .fxd-resizer:hover,#foart-xiaotao-dock[data-resizing] .fxd-resizer{background:linear-gradient(90deg,transparent 3px,#4a4a4a 3px,#4a4a4a 5px,transparent 5px)}
+#foart-xiaotao-dock .fxd-resizer{position:absolute;left:-7px;top:62px;bottom:10px;width:10px;z-index:3;cursor:col-resize}
+#foart-xiaotao-dock .fxd-resizer:hover,#foart-xiaotao-dock[data-resizing] .fxd-resizer{background:linear-gradient(90deg,transparent 4px,#3a3a3a 4px,#3a3a3a 6px,transparent 6px)}
 #foart-xiaotao-dock[data-state="collapsed"] .fxd-resizer{display:none}
 #foart-xiaotao-dock[data-resizing]{user-select:none}
-#foart-xiaotao-dock #nf-xiaotao-art-root{position:absolute!important;inset:0!important;z-index:1!important}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-panel{position:absolute!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;max-height:none!important;transform:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#1e1e1e!important}
+#foart-xiaotao-dock #nf-xiaotao-art-root{position:absolute!important;inset:62px 10px 10px 0!important;z-index:1!important;border-radius:12px;background:#161616;font-size:13px}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-panel{position:absolute!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;max-height:none!important;transform:none!important;border:1px solid transparent!important;border-radius:12px!important;box-shadow:none!important;background:#161616!important}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header{box-sizing:border-box;flex:0 0 57px;height:57px;padding:10px 8px 10px 12px;border-bottom:1px solid #2b2b2b;cursor:default}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header strong{font-size:13px;font-weight:600;color:#e8eaed}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-messages{padding:12px}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-assistant{border-color:#2b2b2b;background:#1d1d1d}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-status{color:#9c9c9c;padding:0 12px 6px}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-compose{border-top:1px solid #2b2b2b;padding:10px 10px 10px}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-input-box{border-color:#2f2f2f;background:#1d1d1d}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-brains{border-color:#2f2f2f;background:#1d1d1d}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-greeting{display:none!important}
+#foart-xiaotao-runtime{position:fixed;top:0;right:20px;height:54px;z-index:32;display:flex;align-items:center}
+#foart-editor-host[hidden]~#foart-xiaotao-runtime{display:none}
 #foart-xiaotao-dock :focus,#foart-xiaotao-dock :focus-visible{outline:none!important}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header .nf-xiaotao-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:#bdbdbd}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header .nf-xiaotao-icon:hover{background:#2e2e2e;color:#eeeeee}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header .nf-xiaotao-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:transparent;color:#9c9c9c}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header .nf-xiaotao-icon:hover{background:#242424;color:#e8eaed}
 #foart-xiaotao-dock[data-state="open"] #nf-xiaotao-art-root .nf-xiaotao-robot{display:none!important}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot{position:absolute!important;left:4px!important;top:10px!important;right:auto!important;bottom:auto!important;transform:none!important;width:36px!important;height:auto!important;padding:4px 0 6px!important;gap:2px!important;border-color:#3a3a3a!important;background:#262626!important;box-shadow:none!important;cursor:pointer!important}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot:hover{background:#303030!important}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot svg{width:26px!important;height:26px!important}
-#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot-label{writing-mode:vertical-rl;letter-spacing:2px;font-size:11px;font-weight:500;line-height:1}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot{position:absolute!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;transform:none!important;width:100%!important;height:100%!important;padding:0!important;gap:6px!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;border:0!important;border-radius:12px!important;background:transparent!important;color:#9c9c9c!important;box-shadow:none!important;cursor:pointer!important}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot:hover{background:#1b1b1b!important;color:#e8eaed!important}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot svg{width:22px!important;height:22px!important}
+#foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot-label{font-size:11px;font-weight:500;line-height:1;color:inherit}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-robot-state{display:none!important}
 `;
 
@@ -51,7 +62,7 @@
       const style = sdoc.createElement('style'); style.id = 'foart-xiaotao-dock-css'; style.textContent = rules.join('\n'); sdoc.head.append(style);
     }
     if (!sdoc.getElementById('foart-xiaotao-dock-style')) {const style = sdoc.createElement('style'); style.id = 'foart-xiaotao-dock-style'; style.textContent = CSS; sdoc.head.append(style);}
-    sdoc.getElementById('foart-xiaotao-dock')?.remove();
+    sdoc.getElementById('foart-xiaotao-dock')?.remove(); sdoc.getElementById('foart-xiaotao-runtime')?.remove();
     const dock = sdoc.createElement('aside'); dock.id = 'foart-xiaotao-dock';
     const resizer = sdoc.createElement('div'); resizer.className = 'fxd-resizer'; resizer.title = '拖动调整宽度';
     dock.append(resizer, host); // the chat keeps its own handlers; only its place on screen moves
@@ -86,6 +97,38 @@
     root.setInterval(() => {const next = context(); if (next !== current) {current = next; setOpen(state.open[current]);}}, 300);
     shell.addEventListener('resize', layout);
 
+    // 算力节点 stays put: the editor frame changes width with the chat, so its top-bar chip is shown from here, at
+    // the screen's right edge. The original stays in the editor (hidden) and gets every click.
+    const RUNTIME = 'novaflow-topbar-ai-runtime-status';
+    const hide = root.document.createElement('style'); hide.textContent = '#' + RUNTIME + '{visibility:hidden!important}'; root.document.head.append(hide);
+    const runtime = sdoc.createElement('div'); runtime.id = 'foart-xiaotao-runtime';
+    runtime.style.font = root.getComputedStyle(root.document.querySelector('.nf-topbar') || root.document.body).font;
+    editorHost.after(runtime);
+    let source = null, sourceWatch = null;
+    const copy = () => {if (source && runtime.innerHTML !== source.innerHTML) runtime.innerHTML = source.innerHTML;};
+    const bind = () => {
+      const next = root.document.getElementById(RUNTIME);
+      if (next === source) return;
+      sourceWatch?.disconnect(); source = next; runtime.replaceChildren();
+      if (!source) return;
+      sourceWatch = new root.MutationObserver(copy); sourceWatch.observe(source, {subtree:true, childList:true, attributes:true, characterData:true}); copy();
+    };
+    // the chip's own rules are added by its script, often after the chat is docked
+    let chipRules = false;
+    const loadRules = () => {
+      let rules = sdoc.getElementById('foart-xiaotao-runtime-css'); if (!rules) {rules = sdoc.createElement('style'); rules.id = 'foart-xiaotao-runtime-css'; sdoc.head.append(rules);}
+      const found = []; for (const sheet of root.document.styleSheets) {try {for (const rule of sheet.cssRules) if (/novaflow-web-compute-node-chip|novaflow-topbar-ai-runtime/.test(rule.cssText) && !/visibility:\s*hidden/.test(rule.cssText)) found.push(rule.cssText);} catch {}}
+      rules.textContent = found.join('\n'); chipRules = found.some(text => text.startsWith('#novaflow-web-compute-node-chip'));
+    };
+    const watchRuntime = () => {bind(); if (!chipRules) loadRules();};
+    watchRuntime(); root.setInterval(watchRuntime, 1000);
+    runtime.addEventListener('click', event => {
+      if (!source) return;
+      const path = []; for (let n = event.target; n && n !== runtime; n = n.parentElement) path.unshift([...n.parentElement.children].indexOf(n));
+      let target = source; for (const i of path) target = target?.children[i];
+      target?.click();
+    });
+
     resizer.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
       event.preventDefault(); resizer.setPointerCapture(event.pointerId); dock.setAttribute('data-resizing', '1');
@@ -96,7 +139,7 @@
       resizer.addEventListener('pointermove', move); resizer.addEventListener('pointerup', end); resizer.addEventListener('pointercancel', end);
     });
     resizer.addEventListener('dblclick', () => {state.width = DEFAULT; write(state); layout();});
-    root.addEventListener('pagehide', () => {dock.remove(); editorHost.style.right = '';});
+    root.addEventListener('pagehide', () => {dock.remove(); sdoc.getElementById('foart-xiaotao-runtime')?.remove(); editorHost.style.right = '';});
     return true;
   }
   const start = () => {if (!install()) root.setTimeout(start, 200);};
