@@ -23,7 +23,8 @@
 #foart-editor-host[hidden]~#foart-xiaotao-dock{display:none}
 #foart-editor-host[style*="visibility: hidden"]~#foart-xiaotao-dock{visibility:hidden}
 #foart-xiaotao-dock .fxd-resizer{position:absolute;left:-7px;top:62px;bottom:10px;width:10px;z-index:3;cursor:col-resize}
-#foart-xiaotao-dock .fxd-resizer:hover,#foart-xiaotao-dock[data-resizing] .fxd-resizer{background:linear-gradient(90deg,transparent 4px,#3a3a3a 4px,#3a3a3a 6px,transparent 6px)}
+#foart-xiaotao-dock .fxd-resizer::after{content:'';position:absolute;left:1px;top:50%;width:3px;height:28px;margin-top:-14px;border-radius:2px;background:#444444}
+#foart-xiaotao-dock .fxd-resizer:hover::after,#foart-xiaotao-dock[data-resizing] .fxd-resizer::after{background:#6a6a6a}
 #foart-xiaotao-dock[data-state="collapsed"] .fxd-resizer{display:none}
 #foart-xiaotao-dock[data-resizing]{user-select:none}
 #foart-xiaotao-dock #nf-xiaotao-art-root{position:absolute!important;inset:62px 10px 10px 0!important;z-index:1!important;border-radius:12px;background:#161616;font-size:13px}
