@@ -18885,6 +18885,8 @@
     resetAiSequenceCutoutEditingDom(document);
     restoreAiSequenceResourceModeDom({ force: true });
     restoreAiAnimationGenerationActionsForResourceMode();
+    // Leaving 视频抠图 gives the 画板 its +/- back; otherwise they stay hidden until 视频生成 is reopened.
+    if (session) applyAiSequenceAddBoardState(session);
   }
 
   function syncAiSequenceBoardStateMachine(root = null, postSection = null) {
