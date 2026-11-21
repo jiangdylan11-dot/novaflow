@@ -45,6 +45,8 @@
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-greeting{display:none!important}
 #foart-xiaotao-runtime{position:fixed;top:0;right:20px;height:54px;z-index:32;display:flex;align-items:center}
 #foart-editor-host[hidden]~#foart-xiaotao-runtime{display:none}
+.fxd-shade{position:fixed;z-index:33;display:none}
+.fxd-shade[data-on]{display:block}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-memory-check{display:none!important}
 #foart-xiaotao-dock :focus,#foart-xiaotao-dock :focus-visible{outline:none!important}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-header .nf-xiaotao-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:transparent;color:#9c9c9c}
@@ -68,7 +70,7 @@
       const style = sdoc.createElement('style'); style.id = 'foart-xiaotao-dock-css'; style.textContent = rules.join('\n'); sdoc.head.append(style);
     }
     if (!sdoc.getElementById('foart-xiaotao-dock-style')) {const style = sdoc.createElement('style'); style.id = 'foart-xiaotao-dock-style'; style.textContent = CSS; sdoc.head.append(style);}
-    sdoc.getElementById('foart-xiaotao-dock')?.remove(); sdoc.getElementById('foart-xiaotao-runtime')?.remove();
+    sdoc.getElementById('foart-xiaotao-dock')?.remove(); sdoc.getElementById('foart-xiaotao-runtime')?.remove(); for (const node of sdoc.querySelectorAll('.fxd-shade')) node.remove();
     const dock = sdoc.createElement('aside'); dock.id = 'foart-xiaotao-dock';
     const resizer = sdoc.createElement('div'); resizer.className = 'fxd-resizer'; resizer.title = '拖动调整宽度';
     dock.append(resizer, host); // the chat keeps its own handlers; only its place on screen moves
@@ -138,6 +140,32 @@
     };
     const watchRuntime = () => {bind(); if (!chipRules) loadRules();};
     watchRuntime(); root.setInterval(watchRuntime, 1000);
+
+    // An editor dialog's dimming mask covers only the editor frame; the same shade goes over 桃子 and the chip.
+    const dockShade = sdoc.createElement('div'), chipShade = sdoc.createElement('div');
+    dockShade.className = chipShade.className = 'fxd-shade';
+    sdoc.body.append(dockShade, chipShade);
+    const maskColor = () => {
+      const view = root, w = view.innerWidth, h = view.innerHeight;
+      for (const dialog of root.document.querySelectorAll('dialog')) {let modal = false; try {modal = dialog.matches(':modal');} catch {} if (modal) {const backdrop = view.getComputedStyle(dialog, '::backdrop').backgroundColor; if (backdrop && !/^rgba\(0, 0, 0, 0\)$|transparent/.test(backdrop)) return backdrop;}}
+      for (const [x, y] of [[2, h - 2], [w - 2, h - 2], [w >> 1, 2]]) for (const node of root.document.elementsFromPoint(x, y)) {
+        if (node === root.document.documentElement || node === root.document.body || node.id === 'root') continue;
+        const style = view.getComputedStyle(node); if (style.position !== 'fixed' || style.visibility === 'hidden' || style.display === 'none') continue;
+        const box = node.getBoundingClientRect(); if (box.width < w * 0.95 || box.height < h * 0.95) continue;
+        const rgba = style.backgroundColor.match(/[\d.]+/g); if (!rgba || rgba.length < 4 || Number(rgba[3]) < 0.2 || Number(rgba[3]) >= 1) continue;
+        return style.backgroundColor;
+      }
+      return '';
+    };
+    const shade = () => {
+      let color = ''; try {color = editorHost.hidden ? '' : maskColor();} catch {}
+      for (const node of [dockShade, chipShade]) {if (color) {node.setAttribute('data-on', ''); node.style.background = color;} else node.removeAttribute('data-on');}
+      if (!color) return;
+      const d = dock.getBoundingClientRect(); Object.assign(dockShade.style, {left:d.left + 'px', top:'0px', width:d.width + 'px', height:'100%'});
+      const c = runtime.getBoundingClientRect(), overlaps = c.left >= d.left;
+      chipShade.style.display = overlaps ? 'none' : ''; Object.assign(chipShade.style, {left:c.left + 'px', top:c.top + 'px', width:c.width + 'px', height:c.height + 'px'});
+    };
+    root.setInterval(shade, 150);
     runtime.addEventListener('click', event => {
       if (!source) return;
       const path = []; for (let n = event.target; n && n !== runtime; n = n.parentElement) path.unshift([...n.parentElement.children].indexOf(n));
@@ -155,7 +183,7 @@
       resizer.addEventListener('pointermove', move); resizer.addEventListener('pointerup', end); resizer.addEventListener('pointercancel', end);
     });
     resizer.addEventListener('dblclick', () => {state.width = DEFAULT; write(state); layout();});
-    root.addEventListener('pagehide', () => {dock.remove(); sdoc.getElementById('foart-xiaotao-runtime')?.remove(); editorHost.style.right = '';});
+    root.addEventListener('pagehide', () => {dock.remove(); for (const node of sdoc.querySelectorAll('.fxd-shade')) node.remove(); sdoc.getElementById('foart-xiaotao-runtime')?.remove(); editorHost.style.right = '';});
     return true;
   }
   const start = () => {if (!install()) root.setTimeout(start, 200);};
