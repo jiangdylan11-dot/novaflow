@@ -139,3 +139,22 @@ test('修复 with 光效 off undoes the edge clean-up under the stroke', () => {
   assert.ok(cast(out, 0) <= 1, '去色 alone takes the green out');
   assert.deepEqual([...out.slice(4, 8)], [60, 200, 60, 255], '修复 on top brings the frame colour back');
 });
+
+// 2026-11-21: a jade medallion inside the subject came out greyed/translucent with 光效 on. A few
+// cyan feather tips outside the mask taught a light colour (covered light), and the step that puts
+// a solid subject back skipped it as white/grey (its red and blue are close). Only pale material
+// is skipped now; sheer material needs 半透明材质 on, which skips that step entirely.
+test('a jade part of the subject next to a few stray light pixels stays solid', () => {
+  const W = 160, H = 160, SCREEN = [17, 238, 49], FUR = [225, 222, 228], JADE = [86, 179, 138], TIP = [150, 255, 255];
+  const data = new Uint8ClampedArray(W * H * 4), mask = new Uint8ClampedArray(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = y * W + x; let rgb = SCREEN;
+    if (x >= 40 && x < 120 && y >= 40 && y < 140) { rgb = x >= 70 && x < 90 && y >= 60 && y < 80 ? JADE : FUR; mask[p] = 255; }
+    else if ((x === 30 || x === 31) && y >= 30 && y < 44) rgb = TIP;
+    data.set([...rgb, 255], p * 4);
+  }
+  const r = loadMatting().matte({ width: W, height: H, data }, { preserveShadow: true, subjectMask: { data: mask, width: W, height: H }, requireSubjectMask: true });
+  let translucent = 0;
+  for (let y = 60; y < 80; y++) for (let x = 70; x < 90; x++) if (r.alpha[y * W + x] < 200) translucent++;
+  assert.equal(translucent, 0, 'the medallion stays solid');
+});

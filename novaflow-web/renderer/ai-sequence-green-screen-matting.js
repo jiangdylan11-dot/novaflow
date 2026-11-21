@@ -1265,7 +1265,10 @@
     for (let p = 0, i = 0; p < n; p++, i += 4) {
       if (mask[p] < .98) continue;
       const n1 = data[i + o1], n2 = data[i + o2];
-      if (Math.max(n1 - screen[o1], n2 - screen[o2]) < 60 || Math.min(n1, n2) >= .6 * Math.max(n1, n2, 1)) continue;
+      // Only pale material (a white veil) is left alone; a jade medallion's darker red and blue are
+      // close too, but it is solid: it came out greyed/translucent as covered light and 修复 could not
+      // fix it (user 2026-11-21). Sheer material needs 半透明材质 on, which skips this pass entirely.
+      if (Math.max(n1 - screen[o1], n2 - screen[o2]) < 60 || (Math.min(n1, n2) >= .6 * Math.max(n1, n2, 1) && Math.min(n1, n2) >= 150)) continue;
       if (result.alpha[p] >= 215 && Math.abs(result.data[i + key] - data[i + key]) <= 40) continue;
       result.alpha[p] = result.data[i + 3] = Math.round(mask[p] * 255);
       result.data[i] = data[i]; result.data[i + 1] = data[i + 1]; result.data[i + 2] = data[i + 2];
