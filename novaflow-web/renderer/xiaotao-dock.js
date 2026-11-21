@@ -45,6 +45,10 @@
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-greeting{display:none!important}
 #foart-xiaotao-runtime{position:fixed;top:0;right:20px;height:54px;z-index:32;display:flex;align-items:center}
 #foart-editor-host[hidden]~#foart-xiaotao-runtime{display:none}
+#foart-xiaotao-dock{transition:background-color 140ms linear}
+#foart-xiaotao-dock>*,#foart-xiaotao-runtime{transition:opacity 140ms linear}
+#foart-xiaotao-dock[data-booting]{background:#0b0d10}
+#foart-xiaotao-dock[data-booting]>*,#foart-xiaotao-runtime[data-booting]{opacity:0;pointer-events:none}
 .fxd-shade{position:fixed;z-index:33;display:none}
 .fxd-shade[data-on]{display:block}
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-memory-check{display:none!important}
@@ -166,6 +170,20 @@
       chipShade.style.display = overlaps ? 'none' : ''; Object.assign(chipShade.style, {left:c.left + 'px', top:c.top + 'px', width:c.width + 'px', height:c.height + 'px'});
     };
     root.setInterval(shade, 150);
+
+    // While the editor shows its loading screen, 桃子 and the chip stay out of sight: the dock is the splash's own
+    // colour, the splash is centred on the whole window, and everything fades in with the editor (its 140 ms fade).
+    const bootStyle = root.document.createElement('style'); root.document.head.append(bootStyle);
+    const booting = () => root.document.body.classList.contains('novaflow-boot-splash-active');
+    const boot = () => {
+      const on = booting();
+      for (const node of [dock, runtime]) node.toggleAttribute('data-booting', on);
+      bootStyle.textContent = on ? '#novaflow-boot-splash{right:-' + dock.getBoundingClientRect().width + 'px!important}' : '';
+      if (!on) bootWatch.disconnect();
+    };
+    const bootWatch = new root.MutationObserver(boot);
+    bootWatch.observe(root.document.body, {attributes:true, attributeFilter:['class']});
+    boot();
     runtime.addEventListener('click', event => {
       if (!source) return;
       const path = []; for (let n = event.target; n && n !== runtime; n = n.parentElement) path.unshift([...n.parentElement.children].indexOf(n));
