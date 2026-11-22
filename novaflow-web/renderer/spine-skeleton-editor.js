@@ -1667,6 +1667,32 @@
     rt.gl = gl
     rt.renderer = new spine.webgl.SceneRenderer(canvas, gl, true)
     keepAlphaUnderAdditive(rt.renderer, gl)
+    // The browser can take the stage's WebGL context away (graphics driver reset, too many contexts
+    // on the page). Unhandled, every picture vanished for good and only the bone lines were left
+    // (user 2026-11-23). Ask for it back and rebuild everything that lived in it.
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault()
+      rt.glLost = true
+      clearTimeout(rt.glLostTimer)
+      rt.glLostTimer = setTimeout(() => { rt.glLostTimer = 0; if (rt.glLost) status('画面显示中断，图片暂时不显示；工程数据没有丢，可先 Ctrl+S 保存再刷新页面', 'error') }, 3000)
+    })
+    canvas.addEventListener('webglcontextrestored', restoreStageContext)
+  }
+
+  function restoreStageContext() {
+    const canvas = $('#gl'), gl = rt.gl
+    const wasWarned = rt.glLost && !rt.glLostTimer
+    rt.glLost = false
+    clearTimeout(rt.glLostTimer); rt.glLostTimer = 0
+    checkerPrograms.delete(gl)
+    pfxGl = null
+    rt.renderer = new spine.webgl.SceneRenderer(canvas, gl, true)
+    keepAlphaUnderAdditive(rt.renderer, gl)
+    // the old textures died with the old context: nothing to dispose
+    otherRt.clear()
+    rt.atlas = null; rt.atlasKey = null
+    if (state.json) try { applyJson(state.json); pose() } catch (e) { console.error('[skeleton] stage restore failed', e) }
+    if (wasWarned) status('画面显示已恢复')
   }
 
   /**
@@ -6054,8 +6080,11 @@
     loop.audioWasPlaying = state.playing
     if (pv.open) pvDraw(loop.last ? Math.min(0.1, (ts - loop.last) / 1000) : 0)
     loop.last = ts
-    draw()
-    if (animOn()) { drawDope(); drawCurve() }
+    // one failed frame must not stop the stage for good
+    try {
+      draw()
+      if (animOn()) { drawDope(); drawCurve() }
+    } catch (e) { if (!loop.failed) { loop.failed = true; console.error('[skeleton] frame failed', e) } }
     requestAnimationFrame(loop)
   }
 
