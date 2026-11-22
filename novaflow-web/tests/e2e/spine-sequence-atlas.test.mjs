@@ -232,6 +232,18 @@ test('a loop that comes back to its first pose reuses the first picture; a moved
   assert.deepEqual(json.animations.animation.slots.slot.attachment.map(k => k.name), ['loop_0000', 'loop_0001', 'loop_0002', 'loop_0001', 'loop_0000', 'loop_0000']);
 });
 
+test('merged frames hold the picture on screen: the animation keeps the video frame count', async () => {
+  // 2026-11-22 Dylan: 动画 K 帧数量是不能变的，去除同样帧的前提是表现的动画和去除之前是一样的
+  const W = 256, H = 256;
+  const pose = (cx) => { const px = new Uint8Array(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (Math.hypot(x - cx, y - 128) < 60) px.set([200 + ((x * 7 + y * 13) % 9), 120, 60, 255], (y * W + x) * 4); return px; };
+  const flicker = (px) => px.map((v, i) => (i % 4 === 3 || !px[i - (i % 4) + 3]) ? v : Math.max(0, Math.min(255, v + ((((i >> 2) % W) + Math.floor((i >> 2) / W)) % 2 ? 40 : -40))));
+  const a = pose(100), b = pose(140);
+  const { result, json } = await output({ baseName: 'fl', version: '3.8', fps: 15, loop: false }, [[a, W, H], [flicker(a), W, H], [Uint8Array.from(a), W, H], [b, W, H], [flicker(b), W, H]]);
+  assert.equal(result.regions, 2);
+  const keys = json.animations.animation.slots.slot.attachment;
+  assert.deepEqual(keys.map(k => [Math.round((k.time || 0) * 30), k.name]), [[0, 'fl_0000'], [6, 'fl_0001'], [9, 'fl_0001']]);   // 5 frames × 2 = 10 frames long, as before merging
+});
+
 test('a held frame with a few codec specks still merges; a 1% change stays its own picture', async () => {
   const size = 40, base = new Uint8Array(size * size * 4).fill(200);
   const specks = Uint8Array.from(base); for (let i = 0; i < 7; i++) specks.set([0, 0, 0, 255], (i * 211 % (size * size)) * 4);   // 7 of 1600 pixels = 0.44%
