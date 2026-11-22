@@ -71,6 +71,8 @@ const elements = {
   exportWidth: document.getElementById("exportWidth"),
   exportHeight: document.getElementById("exportHeight"),
   exportMp4Button: document.getElementById("exportMp4Button"),
+  exportPanel: document.getElementById("exportPanel"),
+  exportToggleButton: document.getElementById("exportToggleButton"),
 };
 
 const state = {
@@ -2532,7 +2534,11 @@ function bindEvents() {
   elements.playPauseButton.addEventListener("click", togglePlayback);
   elements.actualSizeButton.addEventListener("click", () => resetPreviewZoomToActualSize());
   elements.autoFitButton.addEventListener("click", fitPreviewToCanvas);
-  elements.exportMp4Button.addEventListener("click", () => { void exportMp4(); });
+  elements.exportMp4Button.addEventListener("click", () => { setExportPanelOpen(false); void exportMp4(); });
+  elements.exportToggleButton.addEventListener("click", () => setExportPanelOpen(elements.exportPanel.hidden));
+  document.addEventListener("pointerdown", (event) => {
+    if (!elements.exportPanel.hidden && !event.target.closest?.("#exportPanel,#exportToggleButton")) setExportPanelOpen(false);
+  }, true);
   elements.moveLayerUp.addEventListener('click', () => moveSceneLayer(state.activeSceneId, 'up'));
   elements.moveLayerDown.addEventListener('click', () => moveSceneLayer(state.activeSceneId, 'down'));
   elements.layerList.addEventListener("click", (event) => {
@@ -2719,6 +2725,13 @@ function syncExportControls() {
   elements.exportWidth.placeholder = String(size.width);
   elements.exportHeight.placeholder = String(size.height);
   elements.exportMp4Button.disabled = exportRunning || !state.sceneItems.length;
+  elements.exportToggleButton.disabled = !state.sceneItems.length;
+  if (!state.sceneItems.length) setExportPanelOpen(false);
+}
+
+function setExportPanelOpen(open) {
+  elements.exportPanel.hidden = !open;
+  elements.exportToggleButton.setAttribute("aria-expanded", String(open));
 }
 
 function scenePlaybackRate(item) {

@@ -13,7 +13,7 @@
     </style>
     <link id="spine-runtime-style" rel="stylesheet" href="" />
     <link id="app-style" rel="stylesheet" href="styles.css?v=20260915-blend-backdrop" />
-    <link rel="stylesheet" href="foart-theme.css?v=20261123-tools-8" />
+    <link rel="stylesheet" href="foart-theme.css?v=20261123-tools-9" />
   </head>
   <body>
     <div class="app">
@@ -68,20 +68,6 @@
           </label>
         </section>
 
-        <section class="panel stack export-panel">
-          <div class="section-heading" title="把画布里看到的全部内容导出成视频">导出视频</div>
-          <label class="export-row">
-            <span>背景色</span>
-            <input id="exportColor" type="color" value="#000000" title="没有背景图的地方用这个颜色填充" />
-          </label>
-          <div class="export-row export-size" title="视频尺寸；画布里的内容按比例完整放入，时长按最长的动画计算">
-            <span>尺寸</span>
-            <input id="exportWidth" class="export-number" type="number" min="16" max="3840" step="2" aria-label="导出宽度" />
-            <i>×</i>
-            <input id="exportHeight" class="export-number" type="number" min="16" max="3840" step="2" aria-label="导出高度" />
-          </div>
-          <button id="exportMp4Button" class="soft-button" type="button" disabled title="把画布里的全部内容导出成 MP4">导出 MP4</button>
-        </section>
       </aside>
 
       <main class="stage">
@@ -97,7 +83,23 @@
             <button id="actualSizeButton" class="actual-size-button" type="button" disabled title="恢复 100% 原始尺寸">100%</button>
             <button id="autoFitButton" type="button" disabled title="完整显示画布中的工程和背景">自动适配</button>
           </div>
+          <div id="exportPanel" class="export-panel" role="toolbar" aria-label="导出视频" hidden>
+            <label class="export-row">
+              <span>背景色</span>
+              <input id="exportColor" type="color" value="#000000" title="没有背景图的地方用这个颜色填充" />
+            </label>
+            <div class="export-row export-size" title="视频尺寸；画布里的内容按比例完整放入，时长按最长的动画计算">
+              <span>尺寸</span>
+              <input id="exportWidth" class="export-number" type="number" min="16" max="3840" step="2" aria-label="导出宽度" />
+              <i>×</i>
+              <input id="exportHeight" class="export-number" type="number" min="16" max="3840" step="2" aria-label="导出高度" />
+            </div>
+            <button id="exportMp4Button" class="soft-button" type="button" disabled title="把画布里的全部内容导出成 MP4">导出 MP4</button>
+          </div>
           <div class="canvas-actions" role="toolbar" aria-label="画布操作">
+            <button id="exportToggleButton" type="button" aria-expanded="false" disabled title="导出 MP4" aria-label="导出 MP4">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>
+            </button>
             <button id="resetTransformButton" type="button" disabled title="重置位置" aria-label="重置位置">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 3v4m0 10v4M3 12h4m10 0h4"/></svg>
             </button>
@@ -132,6 +134,6 @@
     <script src="vendor/novaflow-skel-import.js?v=3.7-roundtrip-1"></script>
     <script src="foart-select.js?v=20261030-select-1"></script>
     <script src="../../aifx-template-maker.mp4.js?v=20261123-spine-mp4"></script>
-    <script src="app.js?v=20261123-viewer-mp4-1"></script>
+    <script src="app.js?v=20261123-viewer-mp4-2"></script>
   </body>
 </html>
