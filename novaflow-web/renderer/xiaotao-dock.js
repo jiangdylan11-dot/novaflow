@@ -119,6 +119,8 @@
     root.setInterval(() => {const next = context(); if (next !== current) {current = next; setOpen(state.open[current]);}}, 300);
     shell.addEventListener('resize', layout);
 
+    const bootStyle = root.document.createElement('style'); root.document.head.append(bootStyle);
+    const booting = () => root.document.body.classList.contains('novaflow-boot-splash-active');
     // 算力节点 stays put: the editor frame changes width with the chat, so its top-bar chip is shown from here, at
     // the screen's right edge. The original stays in the editor (hidden) and gets every click.
     const RUNTIME = 'novaflow-topbar-ai-runtime-status';
@@ -142,7 +144,7 @@
       const found = []; for (const sheet of root.document.styleSheets) {try {for (const rule of sheet.cssRules) if (/novaflow-web-compute-node-chip|novaflow-topbar-ai-runtime/.test(rule.cssText) && !/visibility:\s*hidden/.test(rule.cssText)) found.push(rule.cssText);} catch {}}
       rules.textContent = found.join('\n'); chipRules = found.some(text => text.startsWith('#novaflow-web-compute-node-chip'));
     };
-    const watchRuntime = () => {bind(); if (!chipRules) loadRules();};
+    const watchRuntime = () => {bind(); if (!chipRules && !booting() && root.document.getElementById('novaflow-web-compute-node-style')) {loadRules(); chipRules = true;}};
     watchRuntime(); root.setInterval(watchRuntime, 1000);
 
     // An editor dialog's dimming mask covers only the editor frame; the same shade goes over 桃子 and the chip.
@@ -162,28 +164,27 @@
       return '';
     };
     const shade = () => {
-      let color = ''; try {color = editorHost.hidden ? '' : maskColor();} catch {}
+      let color = ''; try {color = editorHost.hidden || booting() ? '' : maskColor();} catch {}
       for (const node of [dockShade, chipShade]) {if (color) {node.setAttribute('data-on', ''); node.style.background = color;} else node.removeAttribute('data-on');}
       if (!color) return;
       const d = dock.getBoundingClientRect(); Object.assign(dockShade.style, {left:d.left + 'px', top:'0px', width:d.width + 'px', height:'100%'});
       const c = runtime.getBoundingClientRect(), overlaps = c.left >= d.left;
       chipShade.style.display = overlaps ? 'none' : ''; Object.assign(chipShade.style, {left:c.left + 'px', top:c.top + 'px', width:c.width + 'px', height:c.height + 'px'});
     };
-    root.setInterval(shade, 150);
+    root.setInterval(shade, 250);
 
     // While the editor shows its loading screen, 桃子 and the chip stay out of sight: the dock is the splash's own
     // colour, the splash is centred on the whole window, and everything fades in with the editor (its 140 ms fade).
-    const bootStyle = root.document.createElement('style'); root.document.head.append(bootStyle);
-    const booting = () => root.document.body.classList.contains('novaflow-boot-splash-active');
+    // Polled, never observed, and written only on a change: a write here must not wake anything that writes back.
+    let bootTimer = 0;
     const boot = () => {
       const on = booting();
-      for (const node of [dock, runtime]) node.toggleAttribute('data-booting', on);
-      bootStyle.textContent = on ? '#novaflow-boot-splash{right:-' + dock.getBoundingClientRect().width + 'px!important}' : '';
-      if (!on) bootWatch.disconnect();
+      for (const node of [dock, runtime]) if (node.hasAttribute('data-booting') !== on) node.toggleAttribute('data-booting', on);
+      const css = on ? '#novaflow-boot-splash{right:-' + (parseFloat(dock.style.getPropertyValue('--fxd-width')) || DEFAULT) + 'px!important}' : '';
+      if (bootStyle.textContent !== css) bootStyle.textContent = css;
+      if (!on && bootTimer) {root.clearInterval(bootTimer); bootTimer = 0;}
     };
-    const bootWatch = new root.MutationObserver(boot);
-    bootWatch.observe(root.document.body, {attributes:true, attributeFilter:['class']});
-    boot();
+    boot(); if (booting()) bootTimer = root.setInterval(boot, 100);
     runtime.addEventListener('click', event => {
       if (!source) return;
       const path = []; for (let n = event.target; n && n !== runtime; n = n.parentElement) path.unshift([...n.parentElement.children].indexOf(n));
