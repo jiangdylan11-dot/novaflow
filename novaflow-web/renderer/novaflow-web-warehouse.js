@@ -9,7 +9,7 @@
   let db, directory = null, permission = 'prompt', lastError = '', panel, status, listing, preview, previousFocus;
   let serial = Promise.resolve(), previewUrl = '', busy = false, feedback = '';
   let folderLabel, connectionLabel, errorLabel, summary, breadcrumbs, search, sort, viewer, warehouseTitle;
-  let folderTrail = [], entries = [], filter = 'all', listingVersion = 0, thumbnailObserver, listingSignature = '', listingFresh = false;
+  let folderTrail = [], entries = [], filter = 'all', listingVersion = 0, thumbnailObserver, listingSignature = '', listingFresh = false, scanVersion = 0;
   const thumbnailUrls = new Set();
   const thumbnailCache = new Map(), thumbnailFolders = new WeakMap(), thumbnailCancels = new Set();
   let thumbnailBytes = 0, thumbnailFolderId = 0, thumbnailRunning = 0;
@@ -33,9 +33,9 @@
     }
   }
   function pumpThumbnails() {
-    while (thumbnailRunning < 2 && thumbnailQueue.length) {
+    while (thumbnailRunning < 4 && thumbnailQueue.length) {
       const job = thumbnailQueue.shift(); job.queued = false;
-      if (!job.visible || job.version !== listingVersion || panel.hidden) continue;
+      if (!job.visible || job.version !== listingVersion) continue;
       job.started = true; thumbnailRunning++;
       Promise.resolve().then(job.load).catch(() => {}).finally(() => { thumbnailRunning--; pumpThumbnails(); });
     }
@@ -67,7 +67,7 @@
           const canvas = root.document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
           canvas.getContext('2d').drawImage(media, 0, 0, canvas.width, canvas.height);
-          canvas.toBlob(blob => blob ? finish(null, { blob, dimensions: width + '×' + height }) : finish(new Error('thumbnail_encode')), 'image/png');
+          canvas.toBlob(blob => blob ? finish(null, { blob, dimensions: width + '×' + height }) : finish(new Error('thumbnail_encode')), 'image/webp', 0.82);
         } catch (error) { finish(error); }
       };
       media.onerror = () => finish(new Error('thumbnail_decode'));
@@ -82,6 +82,26 @@
     });
   }
 
+  // Thumbnails are kept on this computer (IndexedDB) keyed by folder, name, size and date, so a reload or a
+  // second visit shows them at once; a changed file gets a new key and is decoded again.
+  let thumbDatabase = null;
+  function thumbStore(mode, run) {
+    if (!root.indexedDB) return Promise.resolve(null);
+    if (!thumbDatabase) thumbDatabase = new Promise(resolve => {
+      const request = root.indexedDB.open('foart-warehouse-thumbs', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('thumbs');
+      request.onsuccess = () => resolve(request.result); request.onerror = () => resolve(null);
+    });
+    return thumbDatabase.then(database => database && new Promise(resolve => {
+      try {
+        const request = run(database.transaction('thumbs', mode).objectStore('thumbs'));
+        request.onsuccess = () => resolve(request.result || null); request.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    }));
+  }
+  function storedThumbnailKey(item) {
+    return directory ? JSON.stringify([directory.name, folderTrail.map(folder => folder.name), item.name, item.size || item.blob?.size, item.modified || item.createdAt]) : null;
+  }
   async function database() {
     if (!root.indexedDB) throw new Error('浏览器未提供本地保存空间');
     return new Promise((resolve, reject) => {
@@ -478,15 +498,20 @@
       const actions = node('div', null, wrapper); actions.className = 'nf-wh-asset-actions'; addDelete(item, actions);
       const load = async () => {
         try {
-          if (version !== listingVersion || panel.hidden) return;
-          const key = thumbnailKey(item);
+          if (version !== listingVersion) return;
+          const key = thumbnailKey(item), storedKey = item.pending ? null : storedThumbnailKey(item);
           let cached = thumbnailCache.get(key);
           if (cached) { thumbnailCache.delete(key); thumbnailCache.set(key, cached); }
           else {
-            const file = item.blob || await item.handle.getFile();
-            if (version !== listingVersion || panel.hidden) return;
-            cached = await decodeThumbnail(file, video);
-            if (version !== listingVersion || panel.hidden) return;
+            const stored = storedKey ? await thumbStore('readonly', store => store.get(storedKey)) : null;
+            if (stored?.blob) cached = stored;
+            else {
+              const file = item.blob || await item.handle.getFile();
+              if (version !== listingVersion) return;
+              cached = await decodeThumbnail(file, video);
+              if (storedKey) void thumbStore('readwrite', store => store.put(cached, storedKey));
+            }
+            if (version !== listingVersion) return;
             cacheThumbnail(key, cached);
           }
           if (!thumb.isConnected) return;
@@ -506,25 +531,29 @@
   }
   async function refreshList() {
     if (!listing) return;
-    const version = ++listingVersion;
+    const version = ++scanVersion; // its own counter: a rescan that changes nothing must not cancel the thumbnails still loading
     const found = [];
     try {
       if (directory && permission === 'granted') {
         const current = folderTrail.at(-1) || directory;
         const stale = [];
+        const files = [];
         for await (const [name, handle] of current.entries()) {
           if (handle.kind === 'file' && current === directory && STALE_PROOF.test(name)) { stale.push(name); continue; }
           if (handle.kind === 'directory') found.push({ name, handle, kind: 'directory' });
-          else if (MEDIA.test(name)) {
-            try { const file = await handle.getFile(); found.push({ name, handle, parent: current, kind: 'file', size: file.size, modified: file.lastModified }); }
-            catch { /* The file may disappear while a local generation is moving it. */ }
-          }
-          if (found.length >= 1000) break;
+          else if (MEDIA.test(name)) files.push({ name, handle });
+          if (found.length + files.length >= 1000) break;
+        }
+        for (let start = 0; start < files.length; start += 32) {
+          const batch = await Promise.all(files.slice(start, start + 32).map(({ name, handle }) => handle.getFile()
+            .then(file => ({ name, handle, parent: current, kind: 'file', size: file.size, modified: file.lastModified }))
+            .catch(() => null))); // The file may disappear while a local generation is moving it.
+          for (const item of batch) if (item) found.push(item);
         }
         if (current === directory) void sweepProofs(current, stale);
       }
     } catch (error) { lastError = '读取文件夹失败：' + error.message; tell(); }
-    if (version !== listingVersion) return;
+    if (version !== scanVersion) return;
     // A rescan that finds the same files keeps the cards as they are: rebuilding hundreds of cards (and their
     // thumbnails) on every window focus is what made a full warehouse lag.
     const signature = (folderTrail.at(-1) || directory)?.name + '|' + found.map(item => item.name + ':' + (item.size || 0) + ':' + (item.modified || 0)).join('|') + '|' + [...records.values()].filter(item => item.blob).length;
@@ -533,7 +562,7 @@
     entries = found; renderList();
   }
   function close() {
-    panel.hidden = true; clearPreview(); clearThumbnails(); ++listingVersion; listingFresh = false;
+    panel.hidden = true; clearPreview();
     if (previousFocus && previousFocus.isConnected) previousFocus.focus();
   }
   async function open() {

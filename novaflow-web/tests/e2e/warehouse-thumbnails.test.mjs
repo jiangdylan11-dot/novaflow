@@ -34,10 +34,10 @@ test('decode queue caps concurrency and skips stale and offscreen jobs', async (
     load: () => { started++; return new Promise(resolve => releases.push(resolve)); } });
   api.pumpThumbnails();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(started, 2); assert.equal(api.running(), 2);
+  assert.equal(started, 4); assert.equal(api.running(), 4);
   releases.splice(0).forEach(resolve => resolve());
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(started, 4); assert.equal(api.running(), 2);
+  assert.equal(started, 6); assert.equal(api.running(), 2);
   while (releases.length) {
     releases.splice(0).forEach(resolve => resolve());
     await new Promise(resolve => setImmediate(resolve));
