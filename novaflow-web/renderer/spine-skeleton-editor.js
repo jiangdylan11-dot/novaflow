@@ -2120,6 +2120,8 @@
   }
 
   function applyJson(json) {
+    // a draw-order key the runtime cannot read (a project saved before 2026-11-23) is repaired on the way in
+    json = Ops.keepDrawOrder(json, json)
     const data = readData(json)
     rt.animationPreview = null
     state.json = json
@@ -2236,6 +2238,8 @@
     let result
     try {
       result = fn(state.json)
+      // slots added or deleted: the draw-order keys keep showing the order they showed
+      if (result && result.json) result.json = Ops.keepDrawOrder(state.json, result.json)
       applyJson(result.json)
     } catch (e) {
       try { restore(before) } catch {}

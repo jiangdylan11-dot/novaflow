@@ -951,6 +951,105 @@
     return setup.map((name, i) => ({ slot: name, offset: order.indexOf(name) - i }))
   }
 
+  /** Whether the 3.8 reader builds a full order from these offsets (it crashes or leaves holes otherwise). */
+  function drawOrderValid(setup, offsets) {
+    const taken = new Set()
+    let last = -1
+    for (const o of offsets || []) {
+      const idx = setup.indexOf(o && o.slot)
+      const at = idx + Number(o && o.offset)
+      if (idx <= last || !Number.isInteger(at) || at < 0 || at >= setup.length || taken.has(at)) return false
+      last = idx; taken.add(at)
+    }
+    return true
+  }
+
+  /** decodeDrawOrder that always gives a full order: an offset that cannot be honoured leaves its slot in setup order. */
+  function safeDrawOrder(setup, offsets) {
+    const n = setup.length
+    const order = new Array(n).fill(-1)
+    const placed = new Set()
+    for (const o of offsets || []) {
+      const idx = setup.indexOf(o && o.slot)
+      const at = idx + Number(o && o.offset)
+      if (idx < 0 || placed.has(idx) || !Number.isInteger(at) || at < 0 || at >= n || order[at] !== -1) continue
+      order[at] = idx; placed.add(idx)
+    }
+    let free = 0
+    for (let i = 0; i < n; i++) {
+      if (placed.has(i)) continue
+      while (order[free] !== -1) free++
+      order[free] = i
+    }
+    return order.map((i) => setup[i])
+  }
+
+  /**
+   * Draw-order keys are offsets from the setup order, so a slot added or deleted anywhere shifts
+   * what every key means - or leaves offsets the runtime cannot read: two slots on one place, and
+   * playing that key stopped the whole stage (user 2026-11-23, blue.foart 的 skill). `after` comes
+   * back with every key showing the order it showed in `before` (new slots sit above their setup
+   * neighbour) and unreadable keys repaired; the same object when nothing had to change.
+   */
+  function keepDrawOrder(before, after) {
+    if (!after || !Array.isArray(after.slots) || !after.animations || typeof after.animations !== 'object') return after
+    const cur = after.slots.map((s) => s.name)
+    const old = before && Array.isArray(before.slots) ? before.slots.map((s) => s.name) : cur
+    // same count = reordered or renamed: those rewrite their keys themselves
+    const rebase = old.length !== cur.length
+    // the order a key showed on the setup it was made on, with the slots added since above their setup neighbour
+    const carry = (from, offsets) => {
+      const full = safeDrawOrder(from, offsets).filter((n) => cur.includes(n))
+      cur.forEach((n, i) => {
+        if (from.includes(n)) return
+        let j = i - 1
+        while (j >= 0 && !full.includes(cur[j])) j--
+        full.splice(j >= 0 ? full.indexOf(cur[j]) + 1 : 0, 0, n)
+      })
+      return encodeDrawOrder(cur, full)
+    }
+    // An unreadable key was made before some slots were added: the fewest slots (never ones the key
+    // names) whose absence makes it readable again are the ones added since.
+    const madeOn = (offsets) => {
+      const named = new Set(offsets.map((o) => o && o.slot))
+      const free = cur.filter((n) => !named.has(n))
+      let tries = 0
+      const pick = (start, left, gone) => {
+        if (!left) { tries++; const from = cur.filter((n) => !gone.has(n)); return drawOrderValid(from, offsets) ? from : null }
+        for (let i = start; i <= free.length - left && tries < 20000; i++) {
+          gone.add(free[i])
+          const hit = pick(i + 1, left - 1, gone)
+          gone.delete(free[i])
+          if (hit) return hit
+        }
+        return null
+      }
+      for (let size = 1; size <= Math.min(free.length, 6) && tries < 20000; size++) { const hit = pick(0, size, new Set()); if (hit) return hit }
+      return cur
+    }
+    const fix = (k) => {
+      if (!k || !Array.isArray(k.offsets)) return null
+      if (!rebase) return drawOrderValid(cur, k.offsets) ? null : carry(madeOn(k.offsets), k.offsets)
+      const off = carry(old, k.offsets)
+      return JSON.stringify(off) === JSON.stringify(k.offsets) ? null : off
+    }
+    let out = after
+    for (const [name, a] of Object.entries(after.animations)) {
+      if (!a || !Array.isArray(a.drawOrder)) continue
+      a.drawOrder.forEach((k, i) => {
+        const off = fix(k)
+        if (!off) return
+        if (out === after) out = { ...after, animations: { ...after.animations } }
+        if (out.animations[name] === a) out.animations[name] = { ...a, drawOrder: a.drawOrder.slice() }
+        const nk = { ...k }
+        if (off.length) nk.offsets = off
+        else delete nk.offsets
+        out.animations[name].drawOrder[i] = nk
+      })
+    }
+    return out
+  }
+
   /**
    * The setup draw order as `order` (slot names, bottom first). Draw-order keys are offsets
    * from the setup order, so every key is rewritten to keep showing the same order.
@@ -1390,7 +1489,7 @@
 
   /** What the editor's runtime reads: the lab-only fields go, every image stays (导出 only affects the export). */
   function editorData(input) {
-    const json = clone(input)
+    const json = clone(keepDrawOrder(input, input))
     delete json[EMPTY_PLACEHOLDERS]
     delete json[NO_EXPORT]
     return globalThis.NovaFlowMotionAnimation?.expandAxisCurves(json) || json
@@ -3018,7 +3117,7 @@
     addRegionAttachment, setAttachmentProps, renameAttachment, deleteAttachment, transferAttachment,
     // keys
     keyAttachment, keyColor, keyConstraint, keyBone, keyDeform, moveMeshVertices, setMesh, regionToMesh, meshToRegion, fitAttachmentToImage, boneKeys, removeKeyAt, slotKeys,
-    reorderSlots, keyDrawOrder, decodeDrawOrder, encodeDrawOrder, createClipping, setClipping, createBoundingBox, setBoundingBox,
+    reorderSlots, keyDrawOrder, decodeDrawOrder, encodeDrawOrder, keepDrawOrder, createClipping, setClipping, createBoundingBox, setBoundingBox,
     createPath, setPath, updatePathLengths, pathLengths,
     // dopesheet
     keyTracks, moveKeys, scaleKeys, adjustKeys, deleteKeys, copyKeys, pasteKeys, retargetClip, setKeyCurve, keyCurve, setKeyBezier, keyBezier, nextKeyTime,

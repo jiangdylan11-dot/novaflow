@@ -1290,6 +1290,37 @@ test('自动蒙皮 + 权重: a generated mesh in place, painted weights sum to o
   assert.strictEqual(hw.weights.length, V.length / 2 * 2)
 })
 
+test('draw order: a slot added or deleted after a key keeps the keyed order readable', () => {
+  const an = Object.keys(wild.animations)[0]
+  const setup = wild.slots.map((s) => s.name)
+  // key: the last two slots drawn at the very bottom, in between the first ones
+  const order = setup.slice(0, -2)
+  order.splice(1, 0, setup[setup.length - 2]); order.splice(3, 0, setup[setup.length - 1])
+  const keyed = Ops.keyDrawOrder(wild, an, 0.2, order).json
+  // a slot duplicated in the middle of the setup (the copy sits after its source)
+  const src = setup[setup.length - 2]
+  const dup = Ops.duplicateSlot(keyed, src)
+  const kept = Ops.keepDrawOrder(keyed, dup.json)
+  const sk = load(kept)
+  pose(sk, an, 0.2 + 1e-3)
+  const want = order.slice(); want.splice(want.indexOf(src) + 1, 0, dup.slot)
+  assert.deepStrictEqual(sk.drawOrder.map((s) => s.data.name), want, 'the key shows the same order, the copy above its source')
+  // a project saved before the fix: the stale key leaves holes in the runtime's draw order; it is repaired on load
+  const stale = load(dup.json)
+  pose(stale, an, 0.2 + 1e-3)
+  assert(stale.drawOrder.some((s) => !s) || new Set(stale.drawOrder).size !== stale.drawOrder.length, 'the stale key is unreadable')
+  const fixed = Ops.keepDrawOrder(dup.json, dup.json)
+  const sk2 = load(fixed)
+  pose(sk2, an, 0.2 + 1e-3)
+  assert.deepStrictEqual(sk2.drawOrder.map((s) => s.data.name), want, 'repaired to the order the key was made for')
+  assert.strictEqual(Ops.keepDrawOrder(fixed, fixed), fixed, 'a readable project comes back untouched')
+  // deleting a slot keeps the rest of the keyed order
+  const del = Ops.deleteSlot(kept, setup[0])
+  const sk3 = load(Ops.keepDrawOrder(kept, del.json))
+  pose(sk3, an, 0.2 + 1e-3)
+  assert.deepStrictEqual(sk3.drawOrder.map((s) => s.data.name), want.filter((n) => n !== setup[0]))
+})
+
 test('draw order: keys play back, a setup reorder keeps the keyed orders', () => {
   const an = Object.keys(wild.animations)[0]
   const setup = wild.slots.map((s) => s.name)
