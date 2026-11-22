@@ -137,7 +137,13 @@
     parts.sizeRange.addEventListener('input', () => { const f = host && host.size(); if (f) f.set(parts.sizeRange.value); sync() })
     parts.featherRange.addEventListener('input', () => { const f = host && host.feather(); if (f) f.set(parts.featherRange.value); sync() })
     parts.global.addEventListener('click', () => { const g = host && host.global(); if (g && !g.disabled) g.toggle(); root.setTimeout(sync, 0) })
-    ;['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'keydown', 'wheel'].forEach((type) => bar.addEventListener(type, (ev) => ev.stopPropagation()))
+    ;['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'wheel'].forEach((type) => bar.addEventListener(type, (ev) => ev.stopPropagation()))
+    // 工具条不能拿走键盘：点了「擦除 / 修复」或拖过滑条后，Ctrl+Z、E / R、[ ] 仍要直接作用到笔刷。
+    // 按钮不接收焦点，滑条松开就交还焦点；按键也不在这里拦下。
+    bar.addEventListener('mousedown', (ev) => { if (ev.target instanceof root.Element && ev.target.closest('button')) ev.preventDefault() })
+    const giveBack = (ev) => { const el = ev.target; if (el instanceof root.HTMLInputElement && el.type === 'range' && doc.activeElement === el) el.blur() }
+    bar.addEventListener('change', giveBack); bar.addEventListener('pointerup', giveBack)
+    bar.addEventListener('keydown', (ev) => { const el = doc.activeElement; if (el && bar.contains(el) && (ev.ctrlKey || ev.metaKey)) el.blur() }, true)
     doc.body.appendChild(bar)
   }
 
