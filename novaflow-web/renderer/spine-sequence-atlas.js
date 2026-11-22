@@ -82,6 +82,26 @@
   const LOOK_ALIKE = 0.05;
   // A key is dropped when it shows the same region as the key before it; the last key always stays so the duration is unchanged.
   const collapseKeys = (keys, same) => keys.filter((key, i) => i === 0 || i === keys.length - 1 || !same(key, keys[i - 1]));
+  // Frames marked drop (AI flicker of the picture on screen) leave the timeline and every later key moves up by their time;
+  // so do look-alikes of the first picture at the end of the clip (a loop's way back to its start). The last key is the
+  // clip's end mark and always stays.
+  function dropKeys(keys, frameOfKey) {
+    const sorted = keys.slice().sort((a, b) => (a.time || 0) - (b.time || 0)), gone = new Set();
+    sorted.forEach((key, i) => { if (i && i < sorted.length - 1 && frameOfKey(key)?.drop) gone.add(i); });
+    const first = frameOfKey(sorted[0])?.region;
+    for (let i = sorted.length - 2; i > 0; i--) {
+      const frame = frameOfKey(sorted[i]);
+      if (gone.has(i)) continue;
+      if (!frame || !frame.similar || frame.region !== first) break;
+      gone.add(i);
+    }
+    if (!gone.size) return keys;
+    let shift = 0;
+    return sorted.flatMap((key, i) => {
+      if (gone.has(i)) { shift += (sorted[i + 1].time || 0) - (key.time || 0); return []; }
+      return [{ ...key, ...(key.time !== undefined || shift ? { time: Math.max(0, (key.time || 0) - shift) } : {}) }];
+    });
+  }
   // Spine's dopesheet and the Foart editor step at 30 frames a second: every key lands on one of those frames.
   // A key moves to the first frame at or after its moment (what the 30 fps timeline shows then);
   // two keys on the same frame cannot both show, so the later one stays.
@@ -329,10 +349,14 @@
       : Object.fromEntries(unique.map(frame => [frame.region, { width: frame.originalWidth, height: frame.originalHeight }]));
     // The clip is laid on the 30 fps grid. Up to 30 fps every picture holds the same whole number of frames
     // (16 fps → 2 each: 19 pictures run to frame 38); a faster source shows the picture playing at each frame.
+    // look-alikes of the picture on screen (and a loop's way back to its first picture) take no time: see dropKeys
+    const shown = frames.filter(frame => !frame.drop);
+    while (shown.length > 1 && shown[shown.length - 1].similar && shown[shown.length - 1].region === shown[0].region) shown.pop();
+    const cut = (frames.length - shown.length) / fps;
     const step = fps <= GRID ? Math.max(1, Math.round(GRID / fps)) : 0;
-    const ticks = step ? frames.length * step : Math.max(1, Math.round(Math.max(0.001, Number(duration) || frames.length / fps) * GRID)), seconds = onGrid(ticks / GRID);
+    const ticks = step ? shown.length * step : Math.max(1, Math.round(Math.max(0.001, (Number(duration) || frames.length / fps) - cut) * GRID)), seconds = onGrid(ticks / GRID);
     const pictureAt = tick => step ? Math.floor(tick / step) : Math.floor(tick * fps / GRID + 1e-6);
-    const timeline = collapseKeys(Array.from({ length: ticks }, (_, tick) => ({ time: onGrid(tick / GRID), name: frames[Math.min(frames.length - 1, pictureAt(tick))].region }))
+    const timeline = collapseKeys(Array.from({ length: ticks }, (_, tick) => ({ time: onGrid(tick / GRID), name: shown[Math.min(shown.length - 1, pictureAt(tick))].region }))
       .concat(loop ? [{ time: seconds, name: first.region }] : []), (a, b) => a.name === b.name);
     const sequence = [{ time: 0, mode: loop ? 'loop' : 'once', index: 0, delay: 1 / fps }, { time: seconds, mode: 'hold', index: loop ? 0 : frames.length - 1, delay: 1 / fps }];
     return { skeleton: { spine: versions[key], fps: GRID, x: 0, y: 0, width: first.originalWidth, height: first.originalHeight, images: packed ? './' : 'images/', audio: '' },
@@ -345,7 +369,7 @@
     const skeleton = typeof json === 'string' ? JSON.parse(json) : JSON.parse(JSON.stringify(json));
     skeleton.skeleton = { ...skeleton.skeleton, fps: GRID, images: packed ? './' : 'images/' };
     if (!Array.isArray(skeleton.skins)) skeleton.skins = Object.entries(skeleton.skins || {}).map(([name, attachments]) => ({ name, attachments }));
-    const byName = new Map(frames.map(frame => [frame.name, frame])), sequences = new Map(), regionOf = new Map();
+    const byName = new Map(frames.map(frame => [frame.name, frame])), sequences = new Map(), regionOf = new Map(), frameOf = new Map();
     for (const skin of skeleton.skins) for (const [slotName, slot] of Object.entries(skin.attachments || {})) for (const [name, attachment] of Object.entries(slot)) {
       const path = attachment.path || name;
       if (attachment.sequence) {
@@ -358,13 +382,13 @@
         if (!frame) continue;
         attachment.width = frame.originalWidth; attachment.height = frame.originalHeight;
         if (frame.region !== path) attachment.path = frame.region;
-        regionOf.set(`${slotName}/${name}`, frame.region);
+        regionOf.set(`${slotName}/${name}`, frame.region); frameOf.set(`${slotName}/${name}`, frame);
       }
     }
     for (const animation of Object.values(skeleton.animations || {})) {
       // video boards key their pictures at the clip's own rate (1/16 s, 1/23.976 s…): laid on whole frames here
       for (const [slotName, slot] of Object.entries(animation.slots || {})) if (Array.isArray(slot.attachment))
-        slot.attachment = collapseKeys(snapKeys(slot.attachment), (a, b) => (regionOf.get(`${slotName}/${a.name}`) ?? a.name) === (regionOf.get(`${slotName}/${b.name}`) ?? b.name));
+        slot.attachment = collapseKeys(snapKeys(dropKeys(slot.attachment, key => frameOf.get(`${slotName}/${key.name}`))), (a, b) => (regionOf.get(`${slotName}/${a.name}`) ?? a.name) === (regionOf.get(`${slotName}/${b.name}`) ?? b.name));
       for (const [skinName, skin] of Object.entries(animation.attachments || {})) for (const [slotName, slot] of Object.entries(skin || {})) for (const [name, timeline] of Object.entries(slot || {})) {
         const members = sequences.get(`${skinName}/${slotName}/${name}`);
         if (members && Array.isArray(timeline.sequence)) timeline.sequence = holdSequence(timeline.sequence, members);
@@ -407,7 +431,7 @@
   }
   function createWriter(options) {
     const settings = normalizeSettings(options.settings), baseName = options.exactBaseName ? String(options.baseName) : safeName(options.baseName), packed = options.packed === true;
-    const frames = [], pages = [], names = new Set(), seen = new Map(), counters = new Map(), thumbs = [];
+    const frames = [], pages = [], names = new Set(), seen = new Map(), counters = new Map(), thumbs = [], lastShown = new Map();
     let pixels = null, free = [], regions = [], usedWidth = 0, usedHeight = 0, finished = false, disposed = false, busy = false, previous = null;
     const checkpoint = createCooperator(options.signal, () => disposed);
     // Unique frames are numbered consecutively per name prefix so native Sequences stay contiguous after duplicates drop out.
@@ -415,19 +439,27 @@
       const match = /^(.*?)(\d+)$/.exec(name), prefix = match ? match[1] : name;
       const key = settings.dedupe ? `${prefix}|${pixelKey(rgba, width, height)}` : null;
       const thumb = key ? thumbnail(rgba, width, height) : null;
-      let twin = key && (seen.get(key) || (previous && previous.frame.prefix === prefix && previous.width === width && previous.height === height && nearlyIdentical(rgba, previous.rgba) ? previous.frame : null));
+      let twin = key && (seen.get(key) || (previous && previous.frame.prefix === prefix && previous.width === width && previous.height === height && nearlyIdentical(rgba, previous.rgba) ? previous.frame : null)), similar = false;
       if (key && !twin) {
         let best = LOOK_ALIKE;
         for (const kept of thumbs) if (kept.frame.prefix === prefix && kept.width === width && kept.height === height) {
           const off = lookAlike(thumb, kept.thumb);
-          if (off <= best) { best = off; twin = kept.frame; }
+          if (off <= best) { best = off; twin = kept.frame; similar = true; }
         }
       }
-      if (twin) return { name, originalWidth: sourceWidth, originalHeight: sourceHeight, prefix, index: twin.index, region: twin.region, unique: false };
+      const shown = lastShown.get(prefix);
+      if (twin) {
+        // An exact or codec-noise copy is a hold someone made (帧编辑 复制插帧, a source padded to more fps): it keeps its time.
+        // A look-alike of the picture already on screen is AI flicker, not a pose: it leaves the timeline (2026-11-22 Dylan:
+        // 36 张图没理由 K 到 78). A look-alike of an earlier pose keeps its time and shows that picture again.
+        lastShown.set(prefix, twin.region);
+        return { name, originalWidth: sourceWidth, originalHeight: sourceHeight, prefix, index: twin.index, region: twin.region, unique: false, similar, drop: similar && twin.region === shown };
+      }
       const index = counters.has(prefix) ? counters.get(prefix) : match ? Number(match[2]) : 0;
       counters.set(prefix, index + 1);
       const frame = { name, originalWidth: sourceWidth, originalHeight: sourceHeight, prefix, index, region: match && key ? prefix + String(index).padStart(match[2].length, '0') : name, unique: true };
       if (key) { seen.set(key, frame); previous = { frame, rgba: Uint8Array.from(rgba), width, height }; thumbs.push({ frame, thumb, width, height }); }
+      lastShown.set(prefix, frame.region);
       return frame;
     }
     const px = Math.ceil(settings.paddingX / 2), py = Math.ceil(settings.paddingY / 2);

@@ -229,7 +229,23 @@ test('a loop that comes back to its first pose reuses the first picture; a moved
   const clip = [pose(100, 0), pose(116, 1), pose(132, 2), pose(116, 3), pose(100, 4)];   // out and back; the way back repeats the poses with new flicker
   const { result, json } = await output({ baseName: 'loop', version: '3.8', fps: 10 }, clip.map(px => [px, W, H]));
   assert.equal(result.regions, 3);
-  assert.deepEqual(json.animations.animation.slots.slot.attachment.map(k => k.name), ['loop_0000', 'loop_0001', 'loop_0002', 'loop_0001', 'loop_0000', 'loop_0000']);
+  // the way back reuses pictures 1 and 0; the last frame (the first pose again) is the loop's seam and takes no time
+  const keys = json.animations.animation.slots.slot.attachment;
+  assert.deepEqual(keys.map(k => k.name), ['loop_0000', 'loop_0001', 'loop_0002', 'loop_0001', 'loop_0000']);
+  assert.deepEqual(keys.map(k => Math.round((k.time || 0) * 30)), [0, 3, 6, 9, 12]);
+});
+
+test('AI flicker of the picture on screen leaves the timeline; a codec copy (复制插帧) keeps its time', async () => {
+  // 2026-11-22 Dylan: 一共 36 张图没理由 K 到 78
+  const W = 256, H = 256;
+  const pose = (cx, noise) => { const px = new Uint8Array(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (Math.hypot(x - cx, y - 128) < 60) px.set([200 + ((x * 7 + y * 13 + noise) % 9), 120, 60, 255], (y * W + x) * 4); return px; };
+  // AI flicker: every pixel off by 40 in a fine checker, which the coarse thumbnail averages away
+  const flicker = (px) => px.map((v, i) => (i % 4 === 3 || !px[i - (i % 4) + 3]) ? v : Math.max(0, Math.min(255, v + ((((i >> 2) % W) + Math.floor((i >> 2) / W)) % 2 ? 40 : -40))));
+  const a = pose(100, 0), copy = Uint8Array.from(a), b = pose(140, 0);
+  const { result, json } = await output({ baseName: 'fl', version: '3.8', fps: 15, loop: false }, [[a, W, H], [flicker(a), W, H], [copy, W, H], [b, W, H], [flicker(b), W, H]]);
+  assert.equal(result.regions, 2);
+  // a, flicker (gone), copy (held: 2 more frames), b, flicker (gone) → a for 4 frames, b for 2
+  assert.deepEqual(json.animations.animation.slots.slot.attachment.map(k => [Math.round((k.time || 0) * 30), k.name]), [[0, 'fl_0000'], [4, 'fl_0001'], [5, 'fl_0001']]);
 });
 
 test('a held frame with a few codec specks still merges; a 1% change stays its own picture', async () => {
@@ -298,7 +314,7 @@ test('held copies that came back through a lossy clip still merge; a small real 
   const { result, json } = await output({ baseName: 'clip', version: '3.8', fps: 10, packed: true }, [[base, 64, 64], [noise(13), 64, 64], [fringe, 64, 64], [blink, 64, 64], [noise(13), 64, 64]]);
   // the last copy comes back to the first picture (not just the one before it); the blink stays its own picture
   assert.equal(result.regions, 2);
-  assert.deepEqual(json.animations.animation.slots.slot.attachment.map(key => key.name), ['clip_0000', 'clip_0001', 'clip_0000', 'clip_0000']);
+  assert.deepEqual(json.animations.animation.slots.slot.attachment.map(key => key.name), ['clip_0000', 'clip_0001', 'clip_0000']);
 });
 
 test('atlas scale shrinks the packed pixels only; attachments keep the source size and the 3.8 runtime maps the region', async () => {
