@@ -162,21 +162,17 @@ async function exportAction(boards, version, packed, rawVideo = false) {
 test('the loaded AI export action carries renamed multi-board animations into loose and packed Spine 3.8/4.0/4.1/4.2', async () => {
   const boards = names.normalizeBoards([board('b1', '中文 待机', { loadedVideo: { objectUrl: 'blob:one', sourceKind: 'compose_sequence', sourceFps: 10, sourceFrames: 2 } }),
     board('b2', '攻击/动作', { loadedVideo: { objectUrl: 'blob:two', sourceKind: 'compose_sequence', sourceFps: 10, sourceFrames: 2 } }), board('b3', '空白板')]);
-  for (const version of ['3.8', '4.0', '4.1', '4.2']) for (const packed of [false, true]) {
+  for (const version of ['3.7', '3.8', '4.0', '4.1', '4.2']) for (const packed of [false, true]) {
     const { saved, json } = await exportAction(boards, version, packed);
     assert.deepEqual(Object.keys(json.animations), ['中文 待机', '攻击_动作', '空白板']);
     assert.equal(Object.hasOwn(json.animations['中文 待机'].slots, 'slot_2'), true, 'other boards remain hidden');
     assert.equal(json.skeleton.height, 25);
-    const attachments = json.skins[0].attachments;
+    const attachments = Array.isArray(json.skins) ? json.skins[0].attachments : json.skins.default;   // 3.7 keeps the object form
     for (const [index, name] of ['中文 待机', '攻击_动作'].entries()) {
       const slot = `slot_${index + 1}`;
-      if (version === '3.8' || version === '4.0') {
-        assert(Object.hasOwn(attachments[slot], `${name}_0000`));
-        assert.equal(json.animations[name].slots[slot].attachment[0].name, `${name}_0000`);
-      } else {
-        assert.equal(attachments[slot][`${name}_seq`].path, `${name}_`);
-        assert(json.animations[name].attachments.default[slot][`${name}_seq`].sequence.length > 0);
-      }
+      // every version keys its pictures (4.1/4.2 used a native Sequence with no keys before 2026-11-22)
+      assert(Object.hasOwn(attachments[slot], `${name}_0000`));
+      assert.equal(json.animations[name].slots[slot].attachment[0].name, `${name}_0000`);
       if (packed) assert(new TextDecoder().decode(saved.get('AI/Foart/动画合集.atlas')).includes(`${name}_0000`));
       else assert(saved.has(`AI/Foart/images/${name}_0000.png`));
     }

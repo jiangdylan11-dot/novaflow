@@ -192,7 +192,7 @@ function onFrames(keys) {
 }
 test('actual Spine/atlas action uses each board fps and keeps names, frame count, timing and source sampling consistent', async () => {
   const boards = [{ ...board('b1', 12, video(24)), keepDuration: false }, { ...board('b2', 60, video(60)), keepDuration: true }];
-  for (const version of ['3.8', '4.0', '4.1', '4.2']) for (const packed of [false, true]) {
+  for (const version of ['3.7', '3.8', '4.0', '4.1', '4.2']) for (const packed of [false, true]) {
     const { json, saved, reads } = await exportBoards(boards, version, packed);
     assert.deepEqual(Object.keys(json.animations), ['动画b1', '动画b2']);
     // b1: 12 frames per source second, unlocked, played at the source's 24 → 24 frames, 1 s
@@ -200,30 +200,32 @@ test('actual Spine/atlas action uses each board fps and keeps names, frame count
       const name = `动画b${index + 1}`, slot = `slot_${index + 1}`;
       const sampled = reads.filter(read => read.src === boards[index].loadedVideo.objectUrl);
       assert.equal(sampled.length, expected.count); close(sampled[1].time, 1 / expected.sampleFps);
-      if (version === '3.8' || version === '4.0') {
-        // the board's own rate is laid on the 30 fps timeline: every key on a whole frame, none shared
-        const timeline = json.animations[name].slots[slot].attachment;
-        onFrames(timeline); close(timeline[1].time, Math.round(Math.ceil(30 / expected.fps) / 30 * 1e4) / 1e4); close(timeline.at(-1).time, expected.duration);
-        assert.equal(json.skeleton.fps, 30);
-      }
-      else {
-        const sequence = json.animations[name].attachments.default[slot][`${name}_seq`].sequence;
-        close(sequence[0].delay, 1 / expected.fps); close(sequence[1].time, expected.duration);
-        assert.equal(json.skins[0].attachments[slot][`${name}_seq`].sequence.count, expected.count);
-      }
+      // every version keys its pictures on the 30 fps timeline (2026-11-22 Dylan: 4.1 导出没有 K 帧):
+      // up to 30 fps each picture holds round(30 / fps) frames; faster boards keep their length and skip pictures
+      const timeline = json.animations[name].slots[slot].attachment;
+      onFrames(timeline); assert.equal(json.skeleton.fps, 30);
+      assert.equal(json.animations[name].attachments, undefined);
+      close(timeline[1].time, 0.0333);
+      close(timeline.at(-1).time, expected.fps <= 30 ? Math.round(expected.count * Math.round(30 / expected.fps) / 30 * 1e4) / 1e4 : expected.duration);
       if (packed) assert(new TextDecoder().decode(saved.get('AI/Foart/动画集.atlas')).includes(`${name}_0000`));
       else assert.equal([...saved.keys()].filter(path => path.includes(`/images/${name}_`)).length, expected.count);
     }
   }
 });
 
-test('actual fractional export retains 23.976 timing through native Sequence and legacy slot JSON', async () => {
-  for (const version of ['3.8', '4.2']) {
-    const value = 24000 / 1001;
-    const { json } = await exportBoards([board('b1', value, video(value, 48))], version, false);
-    if (version === '3.8') { const keys = json.animations['动画b1'].slots.slot_1.attachment; onFrames(keys); close(keys[1].time, 0.0667); }
-    else close(json.animations['动画b1'].attachments.default.slot_1['动画b1_seq'].sequence[0].delay, 1 / value);
+test('a 16 fps board: every picture holds 2 frames (19 pictures → frame 38) in every version', async () => {
+  for (const version of ['3.7', '3.8', '4.0', '4.1', '4.2']) {
+    const { json } = await exportBoards([board('b1', 16, video(16, 19))], version, false);
+    const keys = json.animations['动画b1'].slots.slot_1.attachment;
+    onFrames(keys);
+    assert.deepEqual(keys.map(key => Math.round(key.time * 30)), Array.from({ length: keys.length }, (_, i) => i * 2), version);
   }
+});
+
+test('actual fractional export: 23.976 fps keys one picture a frame', async () => {
+  const value = 24000 / 1001;
+  const { json } = await exportBoards([board('b1', value, video(value, 48))], '4.2', false);
+  const keys = json.animations['动画b1'].slots.slot_1.attachment; onFrames(keys); close(keys[1].time, 0.0333);
 });
 
 test('frame editor reads decimal dock fps and the loaded timeline routes fps changes to the board setter', async () => {

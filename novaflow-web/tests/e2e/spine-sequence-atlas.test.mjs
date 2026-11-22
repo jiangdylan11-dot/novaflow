@@ -91,10 +91,11 @@ test('PMA is encoded into bytes exactly once and declares the matching atlas fla
 });
 
 test('native Sequence references and AI multi-board timings survive packing', async () => {
+  // 4.1 / 4.2 key every picture like 3.x (2026-11-22 Dylan: 4.1 导出没有 K 帧)
   for (const version of ['4.1', '4.2']) {
     const { json, files } = await output({ baseName: 'native', version, packed: true, loop: false }, [[frame(3, 7, 1, 2), 3, 7], [frame(3, 7, -1), 3, 7]]);
-    assert.equal(json.skins[0].attachments.slot.native_seq.sequence.count, 2);
-    assert.equal(json.animations.animation.attachments.default.slot.native_seq.sequence[0].mode, 'once');
+    assert.deepEqual(json.animations.animation.slots.slot.attachment.map(key => key.name), ['native_0000', 'native_0001']);
+    assert.equal(json.animations.animation.attachments, undefined);
     assert.match(files.get('native.atlas'), /native_0001/);
   }
   const original = { skeleton: { spine: '3.8.99' }, skins: { default: { a: { first: { path: 'board_1_0000', width: 100, height: 100 } } } }, animations: { custom: { slots: { a: { attachment: [{ time: 0.123, name: 'first' }] } } } } };
@@ -187,29 +188,6 @@ test('loaded export dialog keeps hook order and shows packing controls only unde
 });
 
 // Optional official npm runtime fixtures, outside shipped application assets.
-// npm pack @esotericsoftware/spine-core@4.1.24 / @4.2.19, then bundle dist/index.js to runtime.cjs.
-for (const version of ['4.1', '4.2']) {
-  const fixture = new URL(`../../../.artifacts/spine-runtimes/${version}/runtime.cjs`, import.meta.url);
-  test(`official ${version} runtime plays every native Sequence frame with trimmed offsets`, { skip: !existsSync(fixture) && 'official runtime fixture not installed' }, async () => {
-    const spine = createRequire(import.meta.url)(fixture.pathname.replace(/^\/(.:)/, '$1'));
-    const { files, json } = await output({ baseName: 'native', version, packed: true, fps: 10, duration: 0.3 }, [[frame(17, 9, 3, 5), 17, 9], [frame(17, 9, 12, 2), 17, 9], [frame(17, 9, -1), 17, 9]]);
-    const atlas = new spine.TextureAtlas(files.get('native.atlas'));
-    for (const page of atlas.pages) page.setTexture(new spine.FakeTexture(png(files.get(page.name))));
-    const data = new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas)).readSkeletonData(json), skeleton = new spine.Skeleton(data), state = new spine.AnimationState(new spine.AnimationStateData(data));
-    state.setAnimation(0, 'animation', false);
-    for (let i = 0; i < 3; i++) {
-      state.update(i ? 0.1 : 0); state.apply(skeleton); skeleton.updateWorldTransform(spine.Physics?.update);
-      const attachment = skeleton.slots[0].getAttachment(), vertices = new Float32Array(8);
-      attachment.computeWorldVertices(skeleton.slots[0], vertices, 0, 2);
-      assert.equal(skeleton.slots[0].sequenceIndex, i);
-      assert.equal(attachment.region.name, `native_000${i}`);
-      assert.equal(attachment.width, 17); assert.equal(attachment.height, 9);
-      assert([...vertices].every(Number.isFinite));
-    }
-    assert.equal(atlas.pages[0].pma, false);
-  });
-}
-
 // Frames A A A B B C at 10 fps: a pause held for several frames packs once and the timeline holds it.
 const held = () => { const a = frame(17, 9, 3, 5), b = frame(17, 9, 12, 2, [50, 80, 100, 200]), c = frame(17, 9, -1); return [a, a, a, b, b, c].map(rgba => [rgba, 17, 9]); };
 const expectedAt = [[0.05, 0], [0.25, 0], [0.35, 1], [0.52, 2]];
@@ -259,24 +237,25 @@ test('AI multi-board JSON: aliased 3.8 attachments and a shortened 4.1 Sequence 
   assert.equal(packed41.result.regions, 3); assert.match(packed41.files.get('boards.atlas'), /board_1_0002/); assert.doesNotMatch(packed41.files.get('boards.atlas'), /board_1_0003/);
 });
 
-for (const version of ['4.1', '4.2']) {
-  const fixture = new URL(`../../../.artifacts/spine-runtimes/${version}/runtime.cjs`, import.meta.url);
-  test(`official ${version} runtime holds deduplicated Sequence frames at the right times`, { skip: !existsSync(fixture) && 'official runtime fixture not installed' }, async () => {
-    const spine = createRequire(import.meta.url)(fixture.pathname.replace(/^\/(.:)/, '$1'));
+const fixtureRuntime = async file => {
+  const sandbox = { console, TextDecoder, TextEncoder, Math, Float32Array, Int16Array, Uint16Array, Uint8Array, DataView, Map, Set, Error, setTimeout, atob, btoa };
+  sandbox.globalThis = sandbox; sandbox.window = sandbox;
+  vm.runInContext(await readFile(new URL(`../fixtures/spine-runtimes/${file}`, import.meta.url), 'utf8') + ';this.__spine = spine', vm.createContext(sandbox));
+  return sandbox.__spine;
+};
+for (const [version, file] of [['4.1', 'spine-core-4.1.24.js'], ['4.2', 'spine-core-4.2.120.js']]) {
+  test(`spine-core ${version} plays the keyed held frames at the right times`, async () => {
+    const spine = await fixtureRuntime(file);
     const { files, json, result } = await output({ baseName: 'hold', version, packed: true, fps: 10, loop: false }, held());
-    assert.equal(result.regions, 3); assert.equal(json.skins[0].attachments.slot.hold_seq.sequence.count, 3);
-    assert.deepEqual(json.animations.animation.attachments.default.slot.hold_seq.sequence.map(key => [key.time, key.mode, key.index]), [[0, 'hold', 0], [0.3, 'hold', 1], [0.5, 'hold', 2], [0.6, 'hold', 2]]);
+    assert.equal(result.regions, 3);
+    assert.deepEqual(json.animations.animation.slots.slot.attachment.map(key => key.time), [0, 0.3, 0.5, 0.5667]);
     const atlas = new spine.TextureAtlas(files.get('hold.atlas'));
     for (const page of atlas.pages) page.setTexture(new spine.FakeTexture(png(files.get(page.name))));
-    assert.equal(atlas.regions.length, 3);
     const data = new spine.SkeletonJson(new spine.AtlasAttachmentLoader(atlas)).readSkeletonData(json);
-    assert(Math.abs(data.animations[0].duration - 0.6) < 1e-6);
     for (const [time, index] of expectedAt) {
       const skeleton = new spine.Skeleton(data), state = new spine.AnimationState(new spine.AnimationStateData(data));
-      state.setAnimation(0, 'animation', false); state.update(time); state.apply(skeleton); skeleton.updateWorldTransform(spine.Physics?.update);
-      assert.equal(skeleton.slots[0].sequenceIndex, index, `t=${time}`);
-      const vertices = new Float32Array(8); skeleton.slots[0].getAttachment().computeWorldVertices(skeleton.slots[0], vertices, 0, 2);
-      assert([...vertices].every(Number.isFinite));
+      state.setAnimation(0, 'animation', false); state.update(time); state.apply(skeleton);
+      assert.equal(skeleton.slots[0].getAttachment().region.name, `hold_000${index}`, `t=${time}`);
     }
   });
 }

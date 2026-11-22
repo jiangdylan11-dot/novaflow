@@ -30,16 +30,18 @@ for (const fps of [24, 25, 30, 60]) test(`Spine 3.8 sequence export at ${fps} fp
   const keys = json.animations.animation.slots.slot.attachment;
   assertOnFrames(keys, `${fps} fps`);
   assert.equal(json.skeleton.fps, 30);
-  // the clip keeps its length on the grid: 48 pictures at fps last 48 / fps seconds
-  assert.equal(frameOf(keys[keys.length - 1].time), Math.round(48 / fps * FPS));
+  // up to 30 fps every picture holds the same whole number of frames; faster clips keep their length
+  assert.equal(frameOf(keys[keys.length - 1].time), fps <= 30 ? 48 * Math.max(1, Math.round(FPS / fps)) : Math.round(48 / fps * FPS));
   // every source picture still shows when the source is not faster than the timeline
   if (fps <= 30) assert.equal(new Set(keys.map((k) => k.name)).size, 48);
 });
 
-test('native 4.1 Sequence ends on a whole frame', async () => {
-  const json = await exportSequence({ version: '4.1', fps: 24, loop: false }, 25);
-  const seq = Object.values(json.animations.animation.attachments.default.slot)[0].sequence;
-  assertOnFrames(seq, '4.1 sequence');
+// 2026-11-22 Dylan: 19 张 16 帧/秒，理论 K 到 38 帧；4.1 导出没有 K 帧；没有 3.7
+for (const version of ['3.7', '3.8', '4.0', '4.1', '4.2']) test(`${version}: 19 pictures at 16 fps key every 2 frames up to frame 38`, async () => {
+  const json = await exportSequence({ version, fps: 16, loop: true }, 19);
+  const keys = json.animations.animation.slots.slot.attachment;
+  assert.deepEqual(keys.map((k) => frameOf(k.time)), Array.from({ length: 20 }, (_, i) => i * 2));
+  assert.equal(json.animations.animation.attachments, undefined);
 });
 
 const editorSource = (await readFile(new URL('../../renderer/spine-skeleton-editor.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');

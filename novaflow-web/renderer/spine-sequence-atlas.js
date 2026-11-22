@@ -290,13 +290,15 @@
     const versions = { '3.7': '3.7.94', '3.8': '3.8.99', '4.0': '4.0.64', '4.1': '4.1.24', '4.2': '4.2.19' };
     const key = String(version).slice(0, 3);
     if (!versions[key]) throw new Error('不支持的 Spine 导出版本');
-    const first = frames[0], last = frames[frames.length - 1], unique = frames.filter(frame => frame.unique !== false), native = key === '4.1' || key === '4.2', attachment = native ? `${baseName}_seq` : first.region;
+    const first = frames[0], last = frames[frames.length - 1], unique = frames.filter(frame => frame.unique !== false), native = false /* every version keys its pictures (2026-11-22 Dylan: 4.1 导出没有 K 帧) */, attachment = native ? `${baseName}_seq` : first.region;
     const attachments = native ? { [attachment]: { width: first.originalWidth, height: first.originalHeight, path: `${baseName}_`, sequence: { count: unique.length, start: 0, digits: 4, setup: 0 } } }
       : Object.fromEntries(unique.map(frame => [frame.region, { width: frame.originalWidth, height: frame.originalHeight }]));
-    // The clip is laid on the 30 fps grid: each grid frame shows the source frame playing at that moment,
-    // so a 24 or 60 fps source holds or skips pictures instead of putting keys between frames.
-    const ticks = Math.max(1, Math.round(Math.max(0.001, Number(duration) || frames.length / fps) * GRID)), seconds = onGrid(ticks / GRID);
-    const timeline = collapseKeys(Array.from({ length: ticks }, (_, tick) => ({ time: onGrid(tick / GRID), name: frames[Math.min(frames.length - 1, Math.floor(tick * fps / GRID + 1e-6))].region }))
+    // The clip is laid on the 30 fps grid. Up to 30 fps every picture holds the same whole number of frames
+    // (16 fps → 2 each: 19 pictures run to frame 38); a faster source shows the picture playing at each frame.
+    const step = fps <= GRID ? Math.max(1, Math.round(GRID / fps)) : 0;
+    const ticks = step ? frames.length * step : Math.max(1, Math.round(Math.max(0.001, Number(duration) || frames.length / fps) * GRID)), seconds = onGrid(ticks / GRID);
+    const pictureAt = tick => step ? Math.floor(tick / step) : Math.floor(tick * fps / GRID + 1e-6);
+    const timeline = collapseKeys(Array.from({ length: ticks }, (_, tick) => ({ time: onGrid(tick / GRID), name: frames[Math.min(frames.length - 1, pictureAt(tick))].region }))
       .concat(loop ? [{ time: seconds, name: first.region }] : []), (a, b) => a.name === b.name);
     const sequence = [{ time: 0, mode: loop ? 'loop' : 'once', index: 0, delay: 1 / fps }, { time: seconds, mode: 'hold', index: loop ? 0 : frames.length - 1, delay: 1 / fps }];
     return { skeleton: { spine: versions[key], fps: GRID, x: 0, y: 0, width: first.originalWidth, height: first.originalHeight, images: packed ? './' : 'images/', audio: '' },
