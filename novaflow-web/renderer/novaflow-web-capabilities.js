@@ -3790,7 +3790,7 @@
   //
   // A PMA page is lossy too, encoded with libwebp's `exact` flag so the
   // transparent margin stays black (pmaLossyOptions). The page is read back:
-  // alpha must match byte for byte, and while a transparent pixel rises more
+  // alpha must stay within one level, and while a transparent pixel rises more
   // than PMA_TRANSPARENT_LIMIT above black the quality climbs
   // PMA_QUALITY_LADDER; the cleanest attempt ships if none passes. A PMA page
   // never goes lossless (only options.lossless asks for that).
@@ -4227,16 +4227,26 @@
     // kept lossless, sharp YUV, effort 6). libwebp's transparent-area cleanup
     // stays on: under straight alpha those pixels are invisible, and smoothing
     // them is the cheapest bleed there is.
-    const lossyOptions = (quality) => Object.assign({}, WEBP_DEFAULT_OPTIONS, {
-      quality, method: 6, exact: 0, use_sharp_yuv: 1, alpha_quality: 100, alpha_compression: 1
+    const lossyOptions = (quality, alphaQuality = 100) => Object.assign({}, WEBP_DEFAULT_OPTIONS, {
+      quality, method: 6, exact: 0, use_sharp_yuv: 1, alpha_quality: alphaQuality, alpha_compression: 1
     });
+    // Alpha is half of a lossy page or more (灵猴 2026-11-22: 1.31 of 2.56 MB).
+    // alpha_quality 80 keeps 96 alpha levels: 16% less alpha, every sample
+    // within one level of the source (at most 1/255 of the background on
+    // screen; the user compared it with exact alpha in the viewer: 一样干净),
+    // and it skips libwebp's lossless cruncher, so a page takes 1 s, not 10.
+    // The page is read back; a sample further off sends it back to exact alpha.
+    // Colour stays where it was: the faint dots beside bright edges follow the
+    // colour quality alone, and Q70/Q80 pages showed more of them (rejected).
+    const ALPHA_QUALITY = 80;
+    const ALPHA_TOLERANCE = 1;
     // Premultiplied alpha, lossy: the same encode with `exact` on. Under PMA
     // blending a transparent pixel's RGB is ADDED to the frame, so the cleanup
     // above (which paints neighbouring colours into the margin, up to ~190
     // levels on a real atlas) is exactly the white fringe; `exact` keeps the
     // margin black and only VP8 ringing remains - a few levels, on isolated
     // edge pixels, read back and bounded by PMA_TRANSPARENT_LIMIT.
-    const pmaLossyOptions = (quality) => Object.assign({}, lossyOptions(quality), { exact: 1 });
+    const pmaLossyOptions = (quality, alphaQuality) => Object.assign({}, lossyOptions(quality, alphaQuality), { exact: 1 });
     // The fringe this guards against measured 190+ levels over whole blocks.
     // What exact lossy leaves is single pixels and one-pixel seams next to a
     // bright edge: 木乃伊 peaks at 24 (Q80), 金鏟鏟 at 37 (and still 29 at
@@ -4562,6 +4572,24 @@
       }
     }
 
+    /** Lossy with 96 alpha levels, read back; alpha exact instead if a sample moved more than ALPHA_TOLERANCE. */
+    async function encodeLossyChecked(codec, image, rgba, width, height, options, quality) {
+      for (const alphaQuality of [ALPHA_QUALITY, 100]) {
+        const data = await codec.encode(rgba, width, height, options(quality, alphaQuality));
+        if (!hasWebpSignature(data)) throw new Error(image.sourceName + '：WebP 输出无效');
+        const back = await codec.decode(data);
+        assertSameShape(image, back, width, height);
+        const limit = alphaQuality === 100 ? 0 : ALPHA_TOLERANCE;
+        let within = true;
+        for (let i = 3; i < rgba.length; i += 4) {
+          const d = rgba[i] - back.data[i];
+          if (d > limit || d < -limit) { within = false; break; }
+        }
+        if (within) return { data, back, alphaQuality };
+      }
+      throw new Error(image.sourceName + '：WebP Alpha 校验失败');
+    }
+
     async function convertSpineAtlasWebp(payload) {
       const atlasInputs = normalizeAtlasInputs(payload);
       if (!atlasInputs.length) throw new Error('缺少 atlas 文件内容');
@@ -4642,16 +4670,11 @@
           if (width > WEBP_MAX_DIMENSION || height > WEBP_MAX_DIMENSION) throw new Error(image.sourceName + '：超过 WebP 的尺寸上限 16383');
           if (!codec) codec = await loadCodec();
           if (image.pma === false && encodeOptions.mode !== 'lossless') {
-            data = await codec.encode(rgba, width, height, lossyOptions(encodeOptions.quality));
-            if (!hasWebpSignature(data)) throw new Error(image.sourceName + '：WebP 输出无效');
-            const back = await codec.decode(data);
-            assertSameShape(image, back, width, height);
-            for (let i = 3; i < rgba.length; i += 4) {
-              if (rgba[i] !== back.data[i]) throw new Error(image.sourceName + '：WebP Alpha 校验失败');
-            }
+            const straight = await encodeLossyChecked(codec, image, rgba, width, height, lossyOptions, encodeOptions.quality);
+            data = straight.data;
             encoding = 'spine';
             quality = encodeOptions.quality;
-            alphaQuality = 100;
+            alphaQuality = straight.alphaQuality;
             alphaVerified = true;
           } else {
             let pmaLossy = null;
@@ -4665,16 +4688,13 @@
               // quality, so it does not climb.
               const ladder = [encodeOptions.quality].concat(over ? [] : PMA_QUALITY_LADDER.filter((q) => q > encodeOptions.quality));
               for (const q of ladder) {
-                const candidate = await codec.encode(rgba, width, height, pmaLossyOptions(q));
-                if (!hasWebpSignature(candidate)) throw new Error(image.sourceName + '：WebP 输出无效');
-                const back = await codec.decode(candidate);
-                assertSameShape(image, back, width, height);
+                const attempt = await encodeLossyChecked(codec, image, rgba, width, height, pmaLossyOptions, q);
+                const back = attempt.back;
                 let spill = 0;
                 for (let i = 0; i < rgba.length; i += 4) {
-                  if (rgba[i + 3] !== back.data[i + 3]) throw new Error(image.sourceName + '：WebP Alpha 校验失败');
                   if (rgba[i + 3] === 0) spill = Math.max(spill, back.data[i], back.data[i + 1], back.data[i + 2]);
                 }
-                if (!pmaLossy || spill < pmaLossy.spill) pmaLossy = { data: candidate, quality: q, spill };
+                if (!pmaLossy || spill < pmaLossy.spill) pmaLossy = { data: attempt.data, quality: q, spill, alphaQuality: attempt.alphaQuality };
                 if (spill <= PMA_TRANSPARENT_LIMIT) break;
               }
               if (pmaLossy.quality !== ladder[0]) {
@@ -4689,7 +4709,7 @@
               data = pmaLossy.data;
               encoding = 'pma-compatible';
               quality = pmaLossy.quality;
-              alphaQuality = 100;
+              alphaQuality = pmaLossy.alphaQuality;
               alphaVerified = true;
               transparentRgbVerified = pmaLossy.spill <= PMA_TRANSPARENT_LIMIT;
             } else {

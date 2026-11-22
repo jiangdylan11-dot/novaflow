@@ -5,8 +5,8 @@
 // with sharp and ffmpeg; the Web answer lives in novaflow-web-capabilities.js
 // and runs the vendored libwebp (vendor/webp). This drives that answer the way
 // the panel does and holds it to the desktop's contract: the same result
-// shape, the same atlas rewriting, alpha exact after a lossy page, every byte
-// exact after a PMA page.
+// shape, the same atlas rewriting, alpha within one level after a lossy page,
+// a black margin after a PMA page.
 //
 // The WebAssembly codec is the real one, loaded from vendor/webp as the page
 // loads it; only the JPG encoder (a canvas in the browser) is a stub that
@@ -156,15 +156,16 @@ const isWebp = (bytes) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4))
   equal(result.images.length, 1, 'one page out');
   const page = result.images[0];
   equal([page.sourceName, page.fileName, page.format], ['fx.png', 'fx.webp', 'webp'], 'named like the desktop would');
-  equal([page.encoding, page.quality, page.alphaQuality], ['spine', 80, 100], 'the panel\'s fixed setting is Q80 with lossless alpha');
+  equal([page.encoding, page.quality], ['spine', 80], 'the panel\'s fixed setting is Q80');
+  ok(page.alphaQuality === 80 || page.alphaQuality === 100, 'alpha is 96 levels, or exact when that moved a sample too far');
   equal([page.alphaVerified, page.rgbaVerified, page.sourceAlphaMode, page.pma], [true, false, 'straight', false], 'alpha was read back and checked');
   ok(isWebp(page.bytes), 'the bytes are a WebP container');
   equal(page.size, page.bytes.length, 'size is the byte count');
   equal([page.width, page.height], [SIZE, SIZE], 'dimensions reported');
   const back = await decodeWebp(page.bytes);
   let alphaMismatch = 0;
-  for (let i = 3; i < straightRaw.length; i += 4) if (back.data[i] !== straightRaw[i]) alphaMismatch += 1;
-  equal(alphaMismatch, 0, 'every alpha sample survives the lossy page');
+  for (let i = 3; i < straightRaw.length; i += 4) if (Math.abs(back.data[i] - straightRaw[i]) > 1) alphaMismatch += 1;
+  equal(alphaMismatch, 0, 'every alpha sample of the lossy page is within one level');
   equal(result.atlases.length, 1, 'one atlas out');
   equal(result.atlases[0].fileName, 'fx.atlas', 'the atlas keeps its name');
   ok(result.atlases[0].text.includes('\nfx.webp\n'), 'the page line names the WebP');
@@ -185,15 +186,15 @@ const isWebp = (bytes) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4))
   const result = await convert({ atlases: [{ fileName: 'fx.atlas', text: MODERN_ATLAS }], images: [image(pmaPng)], options: { preset: 'compact' } });
   equal(result.ok, true, 'a PMA page converts: ' + result.error);
   const page = result.images[0];
-  equal([page.encoding, page.quality, page.alphaQuality, page.rgbaVerified, page.alphaVerified, page.transparentRgbVerified, page.pma, page.sourceAlphaMode], ['pma-compatible', 80, 100, false, true, true, true, 'pma'], 'a PMA page is written lossy at Q80 and its margin verified');
+  equal([page.encoding, page.quality, page.rgbaVerified, page.alphaVerified, page.transparentRgbVerified, page.pma, page.sourceAlphaMode], ['pma-compatible', 80, false, true, true, true, 'pma'], 'a PMA page is written lossy at Q80 and its margin verified');
   const back = await decodeWebp(page.bytes);
   let alphaMismatch = 0;
   let spill = 0;
   for (let i = 0; i < pmaRaw.length; i += 4) {
-    if (back.data[i + 3] !== pmaRaw[i + 3]) alphaMismatch += 1;
+    if (Math.abs(back.data[i + 3] - pmaRaw[i + 3]) > 1) alphaMismatch += 1;
     if (pmaRaw[i + 3] === 0) spill = Math.max(spill, back.data[i], back.data[i + 1], back.data[i + 2]);
   }
-  equal(alphaMismatch, 0, 'every alpha sample of the PMA page survives');
+  equal(alphaMismatch, 0, 'every alpha sample of the PMA page is within one level');
   ok(spill <= 48, 'no transparent pixel rises more than 48 above black (got ' + spill + ')');
   ok(result.atlases[0].text.includes('pma: true'), 'the atlas keeps pma: true');
   ok(!result.warnings.some((w) => /无损/.test(w)), 'and nothing warns about lossless: ' + JSON.stringify(result.warnings));
@@ -239,6 +240,12 @@ const isWebp = (bytes) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4))
   const kept = await boot(hopeless).convertSpineAtlasWebp({ atlases: [{ fileName: 'fx.atlas', text: MODERN_ATLAS }], images: [image(pmaPng)], options: { preset: 'compact' } });
   equal([kept.images[0].encoding, kept.images[0].quality, kept.images[0].transparentRgbVerified], ['pma-compatible', 95, false], 'all four spill; Q95 (the lowest) ships and says the margin is unverified');
   ok(kept.warnings.some((w) => /残留最低的 Q95/.test(w)), 'with a warning: ' + JSON.stringify(kept.warnings));
+
+  // A codec whose reduced alpha lands two levels off: the page is encoded again with alpha exact.
+  const drifting = { ...codec, decode: async (bytes) => { const image = await codec.decode(bytes.subarray(0, bytes.length - 1)); if (bytes[bytes.length - 1] === 80) for (let i = 3; i < image.data.length; i += 4) if (image.data[i] > 2 && image.data[i] < 250) { image.data[i] -= 2; break; } return image; },
+    encode: async (rgba, width, height, options) => Uint8Array.from([...(await codec.encode(rgba, width, height, options)), options.lossless ? 100 : options.alpha_quality]) };
+  const exact = await boot(drifting).convertSpineAtlasWebp({ atlases: [{ fileName: 'fx.atlas', text: MODERN_ATLAS }], images: [image(pmaPng)], options: { preset: 'compact' } });
+  equal([exact.ok, exact.images[0].alphaQuality, exact.images[0].alphaVerified], [true, 100, true], 'alpha that drifts past one level falls back to exact alpha: ' + exact.error);
 }
 
 // ------------------------------------------------ legacy atlas, unmarked pages, auto
