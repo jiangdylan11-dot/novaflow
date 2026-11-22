@@ -177,7 +177,7 @@ select[hidden] { display: none; }
 .export-panel .soft-button { background: #2a2a2a; color: #eaeaea; border-radius: 6px; }
 .export-panel .soft-button:hover:not(:disabled) { background: #343434; }
 .export-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.canvas-actions button[aria-expanded='true'] { background: #272727; color: #eaeaea; }
+.canvas-actions button:focus, .canvas-actions button:focus-visible { outline: none; box-shadow: none; }
 .export-row input[type='color'] { width: 40px; height: 24px; padding: 2px; border: 1px solid #363636; border-radius: 6px; background: #1b1b1b; cursor: pointer; }
 .export-row input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
 .export-row input[type='color']::-webkit-color-swatch { border: 0; border-radius: 4px; }

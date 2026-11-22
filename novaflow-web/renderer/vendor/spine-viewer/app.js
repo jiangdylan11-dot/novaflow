@@ -2536,12 +2536,9 @@ function bindEvents() {
   elements.playPauseButton.addEventListener("click", togglePlayback);
   elements.actualSizeButton.addEventListener("click", () => resetPreviewZoomToActualSize());
   elements.autoFitButton.addEventListener("click", fitPreviewToCanvas);
-  elements.exportMp4Button.addEventListener("click", () => { setExportPanelOpen(false); void exportMp4(); });
+  elements.exportMp4Button.addEventListener("click", () => { void exportMp4(); });
   [elements.exportWidth, elements.exportHeight].forEach((input) => input.addEventListener("input", syncExportFrame));
   elements.exportToggleButton.addEventListener("click", () => setExportPanelOpen(elements.exportPanel.hidden));
-  document.addEventListener("pointerdown", (event) => {
-    if (!elements.exportPanel.hidden && !event.target.closest?.("#exportPanel,#exportToggleButton")) setExportPanelOpen(false);
-  }, true);
   elements.moveLayerUp.addEventListener('click', () => moveSceneLayer(state.activeSceneId, 'up'));
   elements.moveLayerDown.addEventListener('click', () => moveSceneLayer(state.activeSceneId, 'down'));
   elements.layerList.addEventListener("click", (event) => {
@@ -2733,7 +2730,7 @@ function exportFrameSize() {
 
 function syncExportFrame() {
   const size = exportFrameSize();
-  elements.exportFrame.hidden = !size;
+  elements.exportFrame.hidden = !size || elements.exportPanel.hidden;
   if (!size) return;
   const width = size.width * state.previewZoom, height = size.height * state.previewZoom;
   Object.assign(elements.exportFrame.style, {
@@ -2754,7 +2751,8 @@ function syncExportControls() {
 
 function setExportPanelOpen(open) {
   elements.exportPanel.hidden = !open;
-  elements.exportToggleButton.setAttribute("aria-expanded", String(open));
+  elements.exportToggleButton.setAttribute("aria-pressed", String(open));
+  syncExportFrame();
 }
 
 function scenePlaybackRate(item) {
