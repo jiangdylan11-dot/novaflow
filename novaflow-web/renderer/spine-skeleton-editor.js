@@ -281,7 +281,7 @@
     }
     const replace = !!(state.json && projects[activeProject] && operation !== 'append')
     // JSON + 图集 + 贴图 with no folder: right after loading, a dialog asks for one (纹理解包, see askImageFolder)
-    await loadParts({ json, jsonName: name, atlasText: (src.atlas && src.atlas.text) || '', atlasName: src.atlas && src.atlas.fileName, images: files, audio: await sourceAudio(src.audio, dir, json, name), imageFolder, label: stem(name), replace,
+    await loadParts({ json, jsonName: name, atlasText: (src.atlas && src.atlas.text) || '', atlasName: src.atlas && src.atlas.fileName, images: files, audio: await sourceAudio(src.audio, dir, json, name), imageFolder, projectDirectory: (dir && dir.handle) || null, label: stem(name), replace,
       operation, askFolder: !imageFolder && !replace && !!(src.atlas && src.atlas.text) && !(opts && opts.noFolderAsk) })
     return true
   }
@@ -1108,7 +1108,7 @@
     let createdEmpty = false
     let directory = null
     if (!handle) {
-      try { handle = await window.showSaveFilePicker({ suggestedName: (opts && opts.name ? name : (projectFile && projectStem(projectFile.name)) || treeFileName(name)) + PROJECT_EXT, types: NFPROJ_TYPES, ...(state.imageFolder && state.imageFolder.handle ? { startIn: state.imageFolder.handle } : {}) }) } catch (error) { if(error?.name==='AbortError')return null;throw error }
+      try { handle = await window.showSaveFilePicker({ suggestedName: (opts && opts.name ? name : (projectFile && projectStem(projectFile.name)) || treeFileName(name)) + PROJECT_EXT, types: NFPROJ_TYPES, ...(state.projectDirectory || (state.imageFolder && state.imageFolder.handle) ? { startIn: state.projectDirectory || state.imageFolder.handle } : {}) }) } catch (error) { if(error?.name==='AbortError')return null;throw error }
       const created = await handle.getFile().catch(() => null)
       createdEmpty = !created || created.size === 0
     }

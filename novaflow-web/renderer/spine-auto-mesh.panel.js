@@ -3443,6 +3443,7 @@
           // one JSON dropped: its pictures come from its own folder, as with 导入PS工程 (user 2026-11-16)
           const helper = window.FoartJsonFolder
           if (handle && handle.kind === 'file' && /\.json$/i.test(handle.name) && helper && typeof helper.filesForJson === 'function') {
+            window.__NovaFlowLastProjectDirectory = null // only this JSON's own folder may be kept below
             const res = await helper.filesForJson(handle, (t) => sayHere(t))
             files = (res.files || []).map((x) => {
               const file = x.file
@@ -3451,9 +3452,10 @@
             })
           }
         }
+        const fromJsonFolder = !!files
         if (!files) files = roots.length ? await entryFiles(roots) : plain
         if (!files.length) throw new Error('这里面没有 JSON 和贴图')
-        rememberProjectFolder(files)
+        rememberProjectFolder(files, fromJsonFolder)
         const n = await importPhotoshopProject(files, (t) => sayHere(t))
         sayHere((n && n.canceled ? '已取消' : n && n.projects != null ? `已打开 Foart 工程（${n.projects} 个工程）` : n && n.pages != null ? `已载入工程（${n.pages} 张图集页面）` : (n ? `已载入 ${n} 张贴图,勾选图层后生成` : '已导入 JSON：没找到贴图，在「图片」里点「指定文件夹…」选贴图所在的文件夹')), 'ok')
       })
