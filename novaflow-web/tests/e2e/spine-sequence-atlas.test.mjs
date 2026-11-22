@@ -208,8 +208,26 @@ test('held frames pack once and the 3.8 slot timeline keeps the earlier attachme
   }
   const loose = await output({ baseName: 'hold', version: '3.8', fps: 10 }, held());
   assert.deepEqual([...loose.files.keys()], ['images/hold_0000.png', 'images/hold_0001.png', 'images/hold_0002.png', 'hold.json']);
+  // picture exports (粒子 / 骨骼动画) still turn merging off themselves
   const off = await output({ baseName: 'hold', version: '3.8', fps: 10, packed: true, settings: { dedupe: false } }, held());
   assert.equal(off.result.regions, 6); assert.equal(off.json.animations.animation.slots.slot.attachment.length, 7);
+});
+
+test('sequence exports merge held frames even when an old saved setting turned it off', async () => {
+  const store = { 'novaflow-sequence-atlas-settings': JSON.stringify({ dedupe: false, scale: 50 }) };
+  const sandbox = { localStorage: { getItem: (k) => store[k] ?? Object.values(store)[0] }, NovaFlowSequenceAtlas: pack };
+  sandbox.globalThis = sandbox; sandbox.window = sandbox; sandbox.self = sandbox;
+  vm.runInContext(await readFile(new URL('../../renderer/spine-sequence-atlas-ui.js', import.meta.url), 'utf8'), vm.createContext(sandbox));
+  const settings = sandbox.NovaFlowSequenceAtlasUI.readSettings();
+  assert.equal(settings.dedupe, true); assert.equal(settings.scale, 50);
+});
+
+test('a held frame with a few codec specks still merges; a 1% change stays its own picture', async () => {
+  const size = 40, base = new Uint8Array(size * size * 4).fill(200);
+  const specks = Uint8Array.from(base); for (let i = 0; i < 7; i++) specks.set([0, 0, 0, 255], (i * 211 % (size * size)) * 4);   // 7 of 1600 pixels = 0.44%
+  const moved = Uint8Array.from(base); for (let i = 0; i < 17; i++) moved.set([0, 0, 0, 255], (i * 97 % (size * size)) * 4);     // 17 pixels = 1.06%
+  const { result } = await output({ baseName: 'specks', version: '3.8', fps: 30 }, [[base, size, size], [specks, size, size], [moved, size, size]]);
+  assert.equal(result.regions, 2);
 });
 
 test('AI multi-board JSON: aliased 3.8 attachments and a shortened 4.1 Sequence still play every logical frame', async () => {
