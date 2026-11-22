@@ -67,6 +67,10 @@ const elements = {
   emptyState: document.getElementById("emptyState"),
   actualSizeButton: document.getElementById("actualSizeButton"),
   autoFitButton: document.getElementById("autoFitButton"),
+  exportColor: document.getElementById("exportColor"),
+  exportWidth: document.getElementById("exportWidth"),
+  exportHeight: document.getElementById("exportHeight"),
+  exportMp4Button: document.getElementById("exportMp4Button"),
 };
 
 const state = {
@@ -849,7 +853,7 @@ function renderLayerList() {
     name.className = "layer-name";
     name.type = "button";
     name.dataset.action = "select";
-    name.textContent = item.project.label;
+    name.textContent = item.label || item.project.label;
     name.setAttribute('aria-pressed', String(state.selectedSceneIds.has(item.id)));
 
     const remove = document.createElement("button");
@@ -857,7 +861,7 @@ function renderLayerList() {
     remove.type = "button";
     remove.dataset.action = "remove";
     remove.textContent = "×";
-    remove.title = `删除 ${item.project.label}`;
+    remove.title = `删除 ${item.label || item.project.label}`;
     remove.setAttribute("aria-label", remove.title);
     row.append(name, remove);
     row.draggable = true;
@@ -969,9 +973,11 @@ async function classifyFiles(files) {
     return;
   }
 
+  // A skeleton dropped again adds another instance; earlier files only load once.
   const existingKeys = new Set(state.sceneItems.map((item) => item.project.key));
   const projectsToLoad = state.projects.filter(
-    (project) => project.loadable && !existingKeys.has(project.key) && !state.dismissedProjectKeys.has(project.key),
+    (project) => project.loadable && (incoming.has(project.key) ||
+      (!existingKeys.has(project.key) && !state.dismissedProjectKeys.has(project.key))),
   );
   if (!projectsToLoad.length) {
     const unavailable = state.projects.filter((project) => !project.loadable);
@@ -1463,6 +1469,7 @@ function updateEmptyState() {
   elements.autoFitButton.disabled = !hasPreviewContent;
   syncSceneCompositeModes();
   renderLayerList();
+  syncExportControls();
   if (!hasScenes) {
     state.player = null;
     state.loaded = false;
@@ -2031,7 +2038,7 @@ function createSceneElement(item) {
   mount.className = "spine-player-container";
   const label = document.createElement("div");
   label.className = "scene-label";
-  label.textContent = item.project.label;
+  label.textContent = item.label || item.project.label;
   const outline = document.createElement('div');
   outline.className = 'scene-outline';
   outline.hidden = true;
@@ -2050,9 +2057,11 @@ async function tryLoadProjectWithRuntime(project, resources, order) {
   setStatus(`正在加载 ${project.label} · runtime ${RUNTIMES[runtimeVersion].label}`);
   const runtimeApi = await loadRuntime(runtimeVersion);
   const position = initialScenePosition(order);
+  const copies = state.sceneItems.filter((other) => other.project.key === project.key).length;
   const item = {
     id: `scene-${state.nextSceneId++}`,
     project,
+    label: copies ? `${project.label} (${copies + 1})` : project.label,
     order,
     zIndex: state.nextZIndex++,
     x: position.x,
@@ -2523,6 +2532,7 @@ function bindEvents() {
   elements.playPauseButton.addEventListener("click", togglePlayback);
   elements.actualSizeButton.addEventListener("click", () => resetPreviewZoomToActualSize());
   elements.autoFitButton.addEventListener("click", fitPreviewToCanvas);
+  elements.exportMp4Button.addEventListener("click", () => { void exportMp4(); });
   elements.moveLayerUp.addEventListener('click', () => moveSceneLayer(state.activeSceneId, 'up'));
   elements.moveLayerDown.addEventListener('click', () => moveSceneLayer(state.activeSceneId, 'down'));
   elements.layerList.addEventListener("click", (event) => {
@@ -2587,6 +2597,7 @@ function bindEvents() {
   elements.playerMount.addEventListener('contextmenu', (event) => { if (!event.target.closest?.('button,input,[role="toolbar"]')) event.preventDefault(); });
   window.addEventListener("blur", () => endSceneDrag({}));
   window.addEventListener("resize", () => {
+    syncExportControls();
     state.sceneItems.forEach((item) => {
       invalidateBaseSceneSize(item);
       applyPreviewZoom(item);
@@ -2683,6 +2694,172 @@ async function loadFromQuery() {
   }
 }
 
+// ---- 导出 MP4 ---------------------------------------------------------------
+// Records what the canvas shows (background, every instance with its blend
+// mode) frame by frame at a fixed 30 fps, so a slow machine never drops frames.
+// The visible canvas is fitted whole into the chosen size; uncovered areas take
+// the background colour. Length = the longest animation's one pass.
+const EXPORT_FPS = 30;
+const EXPORT_MAX_SIDE = 3840;
+let exportRunning = false;
+
+function evenSize(value, fallback) {
+  const number = Math.round(Number(value));
+  const size = Number.isFinite(number) && number > 0 ? number : fallback;
+  return Math.max(16, Math.min(EXPORT_MAX_SIDE, size - (size % 2)));
+}
+
+function canvasExportSize() {
+  const rect = elements.playerMount.getBoundingClientRect();
+  return { width: evenSize(rect.width, 1280), height: evenSize(rect.height, 720) };
+}
+
+function syncExportControls() {
+  const size = canvasExportSize();
+  elements.exportWidth.placeholder = String(size.width);
+  elements.exportHeight.placeholder = String(size.height);
+  elements.exportMp4Button.disabled = exportRunning || !state.sceneItems.length;
+}
+
+function scenePlaybackRate(item) {
+  const player = item.player;
+  const speed = Number.isFinite(player.speed) ? player.speed : 1;
+  const timeScale = Number.isFinite(player.animationState?.timeScale) ? player.animationState.timeScale : 1;
+  return speed * timeScale;
+}
+
+function longestAnimationSeconds() {
+  let longest = 0;
+  state.sceneItems.forEach((item) => {
+    const entry = item.player?.animationState?.getCurrent?.(0) || item.player?.animationState?.tracks?.[0];
+    const duration = Number(entry?.animation?.duration) || 0;
+    const rate = scenePlaybackRate(item);
+    if (duration > 0 && rate > 0 && !item.player.paused) longest = Math.max(longest, duration / rate);
+  });
+  return longest > 0 ? Math.min(longest, 600) : 3;
+}
+
+function exportFileName() {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return `Spine动画-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.mp4`;
+}
+
+function stepSceneForExport(item, seconds) {
+  const player = item.player;
+  if (!player || !player.skeleton || !player.animationState) return;
+  if (!item.exportHeld) {
+    const delta = seconds * (Number.isFinite(player.speed) ? player.speed : 1);
+    if (typeof player.skeleton.update === "function") player.skeleton.update(delta);
+    player.animationState.update(delta);
+    player.animationState.apply(player.skeleton);
+  }
+  updateWorldTransformForPlayer(player);
+  if (typeof player.drawFrame === "function") player.drawFrame(false);
+}
+
+const EXPORT_BLEND = { screen: "screen", "plus-lighter": "lighter", multiply: "multiply" };
+function composeExportFrame(ctx, region, width, height, color) {
+  const scale = width / region.width;
+  const place = (rect) => [(rect.left - region.left) * scale, (rect.top - region.top) * scale, rect.width * scale, rect.height * scale];
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, width, height);
+  if (state.backgroundObjectUrl && !elements.backgroundImage.hidden && elements.backgroundImage.complete) {
+    ctx.drawImage(elements.backgroundImage, ...place(elements.backgroundImage.getBoundingClientRect()));
+  }
+  state.sceneItems.slice().sort((a, b) => a.zIndex - b.zIndex).forEach((item) => {
+    const canvas = item.player?.canvas || item.mount?.querySelector("canvas");
+    if (!canvas || !canvas.width || !canvas.height) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    ctx.globalCompositeOperation = EXPORT_BLEND[getAutoSceneCompositeMode(item)] || "source-over";
+    ctx.drawImage(canvas, ...place(rect));
+  });
+  ctx.globalCompositeOperation = "source-over";
+}
+
+async function exportMp4() {
+  if (exportRunning || !state.sceneItems.length) return;
+  const host = window.parent && window.parent !== window ? window.parent : window;
+  const api = host.electronAPI;
+  const encoder = window.NovaFlowFxMp4;
+  const fallback = canvasExportSize();
+  const width = evenSize(elements.exportWidth.value, fallback.width);
+  const height = evenSize(elements.exportHeight.value, fallback.height);
+  if (!encoder || !(await encoder.supported(width, height, EXPORT_FPS))) {
+    setStatus(`当前浏览器不能编码 ${width} × ${height} 的 MP4，请换个尺寸或使用 Chrome / Edge`, true);
+    return;
+  }
+  // The folder is picked first, while the click still counts as a user gesture.
+  let picked = null;
+  if (api && typeof api.pickDirectory === "function") {
+    picked = await api.pickDirectory();
+    if (picked && picked.canceled) return;
+    if (!picked || !picked.dir) { setStatus((picked && picked.error) || "没有选择导出文件夹", true); return; }
+  }
+
+  exportRunning = true;
+  syncExportControls();
+  const busy = host.NovaFlowWebBusy || null;
+  const jobId = `spine-viewer-mp4-${Date.now()}`;
+  const seconds = longestAnimationSeconds();
+  const count = Math.max(1, Math.round(seconds * EXPORT_FPS));
+  busy?.begin(jobId, "正在导出 MP4…", 0);
+  setStatus(`正在导出 MP4 · ${width} × ${height} · ${seconds.toFixed(2)}s`);
+
+  const mount = elements.playerMount.getBoundingClientRect();
+  const fit = Math.max(mount.width / width, mount.height / height);
+  const region = { left: mount.left + (mount.width - width * fit) / 2, top: mount.top + (mount.height - height * fit) / 2, width: width * fit, height: height * fit };
+  const output = document.createElement("canvas");
+  output.width = width;
+  output.height = height;
+  const ctx = output.getContext("2d", { willReadFrequently: true });
+  const color = elements.exportColor.value || "#000000";
+  const held = state.sceneItems.map((item) => ({ item, paused: Boolean(item.player.paused) }));
+  held.forEach(({ item, paused }) => { item.exportHeld = paused; item.player.paused = true; });
+  try {
+    const bytes = await encoder.encode({
+      width, height, fps: EXPORT_FPS, count,
+      frameAt: (index) => {
+        state.sceneItems.forEach((item) => stepSceneForExport(item, index ? 1 / EXPORT_FPS : 0));
+        composeExportFrame(ctx, region, width, height, color);
+        return ctx.getImageData(0, 0, width, height).data;
+      },
+      onProgress: (done, total) => busy?.update(jobId, "正在导出 MP4…", done / total),
+    });
+    const blob = new Blob([bytes], { type: "video/mp4" });
+    const fileName = exportFileName();
+    if (picked) {
+      busy?.update(jobId, "正在写入文件…", 1);
+      const written = await api.writeBinaryFile({ dir: picked.dir, fileName, data: blob });
+      if (written && written.result && written.result.canceled) { setStatus("已取消导出"); return; }
+      if (!written || written.ok === false) throw new Error((written && written.error) || "写入失败");
+      setStatus(`已导出到 ${picked.name}/${(written.result && written.result.name) || fileName}`);
+    } else {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = fileName;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      setStatus(`已导出 ${fileName}`);
+    }
+    window.__spineViewerLastExport = { width, height, frames: count, seconds, bytes: bytes.length };
+  } catch (error) {
+    setStatus(`导出失败：${error.message || error}`, true);
+  } finally {
+    held.forEach(({ item, paused }) => {
+      delete item.exportHeld;
+      if (item.disposed) return;
+      item.player.paused = paused;
+      if (!paused && item.player.time && typeof item.player.time.update === "function") item.player.time.update();
+    });
+    busy?.end(jobId);
+    exportRunning = false;
+    syncExportControls();
+  }
+}
+
 // Keep imported files and scene positions when changing tools. Only players that
 // were running are resumed; an animation paused by the user stays paused.
 let viewerHostActive = true;
@@ -2721,4 +2898,5 @@ fillNameSelect(elements.skinSelect, [], "未加载");
 updateRangeLabels();
 resetPlaybackDefaults();
 bindEvents();
+syncExportControls();
 loadFromQuery();

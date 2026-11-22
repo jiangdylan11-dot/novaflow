@@ -13,7 +13,7 @@
     </style>
     <link id="spine-runtime-style" rel="stylesheet" href="" />
     <link id="app-style" rel="stylesheet" href="styles.css?v=20260915-blend-backdrop" />
-    <link rel="stylesheet" href="foart-theme.css?v=20261030-tools-7" />
+    <link rel="stylesheet" href="foart-theme.css?v=20261123-tools-8" />
   </head>
   <body>
     <div class="app">
@@ -67,6 +67,21 @@
             <input id="mixRange" type="range" min="0" max="2" step="0.05" value="0.2" disabled />
           </label>
         </section>
+
+        <section class="panel stack export-panel">
+          <div class="section-heading" title="把画布里看到的全部内容导出成视频">导出视频</div>
+          <label class="export-row">
+            <span>背景色</span>
+            <input id="exportColor" type="color" value="#000000" title="没有背景图的地方用这个颜色填充" />
+          </label>
+          <div class="export-row export-size" title="视频尺寸；画布里的内容按比例完整放入，时长按最长的动画计算">
+            <span>尺寸</span>
+            <input id="exportWidth" class="export-number" type="number" min="16" max="3840" step="2" aria-label="导出宽度" />
+            <i>×</i>
+            <input id="exportHeight" class="export-number" type="number" min="16" max="3840" step="2" aria-label="导出高度" />
+          </div>
+          <button id="exportMp4Button" class="soft-button" type="button" disabled title="把画布里的全部内容导出成 MP4">导出 MP4</button>
+        </section>
       </aside>
 
       <main class="stage">
@@ -116,6 +131,7 @@
     <script src="vendor/novaflow-version-convert.js?v=3.7-roundtrip-1"></script>
     <script src="vendor/novaflow-skel-import.js?v=3.7-roundtrip-1"></script>
     <script src="foart-select.js?v=20261030-select-1"></script>
-    <script src="app.js?v=20261030-viewer-interactions-8"></script>
+    <script src="../../aifx-template-maker.mp4.js?v=20261123-spine-mp4"></script>
+    <script src="app.js?v=20261123-viewer-mp4-1"></script>
   </body>
 </html>

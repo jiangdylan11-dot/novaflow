@@ -170,3 +170,14 @@ select[hidden] { display: none; }
 @media (max-width: 650px) {
   .empty-state { padding: 12px; }
 }
+
+/* 导出视频: plain rows, no focus frame, grey button. */
+.stack label.export-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.export-row input[type='color'] { width: 40px; height: 24px; padding: 2px; border: 1px solid #363636; border-radius: 6px; background: #1b1b1b; cursor: pointer; }
+.export-row input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
+.export-row input[type='color']::-webkit-color-swatch { border: 0; border-radius: 4px; }
+.export-size { display: grid; grid-template-columns: minmax(0, 1fr) 58px auto 58px; align-items: center; gap: 4px; }
+.export-size i { color: #929292; font-style: normal; }
+.export-number { width: 58px; height: 26px; padding: 4px 8px; border: 1px solid #363636; border-radius: 7px; background: #1b1b1b; color: #eaeaea; font-size: 12px; text-align: right; appearance: textfield; }
+.export-number::-webkit-inner-spin-button, .export-number::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.export-panel input:focus, .export-panel input:focus-visible, .export-panel button:focus-visible { outline: none; box-shadow: none; }
