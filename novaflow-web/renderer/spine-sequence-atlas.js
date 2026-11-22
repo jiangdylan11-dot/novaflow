@@ -33,19 +33,18 @@
   // against noise that is everywhere. Real copies of real footage measure about 0.1; a slight move measures well above 2.
   function nearlyIdentical(a, b) {
     if (a.length !== b.length) return false;
-    let sum = 0, covered = 0, far = 0;
+    let sum = 0, covered = 0;
     for (let i = 0; i < a.length; i += 4) {
       const alpha = Math.max(a[i + 3], b[i + 3]);
       if (!alpha) continue;
       const da = Math.abs(a[i + 3] - b[i + 3]);
+      if (da > 24) return false;
       const dr = Math.abs(a[i] - b[i]) * alpha, dg = Math.abs(a[i + 1] - b[i + 1]) * alpha, db = Math.abs(a[i + 2] - b[i + 2]) * alpha;
-      if (da > 24 || dr > 6120 || dg > 6120 || db > 6120) far++;
+      if (dr > 6120 || dg > 6120 || db > 6120) return false;
       sum += da + (dr + dg + db) / 255; covered++;
     }
     // The mean is taken over the pixels the sprite covers, so a slight move of a small sprite cannot hide in a large blank frame.
-    // Codec specks and a settling tail (at most 1 pixel in 200, measured 0.34% on a real clip's last frames) do not make
-    // a new picture; any real move changes 1% to 40% of the covered pixels.
-    return far <= covered * 0.005 && sum <= covered * 8;
+    return sum <= covered * 8;
   }
   // A key is dropped when it shows the same region as the key before it; the last key always stays so the duration is unchanged.
   const collapseKeys = (keys, same) => keys.filter((key, i) => i === 0 || i === keys.length - 1 || !same(key, keys[i - 1]));
