@@ -49,11 +49,13 @@
   // A key is dropped when it shows the same region as the key before it; the last key always stays so the duration is unchanged.
   const collapseKeys = (keys, same) => keys.filter((key, i) => i === 0 || i === keys.length - 1 || !same(key, keys[i - 1]));
   // Spine's dopesheet and the Foart editor step at 30 frames a second: every key lands on one of those frames.
-  // Two keys on the same frame cannot both show, so the later one stays.
+  // A key moves to the first frame at or after its moment (what the 30 fps timeline shows then);
+  // two keys on the same frame cannot both show, so the later one stays.
   const GRID = 30;
   const onGrid = time => Math.round(Math.round((Number(time) || 0) * GRID) / GRID * 1e4) / 1e4;
+  const nextFrame = time => Math.round(Math.max(0, Math.ceil((Number(time) || 0) * GRID - 1e-4)) / GRID * 1e4) / 1e4;
   const snapKeys = keys => keys.reduce((out, key) => {
-    const item = { ...key, time: onGrid(key.time) };
+    const item = { ...key, time: nextFrame(key.time) };
     if (out.length && out[out.length - 1].time === item.time) out[out.length - 1] = item; else out.push(item);
     return out;
   }, []);
@@ -305,7 +307,7 @@
   }
   function normalizeSkeleton(json, frames, packed) {
     const skeleton = typeof json === 'string' ? JSON.parse(json) : JSON.parse(JSON.stringify(json));
-    skeleton.skeleton = { ...skeleton.skeleton, images: packed ? './' : 'images/' };
+    skeleton.skeleton = { ...skeleton.skeleton, fps: GRID, images: packed ? './' : 'images/' };
     if (!Array.isArray(skeleton.skins)) skeleton.skins = Object.entries(skeleton.skins || {}).map(([name, attachments]) => ({ name, attachments }));
     const byName = new Map(frames.map(frame => [frame.name, frame])), sequences = new Map(), regionOf = new Map();
     for (const skin of skeleton.skins) for (const [slotName, slot] of Object.entries(skin.attachments || {})) for (const [name, attachment] of Object.entries(slot)) {
@@ -324,11 +326,13 @@
       }
     }
     for (const animation of Object.values(skeleton.animations || {})) {
+      // video boards key their pictures at the clip's own rate (1/16 s, 1/23.976 s…): laid on whole frames here
       for (const [slotName, slot] of Object.entries(animation.slots || {})) if (Array.isArray(slot.attachment))
-        slot.attachment = collapseKeys(slot.attachment, (a, b) => (regionOf.get(`${slotName}/${a.name}`) ?? a.name) === (regionOf.get(`${slotName}/${b.name}`) ?? b.name));
+        slot.attachment = collapseKeys(snapKeys(slot.attachment), (a, b) => (regionOf.get(`${slotName}/${a.name}`) ?? a.name) === (regionOf.get(`${slotName}/${b.name}`) ?? b.name));
       for (const [skinName, skin] of Object.entries(animation.attachments || {})) for (const [slotName, slot] of Object.entries(skin || {})) for (const [name, timeline] of Object.entries(slot || {})) {
         const members = sequences.get(`${skinName}/${slotName}/${name}`);
         if (members && Array.isArray(timeline.sequence)) timeline.sequence = holdSequence(timeline.sequence, members);
+        else if (Array.isArray(timeline.sequence)) timeline.sequence = snapKeys(timeline.sequence);
       }
     }
     return skeleton;

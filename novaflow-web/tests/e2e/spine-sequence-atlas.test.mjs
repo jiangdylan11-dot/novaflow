@@ -99,7 +99,8 @@ test('native Sequence references and AI multi-board timings survive packing', as
   }
   const original = { skeleton: { spine: '3.8.99' }, skins: { default: { a: { first: { path: 'board_1_0000', width: 100, height: 100 } } } }, animations: { custom: { slots: { a: { attachment: [{ time: 0.123, name: 'first' }] } } } } };
   const { json } = await output({ baseName: 'boards', version: '3.8', packed: true, json: original }, [[frame(5, 9, 1, 2), 5, 9, 'board_1_0000']]);
-  assert.deepEqual(json.animations, original.animations); assert.equal(json.skins[0].attachments.a.first.height, 9); assert.equal(json.skeleton.images, './');
+  // the board's key at 0.123 s shows from the next whole 30 fps frame (4)
+  assert.deepEqual(json.animations, { custom: { slots: { a: { attachment: [{ time: 0.1333, name: 'first' }] } } } }); assert.equal(json.skins[0].attachments.a.first.height, 9); assert.equal(json.skeleton.images, './');
 });
 
 test('oversized frames, duplicates and failed disk writes cannot report success', async () => {

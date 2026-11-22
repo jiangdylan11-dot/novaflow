@@ -180,6 +180,16 @@ async function exportBoards(boards, version, packed) {
   return { json: JSON.parse(new TextDecoder().decode(saved.get('AI/Foart/动画集.json'))), saved, reads };
 }
 
+// 2026-11-22 Dylan: 视频模块导出的工程在动画里 K 帧不在整数帧上（16 fps → 每 1.875 帧一个）
+function onFrames(keys) {
+  let previous = -1;
+  for (const key of keys) {
+    const frame = (key.time || 0) * 30;
+    assert(Math.abs(frame - Math.round(frame)) < 0.01, `${key.time} s is between frames`);
+    assert(Math.round(frame) > previous, `two keys on frame ${Math.round(frame)}`);
+    previous = Math.round(frame);
+  }
+}
 test('actual Spine/atlas action uses each board fps and keeps names, frame count, timing and source sampling consistent', async () => {
   const boards = [{ ...board('b1', 12, video(24)), keepDuration: false }, { ...board('b2', 60, video(60)), keepDuration: true }];
   for (const version of ['3.8', '4.0', '4.1', '4.2']) for (const packed of [false, true]) {
@@ -191,8 +201,10 @@ test('actual Spine/atlas action uses each board fps and keeps names, frame count
       const sampled = reads.filter(read => read.src === boards[index].loadedVideo.objectUrl);
       assert.equal(sampled.length, expected.count); close(sampled[1].time, 1 / expected.sampleFps);
       if (version === '3.8' || version === '4.0') {
+        // the board's own rate is laid on the 30 fps timeline: every key on a whole frame, none shared
         const timeline = json.animations[name].slots[slot].attachment;
-        close(timeline[1].time, 1 / expected.fps); close(timeline.at(-1).time, expected.duration);
+        onFrames(timeline); close(timeline[1].time, Math.round(Math.ceil(30 / expected.fps) / 30 * 1e4) / 1e4); close(timeline.at(-1).time, expected.duration);
+        assert.equal(json.skeleton.fps, 30);
       }
       else {
         const sequence = json.animations[name].attachments.default[slot][`${name}_seq`].sequence;
@@ -209,7 +221,7 @@ test('actual fractional export retains 23.976 timing through native Sequence and
   for (const version of ['3.8', '4.2']) {
     const value = 24000 / 1001;
     const { json } = await exportBoards([board('b1', value, video(value, 48))], version, false);
-    if (version === '3.8') close(json.animations['动画b1'].slots.slot_1.attachment[1].time, 1 / value);
+    if (version === '3.8') { const keys = json.animations['动画b1'].slots.slot_1.attachment; onFrames(keys); close(keys[1].time, 0.0667); }
     else close(json.animations['动画b1'].attachments.default.slot_1['动画b1_seq'].sequence[0].delay, 1 / value);
   }
 });
