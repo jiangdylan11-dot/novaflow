@@ -154,7 +154,8 @@
     const maskColor = () => {
       const view = root, w = view.innerWidth, h = view.innerHeight;
       for (const dialog of root.document.querySelectorAll('dialog')) {let modal = false; try {modal = dialog.matches(':modal');} catch {} if (modal) {const backdrop = view.getComputedStyle(dialog, '::backdrop').backgroundColor; if (backdrop && !/^rgba\(0, 0, 0, 0\)$|transparent/.test(backdrop)) return backdrop;}}
-      for (const [x, y] of [[2, h - 2], [w - 2, h - 2], [w >> 1, 2]]) for (const node of root.document.elementsFromPoint(x, y)) {
+      const stack = (x, y) => root.document.elementsFromPoint(x, y).flatMap(node => node.shadowRoot ? [...node.shadowRoot.elementsFromPoint(x, y), node] : [node]);
+      for (const [x, y] of [[2, h - 2], [w - 2, h - 2], [w >> 1, 2]]) for (const node of stack(x, y)) {
         if (node === root.document.documentElement || node === root.document.body || node.id === 'root') continue;
         const style = view.getComputedStyle(node); if (style.position !== 'fixed' || style.visibility === 'hidden' || style.display === 'none') continue;
         const box = node.getBoundingClientRect(); if (box.width < w * 0.95 || box.height < h * 0.95) continue;

@@ -7,7 +7,7 @@
   const AUDIO = /\.(wav|mp3|flac|ogg)$/i;
   const records = new Map();
   let db, directory = null, permission = 'prompt', lastError = '', panel, status, listing, preview, previousFocus;
-  let serial = Promise.resolve(), previewUrl = '', busy = false, feedback = '';
+  let serial = Promise.resolve(), previewUrl = '', busy = false, feedback = '', shadow = null;
   let folderLabel, connectionLabel, errorLabel, summary, breadcrumbs, search, sort, viewer, warehouseTitle;
   let folderTrail = [], entries = [], filter = 'all', listingVersion = 0, thumbnailObserver, listingSignature = '', listingFresh = false, scanVersion = 0;
   const thumbnailUrls = new Set();
@@ -64,10 +64,17 @@
           const width = media.videoWidth || media.naturalWidth, height = media.videoHeight || media.naturalHeight;
           if (!width || !height) throw new Error('thumbnail_dimensions');
           const scale = Math.min(1, 320 / Math.max(width, height));
-          const canvas = root.document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
-          canvas.getContext('2d').drawImage(media, 0, 0, canvas.width, canvas.height);
-          canvas.toBlob(blob => blob ? finish(null, { blob, dimensions: width + '×' + height }) : finish(new Error('thumbnail_encode')), 'image/webp', 0.82);
+          const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+          const done = blob => blob ? finish(null, { blob, dimensions: width + '×' + height }) : finish(new Error('thumbnail_encode'));
+          if (root.OffscreenCanvas) { // encodes off the main thread, and skips the page's canvas patches
+            const canvas = new root.OffscreenCanvas(w, h);
+            canvas.getContext('2d').drawImage(media, 0, 0, w, h);
+            canvas.convertToBlob({ type: 'image/webp', quality: 0.82 }).then(done, finish);
+          } else {
+            const canvas = root.document.createElement('canvas'); canvas.width = w; canvas.height = h;
+            canvas.getContext('2d').drawImage(media, 0, 0, w, h);
+            canvas.toBlob(done, 'image/webp', 0.82);
+          }
         } catch (error) { finish(error); }
       };
       media.onerror = () => finish(new Error('thumbnail_decode'));
@@ -567,6 +574,14 @@
   }
   async function open() {
     if (!panel) {
+      // The dialog lives in a shadow tree. The editor's page-wide passes (style spec, split workspace, layout
+      // refresh) watch and query the whole document; every card and thumbnail added here used to set them off,
+      // which is what made scrolling and reopening a full warehouse lag. They cannot see inside a shadow tree.
+      const shell = node('div', null, root.document.body); shell.id = 'novaflow-local-warehouse-host';
+      shell.setAttribute('data-novaflow-runtime-ignore', '1');
+      shadow = shell.attachShadow ? shell.attachShadow({ mode: 'open' }) : shell;
+      const themed = [];
+      for (const sheet of root.document.styleSheets || []) { try { for (const rule of sheet.cssRules) if (rule.cssText.includes('#novaflow-local-warehouse')) themed.push(rule.cssText.split('html body #novaflow-local-warehouse').join('#novaflow-local-warehouse')); } catch { /* cross-origin sheet */ } }
       const style = node('style', `
 #novaflow-local-warehouse{position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font:13px/1.5 "Segoe UI",Tahoma,Geneva,Verdana,sans-serif;color:rgba(229,235,242,.92);color-scheme:dark;text-align:left}
 #novaflow-local-warehouse *{box-sizing:border-box}
@@ -649,9 +664,14 @@
 #novaflow-local-warehouse .nf-wh-preview-details p{font-size:11px;color:#999;margin-top:5px}
 #novaflow-local-warehouse .nf-wh-preview-details button{border-color:#ffffff1a}
 @media(max-width:760px){#novaflow-local-warehouse .nf-wh-card{height:94vh;width:96vw;border-radius:12px}#novaflow-local-warehouse .nf-wh-header{padding:17px}#novaflow-local-warehouse .nf-wh-connection{display:none}#novaflow-local-warehouse .nf-wh-sidebar{width:145px;padding:19px 8px}#novaflow-local-warehouse .nf-wh-nav{padding:10px 7px;gap:7px}#novaflow-local-warehouse .nf-wh-toolbar,#novaflow-local-warehouse .nf-wh-filters{padding-left:15px;padding-right:15px}#novaflow-local-warehouse .nf-wh-list{padding:15px;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:12px}#novaflow-local-warehouse .nf-wh-footer span:last-child{display:none}#novaflow-local-warehouse .nf-wh-empty{min-height:260px;padding:15px}}
-`, root.document.head);
+`, shadow);
       style.dataset.novaflowWarehouse = '1';
-      panel = node('div', null, root.document.body); panel.id = 'novaflow-local-warehouse'; panel.hidden = true;
+      if (themed.length) node('style', themed.join('\n'), shadow);
+      // The page's button and dropdown look, which no longer reaches in here.
+      node('style', `#novaflow-local-warehouse button{border:0!important}
+#novaflow-local-warehouse select{appearance:none;-webkit-appearance:none;border:0!important;padding-right:28px!important;cursor:pointer;background-repeat:no-repeat;background-position:right 10px center;background-size:10px 6px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23bdbdbd' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+#novaflow-local-warehouse :focus,#novaflow-local-warehouse :focus-visible{outline:none!important}`, shadow);
+      panel = node('div', null, shadow); panel.id = 'novaflow-local-warehouse'; panel.hidden = true;
       // Styled by its own sheet: the brand runtime skips it, or every thumbnail
       // loaded while scrolling set off a page-wide style pass over its cards.
       panel.setAttribute('data-novaflow-runtime-ignore', '1');
@@ -696,8 +716,9 @@
         if (event.key === 'Escape') { event.stopPropagation(); if (!viewer.hidden) clearPreview(); else close(); }
         if (event.key === 'Tab') {
           const buttons = [...(viewer.hidden ? card : viewer).querySelectorAll('button,input,select,video')].filter(button => button.getClientRects().length);
-          if (event.shiftKey && root.document.activeElement === buttons[0]) { event.preventDefault(); buttons.at(-1).focus(); }
-          else if (!event.shiftKey && root.document.activeElement === buttons.at(-1)) { event.preventDefault(); buttons[0].focus(); }
+          const focused = shadow.activeElement || root.document.activeElement;
+          if (event.shiftKey && focused === buttons[0]) { event.preventDefault(); buttons.at(-1).focus(); }
+          else if (!event.shiftKey && focused === buttons.at(-1)) { event.preventDefault(); buttons[0].focus(); }
         }
       });
     }
