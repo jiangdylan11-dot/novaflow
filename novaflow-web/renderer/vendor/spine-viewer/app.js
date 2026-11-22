@@ -72,6 +72,7 @@ const elements = {
   exportHeight: document.getElementById("exportHeight"),
   exportMp4Button: document.getElementById("exportMp4Button"),
   exportPanel: document.getElementById("exportPanel"),
+  exportFrame: document.getElementById("exportFrame"),
   exportToggleButton: document.getElementById("exportToggleButton"),
 };
 
@@ -366,6 +367,7 @@ function applyBackgroundPreviewZoom() {
 function syncCanvasGrid() {
   elements.playerMount.style.backgroundSize = `${32 * state.previewZoom}px ${32 * state.previewZoom}px`;
   elements.playerMount.style.backgroundPosition = `calc(50% + ${state.canvasPanX}px) calc(50% + ${state.canvasPanY}px)`;
+  syncExportFrame();
 }
 
 function applyPreviewZoom(item = getActiveSceneItem()) {
@@ -2535,6 +2537,7 @@ function bindEvents() {
   elements.actualSizeButton.addEventListener("click", () => resetPreviewZoomToActualSize());
   elements.autoFitButton.addEventListener("click", fitPreviewToCanvas);
   elements.exportMp4Button.addEventListener("click", () => { setExportPanelOpen(false); void exportMp4(); });
+  [elements.exportWidth, elements.exportHeight].forEach((input) => input.addEventListener("input", syncExportFrame));
   elements.exportToggleButton.addEventListener("click", () => setExportPanelOpen(elements.exportPanel.hidden));
   document.addEventListener("pointerdown", (event) => {
     if (!elements.exportPanel.hidden && !event.target.closest?.("#exportPanel,#exportToggleButton")) setExportPanelOpen(false);
@@ -2720,7 +2723,27 @@ function canvasExportSize() {
   return { width: evenSize(rect.width, 1280), height: evenSize(rect.height, 720) };
 }
 
+// Both size fields filled = an export frame on the canvas, in scene pixels,
+// centred where a background image sits. It follows zoom and pan.
+function exportFrameSize() {
+  const width = Number(elements.exportWidth.value), height = Number(elements.exportHeight.value);
+  if (!(width >= 16) || !(height >= 16)) return null;
+  return { width: evenSize(width, 16), height: evenSize(height, 16) };
+}
+
+function syncExportFrame() {
+  const size = exportFrameSize();
+  elements.exportFrame.hidden = !size;
+  if (!size) return;
+  const width = size.width * state.previewZoom, height = size.height * state.previewZoom;
+  Object.assign(elements.exportFrame.style, {
+    width: `${width}px`, height: `${height}px`,
+    marginLeft: `${state.canvasPanX - width / 2}px`, marginTop: `${state.canvasPanY - height / 2}px`,
+  });
+}
+
 function syncExportControls() {
+  syncExportFrame();
   const size = canvasExportSize();
   elements.exportWidth.placeholder = String(size.width);
   elements.exportHeight.placeholder = String(size.height);
@@ -2797,9 +2820,8 @@ async function exportMp4() {
   const host = window.parent && window.parent !== window ? window.parent : window;
   const api = host.electronAPI;
   const encoder = window.NovaFlowFxMp4;
-  const fallback = canvasExportSize();
-  const width = evenSize(elements.exportWidth.value, fallback.width);
-  const height = evenSize(elements.exportHeight.value, fallback.height);
+  const frame = exportFrameSize();
+  const { width, height } = frame || canvasExportSize();
   if (!encoder || !(await encoder.supported(width, height, EXPORT_FPS))) {
     setStatus(`当前浏览器不能编码 ${width} × ${height} 的 MP4，请换个尺寸或使用 Chrome / Edge`, true);
     return;
@@ -2821,9 +2843,16 @@ async function exportMp4() {
   busy?.begin(jobId, "正在导出 MP4…", 0);
   setStatus(`正在导出 MP4 · ${width} × ${height} · ${seconds.toFixed(2)}s`);
 
+  // A zoomed-out canvas is drawn small; record a frame at 100% so it stays sharp.
+  const zoomBefore = state.previewZoom;
+  if (frame && zoomBefore < 1) setPreviewZoom(1);
   const mount = elements.playerMount.getBoundingClientRect();
-  const fit = Math.max(mount.width / width, mount.height / height);
-  const region = { left: mount.left + (mount.width - width * fit) / 2, top: mount.top + (mount.height - height * fit) / 2, width: width * fit, height: height * fit };
+  const span = frame ? { width: width * state.previewZoom, height: height * state.previewZoom } : mount;
+  const region = {
+    left: frame ? mount.left + mount.width / 2 + state.canvasPanX - span.width / 2 : mount.left,
+    top: frame ? mount.top + mount.height / 2 + state.canvasPanY - span.height / 2 : mount.top,
+    width: span.width, height: span.height,
+  };
   const output = document.createElement("canvas");
   output.width = width;
   output.height = height;
@@ -2867,6 +2896,7 @@ async function exportMp4() {
       item.player.paused = paused;
       if (!paused && item.player.time && typeof item.player.time.update === "function") item.player.time.update();
     });
+    if (state.previewZoom !== zoomBefore) setPreviewZoom(zoomBefore);
     busy?.end(jobId);
     exportRunning = false;
     syncExportControls();

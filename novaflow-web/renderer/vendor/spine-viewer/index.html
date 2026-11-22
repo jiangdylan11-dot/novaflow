@@ -13,7 +13,7 @@
     </style>
     <link id="spine-runtime-style" rel="stylesheet" href="" />
     <link id="app-style" rel="stylesheet" href="styles.css?v=20260915-blend-backdrop" />
-    <link rel="stylesheet" href="foart-theme.css?v=20261123-tools-9" />
+    <link rel="stylesheet" href="foart-theme.css?v=20261123-tools-10" />
   </head>
   <body>
     <div class="app">
@@ -75,6 +75,7 @@
           <div id="sceneLayer" class="scene-layer">
             <img id="backgroundImage" class="stage-background" alt="" draggable="false" hidden />
           </div>
+          <div id="exportFrame" class="export-frame" hidden></div>
           <div id="emptyState" class="empty-state">
             <strong>加载 Spine 导出工程</strong>
             <span>可分批添加多个工程，并上传一张画布背景</span>
@@ -88,7 +89,7 @@
               <span>背景色</span>
               <input id="exportColor" type="color" value="#000000" title="没有背景图的地方用这个颜色填充" />
             </label>
-            <div class="export-row export-size" title="视频尺寸；画布里的内容按比例完整放入，时长按最长的动画计算">
+            <div class="export-row export-size" title="视频尺寸；填好后画布上出现导出框，框内就是导出的画面。留空导出整个画布。时长按最长的动画计算">
               <span>尺寸</span>
               <input id="exportWidth" class="export-number" type="number" min="16" max="3840" step="2" aria-label="导出宽度" />
               <i>×</i>
@@ -134,6 +135,6 @@
     <script src="vendor/novaflow-skel-import.js?v=3.7-roundtrip-1"></script>
     <script src="foart-select.js?v=20261030-select-1"></script>
     <script src="../../aifx-template-maker.mp4.js?v=20261123-spine-mp4"></script>
-    <script src="app.js?v=20261123-viewer-mp4-2"></script>
+    <script src="app.js?v=20261123-viewer-mp4-3"></script>
   </body>
 </html>

@@ -186,3 +186,5 @@ select[hidden] { display: none; }
 .export-number { width: 58px; height: 26px; padding: 4px 8px; border: 1px solid #363636; border-radius: 7px; background: #1b1b1b; color: #eaeaea; font-size: 12px; text-align: right; appearance: textfield; }
 .export-number::-webkit-inner-spin-button, .export-number::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .export-panel input:focus, .export-panel input:focus-visible, .export-panel button:focus-visible { outline: none; box-shadow: none; }
+.export-frame { position: absolute; z-index: 2; left: 50%; top: 50%; box-sizing: border-box; border: 1px dashed #d0d0d0; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .32); pointer-events: none; }
+.export-frame[hidden] { display: none; }
