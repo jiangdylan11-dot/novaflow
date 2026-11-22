@@ -537,6 +537,20 @@
   };
   root.FoartJsonFolder = { filesForJson, folderOf: jsonFolders.folderOf, remember: jsonFolders.remember };
 
+  // Every folder the user picks in this page is an allowed folder from then on: a JSON exported into it and
+  // imported later finds its atlas and pictures by itself (user 2026-11-22: 导出的 JSON 导入后没有自动指定文件夹).
+  // Done at the picker itself so every export path is covered, whichever script asks for the folder.
+  if (typeof root.showDirectoryPicker === 'function' && !root.showDirectoryPicker.__foartRemembers) {
+    const nativePicker = root.showDirectoryPicker;
+    const picker = async function (...args) {
+      const handle = await nativePicker.apply(root, args);
+      try { void jsonFolders.remember(handle).catch(() => {}); } catch (_) { /* the pick itself still stands */ }
+      return handle;
+    };
+    picker.__foartRemembers = true;
+    try { root.showDirectoryPicker = picker; } catch (_) { /* a locked-down window keeps the native picker */ }
+  }
+
   /**
    * 导入 PS 工程: pick the JSON Photoshop exported; its pictures come from the JSON's folder.
    * Several files picked at once (JSON + pictures) are taken as they are. Without the file
@@ -3253,9 +3267,6 @@
     }
     try {
       const handle = await root.showDirectoryPicker({ mode: 'readwrite' });
-      // an export folder is an allowed folder: a JSON exported into it and imported later finds its pictures
-      // by itself (user 2026-11-22: 导出的 Spine JSON 导入后没有自动指定文件夹)
-      try { void root.FoartJsonFolder.remember(handle); } catch (_) { /* the picker result still stands */ }
       directorySeq += 1;
       const dir = 'web-directory://' + directorySeq + '/' + handle.name;
       directoryHandles.set(dir, handle);
