@@ -565,25 +565,7 @@
     panel.hidden = true; clearPreview();
     if (previousFocus && previousFocus.isConnected) previousFocus.focus();
   }
-  // 仓库 opens the folder itself in Windows. No folder yet → pick one first; permission lapsed → ask again.
-  // The in-page list stays only as the fallback (no folder picker in this browser, or opening failed).
   async function open() {
-    if (root.showDirectoryPicker) {
-      try {
-        await ready;
-        if (!directory) await connect();
-        else if (permission !== 'granted') await authorize();
-        if (directory && permission === 'granted') {
-          folderTrail = []; lastOpenAt = 0;
-          await openFolder();
-          return { ok: true, result: { opened: true, mapped: true, folder: true } };
-        }
-        if (!directory && !lastError) return { ok: true, result: { opened: false, mapped: false } }; // picker cancelled
-      } catch (error) { lastError = '打开文件夹失败：' + error.message; }
-    }
-    return openPanel();
-  }
-  async function openPanel() {
     if (!panel) {
       const style = node('style', `
 #novaflow-local-warehouse{position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;font:13px/1.5 "Segoe UI",Tahoma,Geneva,Verdana,sans-serif;color:rgba(229,235,242,.92);color-scheme:dark;text-align:left}
