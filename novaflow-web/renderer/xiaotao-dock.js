@@ -45,8 +45,8 @@
 #foart-xiaotao-dock #nf-xiaotao-art-root .nf-xiaotao-greeting{display:none!important}
 #foart-xiaotao-runtime{position:fixed;top:0;right:20px;height:54px;z-index:32;display:flex;align-items:center}
 #foart-editor-host[hidden]~#foart-xiaotao-runtime{display:none}
-#foart-xiaotao-dock{transition:background-color 140ms linear}
-#foart-xiaotao-dock>*,#foart-xiaotao-runtime{transition:opacity 140ms linear}
+#foart-xiaotao-dock:not([data-booting]){transition:background-color 140ms linear}
+#foart-xiaotao-dock:not([data-booting])>*,#foart-xiaotao-runtime:not([data-booting]){transition:opacity 140ms linear}
 #foart-xiaotao-dock[data-booting]{background:#0b0d10}
 #foart-xiaotao-dock[data-booting]>*,#foart-xiaotao-runtime[data-booting]{opacity:0;pointer-events:none}
 .fxd-shade{position:fixed;z-index:33;display:none}
@@ -75,7 +75,8 @@
     }
     if (!sdoc.getElementById('foart-xiaotao-dock-style')) {const style = sdoc.createElement('style'); style.id = 'foart-xiaotao-dock-style'; style.textContent = CSS; sdoc.head.append(style);}
     sdoc.getElementById('foart-xiaotao-dock')?.remove(); sdoc.getElementById('foart-xiaotao-runtime')?.remove(); for (const node of sdoc.querySelectorAll('.fxd-shade')) node.remove();
-    const dock = sdoc.createElement('aside'); dock.id = 'foart-xiaotao-dock';
+    const loading = root.document.body.classList.contains('novaflow-boot-splash-active');
+    const dock = sdoc.createElement('aside'); dock.id = 'foart-xiaotao-dock'; if (loading) dock.setAttribute('data-booting', '');
     const resizer = sdoc.createElement('div'); resizer.className = 'fxd-resizer'; resizer.title = '拖动调整宽度';
     dock.append(resizer, host); // the chat keeps its own handlers; only its place on screen moves
     editorHost.after(dock);
@@ -94,7 +95,11 @@
 
     const context = () => {
       const active = root.document.querySelector('[data-novaflow-primary-entry="1"][data-novaflow-primary-active="1"]');
-      return (active?.getAttribute('data-novaflow-primary-label') || '') === '动画' ? 'animation' : 'main';
+      if (active) return (active.getAttribute('data-novaflow-primary-label') || '') === '动画' ? 'animation' : 'main';
+      // nothing active yet (the editor is still loading): the section named in the address decides, so the
+      // 动画 editor never shows the chat open for a moment and then closes it
+      let surface = ''; try {surface = new URL(shell.location.href).searchParams.get('surface') || '';} catch {}
+      return surface === 'animation' ? 'animation' : 'main';
     };
     let current = context(), applying = false;
     function layout() {
@@ -116,7 +121,8 @@
       layout();
     }).observe(panel, {attributes:true, attributeFilter:['hidden']});
     setOpen(state.open[current]);
-    root.setInterval(() => {const next = context(); if (next !== current) {current = next; setOpen(state.open[current]);}}, 300);
+    const syncContext = () => {const next = context(); if (next !== current) {current = next; setOpen(state.open[current]);}};
+    root.setInterval(syncContext, 300);
     shell.addEventListener('resize', layout);
 
     const bootStyle = root.document.createElement('style'); root.document.head.append(bootStyle);
@@ -125,7 +131,7 @@
     // the screen's right edge. The original stays in the editor (hidden) and gets every click.
     const RUNTIME = 'novaflow-topbar-ai-runtime-status';
     const hide = root.document.createElement('style'); hide.textContent = '#' + RUNTIME + '{visibility:hidden!important}'; root.document.head.append(hide);
-    const runtime = sdoc.createElement('div'); runtime.id = 'foart-xiaotao-runtime';
+    const runtime = sdoc.createElement('div'); runtime.id = 'foart-xiaotao-runtime'; if (loading) runtime.setAttribute('data-booting', '');
     runtime.style.font = root.getComputedStyle(root.document.querySelector('.nf-topbar') || root.document.body).font;
     editorHost.after(runtime);
     let source = null, sourceWatch = null;
@@ -180,6 +186,7 @@
     let bootTimer = 0;
     const boot = () => {
       const on = booting();
+      syncContext(); // open or collapsed is decided before anything is shown
       for (const node of [dock, runtime]) if (node.hasAttribute('data-booting') !== on) node.toggleAttribute('data-booting', on);
       const css = on ? '#novaflow-boot-splash{right:-' + (parseFloat(dock.style.getPropertyValue('--fxd-width')) || DEFAULT) + 'px!important}' : '';
       if (bootStyle.textContent !== css) bootStyle.textContent = css;
