@@ -13204,7 +13204,9 @@
           const how = offset ? '（偏移）' : shift ? '（移位）' : ''
           // 偏移 turns the whole timeline of every picked key round the loop (Spine), not the picked keys alone
           const moving = offset ? [...new Set(keys.map((k) => pathId(k.path)))].flatMap((id) => { const path = JSON.parse(id); return (keyList(path) || []).map((k) => ({ path, time: k.time || 0 })) }) : keys
-          edit(`已移动 ${moving.length} 个关键帧 ${g.df > 0 ? '+' : ''}${g.df} 帧${how}`, (j) => Ops.moveKeys(j, state.anim, moving, g.df / FPS, { shift, offset }), (r) => { state.dope.keySel = r.keys })
+          // 移位 carries the later keys along but, like Spine, only the keys the user picked stay picked
+          const picked = (r) => (shift && !offset) ? r.keys.filter((m) => keys.some((k) => pathId(k.path) === pathId(m.path) && Math.abs((k.time || 0) + g.df / FPS - (m.time || 0)) < 1e-4)) : r.keys
+          edit(`已移动 ${moving.length} 个关键帧 ${g.df > 0 ? '+' : ''}${g.df} 帧${how}`, (j) => Ops.moveKeys(j, state.anim, moving, g.df / FPS, { shift, offset }), (r) => { state.dope.keySel = picked(r) })
         }
         return
       }
