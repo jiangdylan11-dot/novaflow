@@ -222,6 +222,16 @@ test('sequence exports merge held frames even when an old saved setting turned i
   assert.equal(settings.dedupe, true); assert.equal(settings.scale, 50);
 });
 
+test('a loop that comes back to its first pose reuses the first picture; a moved pose never does', async () => {
+  // 2026-11-22 Dylan: 0、37、38 在我肉眼里看基本是一样的
+  const W = 256, H = 256;
+  const pose = (cx, noise) => { const px = new Uint8Array(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (Math.hypot(x - cx, y - 128) < 60) px.set([200 + ((x * 7 + y * 13 + noise) % 9), 120, 60, 255], (y * W + x) * 4); return px; };
+  const clip = [pose(100, 0), pose(116, 1), pose(132, 2), pose(116, 3), pose(100, 4)];   // out and back; the way back repeats the poses with new flicker
+  const { result, json } = await output({ baseName: 'loop', version: '3.8', fps: 10 }, clip.map(px => [px, W, H]));
+  assert.equal(result.regions, 3);
+  assert.deepEqual(json.animations.animation.slots.slot.attachment.map(k => k.name), ['loop_0000', 'loop_0001', 'loop_0002', 'loop_0001', 'loop_0000', 'loop_0000']);
+});
+
 test('a held frame with a few codec specks still merges; a 1% change stays its own picture', async () => {
   const size = 40, base = new Uint8Array(size * size * 4).fill(200);
   const specks = Uint8Array.from(base); for (let i = 0; i < 7; i++) specks.set([0, 0, 0, 255], (i * 211 % (size * size)) * 4);   // 7 of 1600 pixels = 0.44%
@@ -286,8 +296,9 @@ test('held copies that came back through a lossy clip still merge; a small real 
   // A fringe pixel (alpha 2) whose unpremultiplied RGB flips between 0 and 255 is invisible and never a change.
   const fringe = noise(13); for (let x = 0; x < 64; x++) { const i = x * 4; fringe[i] = 255 - base[i]; fringe[i + 1] = 255 - base[i + 1]; fringe[i + 2] = 255 - base[i + 2]; fringe[i + 3] = 2; base[i + 3] = 1; }
   const { result, json } = await output({ baseName: 'clip', version: '3.8', fps: 10, packed: true }, [[base, 64, 64], [noise(13), 64, 64], [fringe, 64, 64], [blink, 64, 64], [noise(13), 64, 64]]);
-  assert.equal(result.regions, 3);
-  assert.deepEqual(json.animations.animation.slots.slot.attachment.map(key => key.name), ['clip_0000', 'clip_0001', 'clip_0002', 'clip_0000']);
+  // the last copy comes back to the first picture (not just the one before it); the blink stays its own picture
+  assert.equal(result.regions, 2);
+  assert.deepEqual(json.animations.animation.slots.slot.attachment.map(key => key.name), ['clip_0000', 'clip_0001', 'clip_0000', 'clip_0000']);
 });
 
 test('atlas scale shrinks the packed pixels only; attachments keep the source size and the 3.8 runtime maps the region', async () => {

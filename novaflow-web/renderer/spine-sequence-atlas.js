@@ -47,6 +47,39 @@
     // a new picture; any real move changes 1% to 40% of the covered pixels.
     return far <= covered * 0.005 && sum <= covered * 8;
   }
+  // Look-alike frames anywhere in the clip (a loop's last frames back at its first pose, a pose the motion returns to):
+  // compared on a coarse premultiplied thumbnail, so AI flicker in fine texture averages out while any change of pose
+  // or shape still moves whole cells. Measured on 864x1184 AI clips (2026-11-22, Dylan: 0、37、38 肉眼基本一样): look-alike
+  // pairs (a loop's end vs its start, a held mouth) have 0–5% of cells off by more than 16 levels and at most 0.3% off by
+  // more than 48; real steps have 5–55% off, and a small but real change (a blink, a turned hand) puts 1% or more of the
+  // cells over 48 even when the rest of the picture holds still.
+  function thumbnail(rgba, width, height) {
+    const k = Math.max(1, Math.floor(Math.min(width, height) / 128)), w = Math.floor(width / k), h = Math.floor(height / k), out = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let r = 0, g = 0, b = 0, a = 0;
+      for (let yy = y * k; yy < y * k + k; yy++) for (let xx = x * k; xx < x * k + k; xx++) {
+        const i = (yy * width + xx) * 4, alpha = rgba[i + 3];
+        r += rgba[i] * alpha; g += rgba[i + 1] * alpha; b += rgba[i + 2] * alpha; a += alpha;
+      }
+      const n = k * k, o = (y * w + x) * 4;
+      out[o] = r / n / 255; out[o + 1] = g / n / 255; out[o + 2] = b / n / 255; out[o + 3] = a / n;
+    }
+    return out;
+  }
+  function lookAlike(a, b) {
+    if (a.length !== b.length) return Infinity;
+    let covered = 0, off = 0, big = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      if (Math.max(a[i + 3], b[i + 3]) <= 8) continue;
+      covered++;
+      const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]), Math.abs(a[i + 3] - b[i + 3]));
+      if (d > 16) off++;
+      if (d > 48) big++;
+    }
+    if (!covered) return 0;
+    return big > covered * 0.005 ? Infinity : off / covered;
+  }
+  const LOOK_ALIKE = 0.05;
   // A key is dropped when it shows the same region as the key before it; the last key always stays so the duration is unchanged.
   const collapseKeys = (keys, same) => keys.filter((key, i) => i === 0 || i === keys.length - 1 || !same(key, keys[i - 1]));
   // Spine's dopesheet and the Foart editor step at 30 frames a second: every key lands on one of those frames.
@@ -374,19 +407,27 @@
   }
   function createWriter(options) {
     const settings = normalizeSettings(options.settings), baseName = options.exactBaseName ? String(options.baseName) : safeName(options.baseName), packed = options.packed === true;
-    const frames = [], pages = [], names = new Set(), seen = new Map(), counters = new Map();
+    const frames = [], pages = [], names = new Set(), seen = new Map(), counters = new Map(), thumbs = [];
     let pixels = null, free = [], regions = [], usedWidth = 0, usedHeight = 0, finished = false, disposed = false, busy = false, previous = null;
     const checkpoint = createCooperator(options.signal, () => disposed);
     // Unique frames are numbered consecutively per name prefix so native Sequences stay contiguous after duplicates drop out.
     function describe(name, rgba, width, height, sourceWidth, sourceHeight) {
       const match = /^(.*?)(\d+)$/.exec(name), prefix = match ? match[1] : name;
       const key = settings.dedupe ? `${prefix}|${pixelKey(rgba, width, height)}` : null;
-      const twin = key && (seen.get(key) || (previous && previous.frame.prefix === prefix && previous.width === width && previous.height === height && nearlyIdentical(rgba, previous.rgba) ? previous.frame : null));
+      const thumb = key ? thumbnail(rgba, width, height) : null;
+      let twin = key && (seen.get(key) || (previous && previous.frame.prefix === prefix && previous.width === width && previous.height === height && nearlyIdentical(rgba, previous.rgba) ? previous.frame : null));
+      if (key && !twin) {
+        let best = LOOK_ALIKE;
+        for (const kept of thumbs) if (kept.frame.prefix === prefix && kept.width === width && kept.height === height) {
+          const off = lookAlike(thumb, kept.thumb);
+          if (off <= best) { best = off; twin = kept.frame; }
+        }
+      }
       if (twin) return { name, originalWidth: sourceWidth, originalHeight: sourceHeight, prefix, index: twin.index, region: twin.region, unique: false };
       const index = counters.has(prefix) ? counters.get(prefix) : match ? Number(match[2]) : 0;
       counters.set(prefix, index + 1);
       const frame = { name, originalWidth: sourceWidth, originalHeight: sourceHeight, prefix, index, region: match && key ? prefix + String(index).padStart(match[2].length, '0') : name, unique: true };
-      if (key) { seen.set(key, frame); previous = { frame, rgba: Uint8Array.from(rgba), width, height }; }
+      if (key) { seen.set(key, frame); previous = { frame, rgba: Uint8Array.from(rgba), width, height }; thumbs.push({ frame, thumb, width, height }); }
       return frame;
     }
     const px = Math.ceil(settings.paddingX / 2), py = Math.ceil(settings.paddingY / 2);
