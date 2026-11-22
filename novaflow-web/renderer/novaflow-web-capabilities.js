@@ -3253,6 +3253,9 @@
     }
     try {
       const handle = await root.showDirectoryPicker({ mode: 'readwrite' });
+      // an export folder is an allowed folder: a JSON exported into it and imported later finds its pictures
+      // by itself (user 2026-11-22: 导出的 Spine JSON 导入后没有自动指定文件夹)
+      try { void root.FoartJsonFolder.remember(handle); } catch (_) { /* the picker result still stands */ }
       directorySeq += 1;
       const dir = 'web-directory://' + directorySeq + '/' + handle.name;
       directoryHandles.set(dir, handle);

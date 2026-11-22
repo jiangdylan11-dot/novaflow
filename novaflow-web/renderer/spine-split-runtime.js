@@ -13621,6 +13621,7 @@
       }
       if (typeof window.showDirectoryPicker !== 'function') throw new Error('导出目录不可写')
       const root = await window.showDirectoryPicker({ mode: 'readwrite' })
+      try { void window.FoartJsonFolder?.remember?.(root) } catch {}
       const dir = await root.getDirectoryHandle(payload.baseName, { create: true })
       const images = await dir.getDirectoryHandle('images', { create: true })
       const masks = await dir.getDirectoryHandle('masks', { create: true })
