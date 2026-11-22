@@ -57,20 +57,37 @@
     // Generated clips can have a padded canvas whose green differs from the
     // actual video rectangle. Learn that change from both image borders on
     // each row, never from the subject or the light surrounding it.
+    const both = [], lefts = [], rights = [], diffs = new Float32Array(h);
     for (let y = 0; y < h; y++) {
       const samples = [[], [], []];
       for (let j = 0; j < 16; j++) for (const x of [Math.floor(j * band / 16), w - 1 - Math.floor(j * band / 16)]) {
         const i = (y * w + x) * 4;
         for (let c = 0; c < 3; c++) samples[c].push(data[i + c] / 255);
       }
-      let b = samples.map(v => [...v].sort((a, b) => a - b)).map(v => (v[15] + v[16]) / 2);
-      // A cast shadow reaching one border darkened that side's samples, and with them the whole
-      // row's screen: the shadow came out lighter along those rows, a horizontal streak (user,
-      // 2026-11-21). A shadow only darkens, so when the two borders disagree the brighter side is
-      // the screen.
+      both.push(samples.map(v => [...v].sort((a, b) => a - b)).map(v => (v[15] + v[16]) / 2));
       const side = s => samples.map(v => { const part = v.filter((_, k) => k % 2 === s).sort((a, b) => a - b); return (part[7] + part[8]) / 2; });
-      const left = side(0), right = side(1);
-      if (Math.abs(left[key] - right[key]) > .03) b = left[key] > right[key] ? left : right;
+      lefts.push(side(0)); rights.push(side(1)); diffs[y] = lefts[y][key] - rights[y][key];
+    }
+    // A cast shadow reaching one border darkened that side's samples, and with them the whole row's
+    // screen: the shadow came out lighter along those rows, a horizontal streak (user, 2026-11-21).
+    // Taking the other border instead painted a grey band across a screen that is brighter on one
+    // side, and cut the shadow straight at the border (绿胜利, 2026-11-23). The usual left/right
+    // difference of this screen is learnt from the rows nobody covers; a row that departs from it
+    // has its darker side rebuilt from the other side and the nearest clean row's difference.
+    const sorted = [...diffs].sort((a, b) => a - b), usual = sorted[Math.floor(h / 2)];
+    const clean = y => Math.abs(diffs[y] - usual) <= .03;
+    for (let y = 0; y < h; y++) {
+      let b = both[y];
+      if (!clean(y)) {
+        let ref = -1;
+        for (let d = 1; d < h && ref < 0; d++) { if (y - d >= 0 && clean(y - d)) ref = y - d; else if (y + d < h && clean(y + d)) ref = y + d; }
+        if (ref >= 0) {
+          const shadowLeft = diffs[y] < usual, lit = shadowLeft ? rights[y] : lefts[y];
+          const offset = [0, 1, 2].map(c => lefts[ref][c] - rights[ref][c]);
+          const rebuilt = lit.map((v, c) => shadowLeft ? v + offset[c] : v - offset[c]);
+          b = lit.map((v, c) => (v + rebuilt[c]) / 2);
+        }
+      }
       const valid = Math.max(...b.map((v, c) => Math.abs(v - bg[c]))) < .16
         && b[key] - Math.max(...other.map(c => b[c])) > .5 * (bg[key] - Math.max(...other.map(c => bg[c])));
       rows.set(valid ? b : bg, y * 3);
