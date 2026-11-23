@@ -163,8 +163,15 @@ def main():
                 continue
             near = cv2.GaussianBlur(cv2.dilate(blk.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(np.float32), (0, 0), .8)[..., None]
             g2 = Image.fromarray((src * near + GREY * (1 - near)).clip(0, 255).astype(np.uint8)).resize((gw, gh), Image.LANCZOS)
+            # the exact words, read from the screen (a faded or cut last letter is otherwise redrawn as another letter)
+            bx_, by_, bw_, bh_ = st[i, :4]; fw = store / ("words%d.png" % i)
+            wc = crop.crop((max(0, bx_ - 6), max(0, by_ - 6), min(w, bx_ + bw_ + 6), min(h, by_ + bh_ + 6)))
+            wc = wc.resize((max(64, wc.width * 3), max(32, wc.height * 3)), Image.LANCZOS); wc.thumbnail((1024, 512)); wc.save(fw)
+            wtxt, _ = lab.caption(str(fw), "Read the text written in this picture. Reply with the characters only, nothing else.", 24)
+            wtxt = re.sub(r"[^A-Za-z0-9 .,:!%+x×¥$€-]", "", wtxt).strip()[:40] if not re.search(r"[\u4e00-\u9fff]", wtxt) else ""
+            says = (' The lettering reads exactly: "%s".' % wtxt) if len(wtxt) >= 2 else ""
             for seed in (86417, 86418, 86419):
-                im = gen(com, g2, P_TEXT, seed, store)
+                im = gen(com, g2, P_TEXT + says, seed, store)
                 if im is None:
                     continue
                 r2 = np.asarray(im.convert("RGBA").resize((w, h), Image.LANCZOS)).astype(np.float32); a2 = r2[..., 3] > 128
@@ -178,8 +185,8 @@ def main():
     # 4. a framed icon: its tile and the picture standing on it become two assets (the picture drawn on its own canvas
     #    with room, so what the tile's edge cut off continues past it)
     outs = []        # (name, canvas-size RGBA image) or (name, (big, px0, py0))
-    def one(g_, pr):
-        im_ = gen(com, g_, pr + T, 86417, store)
+    def one(g_, pr, seed=86417):
+        im_ = gen(com, g_, pr + T, seed, store)
         return im_
     for name, e in entries:
         base = np.asarray(e).astype(np.float32); bal = base[..., 3] > 128
@@ -199,6 +206,7 @@ def main():
             pl = np.asarray(im_pl.convert("RGBA").resize((w, h), Image.LANCZOS)).astype(np.float32); pla = pl[..., 3] > 128
             both_ = pla & bal
             changed = float((np.abs(pl[..., :3] - base[..., :3]).mean(2)[both_] > 40).mean()) if both_.sum() else 0
+            log.append(('tile try', round(both_.sum() / max(1, bal.sum()), 2), round(changed, 2), round(pla.sum() / max(1, bal.sum()), 2)))
             if both_.sum() > .55 * bal.sum() and .12 < changed < .9 and pla.sum() < 1.25 * bal.sum() and both_.sum() > .8 * pla.sum():
                 rm = 8; s3 = min(2.0, 620 / tw3, 620 / th3)          # no room: pasted back it must equal the screen, nothing is drawn past the tile
                 cw3, ch3 = round((tw3 + 2 * rm) * s3 / 32) * 32, round((th3 + 2 * rm) * s3 / 32) * 32
@@ -206,23 +214,36 @@ def main():
                 tile3 = Image.fromarray((sub[..., :3] * sa3 + GREY * (1 - sa3)).clip(0, 255).astype(np.uint8)).resize((round(tw3 * s3), round(th3 * s3)), Image.LANCZOS)
                 g4 = Image.new("RGB", (cw3, ch3), (GREY,) * 3); ox3, oy3 = (cw3 - tile3.width) // 2, (ch3 - tile3.height) // 2
                 g4.paste(tile3, (ox3, oy3))
-                im4 = one(g4, "Remove the backing tile and frame from this game asset. Output only the main picture standing on it (character, gem, "
-                              "icon or object), clean and whole inside the tile's area: paint in what the frame covered. What is visible stays "
-                              "exactly as it is, same size and position.")
-                if im4 is not None:
-                    r4 = np.asarray(im4.convert("RGBA").resize((cw3, ch3), Image.LANCZOS))
-                    big = np.asarray(Image.fromarray(r4, "RGBA").resize((round(cw3 / s3), round(ch3 / s3)), Image.LANCZOS)).astype(np.float32)
-                    px0, py0 = tx0 - round(ox3 / s3), ty0 - round(oy3 / s3)
-                    pc = np.zeros((h, w, 4), np.float32)
-                    sx0, sy0, sx1, sy1 = max(0, px0), max(0, py0), min(w, px0 + big.shape[1]), min(h, py0 + big.shape[0])
-                    pc[sy0:sy1, sx0:sx1] = big[sy0 - py0:sy1 - py0, sx0 - px0:sx1 - px0]
-                    pca = pc[..., 3] > 128; vis = pca & bal
-                    ok_pic = vis.sum() > .5 * pca.sum() and pca.sum() > .12 * bal.sum()
-                    same_pic = float(np.median(np.abs(pc[..., :3] - base[..., :3]).mean(2)[vis])) if vis.sum() else 99
-                    same_pl = float(np.median(np.abs(pc[..., :3] - pl[..., :3]).mean(2)[pca & pla])) if (pca & pla).sum() else 99
-                    if ok_pic and same_pic < 22 and same_pl > 25:
-                        outs.append((name[:20] + " 底框", Image.fromarray(pl.clip(0, 255).astype(np.uint8), "RGBA")))
-                        outs.append((name[:20] + " 主体", (big, px0, py0))); done = True
+                # the picture alone; when a try still carries the plate (a round button keeps its disc), it is asked for again in
+                # stronger words
+                tries = (("Remove the backing tile and frame from this game asset. Output only the main picture standing on it (character, gem, "
+                          "icon or object), clean and whole inside the tile's area: paint in what the frame covered. What is visible stays "
+                          "exactly as it is, same size and position.", 86417),
+                         ("Keep only the emblem, character or object that sits on top of this button or tile, exactly as it is drawn, same size and "
+                          "position. Remove the whole button or tile behind it: its disc, plate, rim, bevel and any arrows or marks printed on the "
+                          "plate are all transparent.", 86417),
+                         ("Keep only the emblem, character or object that sits on top of this button or tile, exactly as it is drawn, same size and "
+                          "position. Remove the whole button or tile behind it: its disc, plate, rim, bevel and any arrows or marks printed on the "
+                          "plate are all transparent.", 86418))
+                for pr4, seed4 in tries:
+                    if done:
+                        break
+                    im4 = one(g4, pr4, seed4)
+                    if im4 is not None:
+                        r4 = np.asarray(im4.convert("RGBA").resize((cw3, ch3), Image.LANCZOS))
+                        big = np.asarray(Image.fromarray(r4, "RGBA").resize((round(cw3 / s3), round(ch3 / s3)), Image.LANCZOS)).astype(np.float32)
+                        px0, py0 = tx0 - round(ox3 / s3), ty0 - round(oy3 / s3)
+                        pc = np.zeros((h, w, 4), np.float32)
+                        sx0, sy0, sx1, sy1 = max(0, px0), max(0, py0), min(w, px0 + big.shape[1]), min(h, py0 + big.shape[0])
+                        pc[sy0:sy1, sx0:sx1] = big[sy0 - py0:sy1 - py0, sx0 - px0:sx1 - px0]
+                        pca = pc[..., 3] > 128; vis = pca & bal
+                        ok_pic = vis.sum() > .5 * pca.sum() and pca.sum() > .12 * bal.sum()
+                        same_pic = float(np.median(np.abs(pc[..., :3] - base[..., :3]).mean(2)[vis])) if vis.sum() else 99
+                        same_pl = float(np.median(np.abs(pc[..., :3] - pl[..., :3]).mean(2)[pca & pla])) if (pca & pla).sum() else 99
+                        log.append(('picture try', bool(ok_pic), round(same_pic, 1), round(same_pl, 1), round(pca.sum() / max(1, bal.sum()), 2)))
+                        if ok_pic and same_pic < 22 and same_pl > 25:
+                            outs.append((name[:20] + " 底框", Image.fromarray(pl.clip(0, 255).astype(np.uint8), "RGBA")))
+                            outs.append((name[:20] + " 主体", (big, px0, py0))); done = True
         if not done:
             outs.append((name, e))
     # lettering on top

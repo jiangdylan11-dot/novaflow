@@ -325,9 +325,38 @@ def main():
                 rgb_ = np.clip(tile_r[..., :3] + off, 0, 255)
                 al_ = tile_r[..., 3]
                 layers[ti] = ("底框", np.dstack([rgb_, al_]), layers[ti][2], layers[ti][3])
-        stack = np.zeros((h, w, 4), np.float32)
-        for _, r, _, _ in layers:
-            al = r[..., 3:] / 255; stack[..., :3] = stack[..., :3] * (1 - al) + r[..., :3] * al; stack[..., 3:] = np.maximum(stack[..., 3:], r[..., 3:])
+        def stacked(ls):
+            st_ = np.zeros((h, w, 4), np.float32)
+            for _, r, _, _ in ls:
+                al = r[..., 3:] / 255; st_[..., :3] = st_[..., :3] * (1 - al) + r[..., :3] * al; st_[..., 3:] = np.maximum(st_[..., 3:], r[..., 3:])
+            return st_
+        # a small part in front that is neither frame, figure nor lettering (a lock on the frame, a badge): the vision model is
+        # asked whether the icon has one; it is drawn in place as its own layer and kept only if, pasted back, it makes that
+        # spot match the icon
+        if "底框" in [n for n, _, _, _ in layers] and "主体" in [n for n, _, _, _ in layers]:
+            st0 = stacked(layers)
+            ans, _ = lab.caption(str(f), "Besides its frame, its one main character or object and its lettering, does this game icon show another small "
+                                 "separate object in front, such as a padlock, badge, coin, key or gem? Reply ONLY with its name and where it is "
+                                 "(for example: padlock, bottom centre) or the word NONE.", 16)
+            ans = re.sub(r"[^A-Za-z ,-]", "", ans).strip()
+            print("accessory asked:", ans, flush=True)
+            if ans and "none" not in ans.lower() and len(ans) < 60:
+                what, _, where = ans.partition(","); where = where.strip() or "front"
+                for seed in (86417, 86418, 86419):
+                    imr = gen(com, guide, "Keep only the small %s at the %s of this game icon, complete and clean, exactly as it is drawn there. Remove the tile, the "
+                              "frame, the main figure and every letter: everything else is fully transparent." % (what.strip(), where) + T, seed, store)
+                    if imr is None:
+                        continue
+                    r = np.asarray(imr.convert("RGBA").resize((w, h), Image.LANCZOS)).astype(np.float32); ra = r[..., 3] > 128
+                    nC = cv2.connectedComponentsWithStats(cv2.morphologyEx(ra.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), 8)[2]
+                    if not (.004 * la.sum() < ra.sum() < .15 * la.sum()) or (ra & la).sum() < .9 * ra.sum() or (len(nC) > 1 and nC[1:, 4].max() < .85 * ra.sum()):
+                        continue
+                    al = r[..., 3:] / 255; tryc = st0[..., :3] * (1 - al) + r[..., :3] * al
+                    e1 = float(np.abs(tryc - A[..., :3]).mean(2)[ra].mean()); e0 = float(np.abs(st0[..., :3] - A[..., :3]).mean(2)[ra].mean())
+                    print("accessory try %.1f -> %.1f" % (e0, e1), flush=True)
+                    if e0 > 22 and e1 < .7 * e0:
+                        layers = [l_ for l_ in layers if l_[0] != "文字"] + [("配件", r, 0.0, 1.0)] + [l_ for l_ in layers if l_[0] == "文字"]; break
+        stack = stacked(layers)
         cov = (stack[..., 3] > 128) & la
         dif = np.abs(stack[..., :3] - A[..., :3]).mean(2)
         pb = float(dif[cov].mean()) if cov.any() else 99; bad = float((cv2.GaussianBlur(dif, (0, 0), 2)[cov] > 30).mean()) if cov.any() else 1

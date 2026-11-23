@@ -82,9 +82,17 @@ def handle(payload, comfy_root, models_dir, progress=lambda text: None):
                         bx, by, bw, bh = boxes[i]
                         return max(0, min(bx + bw, r["x"] + r["w"]) - max(bx, r["x"])) * max(0, min(by + bh, r["y"] + r["h"]) - max(by, r["y"]))
                     own = [max(srcs, key=cover)] if len(srcs) > 1 else srcs
-                    if r["name"] not in ("底框", "主体", "文字", "整体", "投影", "光效"):      # a part drawn from the screen: named by its role
+                    for role in ("底框", "主体"):                      # "<what it is> 底框" from a button taken apart
+                        if r["name"].endswith(" " + role):
+                            r["name"] = role
+                    if r["name"] not in ("底框", "主体", "配件", "文字", "整体", "投影", "光效"):      # a part drawn from the screen: named by its role
                         n_plate[own[0]] = n_plate.get(own[0], 0) + 1; r["name"] = "底板 %d" % n_plate[own[0]]
                     layers.append(dict(name=r["name"], group="对象拆分", x=r["x"], y=r["y"], width=r["w"], height=r["h"], dataUrl=_data_url(r["png"]), source=own))
+            # a picked layer that came back as one piece was not taken apart: it stays as it was
+            per = {}
+            for l in layers:
+                per.setdefault(l["source"][0], []).append(l)
+            layers = [l for l in layers if len(per[l["source"][0]]) > 1 or l["name"] in ("底框", "主体", "文字")]
             if not layers:
                 raise RuntimeError("这些图层没有可拆分的内容")
             return dict(visualSchema="nf.ui.layers.v1", mode=mode, size=list(screen.size), layers=layers, seconds=round(time.monotonic() - t0, 1))

@@ -66,18 +66,25 @@ def main():
             _, rows = export(f, d / ("layers%d" % k), offset=(l.left - 44, l.top - 44))
             pb = [ln for ln in out.splitlines() if "PASTE-BACK" in ln]
             results.append(dict(source=[i], psd=str(f), layers=rows, note=(pb[k].split("PASTE-BACK")[1].strip()[:60] if k < len(pb) else "")))
-    if other:
-        d = work / ("fine_" + "_".join("%02d" % i for i in other))
-        out, err = run([str(here / "fine_parts.py"), img, str(psd_path), str(d), "0,0,1,1"], env=dict(FINE_IDS=",".join(str(i) for i in other)))
-        f = d / "细拆.psd"
-        if f.exists():
-            mg = 24
-            x0 = max(0, min(L[i].left for i in other) - mg); y0 = max(0, min(L[i].top for i in other) - mg)
-            _, rows = export(f, d / "layers", offset=(x0, y0))
-            pb = [ln for ln in out.splitlines() if "PASTE-BACK" in ln]
-            results.append(dict(source=other, psd=str(f), layers=rows, note=(pb[0][:90] if pb else "")))
-        else:
-            results.append(dict(source=other, error=(err or out)[-300:]))
+    # picked layers that touch or overlap are taken apart together (a bar and the buttons on it); the others each alone,
+    # at their own full size
+    groups = []
+    for i in other:
+        near = [g for g in groups if any(L[i].left - 12 < L[j].right and L[j].left - 12 < L[i].right and L[i].top - 12 < L[j].bottom and L[j].top - 12 < L[i].bottom for j in g)]
+        merged = [i] + [j for g in near for j in g]
+        groups = [g for g in groups if g not in near] + [merged]
+    for other in groups:
+            d = work / ("fine_" + "_".join("%02d" % i for i in other))
+            out, err = run([str(here / "fine_parts.py"), img, str(psd_path), str(d), "0,0,1,1"], env=dict(FINE_IDS=",".join(str(i) for i in other)))
+            f = d / "细拆.psd"
+            if f.exists():
+                mg = 24
+                x0 = max(0, min(L[i].left for i in other) - mg); y0 = max(0, min(L[i].top for i in other) - mg)
+                _, rows = export(f, d / "layers", offset=(x0, y0))
+                pb = [ln for ln in out.splitlines() if "PASTE-BACK" in ln]
+                results.append(dict(source=other, psd=str(f), layers=rows, note=(pb[0][:90] if pb else "")))
+            else:
+                results.append(dict(source=other, error=(err or out)[-300:]))
     emit(dict(ok=True, results=results, seconds=round(time.monotonic() - t0, 1)))
 
 
