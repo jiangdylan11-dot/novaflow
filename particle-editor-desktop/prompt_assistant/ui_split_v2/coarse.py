@@ -24,6 +24,7 @@ import ui_split_psd
 
 URL = COMFY_URL
 P_BG = "在原图基础上移除所有游戏界面、转轴盘面和符号、面板、文字、按钮，以及站在场景前面的角色、动物和车辆。只保留完整的场景背景，补全被遮挡的部分。"
+P_LEFT = "移除画面中间的物体（成堆的东西、道具、角色或界面元素），把它原来占据的位置补成与周围一致的地面和背景。画面其余部分保持不变。"
 P_BG_KEEP = "在原图基础上移除所有游戏界面、转轴盘面和符号、面板、文字、按钮，以及站在场景前面的角色、动物和车辆。场景本身原有的景物（建筑、门楼、栏杆、月亮、灯火、地面上的东西）全部保持原样不动，只补全被遮挡的部分，得到完整的场景背景。"
 P_FG = ("删除转轴盘面的底色、格子和格线，以及所有场景、背景、地面和角色。仅保留原位置的每一个游戏界面元素：每一个转轴符号（包括它们自带的"
         "相框、文字和超出格子的部分）、横幅、标题牌、按钮、按钮下面的文字标签、面板和界面文字，完整保留每个图案。把背景直接改成透明通道。"
@@ -422,15 +423,6 @@ def main():
     for p in props:
         p["alpha"] = seg.matte(src, p["mask"])
     seg.close(); tick("parts")
-    # ---- what is still standing in the background (an element or figure the pass did not take out) goes out
-    left = np.zeros((H, W), bool); nleft = 0
-    for e in ui + props:
-        core = mor(e["mask"], cv2.MORPH_ERODE, 3)
-        if core.sum() > 80 and float(np.median(np.abs(bgf[core] - srcf[core]).mean(1))) < (40 if e["kind"] == "fig" else 22):
-            left |= mor(e["mask"], cv2.MORPH_DILATE, 12 if e["kind"] == "fig" else 10); nleft += 1
-    if left.any():
-        bg = com.remove(bg, left, 4242); bgf = bg.astype(np.float32); tick("bgfix")
-    Image.fromarray(bg).save(out / "background.png")
     # ---- sprites: everything opaque is redrawn clean in a few packed sheets
     PAS = dict(fg=fg)
     items = []
@@ -465,7 +457,9 @@ def main():
             g = rgb * a[..., None] + GREY * (1 - a[..., None])
             it["crop"] = Image.fromarray(g.clip(0, 255).astype(np.uint8)); it["ref"] = a > .5
         items.append(it)
-    sheets = pack([it for it in items if "crop" in it])
+    solo = lambda it: (it["e"]["kind"] == "fig" and it["e"].get("hidden") and it["e"].get("why") != "heap"
+                       and __import__("os").environ.get("COARSE_COMPLETE") != "0")
+    sheets = pack([it for it in items if "crop" in it and not solo(it)])
     store = out / "sheetcache"; store.mkdir(exist_ok=True)
     for si, sh in enumerate(sheets):
         Wd = 1024; Hd = max(256, math.ceil((max(p["y"] + p["h"] for p in sh) + 28) / 32) * 32)
@@ -498,6 +492,7 @@ def main():
             ok = best[0] > (.9 if (it["e"]["kind"] == "fig" or it["e"].get("hidden")) else .8) and same < 30 and grow < 1.6
             if ok:
                 it["sprite"] = spr
+    tick("sheets")
     # ---- what is cut off or covered (a train behind a heap, a bar under a button): the packed sheet redraws it as cut,
     # so each such piece is drawn once more on its own, with room around it and a prompt that says what to finish
     WHAT = dict(actor="character, animal or vehicle", heap="pile of objects", lost="object")
@@ -536,8 +531,8 @@ def main():
             same = float(np.abs(spr[..., :3][both].astype(np.float32) - it["rgb"][both]).mean()) if both.sum() > 50 else 99
             grow = (spr[..., 3] > 128).sum() / max(1, ref.sum())
             e["completed"] = [round(float(best[0]), 3), round(same, 1), round(float(grow), 2)]
-            if best[0] > .9 and same < 32 and 1.02 < grow < 1.9:
-                it["sprite"] = spr; it["grow"] = round(float(grow), 2)
+            if best[0] > .9 and same < 32 and (1.02 < grow or it["sprite"] is None) and grow < 1.9:
+                it["sprite"] = spr; it["grow"] = round(float(grow), 2); it["iou"] = round(float(best[0]), 3); it["same"] = round(same, 1)
             continue
         if e.get("front") is None or (e["box"][2] - e["box"][0]) <= .3 * W:
             continue                  # a wide plate only
@@ -582,7 +577,36 @@ def main():
                     it["sprite"] = sp2; it["grow"] = round(float(grow2), 2); it["inplace"] = True; break
                 if lost >= .06:
                     break                 # what lies on it is its own: asking again would only take it off again
-    tick("sheets")
+    tick("complete")
+    # ---- what is still standing in the background (an element or figure the pass did not take out) goes out
+    def leftovers(bgf_):
+        m_ = np.zeros((H, W), bool); n_ = 0
+        for e in ui + props:
+            core = mor(e["mask"], cv2.MORPH_ERODE, 3)
+            if core.sum() > 80 and float(np.median(np.abs(bgf_[core] - srcf[core]).mean(1))) < (40 if e["kind"] == "fig" else 22):
+                m_ |= mor(e["mask"], cv2.MORPH_DILATE, 12 if e["kind"] == "fig" else 10); n_ += 1
+        return m_, n_
+    left, nleft = leftovers(bgf)
+    if left.any():
+        ys_, xs_ = np.nonzero(left); pd_ = 96
+        c0, r0, c1, r1 = max(0, xs_.min() - pd_), max(0, ys_.min() - pd_), min(W, xs_.max() + 1 + pd_), min(H, ys_.max() + 1 + pd_)
+        if (c1 - c0) * (r1 - r0) < .6 * W * H:
+            try:
+                part = Image.fromarray(bg[r0:r1, c0:c1])
+                redo = np.asarray(render_pass(com, part, P_LEFT, 91733).convert("RGB").resize(part.size, Image.LANCZOS)).astype(np.float32)
+                wgt = cv2.GaussianBlur(left[r0:r1, c0:c1].astype(np.float32), (0, 0), 4)[..., None]
+                trial = bgf.copy(); trial[r0:r1, c0:c1] = trial[r0:r1, c0:c1] * (1 - wgt) + redo * wgt
+                still, _ = leftovers(trial)
+                if not still.any():
+                    bg = trial.clip(0, 255).astype(np.uint8); bgf = bg.astype(np.float32); left = still
+                else:
+                    left = still
+            except Exception as err:
+                print("leftover crop pass failed", str(err)[:120], flush=True)
+        if left.any():
+            bg = com.remove(bg, left, 4242); bgf = bg.astype(np.float32)
+        tick("bgfix")
+    Image.fromarray(bg).save(out / "background.png")
     import shadow as coarse
     entries = [(dict(groupPath=[], name="背景", x=0, y=0), Image.fromarray(bg).convert("RGBA"), None)]
     if board:
