@@ -3853,6 +3853,53 @@
   }
 
   /**
+   * Multi-select on a grid of tick cards, the same everywhere (user 2026-11-23, as in Explorer /
+   * Spine): a click or Ctrl+click ticks / unticks one card; Shift+click gives the run from the last
+   * clicked card to this one the state that card was given; pressing and dragging across cards
+   * (with or without Shift) paints the run the same way, dragging back gives the cards their old
+   * state again. Cards carry data-tick="<index>"; `only` limits where a press starts (a checkbox,
+   * say, when the card itself does something else). The anchor is kept per `key` across redraws.
+   */
+  const tickAnchors = new Map()
+  function tickGrid(grid, key, { count, get, set, paint, done, only }) {
+    const cardAt = (t) => { const c = t && t.closest && t.closest('[data-tick]'); return c && grid.contains(c) ? c : null }
+    grid.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return
+      const card = cardAt(e.target)
+      if (!card || (only && !e.target.closest(only)) || (!only && e.target.closest('button, select, input:not([type=checkbox])'))) return
+      e.preventDefault()
+      const n = count(), i = Number(card.dataset.tick)
+      const a = tickAnchors.get(key)
+      const ranged = e.shiftKey && a && a.i < n
+      const from = ranged ? a.i : i
+      const value = ranged ? a.value : !get(i)
+      const old = Array.from({ length: n }, (_, j) => get(j))
+      const apply = (to) => {
+        const lo = Math.min(from, to), hi = Math.max(from, to)
+        for (let j = 0; j < n; j++) {
+          const want = j >= lo && j <= hi ? value : old[j]
+          if (get(j) !== want) { set(j, want); if (paint) paint(j, want) }
+        }
+      }
+      apply(i)
+      if (!ranged) tickAnchors.set(key, { i, value })
+      const move = (ev) => {
+        // past the grid's top / bottom edge the grid scrolls along, so a run can go beyond the view
+        const r = grid.getBoundingClientRect()
+        if (ev.clientY > r.bottom - 8) grid.scrollTop += Math.min(40, ev.clientY - r.bottom + 8)
+        else if (ev.clientY < r.top + 8) grid.scrollTop -= Math.min(40, r.top + 8 - ev.clientY)
+        const x = Math.max(r.left + 2, Math.min(r.right - 2, ev.clientX)), y = Math.max(r.top + 2, Math.min(r.bottom - 2, ev.clientY))
+        const c = cardAt(document.elementFromPoint(x, y))
+        if (c) apply(Number(c.dataset.tick))
+      }
+      const up = () => { window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', up, true); done() }
+      window.addEventListener('pointermove', move, true)
+      window.addEventListener('pointerup', up, true)
+      window.addEventListener('pointercancel', up, true)
+    })
+  }
+
+  /**
    * Pick an image from the project's image folder (Spine): subfolders first, open one to see
    * its content, the path on top goes back. An image of the folder that is not in the project
    * yet comes in under its path in the folder.
@@ -3930,11 +3977,25 @@
         if (INTERNAL_PICTURE.test(f.name)) continue
         const c = h('canvas', { width: 88, height: 88 })
         const tile = h('div', { class: 'tile' + (picked.has(f.rel) ? ' picked' : ''), title: f.rel.replace(/\.[^.]+$/, '') }, c, h('span', {}, f.name.replace(/\.[^.]+$/, '')))
-        tile.onclick = () => pickFile(f, tile)
+        if (multi) tile.dataset.tick = String(body.querySelectorAll('[data-tick]').length)
+        else tile.onclick = () => pickFile(f, tile)
         body.append(tile)
         thumbOf(f, c)
       }
       listed = list.files.filter((f) => !INTERNAL_PICTURE.test(f.name))
+      // multi: click / Ctrl+click ticks one, Shift+click a run, press-and-drag paints (tickGrid)
+      if (multi && !body.dataset.ticks) {
+        body.dataset.ticks = '1'
+        const at = (j) => listed[j]
+        tickGrid(body, 'picker', {
+          count: () => listed.length,
+          get: (j) => picked.has(at(j).rel),
+          set: (j, on) => { const f = at(j); if (on) picked.set(f.rel, f); else picked.delete(f.rel) },
+          paint: (j, on) => { const t = body.querySelector(`[data-tick="${j}"]`); if (t) t.classList.toggle('picked', on) },
+          done: syncCount,
+        })
+      }
+      if (multi) tickAnchors.delete('picker')
       if (multi) { allBtn.disabled = !listed.length; allBtn.onclick = () => confirmMulti(listed.slice()) }
       if (!list.dirs.length && !list.files.length) body.append(h('div', { class: 'hint' }, '这个文件夹里没有图片'))
     }
@@ -3976,7 +4037,7 @@
           h('button', { class: 'btn small', title: '加新素材：图片导进当前文件夹', onclick: () => importFrom(false) }, '导入图片…'),
           h('button', { class: 'btn small', title: '加新素材：整个文件夹（带子文件夹）导进当前文件夹', onclick: () => importFrom(true) }, '导入文件夹…'),
           h('button', { class: 'xx', onclick: close }, '×')),
-        multi ? h('div', { class: 'hint', style: 'padding:8px 14px 0' }, '点图片勾选（再点取消），或「本文件夹全部」；加进来的图片各成一个插槽，挂在卡片栏选的骨骼上') : null,
+        multi ? h('div', { class: 'hint', style: 'padding:8px 14px 0' }, '点图片勾选（再点取消），Shift 点选一段、按住拖动连选，或「本文件夹全部」；加进来的图片各成一个插槽，挂在卡片栏选的骨骼上') : null,
         crumbs, body))
     document.body.append(mask)
     fill()
@@ -9233,14 +9294,23 @@
             if (l.bones) enterWeightEdit(L)
             else batchEdit([L], '自动权重', (j, x) => weighOneLayer(j, x), () => enterWeightEdit(L))
           } }, '权重')
-      grid.append(h('div', { class: 'ld-card', 'data-on': L0 && L0.slot === l.slot ? '1' : null, title: l.slot,
+      grid.append(h('div', { class: 'ld-card', 'data-on': L0 && L0.slot === l.slot ? '1' : null, 'data-tick': String(grid.childElementCount), title: l.slot,
         onclick: () => select({ kind: 'att', skin: l.skin, slot: l.slot, name: l.name }, false, { noReveal: false }),
         // the card under the pointer lights its layer up on the stage, as hovering the layer does
         onmouseenter: () => { state.hoverImg = l.slot }, onmouseleave: () => { if (state.hoverImg === l.slot) state.hoverImg = null } },
-        h('input', { type: 'checkbox', checked: on, title: '勾选 = 参与自动蒙皮 / 自动权重（两个面板是同一个勾选）',
-          onclick: (e) => e.stopPropagation(), onchange: (e) => { e.target.checked ? U.delete(l.slot) : U.add(l.slot); renderLayerDock() } }),
+        h('input', { type: 'checkbox', checked: on, title: '勾选 = 参与自动蒙皮 / 自动权重（两个面板是同一个勾选）；Shift 点选一段，按住拖动连选',
+          onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
         c, h('span', { class: 'ld-n' }, l.slot), h('span', { class: 'ld-c' }, count), editBtn))
     }
+    // the card picks its layer; the checkbox ticks, with Shift / drag runs as everywhere (tickGrid)
+    tickGrid(grid, 'layers:' + kind, {
+      only: 'input[type=checkbox]',
+      count: () => layers.length,
+      get: (j) => !U.has(layers[j].slot),
+      set: (j, on) => { if (on) U.delete(layers[j].slot); else U.add(layers[j].slot) },
+      paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) cb.checked = on },
+      done: renderLayerDock,
+    })
     dock.append(grid)
     grid.scrollTop = keep
     // a layer picked in the viewport or the tree: its card scrolls into view
@@ -9585,13 +9655,19 @@
       h('button', { class: 'xx', title: '关闭', onclick: () => { state.leftClosedByUser = kind; state.leftOpen = null; renderLeft(); refresh() } }, '×')))
     const grid = h('div', { class: 'ld-grid' })
     let order = 0
-    for (const f of files) {
+    files.forEach((f, i) => {
       const on = isTicked(kind, f.name)
-      const toggle = () => { setTicked(kind, f.name, !isTicked(kind, f.name)); renderLayerDock() }
-      grid.append(h('div', { class: 'ld-card', title: f.name, onclick: toggle },
-        h('input', { type: 'checkbox', checked: on, title: '勾选 = 这张图是序列里的一帧（按顺序）', onclick: (e) => { e.stopPropagation(); toggle() } }),
+      grid.append(h('div', { class: 'ld-card', title: f.name, 'data-tick': String(i) },
+        h('input', { type: 'checkbox', checked: on, title: '勾选 = 这张图是序列里的一帧（按顺序）；Shift 点选一段，按住拖动连选', onclick: (e) => e.preventDefault() }),
         frameThumb(f), h('span', { class: 'ld-n' }, f.name.split('/').pop()), h('span', { class: 'ld-c' }, on ? `第 ${++order} 帧` : '')))
-    }
+    })
+    tickGrid(grid, 'frames:' + kind, {
+      count: () => files.length,
+      get: (j) => isTicked(kind, files[j].name),
+      set: (j, on) => setTicked(kind, files[j].name, on),
+      paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) cb.checked = on },
+      done: renderLayerDock,
+    })
     if (!pictures) grid.append(h('div', { class: 'hint' }, '读取图片文件夹…'))
     else if (!files.length) grid.append(h('div', { class: 'hint' }, kind === 'sweep' ? '根目录里没有图片：用「从文件夹添加…」挑图（勾一张作底图点「生成特效」，或勾自己准备的序列图点「写入动画」）' : '根目录里没有图片：用「从文件夹添加…」挑图，或在弹框里「导入图片 / 导入文件夹」'))
     dock.append(grid)
