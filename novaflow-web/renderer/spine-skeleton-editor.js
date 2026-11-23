@@ -12939,7 +12939,7 @@
 
   // the ruler row is tall enough for the transport above the names (Spine)
   // footer: the empty strip below the last row when scrolled to the end, where the span grips stay reachable
-  const DOPE = { nameW: 200, rulerH: 34, rowH: 22, footer: 26 }
+  const DOPE = { nameW: 200, rulerH: 34, rowH: 22, footer: 26, rulerGrip: 15 }
   const KEY_COLOR = { rotate: '#4fd18b', translate: '#4fb3e8', scale: '#e5534b', shear: '#f0c36a', attachment: '#c79bff', color: '#ff9a3c', deform: '#5fd3e6', cons: '#ffb454', drawOrder: '#ababab', event: '#c084fc' }
   const pathId = (p) => JSON.stringify(p)
 
@@ -13265,6 +13265,15 @@
         for (const dx of [-1.5, 1.5]) { ctx.beginPath(); ctx.moveTo(x + dx, gy + 3); ctx.lineTo(x + dx, gy + 11); ctx.stroke() }
       }
       ctx.restore()
+      // the same grips on the ruler, where no key can cover them
+      ctx.save(); ctx.beginPath(); ctx.rect(DOPE.nameW, 0, W - DOPE.nameW, DOPE.rulerH); ctx.clip()
+      const ry = DOPE.rulerH - DOPE.rulerGrip + 1
+      for (const x of [x1, x2]) {
+        ctx.fillStyle = '#9be4cd'; ctx.fillRect(Math.round(x) - 5, ry, 10, DOPE.rulerGrip - 1)
+        ctx.strokeStyle = '#164a3a'; ctx.lineWidth = 1
+        for (const dx of [-1.5, 1.5]) { ctx.beginPath(); ctx.moveTo(x + dx, ry + 3); ctx.lineTo(x + dx, ry + DOPE.rulerGrip - 4); ctx.stroke() }
+      }
+      ctx.restore()
     }
     // box selection
     if (d.drag && d.drag.kind === 'box' && d.drag.moved) {
@@ -13291,7 +13300,16 @@
 
   function dopeHit(x, y) {
     const d = state.dope
-    if (y < DOPE.rulerH) return { kind: 'ruler' }
+    if (y < DOPE.rulerH) {
+      // the span's ends also have a grip on the ruler (Spine): never under a key, so the
+      // picked keys stretch even when every row has a key at the ends (user 2026-11-23)
+      const span = y >= DOPE.rulerH - DOPE.rulerGrip && x >= DOPE.nameW - 7 && selectionSpan()
+      if (span) {
+        const start = Math.abs(dopeX(span.f1) - x), end = Math.abs(dopeX(span.f2) - x)
+        if (Math.min(start, end) <= 7) return { kind: 'scale', edge: start < end ? 'start' : 'end', span }
+      }
+      return { kind: 'ruler' }
+    }
     const i = Math.floor((y - DOPE.rulerH + d.scrollY) / DOPE.rowH)
     const row = d.rows[i]
     if (x < DOPE.nameW - 7) return { kind: 'name', row }

@@ -77,6 +77,20 @@ test('bottom grip remains usable with rows filling the whole sheet', () => {
   assert.deepEqual(f.frames(), [0, 15, 30, 90])
 })
 
+test('the ruler grips stretch the picked keys even with a key on every row at both ends', () => {
+  // 2026-11-23: with keys on every row at the span's ends the grips were only reachable below the rows
+  const f = fixture({ full: true })
+  assert.equal(vm.runInContext('dopeHit(dopeX(0), 28).edge', f.ctx), 'start')
+  assert.equal(vm.runInContext('dopeHit(dopeX(20), 28).edge', f.ctx), 'end')
+  // the ruler above the grips, and between them, still scrubs
+  assert.equal(vm.runInContext('dopeHit(dopeX(20), 8).kind', f.ctx), 'ruler')
+  assert.equal(vm.runInContext('dopeHit(dopeX(10), 28).kind', f.ctx), 'ruler')
+  f.pointer('pointermove', 400, 28)
+  assert.equal(f.canvas.style.cursor, 'ew-resize')
+  f.drag(400, 600, 28)
+  assert.deepEqual(f.frames(), [0, 20, 40, 90])
+})
+
 test('a picked key in the bottom row drags the picked keys, 移位 included, never the grip', () => {
   // 2026-11-23: the span's end sits on the picked keys, so a 移位 drag of the last visible row
   // became a stretch that moved one end only
