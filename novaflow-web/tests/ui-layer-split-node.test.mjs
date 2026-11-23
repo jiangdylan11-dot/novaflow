@@ -18,7 +18,7 @@ const run = (body, extra = {}) => runUiLayerSplit({ python: 'python', serviceScr
   payload: { visualSchema: 'nf.ui.layers.v1', regions: [{ id: 'r1' }] }, spawnProcess: standIn(body), ...extra });
 
 test('names stay off the retired prefixes', () => {
-  assert.equal(UI_LAYER_SPLIT_CAPABILITY, 'foart-ui-layer-atlas-v1');
+  assert.equal(UI_LAYER_SPLIT_CAPABILITY, 'foart-ui-split-v2');
   assert.equal(UI_LAYER_SPLIT_SCOPE, 'layer-split-v1');
 });
 
@@ -68,6 +68,12 @@ test('the capability is reported only when every piece is on disk', async () => 
   await mkdir(join(scripts, 'prompt_assistant'), { recursive: true });
   await writeFile(join(scripts, 'prompt_assistant', 'ui_layer_split.py'), 'x');
   await writeFile(join(scripts, 'prompt_assistant', 'ui_layer_split_cli.py'), 'x');
+  assert.equal(probe().missing, 'split-v2');
+  await mkdir(join(scripts, 'prompt_assistant', 'ui_split_v2'), { recursive: true });
+  for (const name of ['service.py', 'cli.py', 'coarse.py', 'fine_parts.py', 'fine_icons.py', 'sheet.py', 'shadow.py', 'vl.py']) await writeFile(join(scripts, 'prompt_assistant', 'ui_split_v2', name), 'x');
+  assert.equal(probe().missing, 'psd-tools');
+  await mkdir(join(install, 'engine', 'python', 'Lib', 'site-packages', 'psd_tools'), { recursive: true });
+  await writeFile(join(install, 'engine', 'python', 'Lib', 'site-packages', 'psd_tools', '__init__.py'), 'x');
   assert.equal(probe().missing, 'atlas-script');
   await writeFile(join(scripts, 'prompt_assistant', 'ui_split_atlas.py'), 'x');
   assert.equal(probe().missing, 'atlas-workflow');

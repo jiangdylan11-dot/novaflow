@@ -13,6 +13,7 @@
   }
   function mount(options) {
     const { leftHost } = options
+    if (root.NovaFlowUiSplitV2?.mount) return root.NovaFlowUiSplitV2.mount(options)      // 粗拆 / 细拆
     const host = root.location?.hostname || ''
     if (['localhost','127.0.0.1','[::1]'].includes(host) && root.NovaFlowUiAtlasSplit?.mount) {
       return root.NovaFlowUiAtlasSplit.mount(options)

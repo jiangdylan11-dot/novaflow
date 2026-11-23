@@ -8,7 +8,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-export const UI_LAYER_SPLIT_CAPABILITY = 'foart-ui-layer-atlas-v1';
+// v2 = 粗拆 / 细拆 (prompt_assistant/ui_split_v2). A node without that package keeps the old name and is never asked.
+export const UI_LAYER_SPLIT_CAPABILITY = 'foart-ui-split-v2';
 export const UI_LAYER_SPLIT_SCOPE = 'layer-split-v1';
 const CLI_MODULE = 'prompt_assistant.ui_layer_split_cli';
 const size = path => { try { return statSync(path).size; } catch { return -1; } };
@@ -22,6 +23,8 @@ export function uiLayerSplitFiles({ python, serviceScript, runtimeJson }) {
   const needs = [
     ['python', size(python) > 0],
     ['split-script', size(join(scripts, 'prompt_assistant', 'ui_layer_split.py')) > 0 && size(join(scripts, 'prompt_assistant', 'ui_layer_split_cli.py')) > 0],
+    ['split-v2', ['service.py', 'cli.py', 'coarse.py', 'fine_parts.py', 'fine_icons.py', 'sheet.py', 'shadow.py', 'vl.py'].every(name => size(join(scripts, 'prompt_assistant', 'ui_split_v2', name)) > 0)],
+    ['psd-tools', size(join(dirname(String(python || '')), 'Lib', 'site-packages', 'psd_tools', '__init__.py')) > 0],      // the layers travel between the split's steps as a layered file
     ['atlas-script', size(join(scripts, 'prompt_assistant', 'ui_split_atlas.py')) > 0],
     ['atlas-workflow', size(join(scripts, 'prompt_assistant', 'ui_split_qwen21.json')) > 0],
     ['image-model', ['diffusion_models', 'unet'].some(dir => models && size(join(models, dir, 'Qwen-Image-2.1-Turbo-INT8-ConvRot-comfy.safetensors')) > 1024 ** 3)],

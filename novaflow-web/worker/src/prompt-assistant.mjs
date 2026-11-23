@@ -293,6 +293,7 @@ function keepSupplement(text, cap) {
 }
 
 const PE_MODEL_FILE = 'qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors';
+function usesUiLayerSplitMode(payload) { return payload?.mode === 'coarse-v2' || payload?.mode === 'fine-v2' ? payload.mode : ''; }
 export function normalizeReverseRequest(payload = {}) {
   const surface = String(payload.surface || '').trim().slice(0, 80);
   const purpose = String(payload.purpose || '').trim().slice(0, 80);
@@ -319,8 +320,15 @@ export function normalizeReverseRequest(payload = {}) {
   const usesUiSplit = purpose === 'ui-layer-proposal' && surface === 'ui-design';
   if (usesUiSplit && (images.length !== 1 || visualSchema !== 'nf.ui.split.v1')) throw new Error('UI 拆图需一张原图及有效识别协议');
   const usesUiLayerSplit = purpose === 'ui-layer-split' && surface === 'ui-design';
-  if (usesUiLayerSplit && (images.length !== 1 || visualSchema !== 'nf.ui.layers.v1' || !Array.isArray(payload.regions) || !payload.regions.length || payload.regions.length > 160)) throw new Error('UI 拆图需一张原图及确认过的区域');
-  const uiLayerRegions = usesUiLayerSplit ? payload.regions.map((region, index) => ({
+  // 粗拆 / 细拆 (ui_split_v2) need no confirmed boxes: the screen alone, or the screen plus the picked layers
+  const uiSplitMode = usesUiLayerSplitMode(payload);
+  if (usesUiLayerSplit && uiSplitMode && (images.length !== 1 || visualSchema !== 'nf.ui.layers.v1')) throw new Error('UI 拆图需一张原图');
+  const uiSplitPick = usesUiLayerSplit && uiSplitMode === 'fine-v2' ? (Array.isArray(payload.pick) ? payload.pick : []).slice(0, 60).map(item => ({
+    name: String(item?.name || '').slice(0, 120), group: String(item?.group || '').slice(0, 60), x: Math.round(Number(item?.x) || 0), y: Math.round(Number(item?.y) || 0),
+    dataUrl: String(item?.dataUrl || '') })).filter(item => /^data:image\/(png|webp|jpeg);base64,/.test(item.dataUrl)) : [];
+  if (usesUiLayerSplit && uiSplitMode === 'fine-v2' && !uiSplitPick.length) throw new Error('请先点选要做对象拆分的图层');
+  if (usesUiLayerSplit && !uiSplitMode && (images.length !== 1 || visualSchema !== 'nf.ui.layers.v1' || !Array.isArray(payload.regions) || !payload.regions.length || payload.regions.length > 160)) throw new Error('UI 拆图需一张原图及确认过的区域');
+  const uiLayerRegions = usesUiLayerSplit && !uiSplitMode ? payload.regions.map((region, index) => ({
     id: String(region?.id || 'region_' + (index + 1)).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80),
     name: String(region?.name || '').slice(0, 120),
     kind: String(region?.kind || '').slice(0, 20),
@@ -342,7 +350,7 @@ export function normalizeReverseRequest(payload = {}) {
       mandatoryChecklistTokens: checklist.map(item => item.checklistToken),
       ...(usesH3 ? { visualSchema, contentPolicy: { sensitiveVisualAnalysis: policy.sensitiveVisualAnalysis === true, allSubjectsConfirmedAdult: policy.allSubjectsConfirmedAdult === true } } : {}),
       ...(usesVisualV2 ? { visualSchema, nsfw: payload.nsfw === true } : {}),
-      ...(usesUiLayerSplit ? { visualSchema, targetEngine: 'ui-layer-split', regions: uiLayerRegions } : {}),
+      ...(usesUiLayerSplit ? { visualSchema, targetEngine: 'ui-layer-split', regions: uiLayerRegions, ...(uiSplitMode ? { mode: uiSplitMode, pick: uiSplitPick } : {}) } : {}),
       ...(usesUiSplit ? { visualSchema, targetEngine: 'ui-split', ...(payload.uiSplitScope === 'children' ? { uiSplitScope: 'children', uiSplitGroupName: String(payload.uiSplitGroupName || '').slice(0, 120) } : {}) } : {})
     }
   };
@@ -770,10 +778,10 @@ export function createPromptAssistant({ worker, comfyUrls = [], logger, pythonPa
         if (!files.ok) return { ok: false, error: '当前算力节点缺少拆图所需的组件', errorCode: 'ui-layer-split-unavailable', missing: files.missing };
         const handoff = await releaseRuntimes();
         if (!handoff.ok) return { ok: false, error: handoff.error, errorCode: handoff.errorCode, retryable: true };
-        const { images, visualSchema, regions, requirements } = normalized.request;
+        const { images, visualSchema, regions, requirements, mode, pick } = normalized.request;
         const started = Date.now();
         const result = await runUiLayerSplit({ python: cfg.pythonPath, serviceScript: cfg.serviceScript, runtimeJson: cfg.runtimeJsonPath,
-          payload: { visualSchema, images, regions, requirements, ...(comfyUrls[0] ? { comfyUrl: String(comfyUrls[0]).replace(/\/+$/, '') } : {}) },
+          payload: { visualSchema, images, regions, requirements, ...(mode ? { mode, pick } : {}), ...(comfyUrls[0] ? { comfyUrl: String(comfyUrls[0]).replace(/\/+$/, '') } : {}) },
           isCancelled: () => taskIsCancelled(), onProgress: stage => log('ui layer split', { stage }) });
         log(result.ok ? 'ui layer split completed' : 'ui layer split failed', { ms: Date.now() - started, regions: regions.length, ...(result.ok ? { layers: result.data.layers.length } : { error: result.error }) });
         return result;

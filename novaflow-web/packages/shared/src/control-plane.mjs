@@ -76,7 +76,7 @@ import { MODEL_MANIFEST, QWEN21_MODEL_ID, RETIRED_MODEL_IDS, findModel } from '.
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_PROMPT_CHARS = 12000;
 const UI_CPU_CAPABILITY = 'foart-ui-cpu-compiler-v1';
-const UI_LAYER_SPLIT_CAPABILITY = 'foart-ui-layer-atlas-v1';
+const UI_LAYER_SPLIT_CAPABILITY = 'foart-ui-split-v2';      // 粗拆 / 细拆; nodes still on the old split report another name
 const UI_LAYER_SPLIT_SCOPE = 'layer-split-v1';
 function rejectPausedUiSplit() {
   throw new HttpError(503, 'ui-split-paused', 'UI 拆图暂时停用，待新版验收后开放。');
@@ -245,7 +245,7 @@ export function validateTaskParameters(taskType, raw) {
         if (Object.hasOwn(input,'uiScope') || action !== 'reverse-image-prompt' ||
             hasScope || Object.hasOwn(input,'assistant_model_id') || Object.hasOwn(input,'assistantModelId') ||
             Object.hasOwn(input,'model_id') || Object.hasOwn(input,'modelId')) throw bad('invalid UI layer split scope');
-        rejectPausedUiSplit();
+        return {action,ui_scope:UI_LAYER_SPLIT_SCOPE,model_id:UI_LAYER_SPLIT_CAPABILITY,references:cleanRefs};
       }
       if (input.ui_scope !== 'cpu-v1' || Object.hasOwn(input,'uiScope') || action !== 'reverse-image-prompt' ||
           hasScope || Object.hasOwn(input,'assistant_model_id') || Object.hasOwn(input,'assistantModelId') ||
@@ -1334,8 +1334,6 @@ export function createControlPlane({ store, secrets, logger=()=>{}, companion=nu
   // -------------------------------------------------------------------------
 
   async function handleCreateTask(body, headers) {
-    if ((body.task_type || body.taskType) === PROMPT_ASSISTANT_TASK_TYPE &&
-        body.parameters?.ui_scope === UI_LAYER_SPLIT_SCOPE) rejectPausedUiSplit();
     const user = await requireUser(headers);
     const taskType = sanitizeText(body.task_type || body.taskType, 80);
     const assistantTaskId = body.assistant_task_id;
@@ -2082,6 +2080,10 @@ export function createControlPlane({ store, secrets, logger=()=>{}, companion=nu
         qwen21NativeRewriteV3=Number(count)>0;
       }
     }
+    // 拆图 (粗拆 / 细拆) runs on a node that reported it can.
+    const uiLayerSplit = user ? await store.countCapableWorkers(UI_LAYER_SPLIT_CAPABILITY, 0,
+      HEARTBEAT_TIMEOUT_SECONDS, workerId, canUsePremiumNodes(user.plan), user.id,
+      canUseSharedCompute(user.plan)).catch(() => 0) : 0;
     let qwenPlanReady=false;
     if(qwenPlanEnabled===true && user && workerId) {
       const actor=await requireArtActor(headers).catch(()=>null);
@@ -2133,7 +2135,7 @@ export function createControlPlane({ store, secrets, logger=()=>{}, companion=nu
         qwen21LocalImageEdit:qwenImageEditReady,qwen21LocalImageEditOwnerLeaseBound:qwenImageEditReady,
         qwen35FoartRotationCandidate:qwenRotationReady,qwen35FoartRotationOwnerLeaseBound:qwenRotationReady,
         qwen35UiDraft: false, qwen35UiOwnerLeaseBound: false,
-        uiLayerSplit: false, uiLayerSplitWorkers: 0, uiLayerSplitStatus: 'paused',
+        uiLayerSplit: Number(uiLayerSplit) > 0, uiLayerSplitWorkers: Number(uiLayerSplit) || 0,
         h3CreateOnce:h3CreateOnceEnabled===true && typeof store.createH3TaskOnce==='function' && typeof store.countH3CapableWorkers==='function' },
       models: MODEL_MANIFEST.map((m) => ({
         model_id: m.model_id,

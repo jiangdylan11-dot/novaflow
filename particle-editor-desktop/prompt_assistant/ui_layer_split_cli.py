@@ -30,8 +30,13 @@ def main():
         models_dir = config.get("modelsPath") or str(Path(config.get("assetsPath") or "") / "models")
         if not payload.get("comfyUrl"):
             payload["comfyUrl"] = "http://127.0.0.1:%d" % int(config.get("port") or 8188)
-        from prompt_assistant.ui_layer_split import split_request
-        data = split_request(payload, comfy_root, models_dir, progress=lambda text: print("progress " + str(text), file=sys.stderr, flush=True))
+        report = lambda text: print("progress " + str(text), file=sys.stderr, flush=True)
+        if payload.get("mode") in ("coarse-v2", "fine-v2"):          # the panel's 粗拆 / 细拆 buttons
+            from prompt_assistant.ui_split_v2.service import handle
+            data = handle(payload, comfy_root, models_dir, progress=report)
+        else:
+            from prompt_assistant.ui_layer_split import split_request
+            data = split_request(payload, comfy_root, models_dir, progress=report)
         answer = {"ok": True, "data": data}
     except Exception as error:  # the node shows this sentence to the user
         answer = {"ok": False, "error": str(error) or error.__class__.__name__}

@@ -1,11 +1,13 @@
-// Old website clients must not enqueue splits or begin paid UI recognition during the pause.
+// 拆图 (粗拆 / 细拆) on the website: a node that reported the v2 capability gets the request as its own kind of task.
+// Paid UI recognition stays paused.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 import { createControlPlane, validateTaskParameters } from '../packages/shared/src/control-plane.mjs';
-import { UI_LAYER_SPLIT_CAPABILITY, UI_LAYER_SPLIT_SCOPE } from '../worker/src/worker-core.mjs';
+import { validatePromptAssistantModelRoute, UI_LAYER_SPLIT_CAPABILITY, UI_LAYER_SPLIT_SCOPE, UI_CPU_CAPABILITY } from '../worker/src/worker-core.mjs';
+import { normalizeReverseRequest } from '../worker/src/prompt-assistant.mjs';
 
 const runtime = await readFile(new URL('../renderer/novaflow-web-runtime.js', import.meta.url), 'utf8');
 const begin = runtime.indexOf('  async function localPromptAssistant('), end = runtime.indexOf('  async function pooledPromptStatus(', begin);
@@ -34,23 +36,60 @@ function harness({ nodes = 0, reply = { ok: true, data: layers } } = {}) {
   return { run: ctx.run, created, counted, getUpload: () => upload };
 }
 
-test('a cached request is refused before a task is created even when a split worker is online', async () => {
-  const h = harness({ nodes: 1 });
-  const response = await h.run('reverse-image-prompt', splitRequest);
-  assert.equal(response.ok, false);
-  assert.equal(h.created.length, 0);
-  assert.equal(h.getUpload(), undefined);
-  const plane = createControlPlane({ store: {}, secrets: {sessionSecret: secret} });
-  for (const [path, body] of [
-    ['/api/web/tasks', {task_type:'prompt_assistant',parameters:{ui_scope:UI_LAYER_SPLIT_SCOPE}}],
-    ['/api/web/companion/operation/prepare', {intent:{mode:'style-analysis',kind:'ui-layers'}}]
-  ]) {
-    const result = await plane.handle({method:'POST', path, headers, body});
-    assert.equal(result.status, 503);
-    assert.equal(result.body.code, 'ui-split-paused');
+const coarseRequest = { surface: 'ui-design', purpose: 'ui-layer-split', visualSchema: 'nf.ui.layers.v1', mode: 'coarse-v2', images: splitRequest.images };
+const fineRequest = { ...coarseRequest, mode: 'fine-v2', pick: [{ name: '按钮', group: '界面', x: 12, y: 30, dataUrl: 'data:image/png;base64,AAAA' }] };
+
+test('a node that reported the capability gets 粗拆 and 细拆 as its own task', async () => {
+  for (const request of [coarseRequest, fineRequest]) {
+    const h = harness({ nodes: 1 }), result = await h.run('reverse-image-prompt', request);
+    assert.equal(result.ok, true);
+    assert.equal(result.data.visualSchema, 'nf.ui.layers.v1');
+    assert.equal(h.created.length, 1);
+    const entry = h.created[0], params = entry.inputManifest.parameters;
+    assert.equal(entry.taskType, 'prompt_assistant');
+    assert.equal(entry.modelId, UI_LAYER_SPLIT_CAPABILITY, 'only a node that reported the capability is given the task');
+    assert.equal(params.ui_scope, UI_LAYER_SPLIT_SCOPE);
+    assert.equal(h.getUpload().mode, request.mode, 'the button that was pressed reaches the node');
+    assert.deepEqual(h.getUpload().pick, request.pick);
+    const task = { model_id: entry.modelId, parameters: params };
+    assert.doesNotThrow(() => validatePromptAssistantModelRoute(task, h.getUpload()));
+    assert.throws(() => validatePromptAssistantModelRoute({ model_id: UI_CPU_CAPABILITY, parameters: params }, h.getUpload()));
   }
-  assert.throws(() => validateTaskParameters('prompt_assistant', {action:'reverse-image-prompt',
-    ui_scope:UI_LAYER_SPLIT_SCOPE,references:[{name:'request.json',kind:'json',bytes:10}]}), /暂时停用/);
+});
+
+test('the node reads the two buttons without confirmed boxes and refuses 细拆 with nothing picked', () => {
+  const coarse = normalizeReverseRequest(coarseRequest).request;
+  assert.equal(coarse.mode, 'coarse-v2');
+  const fine = normalizeReverseRequest(fineRequest).request;
+  assert.equal(fine.mode, 'fine-v2');
+  assert.deepEqual(fine.pick, fineRequest.pick);
+  assert.throws(() => normalizeReverseRequest({ ...fineRequest, pick: [] }), /点选/);
+  assert.throws(() => normalizeReverseRequest({ ...fineRequest, pick: [{ name: 'x', x: 0, y: 0, dataUrl: 'file:///c:/a.png' }] }), /点选/);
+  assert.throws(() => normalizeReverseRequest({ ...coarseRequest, mode: 'other' }), /确认过的区域/, 'anything else is still the old boxed request');
+});
+
+test('the server names the capability itself and refuses a caller that tries to', () => {
+  const refs = [{ name: 'request.json', kind: 'json', bytes: 10 }];
+  const clean = validateTaskParameters('prompt_assistant', { action: 'reverse-image-prompt', ui_scope: UI_LAYER_SPLIT_SCOPE, references: refs });
+  assert.equal(clean.model_id, UI_LAYER_SPLIT_CAPABILITY);
+  assert.equal(UI_LAYER_SPLIT_CAPABILITY, 'foart-ui-split-v2', 'a node still on the old split is never asked');
+  assert.throws(() => validateTaskParameters('prompt_assistant', { action: 'reverse-image-prompt', ui_scope: UI_LAYER_SPLIT_SCOPE, model_id: 'qwen3.5-9b-heretic', references: refs }));
+  assert.throws(() => validateTaskParameters('prompt_assistant', { action: 'optimize-prompt', ui_scope: UI_LAYER_SPLIT_SCOPE, references: refs }));
+});
+
+test('with no node able to take it, the page gets a marked refusal and creates no task', async () => {
+  const h = harness({ nodes: 0 }), result = await h.run('reverse-image-prompt', coarseRequest);
+  assert.equal(result.ok, false);
+  assert.equal(result.errorCode, 'ui-split-node-unavailable');
+  assert.equal(h.created.length, 0);
+  assert.ok(h.counted.includes(UI_LAYER_SPLIT_CAPABILITY), 'the page asked the server how many nodes can split');
+});
+
+test('paid UI recognition stays paused', async () => {
+  const plane = createControlPlane({ store: {}, secrets: { sessionSecret: secret } });
+  const result = await plane.handle({ method: 'POST', path: '/api/web/companion/operation/prepare', headers, body: { intent: { mode: 'style-analysis', kind: 'ui-layers' } } });
+  assert.equal(result.status, 503);
+  assert.equal(result.body.code, 'ui-split-paused');
 });
 
 test('other prompt requests keep their own refusal', async () => {
