@@ -384,11 +384,16 @@ ok(/^web-file:\/\//.test(clipToken), 'a dropped file gets a web-file token: ' + 
   const png = { name: 'arm_l.png', size: 4, type: 'image/png', arrayBuffer: async () => new Uint8Array(4).buffer };
   const json = { name: 'character.json', size: 2, type: 'application/json', arrayBuffer: async () => new Uint8Array(2).buffer };
   const fileHandle = (file) => ({ kind: 'file', name: file.name, getFile: async () => file, isSameEntry: async (other) => other && other.name === file.name });
-  sandbox.showDirectoryPicker = async () => { throw new Error('导入PS工程 must not ask for a folder'); };
+  // with no allowed folder the browser is asked for the JSON's folder in a dialog (user 2026-11-23);
+  // where no folder picker exists there is nothing to ask and the JSON comes alone
+  sandbox.showDirectoryPicker = undefined;
   sandbox.showOpenFilePicker = async () => [fileHandle(json)];
   const lone = await api.openPhotoshopProject();
   equal(lone.ok, true, 'picking one JSON succeeds');
-  equal(lone.result.files.map((f) => f.relativePath), ['character.json'], 'with no allowed folder the JSON comes alone (it opens blank)');
+  equal(lone.result.files.map((f) => f.relativePath), ['character.json'], 'with no allowed folder and no folder picker the JSON comes alone (it opens blank)');
+  const caps = await readFile(new URL('../../renderer/novaflow-web-capabilities.js', import.meta.url), 'utf8');
+  ok(caps.includes('askJsonFolder(fileHandle, jsonFile.name)') && caps.includes("startIn: fileHandle"), 'a JSON no allowed folder holds asks for its own folder, opening there');
+  ok(caps.includes("input.addEventListener('cancel'"), 'a closed folder chooser ends the import instead of leaving it busy');
   sandbox.showOpenFilePicker = async () => [fileHandle(json), fileHandle(png)];
   const picked = await api.openPhotoshopProject();
   equal(picked.result.files.map((f) => f.relativePath), ['character.json', 'arm_l.png'], 'JSON + pictures picked together come back as they are');

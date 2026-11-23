@@ -517,13 +517,69 @@
    * it must not be taken for it), its pictures (and its own atlas, for an exported Spine project).
    * Answers { files: [json] } alone when no allowed folder holds it.
    */
+  /**
+   * The browser grants the picked JSON only, never its folder: a visitor who has not allowed that
+   * folder before got the JSON alone, without atlas or pictures (user 2026-11-23: 用户点击导入后什么都没有，
+   * 我本身测试可以). Ask once, in a dialog whose button is the click the folder picker needs, opening
+   * at the JSON's own folder. Answers the folder, or null when the user declines.
+   */
+  const askJsonFolder = (fileHandle, jsonName) => new Promise((resolve) => {
+    const doc = root.document;
+    if (!doc || !doc.body || typeof root.showDirectoryPicker !== 'function') { resolve(null); return; }
+    try {
+    const mask = doc.createElement('div');
+    mask.setAttribute('data-foart-json-folder-ask', '1');
+    mask.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center;';
+    const box = doc.createElement('div');
+    box.style.cssText = 'width:380px;max-width:calc(100% - 48px);padding:16px 18px;background:#1F1F1F;color:rgba(255,255,255,.82);border-radius:8px;font-size:13px;line-height:1.6;';
+    const title = doc.createElement('div');
+    title.textContent = '允许读取 JSON 所在文件夹';
+    title.style.cssText = 'font-size:14px;font-weight:600;color:#fff;margin-bottom:8px;';
+    const body = doc.createElement('div');
+    body.textContent = `浏览器只给了「${jsonName}」这一个文件。请选择它所在的文件夹，图集和贴图才能一起导入；同一个文件夹以后不再询问。`;
+    const row = doc.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:14px;';
+    const button = (text, primary) => {
+      const b = doc.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.style.cssText = `height:32px;padding:0 14px;border:0;border-radius:6px;cursor:pointer;font-size:12px;color:#fff;background:${primary ? '#1EA672' : '#2b2b2b'};`;
+      return b;
+    };
+    const skip = button('只导入 JSON', false);
+    const pick = button('选择文件夹', true);
+    let settled = false;
+    const done = (dir) => { if (settled) return; settled = true; mask.remove(); resolve(dir); };
+    skip.addEventListener('click', () => done(null));
+    mask.addEventListener('click', (e) => { if (e.target === mask) done(null); });
+    pick.addEventListener('click', async () => {
+      try { done(await root.showDirectoryPicker({ id: 'foart-ps-json', mode: 'read', startIn: fileHandle })); }
+      catch (error) { if (!(error && error.name === 'AbortError')) { try { done(await root.showDirectoryPicker({ mode: 'read' })); return; } catch (_) { /* declined */ } } done(null); }
+    });
+    row.append(skip, pick);
+    box.append(title, body, row);
+    mask.append(box);
+    doc.body.append(mask);
+    } catch (_) { resolve(null); /* no dialog possible here: the JSON comes alone, as before */ }
+  });
+
   const filesForJson = async (fileHandle, say) => {
     const tell = typeof say === 'function' ? say : () => {};
     const jsonFile = await fileHandle.getFile();
     const stem = jsonFile.name.replace(/\.(json|skel(\.bytes)?)$/i, '').toLowerCase();
-    // the folder the user allowed before (this JSON's, or one above it); none = the JSON comes in
-    // without pictures and the user points its 图片 at a folder (指定文件夹…), which is kept for next time
-    const dir = await jsonFolders.folderOf(fileHandle);
+    // the folder the user allowed before (this JSON's, or one above it); none = ask for it once
+    let dir = await jsonFolders.folderOf(fileHandle);
+    if (!dir) {
+      tell('请选择 JSON 所在的文件夹，图集和贴图才能一起导入');
+      const picked = await askJsonFolder(fileHandle, jsonFile.name);
+      if (picked) {
+        try { await jsonFolders.remember(picked); } catch (_) { /* still usable this time */ }
+        // the JSON's own folder under the one picked; a folder that does not hold it is read as given
+        let own = null;
+        try { own = await jsonFolders.folderOf(fileHandle); } catch (_) { own = null; }
+        dir = own || picked;
+      }
+    }
     if (!dir) return { files: [{ name: jsonFile.name, relativePath: jsonFile.name, size: jsonFile.size, type: jsonFile.type, file: jsonFile }] };
     root.__NovaFlowLastProjectDirectory = { handle: dir, name: dir.name, at: Date.now() };
     tell('读取 JSON 所在文件夹的贴图…');
@@ -597,6 +653,9 @@
       input.multiple = true;
       input.webkitdirectory = true;
       input.style.display = 'none';
+      // a closed chooser fires only `cancel`: without it the import stayed busy and every
+      // button of 工程管理 did nothing after (Firefox / Safari, which take this route)
+      input.addEventListener('cancel', () => { input.remove(); resolve(ok({ canceled: true })); });
       input.addEventListener('change', () => {
         const files = [...(input.files || [])].map((f) => ({
           name: f.name, size: f.size, type: f.type, file: f,
