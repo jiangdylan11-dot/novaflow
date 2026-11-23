@@ -318,8 +318,24 @@ def main():
             allf |= f
         rest = mor(em & ~mor(allf, cv2.MORPH_DILATE, 1), cv2.MORPH_OPEN, 2)
         n_, lb_, st_, _ = cv2.connectedComponentsWithStats(rest.astype(np.uint8), 8)
+        # a leftover piece that hangs on one of them (a pickaxe on the end of a sign) belongs to it: one object, one layer
+        kept_ = set()
         for i_ in range(1, n_):
-            if st_[i_, 4] > 400:
+            if st_[i_, 4] <= 400:
+                continue
+            mm_ = lb_ == i_; nr_ = mor(mm_, cv2.MORPH_DILATE, 5)
+            touch = [int((nr_ & f).sum()) for f in fronts]
+            k_ = int(np.argmax(touch))
+            if touch[k_] > 30 and st_[i_, 4] < fronts[k_].sum():
+                # (the thin seam between the two goes with it)
+                fronts[k_] = fronts[k_] | mm_ | (em & mor(mm_, cv2.MORPH_DILATE, 3) & mor(fronts[k_], cv2.MORPH_DILATE, 3))
+            else:
+                kept_.add(i_)
+        allf = np.zeros((H, W), bool)
+        for f in fronts:
+            allf |= f
+        for i_ in range(1, n_):
+            if i_ in kept_:
                 mm_ = lb_ == i_
                 out_ui.append(dict(kind="ui", pas="fg", glass=False, under=True, front=allf, mask=mm_,
                                    box=[int(st_[i_, 0]), int(st_[i_, 1]), int(st_[i_, 0] + st_[i_, 2]), int(st_[i_, 1] + st_[i_, 3])]))
@@ -530,14 +546,19 @@ def main():
             scr = Image.fromarray(srcf[Y0_:Y0_ + ch_, X0_:X0_ + cw_].clip(0, 255).astype(np.uint8))
             g2 = Image.new("RGB", (Wg, Hg), (GREY,) * 3); g2.paste(scr.resize((gw, gh), Image.LANCZOS), (ox, oy))
             fr = e["front"][Y0_:Y0_ + ch_, X0_:X0_ + cw_]
+            fy_, fx_ = np.nonzero(fr); ry_, rx_ = np.nonzero(ref)
+            if len(fx_) == 0 or len(rx_) == 0:
+                continue
+            u_, v_ = (fx_.mean() - rx_.min()) / max(1, rx_.max() - rx_.min()), (fy_.mean() - ry_.min()) / max(1, ry_.max() - ry_.min())
+            where_ = ("left end" if u_ < .33 else "right end" if u_ > .67 else "top edge" if v_ < .33 else "bottom edge" if v_ > .67 else "middle")
             for seed in (86417, 86418):
                 try:
                     raw, _ = local_sheet(com, g2, "From this piece of a game screen keep only the one wide bar, plate, sign or banner in the middle, whole and "
-                                         "alone, with the lettering and numbers written on it kept exactly as they are, but without the smaller objects, tools or buttons lying on it or beside it. "
-                                         "Remove everything else. Do not redraw or restyle it: what is visible of it stays exactly as in the picture, same "
-                                         "position, size, angle, shape and colours. Where other things covered it, paint in the hidden area so it becomes "
-                                         "one complete standalone asset. Produce a high-quality production RGBA sprite on native alpha. Clean antialiased "
-                                         "edge.", seed, store)
+                                         "alone, with the lettering, numbers, ornaments and tools that belong to it kept exactly as they are. Take away only the "
+                                         "separate button or object that lies over its %s, and everything else around it. Do not redraw or restyle it: what is "
+                                         "visible of it stays exactly as in the picture, same position, size, angle, shape and colours. Where that button or object "
+                                         "covered it, paint in the hidden area so it becomes one complete standalone asset. Produce a high-quality production RGBA "
+                                         "sprite on native alpha. Clean antialiased edge." % where_, seed, store)
                 except ValueError:
                     continue
                 sp2 = np.asarray(raw.convert("RGBA").resize((Wg, Hg), Image.LANCZOS).crop((ox, oy, ox + gw, oy + gh)).resize((cw_, ch_), Image.LANCZOS)).copy()
@@ -552,7 +573,12 @@ def main():
                 lost = float((np.abs(sp2[..., :3][away].astype(np.float32) - it["rgb"][away]).mean(1) > 45).mean()) if away.sum() > 50 else 1.0
                 e["completed2"] = [round(float(rec), 3), round(same2, 1), round(float(grow2), 2), round(carried, 2), round(lost, 3)]
                 print("plate in place", e["box"], e["completed2"], flush=True)
-                if rec > .9 and same2 < 40 and 1.02 < grow2 < 1.9 and carried < .5 and lost < .06:
+                # (and no whole thing of its own may be gone: a tool that belongs to it)
+                gone = np.zeros(ref.shape, np.uint8); gone[away] = (np.abs(sp2[..., :3][away].astype(np.float32) - it["rgb"][away]).mean(1) > 45)
+                nG, _, stG, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(gone, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)), 8)
+                blob = int(stG[1:, 4].max()) if nG > 1 else 0
+                print("plate blob", blob, flush=True)
+                if rec > .9 and same2 < 40 and 1.02 < grow2 < 1.9 and carried < .5 and lost < .06 and blob < max(250, .012 * ref.sum()):
                     it["sprite"] = sp2; it["grow"] = round(float(grow2), 2); it["inplace"] = True; break
                 if lost >= .06:
                     break                 # what lies on it is its own: asking again would only take it off again
