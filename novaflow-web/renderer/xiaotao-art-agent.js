@@ -1055,12 +1055,13 @@
       }catch{}
     }
     // A video is as large as the person says; with nothing said, as large as its first picture (Dylan 2026-11-16).
-    // The page aligns to 32 and holds at most 2208×960 pixels, so a larger picture keeps its shape at that ceiling.
+    // The page itself pads to 32 and crops back, so the size goes in exactly (756×1638 stays 756×1638, Dylan 2026-11-24).
+    // Only a first picture above 2208×960 pixels is brought down to that ceiling, shape kept; a size the person says goes in as said.
     const SIZE_SAID=/\d{3,4}\s*[*x×X＊]\s*\d{3,4}|分辨率|尺寸|比例|\d+\s*[:：比]\s*\d+|竖屏|横屏|方形|正方形|\d{3,4}\s*[pP]\b|[24]\s*[kK]\b/;
-    function videoSizeFor(width,height){
-      const w=Number(width),h=Number(height);if(!(w>=32&&h>=32))return null;
-      const scale=Math.min(1,Math.sqrt(2208*960/(w*h))),align=value=>Math.max(32,Math.floor(value*scale/32)*32);
-      return {width:align(w),height:align(h)};
+    function videoSizeFor(width,height,said=false){
+      const w=Math.round(Number(width)),h=Math.round(Number(height));if(!(w>=32&&h>=32))return null;
+      const scale=said?1:Math.min(1,Math.sqrt(2208*960/(w*h))),fit=value=>Math.min(16384,Math.max(32,Math.floor(value*scale)));
+      return {width:fit(w),height:fit(h)};
     }
     // The page publishes a new NovaFlowAiSequenceGeneration object on every render: one kept in a variable goes on
     // answering with the values of the render it came from, so the page is read through the global each time
@@ -1897,7 +1898,7 @@
         const saidSize=reading?.width&&reading?.height?[null,reading.width,reading.height]:/(\d{3,4})\s*[*x×X＊]\s*(\d{3,4})/.exec(positiveRequest);
         const sizeNamed=!!(reading?.width&&reading?.height)||SIZE_SAID.test([...(intent?.revision?[priorTask?.baseRequest,...(priorTask?.revisions||[])]:[]),message].filter(Boolean).join('\n'));
         let sizeNote='';
-        if(intent?.surface==='video'&&!intent.discussion&&saidSize&&await setVideoSize(videoSizeFor(saidSize[1],saidSize[2]))){
+        if(intent?.surface==='video'&&!intent.discussion&&saidSize&&await setVideoSize(videoSizeFor(saidSize[1],saidSize[2],true))){
           const now=root.NovaFlowAiSequenceGeneration.capture().h3;sizeNote='视频分辨率已按用户说的设为 '+now.width+'×'+now.height+'，不用再设置宽和高，直接做剩下的事。';
         }
         if(intent?.surface==='video'&&!intent.discussion&&Number.isFinite(intent.seconds)&&(Number.isFinite(reading?.seconds)||/\d\s*(?:秒|s\b)/i.test(positiveRequest))){

@@ -137,10 +137,14 @@ test('a size said in words is set by the app; with none said, the video takes it
   const unsaid=await probe({page:'video',genType:'image_video',frame:{width:960,height:1280},plans:[generateVideo('小猴子待机')]});
   await unsaid.say('做一个2秒循环待机动画，要求动画生动');
   assert.deepEqual(unsaid.video.h3,{custom:true,width:'960',height:'1280'});
+  // A first picture of 756×1638 gives a 756×1638 video, never rounded to 32 (the page pads and crops back itself).
+  const exact=await probe({page:'video',genType:'first_last',frame:{width:756,height:1638},plans:[generateVideo('小猴子待机')]});
+  await exact.say('让它动起来');
+  assert.deepEqual(exact.video.h3,{custom:true,width:'756',height:'1638'});
   // A picture past the page's ceiling keeps its shape under it.
   const large=await probe({page:'video',genType:'image_video',frame:{width:3000,height:3000},plans:[generateVideo('小猴子待机')]});
   await large.say('让它动起来');
-  assert.deepEqual(large.video.h3,{custom:true,width:'1440',height:'1440'});
+  assert.deepEqual(large.video.h3,{custom:true,width:'1455',height:'1455'});
   // 多参 holds its pictures in its own board: the first picture there gives the size.
   const multi=await probe({page:'video',genType:'multi_reference',plans:[generateVideo('两只猴子对话')]});
   multi.video.h3References=[{key:'multi_ref_image_1',sourceId:'m1',name:'a.png'}];
