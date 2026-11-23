@@ -1310,7 +1310,11 @@
       const uploads = uploadApi(); if (!uploads) {state.error = '上传模块未加载'; notify(); return false;}
       state.staging=true;notify();
       try {
-      for (const file of Array.from(files || [])) {
+      for (const given of Array.from(files || [])) {
+        // The chat sits in the site shell since it was docked: a picture pasted or dropped there belongs to the
+        // shell's window, and the editor's own checks (instanceof File) refuse it, so the first/last frame slot
+        // stayed empty (「参考图片仍未导入完成」). Every file is re-made as this window's own.
+        const file = uploads.ownFile ? uploads.ownFile(given) : given;
         const id = 'up-' + (++stagedSeq);
         const item = {id, name:String(file?.name || '未命名文件'), status:'reading', file, kind:'', mimeType:'', previewUrl:'', size:Number(file?.size) || 0};
         state.staged.push(item); notify();

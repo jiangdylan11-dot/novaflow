@@ -396,9 +396,15 @@
     if (button?.getAttribute('aria-pressed') === 'true') return true;
     return press(button);
   }
+  /** A file from another window (the site shell, where the docked chat lives) re-made as this window's own File. */
+  function ownFile(file) {
+    if (!file || typeof root.File !== 'function' || file instanceof root.File) return file;
+    if (typeof file.name !== 'string' || typeof file.size !== 'number' || typeof file.slice !== 'function') return file;
+    try { return new root.File([file], file.name, {type:file.type || '', lastModified:file.lastModified || Date.now()}); } catch { return file; }
+  }
   function assignFiles(input, files, replace) {
     if (!input) return false;
-    const list = Array.from(files || []).filter(Boolean);
+    const list = Array.from(files || []).filter(Boolean).map(ownFile);
     try {
       if (typeof root.DataTransfer === 'function' && typeof root.File === 'function' && list.every(file => file instanceof root.File)) {
         const transfer = new root.DataTransfer();
@@ -471,7 +477,7 @@
       placed,
       async place(item) {
         const destination = item?.destination;
-        const file = item?.file;
+        const file = ownFile(item?.file);
         if (!destination || !file) throw new Error('没有可放入的文件');
         if (!acceptsKind(destination, item.kind)) throw new Error(`${item.name} 不能放到${destination.label}`);
         const resourceOnly=['audio_resource','video_edit_resource'].includes(destination.id);
@@ -607,7 +613,7 @@
 
   const api = Object.freeze({
     FORMATS, DESTINATIONS, EXTENSIONS, MULTI_LIMITS, IMAGE_MAX_BYTES, MEDIA_MAX_BYTES,
-    switchMode, dialogFilters, fileAccept, inspectUpload, inspectWorkerUpload, inferTask, planRoutes, routeTo, toolRequest, smallTalk, goAhead, positiveTaskText, missedResultRequest, effectsPanelRequest, videoRequestKind, bareGenerateCommand, destinationById, choiceList, askText, acceptsKind, filesFromIpc, createUploadHost
+    switchMode, dialogFilters, fileAccept, inspectUpload, inspectWorkerUpload, inferTask, planRoutes, routeTo, toolRequest, smallTalk, goAhead, positiveTaskText, missedResultRequest, effectsPanelRequest, videoRequestKind, bareGenerateCommand, destinationById, choiceList, askText, acceptsKind, filesFromIpc, createUploadHost, ownFile
   });
   root.NovaFlowXiaotaoUpload = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
