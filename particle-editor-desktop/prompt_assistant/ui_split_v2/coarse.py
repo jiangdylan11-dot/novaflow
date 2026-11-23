@@ -135,11 +135,24 @@ def main():
     import threading
     _seg = {}
 
+    SEG_ROOT, SEG_MODELS = COMFY_ROOT, MODELS_DIR
+
     def _load_seg():
         try:
-            from ui_layer_split import Segmenter
-            sg_ = Segmenter(COMFY_ROOT, MODELS_DIR)
-            sg_.proc.model.cpu(); sg_.vit.cpu(); sg_.torch.cuda.empty_cache()
+            import os, torch
+            import ui_layer_split as uls
+            rmbg = os.path.join(SEG_ROOT, "custom_nodes", "ComfyUI-RMBG"); ckpt = os.path.join(SEG_MODELS, "sam3", "sam3.pt"); vit = os.path.join(SEG_MODELS, "vitmatte")
+            for need, what in ((os.path.join(rmbg, "sam3"), "分割组件"), (ckpt, "分割模型"), (vit, "边缘细化模型")):
+                if not os.path.exists(need):
+                    raise uls.SplitError("当前算力节点缺少拆图所需的%s" % what)
+            if rmbg not in sys.path:
+                sys.path.insert(0, rmbg)
+            from sam3.model_builder import build_sam3_image_model
+            from transformers import VitMatteForImageMatting, VitMatteImageProcessor
+            sg_ = object.__new__(uls.Segmenter); sg_.torch = torch; sg_.state = None; sg_.size = None; sg_.proc = None
+            sg_._model = build_sam3_image_model(bpe_path=os.path.join(rmbg, "sam3", "assets", "bpe_simple_vocab_16e6.txt.gz"), device="cpu", eval_mode=True,
+                                                checkpoint_path=ckpt, load_from_HF=False, enable_segmentation=True, enable_inst_interactivity=False)
+            sg_.vit_proc = VitMatteImageProcessor.from_pretrained(vit); sg_.vit = VitMatteForImageMatting.from_pretrained(vit).eval()
             _seg["s"] = sg_
         except BaseException as err:
             _seg["e"] = err
@@ -151,6 +164,9 @@ def main():
             Image.fromarray(make()).save(p)
         return np.asarray(Image.open(p))
     rgbp = lambda prompt, seed: (lambda: np.asarray(render_pass(com, srcI, prompt, seed).convert("RGB").resize((W, H), Image.LANCZOS)))
+    # FAST_BG: "two" = a second background pass that is told to keep the scenery when the first lost some (about 35 s);
+    #          "one" = the first pass only, scenery it lost becomes layers
+    BG_TWO = __import__("os").environ.get("FAST_BG", "one") == "two"
     bg = cached("bg_pass.png", rgbp(P_BG, 91731)); tick("bg")
     fg = cached("fg.png", lambda: rgba_pass(com, srcI, P_FG, 275891972)); tick("fg")
     bp = cached("board.png", rgbp(P_BOARD, 51723)); tick("boardpass")
@@ -164,12 +180,15 @@ def main():
     seg = _seg["s"]
 
     def seg_on(on):
-        if seg.proc is None:
-            return
+        if seg.vit is None:
+            return                       # closed
         if on:
-            seg.proc.model.cuda(); seg.vit.cuda()
+            seg._model.cuda(); seg.vit.cuda()
+            if seg.proc is None:
+                from sam3.model.sam3_image_processor import Sam3Processor
+                seg.proc = Sam3Processor(seg._model, device="cuda")
         else:
-            seg.proc.model.cpu(); seg.vit.cpu(); seg.torch.cuda.empty_cache()
+            seg._model.cpu(); seg.vit.cpu(); seg.torch.cuda.empty_cache()
 
     def parked(make):                    # a full pass of the image model with the segmenter off the card
         def run():
@@ -431,7 +450,8 @@ def main():
         return [(int(st[i, 0]), int(st[i, 1]), int(st[i, 0] + st[i, 2]), int(st[i, 1] + st[i, 3])) for i in range(1, n) if st[i, 4] >= 1500], int(lm.sum())
     lost, lost_px = lost_parts(dbg)
     nlost = len(lost)
-    if lost:
+    print("lost scenery share %.4f parts %d" % (lost_px / area, len(lost)), flush=True)
+    if lost and (BG_TWO or len(lost) >= 5):
         bg2 = cached("bg_keep.png", parked(rgbp(P_BG_KEEP, 91731)))
         d2 = blur(np.abs(srcf - bg2.astype(np.float32)).mean(2))
         lost2, lost_px2 = lost_parts(d2)
@@ -454,7 +474,7 @@ def main():
         propm |= p["mask"]
     for p in props:
         p["alpha"] = seg.matte(src, p["mask"])
-    seg.close(); tick("parts")
+    seg._model = None; seg.close(); tick("parts")
     # ---- sprites: everything opaque is redrawn clean in a few packed sheets
     PAS = dict(fg=fg)
     items = []
@@ -489,7 +509,7 @@ def main():
             g = rgb * a[..., None] + GREY * (1 - a[..., None])
             it["crop"] = Image.fromarray(g.clip(0, 255).astype(np.uint8)); it["ref"] = a > .5
         items.append(it)
-    solo = lambda it: (it["e"]["kind"] == "fig" and it["e"].get("hidden") and it["e"].get("why") != "heap"
+    solo = lambda it: (it["e"]["kind"] == "fig" and it["e"].get("hidden") and it["e"].get("why") == "actor"
                        and __import__("os").environ.get("COARSE_COMPLETE") != "0")
     sheets = pack([it for it in items if "crop" in it and not solo(it)])
     store = out / "sheetcache"; store.mkdir(exist_ok=True)
@@ -542,6 +562,8 @@ def main():
         if e["kind"] != "ui":
             if e.get("why") == "heap" and e.get("hid", 0) < .08:
                 continue              # hardly anything of the heap is hidden
+            if e.get("why") not in ("actor", "heap"):
+                continue              # scenery that became a layer
             try:
                 raw, _ = local_sheet(com, guide, "Only the %s shown in this reference, drawn whole as one complete standalone game asset. It is cut off "
                                      "where other things covered it: continue it naturally through those cut edges and finish it (a vehicle gets its whole "
