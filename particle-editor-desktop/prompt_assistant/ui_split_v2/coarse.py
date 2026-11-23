@@ -337,6 +337,17 @@ def main():
                 d_.update(under=True, front=oth)
             out_ui.append(d_)
     ui = out_ui
+    # of two interface elements that touch, the bigger one lies under the smaller (a pickaxe on the end of a sign) and is
+    # completed behind it
+    for e in ui:
+        if e.get("glass") or e.get("front") is not None:
+            continue
+        near_ = mor(e["mask"], cv2.MORPH_DILATE, 4); oth = np.zeros((H, W), bool)
+        for g in ui:
+            if g is not e and g["mask"].sum() < .6 * e["mask"].sum() and (near_ & g["mask"]).sum() > 40:
+                oth |= g["mask"]
+        if oth.any():
+            e.update(under=True, front=oth)
     uim = np.zeros((H, W), bool)
     for e in ui:
         uim |= e["mask"]
@@ -426,7 +437,7 @@ def main():
                 if ys.min() <= y0 + 2: ex[1] += gy
                 if xs.max() >= x1 - 3: ex[2] += gx
                 if ys.max() >= y1 - 3: ex[3] += gy
-                e["hidden"] = True
+                e["hidden"] = True; e["hid"] = float(near.sum()) / max(1.0, float(e["mask"].sum()))
         X0, Y0, X1, Y1 = max(0, x0 - ex[0]), max(0, y0 - ex[1]), min(W, x1 + ex[2]), min(H, y1 + ex[3])
         if e["pas"] == "src":
             rgb, a = srcf[Y0:Y1, X0:X1], e["alpha"][Y0:Y1, X0:X1].astype(np.float32) / 255
@@ -476,37 +487,75 @@ def main():
     WHAT = dict(actor="character, animal or vehicle", heap="pile of objects", lost="object")
     for it in items:
         e = it["e"]
-        if not e.get("hidden") or "crop" not in it or not __import__("os").environ.get("COARSE_COMPLETE"):
-            continue                      # off in the coarse split (Dylan 2026-11-22: completion belongs to the user-driven fine split)
+        if not e.get("hidden") or "crop" not in it or __import__("os").environ.get("COARSE_COMPLETE") == "0":
+            continue                      # (Dylan 2026-11-23: what another layer hides is completed here)
         what = WHAT.get(e.get("why"), "bar, plate or banner")
         cw_, ch_ = it["crop"].size
         s_ = min(1.6, 640 / cw_, 640 / ch_); gw, gh = round(cw_ * s_), round(ch_ * s_)
         Wg, Hg = -(-(gw + 40) // 32) * 32, -(-(gh + 40) // 32) * 32
         guide = Image.new("RGB", (Wg, Hg), (GREY,) * 3); ox, oy = (Wg - gw) // 2, (Hg - gh) // 2
         guide.paste(it["crop"].resize((gw, gh), Image.LANCZOS), (ox, oy))
-        try:
-            raw, _ = local_sheet(com, guide, "Only the %s shown in this reference, drawn whole as one complete standalone game asset. It is cut off "
-                                 "where other things covered it: continue it naturally through those cut edges and finish it (a vehicle gets its whole "
-                                 "front, wheels and chassis; a character its legs and feet; a bar or plate its hidden end, straight on in the same "
-                                 "material). Keep everything that is visible exactly as it is, same size and position. No other objects, no backdrop. "
-                                 "Produce a high-quality production RGBA sprite on native alpha. Clean antialiased edge." % what, 86417, store)
-        except ValueError:
+        ref = it["ref"]
+        if e["kind"] != "ui":
+            if e.get("why") == "heap" and e.get("hid", 0) < .08:
+                continue              # hardly anything of the heap is hidden
+            try:
+                raw, _ = local_sheet(com, guide, "Only the %s shown in this reference, drawn whole as one complete standalone game asset. It is cut off "
+                                     "where other things covered it: continue it naturally through those cut edges and finish it (a vehicle gets its whole "
+                                     "front, wheels and chassis; a character its legs and feet; a bar or plate its hidden end, straight on in the same "
+                                     "material). Keep everything that is visible exactly as it is, same size and position. No other objects, no backdrop. "
+                                     "Produce a high-quality production RGBA sprite on native alpha. Clean antialiased edge." % what, 86417, store)
+            except ValueError:
+                continue
+            spr = np.asarray(raw.convert("RGBA").resize((Wg, Hg), Image.LANCZOS).crop((ox, oy, ox + gw, oy + gh)).resize((cw_, ch_), Image.LANCZOS)).copy()
+            ref = it["ref"]; best = (-1, 0, 0); sa0 = spr[..., 3] > 128
+            for dy in range(-6, 7, 2):
+                for dx in range(-6, 7, 2):
+                    sa = np.roll(np.roll(sa0, dy, 0), dx, 1)
+                    sc_ = (sa & ref).sum() / max(1, ref.sum())
+                    if sc_ > best[0]:
+                        best = (sc_, dx, dy)
+            spr = np.roll(np.roll(spr, best[2], 0), best[1], 1)
+            both = (spr[..., 3] > 200) & ref
+            same = float(np.abs(spr[..., :3][both].astype(np.float32) - it["rgb"][both]).mean()) if both.sum() > 50 else 99
+            grow = (spr[..., 3] > 128).sum() / max(1, ref.sum())
+            e["completed"] = [round(float(best[0]), 3), round(same, 1), round(float(grow), 2)]
+            if best[0] > .9 and same < 32 and 1.02 < grow < 1.9:
+                it["sprite"] = spr; it["grow"] = round(float(grow), 2)
             continue
-        spr = np.asarray(raw.convert("RGBA").resize((Wg, Hg), Image.LANCZOS).crop((ox, oy, ox + gw, oy + gh)).resize((cw_, ch_), Image.LANCZOS)).copy()
-        ref = it["ref"]; best = (-1, 0, 0); sa0 = spr[..., 3] > 128
-        for dy in range(-6, 7, 2):
-            for dx in range(-6, 7, 2):
-                sa = np.roll(np.roll(sa0, dy, 0), dx, 1)
-                sc_ = (sa & ref).sum() / max(1, ref.sum())
-                if sc_ > best[0]:
-                    best = (sc_, dx, dy)
-        spr = np.roll(np.roll(spr, best[2], 0), best[1], 1)
-        both = (spr[..., 3] > 200) & ref
-        same = float(np.abs(spr[..., :3][both].astype(np.float32) - it["rgb"][both]).mean()) if both.sum() > 50 else 99
-        grow = (spr[..., 3] > 128).sum() / max(1, ref.sum())
-        e["completed"] = [round(float(best[0]), 3), round(same, 1), round(float(grow), 2)]
-        if best[0] > .9 and same < 32 and 1.02 < grow < 1.9:
-            it["sprite"] = spr; it["grow"] = round(float(grow), 2)
+        if e.get("front") is None or (e["box"][2] - e["box"][0]) <= .3 * W:
+            continue                  # a wide plate only
+        if True:
+            X0_, Y0_ = it["X0"], it["Y0"]
+            scr = Image.fromarray(srcf[Y0_:Y0_ + ch_, X0_:X0_ + cw_].clip(0, 255).astype(np.uint8))
+            g2 = Image.new("RGB", (Wg, Hg), (GREY,) * 3); g2.paste(scr.resize((gw, gh), Image.LANCZOS), (ox, oy))
+            fr = e["front"][Y0_:Y0_ + ch_, X0_:X0_ + cw_]
+            for seed in (86417, 86418):
+                try:
+                    raw, _ = local_sheet(com, g2, "From this piece of a game screen keep only the one wide bar, plate, sign or banner in the middle, whole and "
+                                         "alone, with the lettering and numbers written on it kept exactly as they are, but without the smaller objects, tools or buttons lying on it or beside it. "
+                                         "Remove everything else. Do not redraw or restyle it: what is visible of it stays exactly as in the picture, same "
+                                         "position, size, angle, shape and colours. Where other things covered it, paint in the hidden area so it becomes "
+                                         "one complete standalone asset. Produce a high-quality production RGBA sprite on native alpha. Clean antialiased "
+                                         "edge.", seed, store)
+                except ValueError:
+                    continue
+                sp2 = np.asarray(raw.convert("RGBA").resize((Wg, Hg), Image.LANCZOS).crop((ox, oy, ox + gw, oy + gh)).resize((cw_, ch_), Image.LANCZOS)).copy()
+                a2 = sp2[..., 3] > 128
+                rec = (a2 & ref).sum() / max(1, ref.sum()); grow2 = a2.sum() / max(1, ref.sum())
+                both2 = (sp2[..., 3] > 200) & ref
+                same2 = float(np.abs(sp2[..., :3][both2].astype(np.float32) - it["rgb"][both2]).mean()) if both2.sum() > 50 else 99
+                under = a2 & fr                                  # what it shows where the smaller element lay must not be that element
+                carried = float((np.abs(sp2[..., :3][under].astype(np.float32) - srcf[Y0_:Y0_ + ch_, X0_:X0_ + cw_][under]).mean(1) < 22).mean()) if under.sum() > 30 else 0.0
+                # away from where the smaller element lay nothing of the plate may be lost (its own buttons, icons, lettering)
+                away = both2 & ~mor(fr, cv2.MORPH_DILATE, 12)
+                lost = float((np.abs(sp2[..., :3][away].astype(np.float32) - it["rgb"][away]).mean(1) > 45).mean()) if away.sum() > 50 else 1.0
+                e["completed2"] = [round(float(rec), 3), round(same2, 1), round(float(grow2), 2), round(carried, 2), round(lost, 3)]
+                print("plate in place", e["box"], e["completed2"], flush=True)
+                if rec > .9 and same2 < 40 and 1.02 < grow2 < 1.9 and carried < .5 and lost < .06:
+                    it["sprite"] = sp2; it["grow"] = round(float(grow2), 2); it["inplace"] = True; break
+                if lost >= .06:
+                    break                 # what lies on it is its own: asking again would only take it off again
     tick("sheets")
     import shadow as coarse
     entries = [(dict(groupPath=[], name="背景", x=0, y=0), Image.fromarray(bg).convert("RGBA"), None)]
@@ -604,7 +653,9 @@ def main():
         grp = "角色素材" if e["kind"] == "fig" else ("转轴素材" if inboard[cy, cx] else "界面")
         lay.append((grp, e, it, im, how))
     order = {"角色素材": 0, "转轴素材": 1, "界面": 2}
-    lay.sort(key=lambda t: (order[t[0]], 0 if t[1].get("under") else 1, t[1]["box"][3] if t[0] == "角色素材" else t[1]["box"][1], t[1]["box"][0]))
+    # (of the elements that lie under something, the bigger one is the lower: a sign under the pickaxe on its end)
+    lay.sort(key=lambda t: (order[t[0]], 0 if t[1].get("under") else 1,
+                            -int(t[1]["mask"].sum()) if (t[1].get("under") and t[0] != "角色素材" and "mask" in t[1]) else (t[1]["box"][3] if t[0] == "角色素材" else t[1]["box"][1]), t[1]["box"][0]))
     upper = np.zeros((H, W), np.float32)
     allm = mor(uim | propm | inboard, cv2.MORPH_DILATE, 2)
     for grp, e, it, im, how in lay:
