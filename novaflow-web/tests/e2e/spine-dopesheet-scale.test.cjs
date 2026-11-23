@@ -70,9 +70,21 @@ test('left edge compresses about the last frame', () => {
 
 test('bottom grip remains usable with rows filling the whole sheet', () => {
   const f = fixture({ full: true })
-  // y=199 is the middle of the final row: its key used to intercept this press.
+  // scrolled to the end, the grips sit in the footer below the final row
+  f.state.dope.scrollY = vm.runInContext('Math.max(0, state.dope.rows.length * DOPE.rowH - (210 - DOPE.rulerH) + DOPE.footer)', f.ctx)
+  assert.equal(vm.runInContext('dopeHit(dopeX(20), 199).kind', f.ctx), 'scale')
   f.drag(400, 500, 199)
   assert.deepEqual(f.frames(), [0, 15, 30, 90])
+})
+
+test('a picked key in the bottom row drags the picked keys, 移位 included, never the grip', () => {
+  // 2026-11-23: the span's end sits on the picked keys, so a 移位 drag of the last visible row
+  // became a stretch that moved one end only
+  const f = fixture({ full: true })
+  f.state.dope.shift = true
+  f.drag(400, 450, 199)
+  assert.deepEqual(f.frames(), [5, 15, 25, 95])
+  assert.equal(f.state.dope.keySel.length, 3)
 })
 
 test('dragging a diamond still translates the selected keys', () => {

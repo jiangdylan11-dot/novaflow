@@ -12688,7 +12688,8 @@
   // Ruler: click / drag = timeline position. Wheel = zoom, right drag = pan.
 
   // the ruler row is tall enough for the transport above the names (Spine)
-  const DOPE = { nameW: 200, rulerH: 34, rowH: 22 }
+  // footer: the empty strip below the last row when scrolled to the end, where the span grips stay reachable
+  const DOPE = { nameW: 200, rulerH: 34, rowH: 22, footer: 26 }
   const KEY_COLOR = { rotate: '#4fd18b', translate: '#4fb3e8', scale: '#e5534b', shear: '#f0c36a', attachment: '#c79bff', color: '#ff9a3c', deform: '#5fd3e6', cons: '#ffb454', drawOrder: '#ababab', event: '#c084fc' }
   const pathId = (p) => JSON.stringify(p)
 
@@ -12873,7 +12874,7 @@
     if (c.width !== Math.round(W * dpr) || c.height !== Math.round(Hh * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(Hh * dpr) }
     // the scroll a long list left (every keyed item) never hides a shorter one: picking one slot
     // after scrolling down showed an empty sheet although its keys were there (2026-11-23)
-    const maxScroll = Math.max(0, d.rows.length * DOPE.rowH - (Hh - DOPE.rulerH) + 8)
+    const maxScroll = Math.max(0, d.rows.length * DOPE.rowH - (Hh - DOPE.rulerH) + DOPE.footer)
     if (d.scrollY > maxScroll) d.scrollY = maxScroll
     const end = dopeEndFrame()
     if (!d.pxf) d.pxf = Math.max(4, Math.min(40, (W - DOPE.nameW - 30) / (end + 4)))
@@ -13050,15 +13051,17 @@
       const start = Math.abs(dopeX(span.f1) - x), end = Math.abs(dopeX(span.f2) - x)
       if (Math.min(start, end) <= 6) handle = { kind: 'scale', edge: start < end ? 'start' : 'end', span }
     }
-    // Grips take priority; the diamonds themselves still drag keys normally.
-    const gy = span && Math.max(DOPE.rulerH, span.y, $('#dope').clientHeight - 18)
-    if (handle && y >= gy && y <= gy + 14) return handle
-    if (!row) return handle || { kind: x < DOPE.nameW ? 'name' : 'empty' }
     let best = null
-    for (const k of rowKeys(row)) {
+    if (row) for (const k of rowKeys(row)) {
       const dx = Math.abs(dopeX(k.frame) - x)
       if (dx <= 6 && (!best || dx < best.dx)) best = { dx, keys: k.keys, frame: k.frame }
     }
+    // The bottom grips take priority over other keys, but a picked key always drags the picked
+    // keys: the span's ends sit on picked keys, so the grip took a 移位 drag of the last row as a
+    // stretch (2026-11-23). Scrolled to the end, the grips sit below the rows (DOPE.footer).
+    const gy = span && Math.max(DOPE.rulerH, span.y, $('#dope').clientHeight - 18)
+    if (handle && y >= gy && y <= gy + 14 && !(best && best.keys.some(isKeySel))) return handle
+    if (!row) return handle || { kind: x < DOPE.nameW ? 'name' : 'empty' }
     if (best) return { kind: 'key', row, keys: best.keys, frame: best.frame }
     if (handle) return handle
     return x < DOPE.nameW ? { kind: 'name', row } : { kind: 'empty', row }
@@ -13273,7 +13276,7 @@
       const d = state.dope
       const [x] = at(e)
       if (x < DOPE.nameW || e.shiftKey) {
-        const max = Math.max(0, d.rows.length * DOPE.rowH - (c.clientHeight - DOPE.rulerH) + 8)
+        const max = Math.max(0, d.rows.length * DOPE.rowH - (c.clientHeight - DOPE.rulerH) + DOPE.footer)
         d.scrollY = Math.max(0, Math.min(max, d.scrollY + e.deltaY))
         return
       }
