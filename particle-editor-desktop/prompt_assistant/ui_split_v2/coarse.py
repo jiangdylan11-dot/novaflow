@@ -138,7 +138,9 @@ def main():
     def _load_seg():
         try:
             from ui_layer_split import Segmenter
-            _seg["s"] = Segmenter(COMFY_ROOT, MODELS_DIR)
+            sg_ = Segmenter(COMFY_ROOT, MODELS_DIR)
+            sg_.proc.model.cpu(); sg_.vit.cpu(); sg_.torch.cuda.empty_cache()
+            _seg["s"] = sg_
         except BaseException as err:
             _seg["e"] = err
     _seg_thread = threading.Thread(target=_load_seg, daemon=True); _seg_thread.start()
@@ -159,7 +161,25 @@ def main():
     _seg_thread.join()
     if "e" in _seg:
         raise _seg["e"]
-    seg = _seg["s"]; seg.set_image(src)
+    seg = _seg["s"]
+
+    def seg_on(on):
+        if seg.proc is None:
+            return
+        if on:
+            seg.proc.model.cuda(); seg.vit.cuda()
+        else:
+            seg.proc.model.cpu(); seg.vit.cpu(); seg.torch.cuda.empty_cache()
+
+    def parked(make):                    # a full pass of the image model with the segmenter off the card
+        def run():
+            seg_on(False)
+            try:
+                return make()
+            finally:
+                seg_on(True)
+        return run
+    seg_on(True); seg.set_image(src)
     def inst(words, conf):
         res = []
         for m in seg.words(words, conf=conf):
@@ -224,7 +244,7 @@ def main():
         stay = [c for c in comps0 if id(c) not in ids_ and gx0 - 20 <= (c["box"][0] + c["box"][2]) / 2 <= gx1 + 20
                 and gy0 - 20 <= (c["box"][1] + c["box"][3]) / 2 <= gy1 + 20 and c["mask"].sum() > 800]
         if stay:
-            bpb = cached("board2.png", rgbp(P_BOARD, 51723 + 7919)).astype(np.float32)
+            bpb = cached("board2.png", parked(rgbp(P_BOARD, 51723 + 7919))).astype(np.float32)
             bp = bp.copy(); took = 0
             for c in stay:
                 if float((blur(np.abs(bpb - srcf).mean(2)) > 28)[c["mask"]].mean()) > .4:
@@ -412,7 +432,7 @@ def main():
     lost, lost_px = lost_parts(dbg)
     nlost = len(lost)
     if lost:
-        bg2 = cached("bg_keep.png", rgbp(P_BG_KEEP, 91731))
+        bg2 = cached("bg_keep.png", parked(rgbp(P_BG_KEEP, 91731)))
         d2 = blur(np.abs(srcf - bg2.astype(np.float32)).mean(2))
         lost2, lost_px2 = lost_parts(d2)
         if lost_px2 < .6 * lost_px:
