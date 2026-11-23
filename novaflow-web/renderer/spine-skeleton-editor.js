@@ -12871,6 +12871,10 @@
     const dpr = window.devicePixelRatio || 1
     const W = Math.max(1, c.clientWidth), Hh = Math.max(1, c.clientHeight)
     if (c.width !== Math.round(W * dpr) || c.height !== Math.round(Hh * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(Hh * dpr) }
+    // the scroll a long list left (every keyed item) never hides a shorter one: picking one slot
+    // after scrolling down showed an empty sheet although its keys were there (2026-11-23)
+    const maxScroll = Math.max(0, d.rows.length * DOPE.rowH - (Hh - DOPE.rulerH) + 8)
+    if (d.scrollY > maxScroll) d.scrollY = maxScroll
     const end = dopeEndFrame()
     if (!d.pxf) d.pxf = Math.max(4, Math.min(40, (W - DOPE.nameW - 30) / (end + 4)))
     const ctx = c.getContext('2d')
