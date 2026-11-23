@@ -13181,20 +13181,26 @@
       }
       if (hit.kind === 'key') {
         const mod = e.ctrlKey || e.metaKey
+        // every modifier keeps what is picked and adds the pressed key (user rule: Ctrl / Shift /
+        // Ctrl+Shift / Alt+Shift all pick several, and the drag moves every picked key); only a
+        // plain press on an unpicked key starts over
+        const addHit = () => { d.keySel = [...d.keySel, ...hit.keys.filter((k) => !isKeySel(k))] }
         if (mod && (e.altKey || e.shiftKey)) {
           // Spine: Ctrl+Alt drag = 偏移, Ctrl+Shift drag = duplicate the picked keys
-          if (!hit.keys.every(isKeySel)) d.keySel = hit.keys.slice()
+          addHit()
           d.drag = { kind: 'move', x0: x, df: 0, moved: false, offset: e.altKey, dup: e.shiftKey && !e.altKey }
           return
         }
         if (mod) {
           const all = hit.keys.every(isKeySel)
-          d.keySel = all ? d.keySel.filter((k) => !hit.keys.some((h2) => pathId(h2.path) === pathId(k.path) && Math.abs(h2.time - k.time) < 1e-4)) : [...d.keySel, ...hit.keys.filter((k) => !isKeySel(k))]
-        } else if (!hit.keys.every(isKeySel)) d.keySel = hit.keys.slice()
+          if (all) d.keySel = d.keySel.filter((k) => !hit.keys.some((h2) => pathId(h2.path) === pathId(k.path) && Math.abs(h2.time - k.time) < 1e-4))
+          else addHit()
+        } else if (e.shiftKey) addHit()
+        else if (!hit.keys.every(isKeySel)) d.keySel = hit.keys.slice()
         d.drag = { kind: 'move', x0: x, df: 0, moved: false, shift: e.altKey }
         return
       }
-      d.drag = { kind: 'box', x0: x, y0: y, x1: x, y1: y, moved: false, add: e.ctrlKey || e.metaKey }
+      d.drag = { kind: 'box', x0: x, y0: y, x1: x, y1: y, moved: false, add: e.ctrlKey || e.metaKey || e.shiftKey }
     })
     c.addEventListener('pointermove', (e) => {
       const d = state.dope
@@ -13640,6 +13646,15 @@
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing && e.key.toLowerCase() === 'a') e.preventDefault()
       // Ctrl+A (user 2026-11-14: 真正的全选): with a skin picked, all skins; otherwise every bone, slot,
       // constraint and image of the project (a search keeps it to the matches), all kinds together
+      // with the dopesheet in use (Spine), Ctrl+A picks every key it shows
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing && e.key.toLowerCase() === 'a' && animOn() && state.dope.focus) {
+        const all = new Map()
+        for (const r of state.dope.rows) for (const k of rowKeys(r)) for (const key of k.keys) all.set(pathId(key.path) + '@' + Math.round(key.time * 10000), key)
+        state.dope.keySel = [...all.values()]
+        status(`已选 ${state.dope.keySel.length} 个关键帧`)
+        scheduleKeyPaint()
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing && e.key.toLowerCase() === 'a' && (selectAllSkins() || selectEverything())) return
       if (state.clipEdit && !typing && (e.key === 'Escape' || e.key === 'Enter')) {
         e.preventDefault()

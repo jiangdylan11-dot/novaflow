@@ -37,7 +37,7 @@ function fixture({ full = false, first = 0 } = {}) {
     section('  function dopeEndFrame(', '  function rowKeys(') +
     section('  function dopeHit(', '  function setFrame(') +
     section('  function bindDope(', '  const TRACK_LABEL =') + '\nbindDope()', ctx)
-  const pointer = (type, x, y) => events.get(type)({ clientX: x, clientY: y, pointerId: 1, button: 0 })
+  const pointer = (type, x, y, mods = {}) => events.get(type)({ clientX: x, clientY: y, pointerId: 1, button: 0, ...mods })
   const drag = (from, to, y) => { pointer('pointerdown', from, y); pointer('pointermove', to, y); pointer('pointerup', to, y) }
   return { state, canvas, ctx, pointer, drag, track, other, edits: () => edits,
     frames: () => Ops.keyTracks(state.json, 'idle').find(t => JSON.stringify(t.path) === JSON.stringify(track)).times.map(t => Math.round(t * 30)) }
@@ -84,6 +84,27 @@ test('a picked key in the bottom row drags the picked keys, 移位 included, nev
   f.state.dope.shift = true
   f.drag(400, 450, 199)
   assert.deepEqual(f.frames(), [5, 15, 25, 95])
+  assert.equal(f.state.dope.keySel.length, 3)
+})
+
+test('Shift, Ctrl+Shift and Alt+Shift presses add keys; the drag moves every picked key', () => {
+  for (const mods of [{ shiftKey: true }, { ctrlKey: true, shiftKey: true }, { altKey: true, shiftKey: true }]) {
+    const f = fixture()
+    f.state.dope.keySel = [f.state.dope.keySel[0]]
+    // a press with the modifier on the key at frame 20 (x = 400) adds it, nothing else is dropped
+    f.pointer('pointerdown', 400, 45, mods); f.pointer('pointerup', 400, 45, mods)
+    assert.equal(f.state.dope.keySel.length, 2, JSON.stringify(mods))
+    // a plain drag of a picked key moves both, in 移位 the later key follows
+    f.state.dope.shift = true
+    f.drag(400, 450, 45)
+    assert.deepEqual(f.frames(), [5, 10, 25, 95], JSON.stringify(mods))
+  }
+})
+
+test('a Shift box adds to the picked keys', () => {
+  const f = fixture()
+  f.state.dope.keySel = [f.state.dope.keySel[0]]
+  f.pointer('pointerdown', 290, 40, { shiftKey: true }); f.pointer('pointermove', 410, 50, { shiftKey: true }); f.pointer('pointerup', 410, 50, { shiftKey: true })
   assert.equal(f.state.dope.keySel.length, 3)
 })
 
