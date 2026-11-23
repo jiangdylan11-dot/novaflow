@@ -11294,8 +11294,6 @@
       if (animOn()) edit(`已在第 ${state.frame} 帧给「${name}」打颜色帧`, (j) => colorKey(j, name, hex))
       else edit(`已修改 ${name} 颜色`, (j) => Ops.setSlotProps(j, name, { color: hex }))
     }
-    const alphaIn = h('input', { type: 'number', min: 0, max: 100, step: 1, value: Math.round(colorParts(curHex).a * 100), class: 'alpha-in' })
-    alphaIn.addEventListener('change', () => setColor(curHex.slice(0, 6) + Math.round(Math.max(0, Math.min(100, Number(alphaIn.value) || 0)) / 100 * 255).toString(16).padStart(2, '0')))
     // Spine: 填入黑色 = tint black, a second (dark) colour. Its swatch sits beside the colour, one key
     // for both (双色); the switch below is setup only
     const darkSet = (hex) => {
@@ -11304,7 +11302,6 @@
     }
     out.push(field('颜色', h('div', { class: 'inline' }, colorSwatch(curHex, '设置插槽颜色', (el) => pickSlotColor([name], curHex, true, setColor, el)),
       s.dark ? colorSwatch(curDark, '设置填入黑色', (el) => pickSlotColor([name], curDark, false, darkSet, el)) : null,
-      h('span', { style: 'flex:0 0 auto;color:#9a9a9a;font-size:11px' }, '不透明'), alphaIn,
       keyBtn(COLOR_TRACKS(name), () => keySlotNow(name, ['color']), s.dark ? '给颜色和填入黑色打关键帧' : '给颜色打关键帧'))))
     out.push(field('填入黑色', h('label', { class: 'checks', style: 'margin:0' }, check('', !!s.dark, (v) => edit(`已${v ? '开启' : '关闭'} ${name} 填入黑色`, (j) => Ops.setSlotProps(j, name, { dark: v ? '000000' : '' })),
       animOn() ? { disabled: true, title: '开关填入黑色在设置模式里改；开了以后黑色块在颜色一行，和颜色一起打关键帧' } : null))))
@@ -11344,10 +11341,7 @@
       else edit(`已修改 ${names.length} 个插槽的颜色`, (j) => names.reduce((r, n) => Ops.setSlotProps(r.json, n, { color: hex }), { json: j }))
     }
     const startHex = col || 'ffffffff'
-    const alphaIn = h('input', { type: 'number', min: 0, max: 100, step: 1, value: col ? Math.round(parts.a * 100) : '', placeholder: '—', class: 'alpha-in' })
-    alphaIn.addEventListener('change', () => { if (alphaIn.value !== '') setColor(startHex.slice(0, 6) + Math.round(Math.max(0, Math.min(100, Number(alphaIn.value) || 0)) / 100 * 255).toString(16).padStart(2, '0')) })
     out.push(field('颜色', h('div', { class: 'inline' }, colorSwatch(startHex, `设置 ${names.length} 个插槽的颜色`, (el) => pickSlotColor(names, startHex, true, setColor, el)),
-      h('span', { style: 'flex:0 0 auto;color:#9a9a9a;font-size:11px' }, col ? '不透明' : '不透明（不一样）'), alphaIn,
       keyBtn(names.flatMap(COLOR_TRACKS), () => edit(`第 ${state.frame} 帧：${names.length} 个插槽颜色已打关键帧`, (j) => names.reduce((r, n) => colorKey(r.json, n, liveColorHex(n)), { json: j })), `给 ${names.length} 个插槽的颜色打关键帧`))))
     const dark = same((sl) => !!sl.dark)
     out.push(field('填入黑色', h('div', { class: 'inline' },
