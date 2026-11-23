@@ -157,13 +157,29 @@
     const dockShade = sdoc.createElement('div'), chipShade = sdoc.createElement('div');
     dockShade.className = chipShade.className = 'fxd-shade';
     sdoc.body.append(dockShade, chipShade);
+    const overFixedLayer = node => {for (let up = node.parentElement || node.getRootNode().host; up && up !== root.document.body; up = up.parentElement || up.getRootNode().host) if (root.getComputedStyle(up).position === 'fixed') return true; return false;};
     const maskColor = () => {
       const view = root, w = view.innerWidth, h = view.innerHeight;
       for (const dialog of root.document.querySelectorAll('dialog')) {let modal = false; try {modal = dialog.matches(':modal');} catch {} if (modal) {const backdrop = view.getComputedStyle(dialog, '::backdrop').backgroundColor; if (backdrop && !/^rgba\(0, 0, 0, 0\)$|transparent/.test(backdrop)) return backdrop;}}
       const stack = (x, y) => root.document.elementsFromPoint(x, y).flatMap(node => node.shadowRoot ? [...node.shadowRoot.elementsFromPoint(x, y), node] : [node]);
-      for (const [x, y] of [[2, h - 2], [w - 2, h - 2], [w >> 1, 2]]) for (const node of stack(x, y)) {
+      // what is under three points, plus every visible layer directly on the page and what it holds: a mask that
+      // lets clicks through (pointer-events:none) is never under a point, but it still dims the editor
+      const layers = [];
+      for (const top of root.document.body.children) {
+        if (top.hidden || /^(SCRIPT|STYLE|LINK|INPUT|IFRAME)$/.test(top.tagName) || top.id === 'root') continue;
+        const inner = top.shadowRoot ? [...top.shadowRoot.children] : [];
+        for (const layer of [top, ...inner]) {
+          if (root.getComputedStyle(layer).position !== 'fixed' || layer.hidden) continue;
+          layers.push(layer, ...[...layer.children].slice(0, 12));
+        }
+      }
+      const points = [[2, h - 2], [w - 2, h - 2], [w >> 1, 2]].flatMap(([x, y]) => stack(x, y));
+      for (const node of new Set([...points, ...layers])) {
         if (node === root.document.documentElement || node === root.document.body || node.id === 'root') continue;
-        const style = view.getComputedStyle(node); if (style.position !== 'fixed' || style.visibility === 'hidden' || style.display === 'none') continue;
+        const style = view.getComputedStyle(node); if (style.visibility === 'hidden' || style.display === 'none') continue;
+        try {if (node.checkVisibility && !node.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) continue;} catch {}
+        // a mask is fixed itself, or laid over a fixed layer (the 排队中 dialog: an absolute mask in a fixed box)
+        if (style.position !== 'fixed' && !(style.position === 'absolute' && overFixedLayer(node))) continue;
         const box = node.getBoundingClientRect(); if (box.width < w * 0.95 || box.height < h * 0.95) continue;
         const rgba = style.backgroundColor.match(/[\d.]+/g); if (!rgba || rgba.length < 4 || Number(rgba[3]) < 0.2 || Number(rgba[3]) >= 1) continue;
         return style.backgroundColor;
