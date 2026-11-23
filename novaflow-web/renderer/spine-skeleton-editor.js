@@ -2954,7 +2954,9 @@
       else if (e.key === 'Enter') { e.preventDefault(); done(true) }
     }
     const row = (label, input) => input ? h('label', { class: 'cp-f' }, h('span', {}, label), input) : null
-    const mask = h('div', { class: 'mask', onclick: (e) => { if (e.target === mask && !moved) done(false) } },
+    // no dimming (user 2026-11-23, like Spine): the slot on the stage changes colour beside the dialog;
+    // the clear layer still keeps clicks off the editor while it is open
+    const mask = h('div', { class: 'cp-layer' },
       h('div', { class: 'dialog cpick' },
         h('div', { class: 'hd' }, h('b', {}, o.title || '设置颜色'), h('button', { class: 'xx', title: '取消', onclick: () => done(false) }, '×')),
         h('div', { class: 'cp-body' },
@@ -2966,17 +2968,24 @@
         h('div', { class: 'ft' }, btn('取消', () => done(false)), btn('确定', () => done(true)))))
     // the title bar moves the dialog off the picture being coloured
     const box = mask.firstChild, hd = box.firstChild
-    let off = [0, 0], moved = false
+    let off = [0, 0]
     hd.style.cursor = 'move'
     hd.addEventListener('pointerdown', (e) => {
       if (e.target.closest('button')) return
-      e.preventDefault(); hd.setPointerCapture(e.pointerId); moved = false
+      e.preventDefault(); hd.setPointerCapture(e.pointerId)
       const x0 = e.clientX - off[0], y0 = e.clientY - off[1]
-      const move = (ev) => { moved = true; off = [ev.clientX - x0, ev.clientY - y0]; box.style.transform = `translate(${off[0]}px,${off[1]}px)` }
+      const move = (ev) => { off = [ev.clientX - x0, ev.clientY - y0]; box.style.transform = `translate(${off[0]}px,${off[1]}px)` }
       const up = () => { hd.removeEventListener('pointermove', move); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up) }
       hd.addEventListener('pointermove', move); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up)
     })
     document.body.append(mask)
+    // opens at the top right, over the tree / properties, so the stage stays in view
+    if (o.anchor) {
+      const r = box.getBoundingClientRect()
+      const left = Math.max(8, innerWidth - r.width - 8), top = 8
+      off = [left - r.left, top - r.top]
+      box.style.transform = `translate(${off[0]}px,${off[1]}px)`
+    }
     window.addEventListener('keydown', onKey, true)
     sync()
     hexIn.focus(); hexIn.select()
@@ -11243,7 +11252,7 @@
   /** A colour swatch button (alpha over a checkerboard) that opens 设置插槽颜色. */
   function colorSwatch(hex, title, onClick) {
     const x = String(hex || 'ffffffff').padEnd(8, 'f')
-    const b = h('button', { class: 'cswatch', title, onclick: (e) => { e.stopPropagation(); onClick() } })
+    const b = h('button', { class: 'cswatch', title, onclick: (e) => { e.stopPropagation(); onClick(e.currentTarget) } })
     b.style.setProperty('--sw', `rgba(${parseInt(x.slice(0, 2), 16)},${parseInt(x.slice(2, 4), 16)},${parseInt(x.slice(4, 6), 16)},${parseInt(x.slice(6, 8), 16) / 255})`)
     return b
   }
@@ -11252,9 +11261,10 @@
    * Open 设置插槽颜色 for `names`: the stage previews the picked colour live (state.colorPreview), 确定
    * writes it through `commit(hex)` (setup value or a key), 取消 puts the stage back.
    */
-  function pickSlotColor(names, hex, light, commit) {
+  function pickSlotColor(names, hex, light, commit, anchor) {
     const clear = () => { state.colorPreview = null; pose() }
     colorDialog({
+      anchor,
       title: light ? (names.length > 1 ? `设置 ${names.length} 个插槽的颜色` : '设置插槽颜色') : '设置填入黑色',
       hex, alpha: light,
       preview: (hx) => { state.colorPreview = light ? { slots: names, light: hx } : { slots: names, dark: hx }; pose() },
@@ -11286,20 +11296,18 @@
     }
     const alphaIn = h('input', { type: 'number', min: 0, max: 100, step: 1, value: Math.round(colorParts(curHex).a * 100), class: 'alpha-in' })
     alphaIn.addEventListener('change', () => setColor(curHex.slice(0, 6) + Math.round(Math.max(0, Math.min(100, Number(alphaIn.value) || 0)) / 100 * 255).toString(16).padStart(2, '0')))
-    out.push(field('颜色', h('div', { class: 'inline' }, colorSwatch(curHex, '设置插槽颜色', () => pickSlotColor([name], curHex, true, setColor)),
-      h('span', { style: 'flex:0 0 auto;color:#9a9a9a;font-size:11px' }, '不透明'), alphaIn,
-      keyBtn(COLOR_TRACKS(name), () => keySlotNow(name, ['color']), '给颜色打关键帧'))))
-    // Spine: 填入黑色 = tint black (a second, dark colour). The switch is setup; with it on the colour keys in 动画 (双色)
+    // Spine: 填入黑色 = tint black, a second (dark) colour. Its swatch sits beside the colour, one key
+    // for both (双色); the switch below is setup only
     const darkSet = (hex) => {
-      if (animOn()) edit(`已在第 ${state.frame} 帧给「${name}」打填入黑色帧`, (j) => colorKey(j, name, liveColorHex(name), hex))
+      if (animOn()) edit(`已在第 ${state.frame} 帧给「${name}」打颜色帧`, (j) => colorKey(j, name, liveColorHex(name), hex))
       else edit(`已修改 ${name} 填入黑色`, (j) => Ops.setSlotProps(j, name, { dark: hex }))
     }
-    const darkSw = colorSwatch(curDark, s.dark ? '设置填入黑色' : '先勾选开启填入黑色', () => pickSlotColor([name], curDark, false, darkSet))
-    darkSw.disabled = !s.dark
-    out.push(field('填入黑色', h('div', { class: 'inline' },
-      h('label', { class: 'checks', style: 'margin:0' }, check('', !!s.dark, (v) => edit(`已${v ? '开启' : '关闭'} ${name} 填入黑色`, (j) => Ops.setSlotProps(j, name, { dark: v ? '000000' : '' })),
-        animOn() ? { disabled: true, title: '开关填入黑色在设置模式里改；动画模式下改颜色会打关键帧' } : null)), darkSw,
-      s.dark ? keyBtn(COLOR_TRACKS(name), () => keySlotNow(name, ['color']), '给颜色和填入黑色打关键帧') : null)))
+    out.push(field('颜色', h('div', { class: 'inline' }, colorSwatch(curHex, '设置插槽颜色', (el) => pickSlotColor([name], curHex, true, setColor, el)),
+      s.dark ? colorSwatch(curDark, '设置填入黑色', (el) => pickSlotColor([name], curDark, false, darkSet, el)) : null,
+      h('span', { style: 'flex:0 0 auto;color:#9a9a9a;font-size:11px' }, '不透明'), alphaIn,
+      keyBtn(COLOR_TRACKS(name), () => keySlotNow(name, ['color']), s.dark ? '给颜色和填入黑色打关键帧' : '给颜色打关键帧'))))
+    out.push(field('填入黑色', h('label', { class: 'checks', style: 'margin:0' }, check('', !!s.dark, (v) => edit(`已${v ? '开启' : '关闭'} ${name} 填入黑色`, (j) => Ops.setSlotProps(j, name, { dark: v ? '000000' : '' })),
+      animOn() ? { disabled: true, title: '开关填入黑色在设置模式里改；开了以后黑色块在颜色一行，和颜色一起打关键帧' } : null))))
     out.push(field('混合', selectInput([['normal', '正常'], ['additive', '相加'], ['multiply', '正片叠底'], ['screen', '滤色']], s.blend || 'normal',
       (v) => edit(`已修改 ${name} 混合`, (j) => Ops.setSlotProps(j, name, { blend: v })))))
 
@@ -11338,7 +11346,7 @@
     const startHex = col || 'ffffffff'
     const alphaIn = h('input', { type: 'number', min: 0, max: 100, step: 1, value: col ? Math.round(parts.a * 100) : '', placeholder: '—', class: 'alpha-in' })
     alphaIn.addEventListener('change', () => { if (alphaIn.value !== '') setColor(startHex.slice(0, 6) + Math.round(Math.max(0, Math.min(100, Number(alphaIn.value) || 0)) / 100 * 255).toString(16).padStart(2, '0')) })
-    out.push(field('颜色', h('div', { class: 'inline' }, colorSwatch(startHex, `设置 ${names.length} 个插槽的颜色`, () => pickSlotColor(names, startHex, true, setColor)),
+    out.push(field('颜色', h('div', { class: 'inline' }, colorSwatch(startHex, `设置 ${names.length} 个插槽的颜色`, (el) => pickSlotColor(names, startHex, true, setColor, el)),
       h('span', { style: 'flex:0 0 auto;color:#9a9a9a;font-size:11px' }, col ? '不透明' : '不透明（不一样）'), alphaIn,
       keyBtn(names.flatMap(COLOR_TRACKS), () => edit(`第 ${state.frame} 帧：${names.length} 个插槽颜色已打关键帧`, (j) => names.reduce((r, n) => colorKey(r.json, n, liveColorHex(n)), { json: j })), `给 ${names.length} 个插槽的颜色打关键帧`))))
     const dark = same((sl) => !!sl.dark)
