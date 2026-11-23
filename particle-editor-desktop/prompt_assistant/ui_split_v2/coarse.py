@@ -132,6 +132,16 @@ def main():
     srcI = Image.open(img).convert("RGB"); src = np.asarray(srcI); W, H = srcI.size; area = W * H
     srcf = src.astype(np.float32)
     com = Comfy(URL); tick("start")
+    import threading
+    _seg = {}
+
+    def _load_seg():
+        try:
+            from ui_layer_split import Segmenter
+            _seg["s"] = Segmenter(COMFY_ROOT, MODELS_DIR)
+        except BaseException as err:
+            _seg["e"] = err
+    _seg_thread = threading.Thread(target=_load_seg, daemon=True); _seg_thread.start()
 
     def cached(name, make):
         p = out / name
@@ -146,8 +156,10 @@ def main():
     blur = lambda x, s=2: cv2.GaussianBlur(x, (0, 0), s)
     fgA = fg[..., 3]; fgm = fgA > 40
     # ---- figures: the segmentation model's own idea of characters / animals / vehicles / heaps (no recognition call)
-    from ui_layer_split import Segmenter
-    seg = Segmenter(COMFY_ROOT, MODELS_DIR); seg.set_image(src)
+    _seg_thread.join()
+    if "e" in _seg:
+        raise _seg["e"]
+    seg = _seg["s"]; seg.set_image(src)
     def inst(words, conf):
         res = []
         for m in seg.words(words, conf=conf):
@@ -597,8 +609,14 @@ def main():
                 wgt = cv2.GaussianBlur(left[r0:r1, c0:c1].astype(np.float32), (0, 0), 4)[..., None]
                 trial = bgf.copy(); trial[r0:r1, c0:c1] = trial[r0:r1, c0:c1] * (1 - wgt) + redo * wgt
                 still, _ = leftovers(trial)
+                print("leftover crop", [int(c0), int(r0), int(c1), int(r1)], "before", int(left.sum()), "after", int(still.sum()), flush=True)
+                lm_ = left[r0:r1, c0:c1]
+                moved = float(np.abs(redo - bgf[r0:r1, c0:c1]).mean(2)[lm_].mean()) if lm_.any() else 0.0
+                print("leftover moved %.1f" % moved, flush=True)
                 if not still.any():
                     bg = trial.clip(0, 255).astype(np.uint8); bgf = bg.astype(np.float32); left = still
+                elif moved < 9:
+                    left = np.zeros((H, W), bool)          # asked to remove it, the model found nothing there to remove
                 else:
                     left = still
             except Exception as err:
