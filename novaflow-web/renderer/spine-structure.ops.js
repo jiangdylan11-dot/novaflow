@@ -887,8 +887,25 @@
     }
     if (props.dark !== undefined) {
       const c = String(props.dark || '').replace('#', '')
-      if (!c) delete slot.dark
-      else if (/^[0-9a-fA-F]{6}$/.test(c)) slot.dark = c.toLowerCase()
+      if (!c) {
+        delete slot.dark
+        // 双色 keys need the slot's 填入黑色 (the runtime has no dark colour to write into): they go back to colour keys
+        for (const an of Object.values(json.animations || {})) {
+          const tl = an.slots && an.slots[name]
+          if (tl && Array.isArray(tl.twoColor)) {
+            const list = Array.isArray(tl.color) ? tl.color : []
+            for (const k of tl.twoColor) {
+              const { light, dark, ...rest } = k
+              const i = list.findIndex((x) => Math.abs(num(x.time, 0) - num(k.time, 0)) < 1e-4)
+              const key = { ...rest, color: String(light || 'ffffffff').toLowerCase() }
+              if (i >= 0) list[i] = key; else list.push(key)
+            }
+            list.sort((x, y) => num(x.time, 0) - num(y.time, 0))
+            tl.color = list
+            delete tl.twoColor
+          }
+        }
+      } else if (/^[0-9a-fA-F]{6}$/.test(c)) slot.dark = c.toLowerCase()
       else fail('暗色格式应为 RRGGBB')
     }
     if (props.blend !== undefined) {
@@ -1921,16 +1938,39 @@
     return { json: tidy(json) }
   }
 
-  function keyColor(input, anim, slot, time, color) {
+  /**
+   * Key a slot's colour. With `dark` (RRGGBB, the slot has 填入黑色) the key goes into Spine's 双色
+   * (twoColor: light + dark) track, as Spine keys a tint-black slot; its plain colour keys move in with
+   * the setup dark colour, so one track drives the slot.
+   */
+  function keyColor(input, anim, slot, time, color, dark) {
     const json = prepare(input)
-    requireSlot(json, slot)
+    const s = requireSlot(json, slot)
     const c = String(color || '').replace('#', '')
     if (!HEX.test(c)) fail('颜色格式应为 RRGGBBAA')
     const a = animationOf(json, anim)
     a.slots = a.slots || {}
-    a.slots[slot] = a.slots[slot] || {}
-    a.slots[slot].color = a.slots[slot].color || []
-    upsertKey(a.slots[slot].color, time, { color: c.toLowerCase() })
+    const tl = a.slots[slot] = a.slots[slot] || {}
+    if (dark == null || dark === '') {
+      tl.color = tl.color || []
+      upsertKey(tl.color, time, { color: c.toLowerCase() })
+      return { json: tidy(json) }
+    }
+    const d = String(dark).replace('#', '')
+    if (!/^[0-9a-fA-F]{6}$/.test(d)) fail('暗色格式应为 RRGGBB')
+    if (!s.dark) fail('先在设置模式里开启「填入黑色」')
+    const two = Array.isArray(tl.twoColor) ? tl.twoColor : []
+    if (Array.isArray(tl.color)) {
+      for (const k of tl.color) {
+        const { color: light, ...rest } = k
+        if (two.some((x) => Math.abs(num(x.time, 0) - num(k.time, 0)) < 1e-4)) continue
+        two.push({ ...rest, light: String(light || 'ffffffff').toLowerCase(), dark: s.dark })
+      }
+      two.sort((x, y) => num(x.time, 0) - num(y.time, 0))
+      delete tl.color
+    }
+    tl.twoColor = two
+    upsertKey(tl.twoColor, time, { light: c.toLowerCase(), dark: d.toLowerCase() })
     return { json: tidy(json) }
   }
 

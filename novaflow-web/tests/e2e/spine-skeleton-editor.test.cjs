@@ -216,6 +216,30 @@ test('attachment keys: switch + hide, color key, remove', () => {
   load(r.json)
 })
 
+test('填入黑色 slot keys 双色 (light + dark); switching it off turns the keys back into colour keys', () => {
+  const j = Ops.prepare(wild)
+  const slot = j.slots.find((s) => s.attachment && !Object.values(j.animations).some((a) => a.slots?.[s.name]))
+  let r = Ops.keyColor(wild, wildAnim, slot.name, 0.1, '00ff00ff')
+  assert.throws(() => Ops.keyColor(r.json, wildAnim, slot.name, 0.2, 'ff0000ff', '102030'), /填入黑色/)
+  r = Ops.setSlotProps(r.json, slot.name, { dark: '204060' })
+  r = Ops.keyColor(r.json, wildAnim, slot.name, 0.2, 'ff000080', '400000')
+  const tl = r.json.animations[wildAnim].slots[slot.name]
+  // the plain colour key moved into the one 双色 track with the setup dark colour
+  assert.strictEqual(tl.color, undefined)
+  assert.deepStrictEqual(tl.twoColor.map((k) => [k.time, k.light, k.dark]), [[0.1, '00ff00ff', '204060'], [0.2, 'ff000080', '400000']])
+  const sk = load(r.json)
+  pose(sk, wildAnim, 0.2)
+  const live = sk.findSlot(slot.name)
+  assert(Math.abs(live.color.r - 1) < 1e-3 && Math.abs(live.color.a - 128 / 255) < 1e-3)
+  assert(Math.abs(live.darkColor.r - 64 / 255) < 1e-3 && live.darkColor.g < 1e-3)
+  assert.throws(() => Ops.keyColor(r.json, wildAnim, slot.name, 0.3, 'ff0000ff', 'zz0000'), /RRGGBB/)
+  r = Ops.setSlotProps(r.json, slot.name, { dark: '' })
+  const back = r.json.animations[wildAnim].slots[slot.name]
+  assert.strictEqual(back.twoColor, undefined)
+  assert.deepStrictEqual(back.color.map((k) => [k.time, k.color]), [[0.1, '00ff00ff'], [0.2, 'ff000080']])
+  load(r.json)
+})
+
 test('rename attachment keeps image via path, keys follow', () => {
   const j = Ops.prepare(wild)
   const slot = j.slots.find((s) => s.attachment)

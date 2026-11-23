@@ -2201,6 +2201,15 @@
       if (!b) continue
       for (const k of ['x', 'y', 'rotation', 'scaleX', 'scaleY', 'shearX', 'shearY']) if (t[k] != null) b[k] = t[k]
     }
+    // 设置插槽颜色 open: the stage shows the colour being picked (nothing is written until 确定)
+    const cp = state.colorPreview
+    if (cp) for (const n of cp.slots) {
+      const sl = sk.findSlot(n)
+      if (!sl) continue
+      const x = (hx, i) => parseInt(hx.slice(i * 2, i * 2 + 2), 16) / 255
+      if (cp.light) sl.color.set(x(cp.light, 0), x(cp.light, 1), x(cp.light, 2), cp.light.length >= 8 ? x(cp.light, 3) : sl.color.a)
+      if (cp.dark && sl.darkColor) sl.darkColor.set(x(cp.dark, 0), x(cp.dark, 1), x(cp.dark, 2), 1)
+    }
     sk.updateWorldTransform()
   }
 
@@ -2839,6 +2848,138 @@
         h('div', { class: 'ft' }, btn('否', () => done(false)), btn('是', () => done(true), { primary: true }))))
     document.body.append(mask)
     window.addEventListener('keydown', onKey, true)
+  }
+
+  /**
+   * Spine's 设置插槽颜色 dialog: saturation / brightness square, hue strip, alpha strip, H S B / R G B / A
+   * fields and a hex field (RRGGBBAA, or RRGGBB without alpha). Every change calls `o.preview(hex)` so the
+   * stage shows it live; 确定 → `o.done(hex)`, 取消 / Esc / × → `o.done(null)` (the caller reverts).
+   */
+  function colorDialog(o) {
+    if (document.querySelector('.dialog.cpick')) return
+    const withAlpha = o.alpha !== false
+    const src = String(o.hex || 'ffffffff').replace('#', '').padEnd(8, 'f')
+    let c = { r: parseInt(src.slice(0, 2), 16), g: parseInt(src.slice(2, 4), 16), b: parseInt(src.slice(4, 6), 16), a: withAlpha ? parseInt(src.slice(6, 8), 16) : 255 }
+    const toHsv = ({ r, g, b }) => {
+      const R = r / 255, G = g / 255, B = b / 255, mx = Math.max(R, G, B), mn = Math.min(R, G, B), d = mx - mn
+      let H = 0
+      if (d) H = mx === R ? ((G - B) / d) % 6 : mx === G ? (B - R) / d + 2 : (R - G) / d + 4
+      return { h: (H * 60 + 360) % 360, s: mx ? d / mx : 0, v: mx }
+    }
+    const toRgb = ({ h: H, s, v }) => {
+      const f = (n) => { const k = (n + H / 60) % 6; return Math.round((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255) }
+      return { r: f(5), g: f(3), b: f(1) }
+    }
+    let hsv = toHsv(c)
+    const hex2 = (v) => Math.round(v).toString(16).padStart(2, '0')
+    const hexOf = () => hex2(c.r) + hex2(c.g) + hex2(c.b) + (withAlpha ? hex2(c.a) : '')
+    const start = hexOf()
+    const W = 200
+    const sv = h('canvas', { class: 'cp-sv', width: W, height: W })
+    const hue = h('canvas', { class: 'cp-strip', width: 18, height: W, title: '色相' })
+    const al = withAlpha ? h('canvas', { class: 'cp-strip', width: 18, height: W, title: '不透明度' }) : null
+    const num = (max) => h('input', { type: 'number', min: 0, max, step: 1 })
+    const F = { h: num(360), s: num(100), v: num(100), r: num(255), g: num(255), b: num(255), a: withAlpha ? num(255) : null }
+    const hexIn = h('input', { type: 'text', class: 'cp-hex', spellcheck: false, maxLength: withAlpha ? 9 : 7, title: withAlpha ? '16 进制 RRGGBBAA（也可只填 RRGGBB）' : '16 进制 RRGGBB' })
+    const was = h('span', { class: 'cp-sw' }), now = h('span', { class: 'cp-sw' })
+    const swatch = (el, hx) => {
+      const x = hx.padEnd(8, 'f')
+      el.style.setProperty('--sw', `rgba(${parseInt(x.slice(0, 2), 16)},${parseInt(x.slice(2, 4), 16)},${parseInt(x.slice(4, 6), 16)},${parseInt(x.slice(6, 8), 16) / 255})`)
+    }
+    swatch(was, start)
+    const paint = () => {
+      let g = sv.getContext('2d')
+      g.fillStyle = `hsl(${hsv.h},100%,50%)`; g.fillRect(0, 0, W, W)
+      let gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#fff'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, W)
+      gr = g.createLinearGradient(0, 0, 0, W); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(0, 0, W, W)
+      const x = hsv.s * W, y = (1 - hsv.v) * W
+      g.lineWidth = 1.5; g.strokeStyle = hsv.v > 0.55 && hsv.s < 0.5 ? '#000' : '#fff'
+      g.beginPath(); g.arc(x, y, 5, 0, Math.PI * 2); g.stroke()
+      g = hue.getContext('2d')
+      gr = g.createLinearGradient(0, 0, 0, W)
+      for (let i = 0; i <= 6; i++) gr.addColorStop(i / 6, `hsl(${i * 60},100%,50%)`)
+      g.fillStyle = gr; g.fillRect(0, 0, 18, W)
+      const hy = (hsv.h / 360) * W
+      g.fillStyle = '#fff'; g.fillRect(0, Math.max(0, hy - 1.5), 18, 3); g.strokeStyle = '#000'; g.lineWidth = 1; g.strokeRect(0.5, Math.max(0.5, hy - 2), 17, 4)
+      if (al) {
+        g = al.getContext('2d')
+        for (let yy = 0; yy < W; yy += 6) for (let xx = 0; xx < 18; xx += 6) { g.fillStyle = ((xx + yy) / 6) % 2 ? '#3a3a3a' : '#5a5a5a'; g.fillRect(xx, yy, 6, 6) }
+        gr = g.createLinearGradient(0, 0, 0, W); gr.addColorStop(0, `rgb(${c.r},${c.g},${c.b})`); gr.addColorStop(1, `rgba(${c.r},${c.g},${c.b},0)`)
+        g.fillStyle = gr; g.fillRect(0, 0, 18, W)
+        const ay = (1 - c.a / 255) * W
+        g.fillStyle = '#fff'; g.fillRect(0, Math.max(0, ay - 1.5), 18, 3); g.strokeStyle = '#000'; g.strokeRect(0.5, Math.max(0.5, ay - 2), 17, 4)
+      }
+    }
+    // `from` = the field being typed in: it keeps the user's text
+    const sync = (from) => {
+      const put = (k, v) => { if (F[k] && F[k] !== from) F[k].value = String(Math.round(v)) }
+      put('h', hsv.h); put('s', hsv.s * 100); put('v', hsv.v * 100); put('r', c.r); put('g', c.g); put('b', c.b); put('a', c.a)
+      if (from !== hexIn) hexIn.value = hexOf().toUpperCase()
+      swatch(now, hexOf())
+      paint()
+      if (o.preview) o.preview(hexOf())
+    }
+    const drag = (el, fn) => el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); el.setPointerCapture(e.pointerId)
+      const at = (ev) => { const rc = el.getBoundingClientRect(); fn(Math.max(0, Math.min(1, (ev.clientX - rc.left) / rc.width)), Math.max(0, Math.min(1, (ev.clientY - rc.top) / rc.height))) }
+      at(e)
+      const move = (ev) => at(ev)
+      const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up) }
+      el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
+    })
+    drag(sv, (x, y) => { hsv = { ...hsv, s: x, v: 1 - y }; c = { ...toRgb(hsv), a: c.a }; sync() })
+    drag(hue, (x, y) => { hsv = { ...hsv, h: Math.min(359.999, y * 360) }; c = { ...toRgb(hsv), a: c.a }; sync() })
+    if (al) drag(al, (x, y) => { c = { ...c, a: Math.round((1 - y) * 255) }; sync() })
+    const clampIn = (el, max) => Math.max(0, Math.min(max, Math.round(Number(el.value) || 0)))
+    for (const k of ['h', 's', 'v']) F[k].addEventListener('input', () => {
+      hsv = { h: clampIn(F.h, 360) % 360, s: clampIn(F.s, 100) / 100, v: clampIn(F.v, 100) / 100 }; c = { ...toRgb(hsv), a: c.a }; sync(F[k])
+    })
+    for (const k of ['r', 'g', 'b', 'a']) if (F[k]) F[k].addEventListener('input', () => {
+      c = { r: clampIn(F.r, 255), g: clampIn(F.g, 255), b: clampIn(F.b, 255), a: F.a ? clampIn(F.a, 255) : 255 }
+      const n = toHsv(c); hsv = { h: n.s ? n.h : hsv.h, s: n.v ? n.s : hsv.s, v: n.v }; sync(F[k])
+    })
+    hexIn.addEventListener('input', () => {
+      const t = hexIn.value.trim().replace(/^#/, '')
+      if (!/^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(t)) { hexIn.dataset.bad = '1'; return }
+      delete hexIn.dataset.bad
+      c = { r: parseInt(t.slice(0, 2), 16), g: parseInt(t.slice(2, 4), 16), b: parseInt(t.slice(4, 6), 16), a: withAlpha && t.length === 8 ? parseInt(t.slice(6, 8), 16) : c.a }
+      const n = toHsv(c); hsv = { h: n.s ? n.h : hsv.h, s: n.v ? n.s : hsv.s, v: n.v }; sync(hexIn)
+    })
+    hexIn.addEventListener('blur', () => { delete hexIn.dataset.bad; hexIn.value = hexOf().toUpperCase() })
+    const done = (ok) => { mask.remove(); window.removeEventListener('keydown', onKey, true); o.done(ok ? hexOf() : null) }
+    // modal: the editor's shortcuts stay off while it is open; typing in the fields still works
+    const onKey = (e) => {
+      e.stopImmediatePropagation()
+      if (e.key === 'Escape') { e.preventDefault(); done(false) }
+      else if (e.key === 'Enter') { e.preventDefault(); done(true) }
+    }
+    const row = (label, input) => input ? h('label', { class: 'cp-f' }, h('span', {}, label), input) : null
+    const mask = h('div', { class: 'mask', onclick: (e) => { if (e.target === mask && !moved) done(false) } },
+      h('div', { class: 'dialog cpick' },
+        h('div', { class: 'hd' }, h('b', {}, o.title || '设置颜色'), h('button', { class: 'xx', title: '取消', onclick: () => done(false) }, '×')),
+        h('div', { class: 'cp-body' },
+          al, sv, hue,
+          h('div', { class: 'cp-side' },
+            h('div', { class: 'cp-cmp' }, h('span', { class: 'cp-cl' }, '原来'), was, h('span', { class: 'cp-cl' }, '新的'), now),
+            h('div', { class: 'cp-grid' }, row('H', F.h), row('R', F.r), row('S', F.s), row('G', F.g), row('B', F.v), row('B', F.b), withAlpha ? h('span') : null, row('A', F.a)),
+            row('16 进制', hexIn))),
+        h('div', { class: 'ft' }, btn('取消', () => done(false)), btn('确定', () => done(true)))))
+    // the title bar moves the dialog off the picture being coloured
+    const box = mask.firstChild, hd = box.firstChild
+    let off = [0, 0], moved = false
+    hd.style.cursor = 'move'
+    hd.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return
+      e.preventDefault(); hd.setPointerCapture(e.pointerId); moved = false
+      const x0 = e.clientX - off[0], y0 = e.clientY - off[1]
+      const move = (ev) => { moved = true; off = [ev.clientX - x0, ev.clientY - y0]; box.style.transform = `translate(${off[0]}px,${off[1]}px)` }
+      const up = () => { hd.removeEventListener('pointermove', move); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up) }
+      hd.addEventListener('pointermove', move); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up)
+    })
+    document.body.append(mask)
+    window.addEventListener('keydown', onKey, true)
+    sync()
+    hexIn.focus(); hexIn.select()
   }
 
   function deleteSelection() {
@@ -7443,7 +7584,8 @@
   }
 
   const BONE_TRACKS = (name) => ['rotate', 'translate', 'scale', 'shear'].map((k) => ['bones', name, k])
-  const SLOT_TRACKS = (name) => [['slots', name, 'attachment'], ['slots', name, 'color']]
+  const COLOR_TRACKS = (name) => [['slots', name, 'color'], ['slots', name, 'twoColor']]
+  const SLOT_TRACKS = (name) => [['slots', name, 'attachment'], ...COLOR_TRACKS(name)]
 
   /** Key a bone's current (posed) values; `rows` = which of rotate / translate / scale / shear. */
   function keyBoneNow(name, rows) {
@@ -7463,6 +7605,18 @@
   }
 
   const keyedTrack = (path) => state.dope.tracks.has(JSON.stringify(path))
+
+  /** The slot's live 填入黑色 (RRGGBB), null when the slot has none. */
+  function liveDarkHex(slot) {
+    const d = rt.skeleton.findSlot(slot).darkColor
+    return d ? [d.r, d.g, d.b].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('') : null
+  }
+
+  /** A colour key at the current frame: a slot with 填入黑色 keys light + dark together (Spine's 双色). */
+  function colorKey(j, name, light, dark) {
+    const s = j.slots.find((x) => x.name === name)
+    return Ops.keyColor(j, state.anim, name, timeSec(), light, s && s.dark ? (dark || liveDarkHex(name) || s.dark) : null)
+  }
 
   function liveColorHex(slot) {
     const c = rt.skeleton.findSlot(slot).color
@@ -7490,7 +7644,7 @@
     return (j) => {
       let r = { json: j }
       if (parts.includes('attachment')) r = Ops.keyAttachment(r.json, state.anim, name, timeSec(), att)
-      if (parts.includes('color')) r = Ops.keyColor(r.json, state.anim, name, timeSec(), col)
+      if (parts.includes('color')) r = colorKey(r.json, name, col)
       return r
     }
   }
@@ -8585,7 +8739,7 @@
 
   // the properties' setup-mode operations (structure, parents, pictures, modes): greyed out in 动画 like in Spine
   const SETUP_BUTTONS = new Set(['新建…', '设置父级', '换图', '转为皮肤占位符', '加入骨骼', '更换', '设置', '移除', '绑定', '编辑网格', '编辑剪裁', '编辑边界框', '编辑路径'])
-  const SETUP_FIELDS = new Set(['填入黑色', '结束插槽'])
+  const SETUP_FIELDS = new Set(['结束插槽'])
   function lockSetupOnly(box) {
     const why = '动画模式下不能用：这是设置模式的操作'
     const off = (el) => { el.disabled = true; el.title = why }
@@ -11010,6 +11164,28 @@
 
   // ---------- 插槽与图片
 
+  /** A colour swatch button (alpha over a checkerboard) that opens 设置插槽颜色. */
+  function colorSwatch(hex, title, onClick) {
+    const x = String(hex || 'ffffffff').padEnd(8, 'f')
+    const b = h('button', { class: 'cswatch', title, onclick: (e) => { e.stopPropagation(); onClick() } })
+    b.style.setProperty('--sw', `rgba(${parseInt(x.slice(0, 2), 16)},${parseInt(x.slice(2, 4), 16)},${parseInt(x.slice(4, 6), 16)},${parseInt(x.slice(6, 8), 16) / 255})`)
+    return b
+  }
+
+  /**
+   * Open 设置插槽颜色 for `names`: the stage previews the picked colour live (state.colorPreview), 确定
+   * writes it through `commit(hex)` (setup value or a key), 取消 puts the stage back.
+   */
+  function pickSlotColor(names, hex, light, commit) {
+    const clear = () => { state.colorPreview = null; pose() }
+    colorDialog({
+      title: light ? (names.length > 1 ? `设置 ${names.length} 个插槽的颜色` : '设置插槽颜色') : '设置填入黑色',
+      hex, alpha: light,
+      preview: (hx) => { state.colorPreview = light ? { slots: names, light: hx } : { slots: names, dark: hx }; pose() },
+      done: (hx) => { clear(); if (hx && hx.toLowerCase() !== String(hex).toLowerCase().slice(0, hx.length)) commit(hx.toLowerCase()) },
+    })
+  }
+
   function slotBody() {
     // an image / a placeholder shows only its own properties (Spine); the slot's are one click up in the tree
     const sel0 = state.sel
@@ -11024,27 +11200,30 @@
       ibtn('copy', '复制插槽（Ctrl+D）', () => { state.sel = { kind: 'slot', name }; duplicateSelection() }),
       ibtn('trash', '删除插槽', () => { state.sel = { kind: 'slot', name }; deleteSelection() })))
     // colour: setup value in 设置, a colour key in 动画
-    const live = rt.skeleton && rt.skeleton.findSlot(name)
-    const cur = animOn() && live
-      ? { rgb: '#' + [live.color.r, live.color.g, live.color.b].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join(''), a: live.color.a }
-      : colorParts(s.color)
-    const colorIn = h('input', { type: 'color', value: cur.rgb })
-    const alphaIn = h('input', { type: 'number', min: 0, max: 100, step: 1, value: Math.round(cur.a * 100), style: 'width:52px;height:26px;border:0;border-radius:6px;background:#262626;color:#fff;padding:0 6px' })
-    const commitColor = () => {
-      const a = Math.max(0, Math.min(100, Number(alphaIn.value) || 0))
-      const hex = colorIn.value.slice(1) + Math.round(a / 100 * 255).toString(16).padStart(2, '0')
-      if (animOn()) edit(`已在第 ${state.frame} 帧给「${name}」打颜色帧`, (j) => Ops.keyColor(j, state.anim, name, timeSec(), hex))
+    // 设置: the setup colour; 动画: the colour at this frame, a change keys it (Spine)
+    const anim = animOn() && rt.skeleton && rt.skeleton.findSlot(name)
+    const curHex = anim ? liveColorHex(name) : String(s.color || 'ffffffff').toLowerCase()
+    const curDark = anim ? (liveDarkHex(name) || s.dark || '000000') : (s.dark || '000000')
+    const setColor = (hex) => {
+      if (animOn()) edit(`已在第 ${state.frame} 帧给「${name}」打颜色帧`, (j) => colorKey(j, name, hex))
       else edit(`已修改 ${name} 颜色`, (j) => Ops.setSlotProps(j, name, { color: hex }))
     }
-    colorIn.addEventListener('change', commitColor)
-    alphaIn.addEventListener('change', commitColor)
-    // Spine: 填入黑色 = tint black (a second, dark colour)
-    const darkIn = h('input', { type: 'color', value: '#' + (s.dark || '000000'), disabled: !s.dark })
-    darkIn.addEventListener('change', () => edit(`已修改 ${name} 填入黑色`, (j) => Ops.setSlotProps(j, name, { dark: darkIn.value.slice(1) })))
-    out.push(field('颜色', h('div', { class: 'inline' }, colorIn, h('span', { style: 'flex:0 0 auto;color:#9a9a9a;font-size:11px' }, '不透明'), alphaIn,
-      keyBtn([['slots', name, 'color']], () => keySlotNow(name, ['color']), '给颜色打关键帧'))))
+    const alphaIn = h('input', { type: 'number', min: 0, max: 100, step: 1, value: Math.round(colorParts(curHex).a * 100), class: 'alpha-in' })
+    alphaIn.addEventListener('change', () => setColor(curHex.slice(0, 6) + Math.round(Math.max(0, Math.min(100, Number(alphaIn.value) || 0)) / 100 * 255).toString(16).padStart(2, '0')))
+    out.push(field('颜色', h('div', { class: 'inline' }, colorSwatch(curHex, '设置插槽颜色', () => pickSlotColor([name], curHex, true, setColor)),
+      h('span', { style: 'flex:0 0 auto;color:#9a9a9a;font-size:11px' }, '不透明'), alphaIn,
+      keyBtn(COLOR_TRACKS(name), () => keySlotNow(name, ['color']), '给颜色打关键帧'))))
+    // Spine: 填入黑色 = tint black (a second, dark colour). The switch is setup; with it on the colour keys in 动画 (双色)
+    const darkSet = (hex) => {
+      if (animOn()) edit(`已在第 ${state.frame} 帧给「${name}」打填入黑色帧`, (j) => colorKey(j, name, liveColorHex(name), hex))
+      else edit(`已修改 ${name} 填入黑色`, (j) => Ops.setSlotProps(j, name, { dark: hex }))
+    }
+    const darkSw = colorSwatch(curDark, s.dark ? '设置填入黑色' : '先勾选开启填入黑色', () => pickSlotColor([name], curDark, false, darkSet))
+    darkSw.disabled = !s.dark
     out.push(field('填入黑色', h('div', { class: 'inline' },
-      h('label', { class: 'checks', style: 'margin:0' }, check('', !!s.dark, (v) => edit(`已${v ? '开启' : '关闭'} ${name} 填入黑色`, (j) => Ops.setSlotProps(j, name, { dark: v ? '000000' : '' })))), darkIn)))
+      h('label', { class: 'checks', style: 'margin:0' }, check('', !!s.dark, (v) => edit(`已${v ? '开启' : '关闭'} ${name} 填入黑色`, (j) => Ops.setSlotProps(j, name, { dark: v ? '000000' : '' })),
+        animOn() ? { disabled: true, title: '开关填入黑色在设置模式里改；动画模式下改颜色会打关键帧' } : null)), darkSw,
+      s.dark ? keyBtn(COLOR_TRACKS(name), () => keySlotNow(name, ['color']), '给颜色和填入黑色打关键帧') : null)))
     out.push(field('混合', selectInput([['normal', '正常'], ['additive', '相加'], ['multiply', '正片叠底'], ['screen', '滤色']], s.blend || 'normal',
       (v) => edit(`已修改 ${name} 混合`, (j) => Ops.setSlotProps(j, name, { blend: v })))))
 
@@ -11076,26 +11255,21 @@
       ibtn('trash', `删除这 ${names.length} 个插槽`, deleteSelection)))
     const col = same((sl) => (animOn() ? (() => { const l = rt.skeleton.findSlot(sl.name); return l ? [l.color.r, l.color.g, l.color.b, l.color.a].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('') : 'ffffffff' })() : String(sl.color || 'ffffffff')).toLowerCase())
     const parts = col ? colorParts(col) : { rgb: '#ffffff', a: 1 }
-    const colorIn = h('input', { type: 'color', value: parts.rgb })
-    const alphaIn = h('input', { type: 'number', min: 0, max: 100, step: 1, value: col ? Math.round(parts.a * 100) : '', placeholder: '—', style: 'width:52px;height:26px;border:0;border-radius:6px;background:#262626;color:#fff;padding:0 6px' })
-    const commitColor = () => {
-      const a = Math.max(0, Math.min(100, alphaIn.value === '' ? Math.round(parts.a * 100) : Number(alphaIn.value) || 0))
-      const hex = colorIn.value.slice(1) + Math.round(a / 100 * 255).toString(16).padStart(2, '0')
-      if (animOn()) edit(`已在第 ${state.frame} 帧给 ${names.length} 个插槽打颜色帧`, (j) => names.reduce((r, n) => Ops.keyColor(r.json, state.anim, n, timeSec(), hex), { json: j }))
+    const setColor = (hex) => {
+      if (animOn()) edit(`已在第 ${state.frame} 帧给 ${names.length} 个插槽打颜色帧`, (j) => names.reduce((r, n) => colorKey(r.json, n, hex), { json: j }))
       else edit(`已修改 ${names.length} 个插槽的颜色`, (j) => names.reduce((r, n) => Ops.setSlotProps(r.json, n, { color: hex }), { json: j }))
     }
-    colorIn.addEventListener('change', commitColor)
-    alphaIn.addEventListener('change', commitColor)
-    out.push(field('颜色', h('div', { class: 'inline' }, colorIn, h('span', { style: 'flex:0 0 auto;color:#9a9a9a;font-size:11px' }, col ? '不透明' : '不透明（不一样）'), alphaIn,
-      keyBtn(names.map((n) => ['slots', n, 'color']), () => edit(`第 ${state.frame} 帧：${names.length} 个插槽颜色已打关键帧`, (j) => names.reduce((r, n) => {
-        const l = rt.skeleton.findSlot(n)
-        const hex = [l.color.r, l.color.g, l.color.b, l.color.a].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')
-        return Ops.keyColor(r.json, state.anim, n, timeSec(), hex)
-      }, { json: j })), `给 ${names.length} 个插槽的颜色打关键帧`))))
+    const startHex = col || 'ffffffff'
+    const alphaIn = h('input', { type: 'number', min: 0, max: 100, step: 1, value: col ? Math.round(parts.a * 100) : '', placeholder: '—', class: 'alpha-in' })
+    alphaIn.addEventListener('change', () => { if (alphaIn.value !== '') setColor(startHex.slice(0, 6) + Math.round(Math.max(0, Math.min(100, Number(alphaIn.value) || 0)) / 100 * 255).toString(16).padStart(2, '0')) })
+    out.push(field('颜色', h('div', { class: 'inline' }, colorSwatch(startHex, `设置 ${names.length} 个插槽的颜色`, () => pickSlotColor(names, startHex, true, setColor)),
+      h('span', { style: 'flex:0 0 auto;color:#9a9a9a;font-size:11px' }, col ? '不透明' : '不透明（不一样）'), alphaIn,
+      keyBtn(names.flatMap(COLOR_TRACKS), () => edit(`第 ${state.frame} 帧：${names.length} 个插槽颜色已打关键帧`, (j) => names.reduce((r, n) => colorKey(r.json, n, liveColorHex(n)), { json: j })), `给 ${names.length} 个插槽的颜色打关键帧`))))
     const dark = same((sl) => !!sl.dark)
     out.push(field('填入黑色', h('div', { class: 'inline' },
       h('label', { class: 'checks', style: 'margin:0' }, check(dark == null ? '（不一样）' : '', !!dark, (v) => edit(`已${v ? '开启' : '关闭'} ${names.length} 个插槽的填入黑色`,
-        (j) => names.reduce((r, n) => Ops.setSlotProps(r.json, n, { dark: v ? (slotOf(n).dark || '000000') : '' }), { json: j })))))))
+        (j) => names.reduce((r, n) => Ops.setSlotProps(r.json, n, { dark: v ? (slotOf(n).dark || '000000') : '' }), { json: j })),
+        animOn() ? { disabled: true, title: '开关填入黑色在设置模式里改' } : null)))))
     const blend = same((sl) => sl.blend || 'normal')
     const blendSel = selectInput([...(blend == null ? [['', '（不一样）']] : []), ['normal', '正常'], ['additive', '相加'], ['multiply', '正片叠底'], ['screen', '滤色']], blend == null ? '' : blend,
       (v) => { if (v) edit(`已修改 ${names.length} 个插槽的混合`, (j) => names.reduce((r, n) => Ops.setSlotProps(r.json, n, { blend: v }), { json: j })) })
@@ -12748,7 +12922,8 @@
       }
       for (const slot of slotList) {
         const deform = tracks.filter((t) => t.path[0] === 'deform' && t.path[2] === slot)
-        const props = [{ label: '附件', path: ['slots', slot, 'attachment'], color: KEY_COLOR.attachment }, { label: '颜色', path: ['slots', slot, 'color'], color: KEY_COLOR.color },
+        const colorKind = tracks.some((t) => t.path[0] === 'slots' && t.path[1] === slot && t.path[2] === 'twoColor') ? 'twoColor' : 'color'
+        const props = [{ label: '附件', path: ['slots', slot, 'attachment'], color: KEY_COLOR.attachment }, { label: '颜色', path: ['slots', slot, colorKind], color: KEY_COLOR.color },
           ...deform.map((t) => ({ label: `${deformKind(t.path) } ${t.path[3]}`, path: t.path, color: KEY_COLOR.deform }))]
         rows.push({ label: slot, paths: props.map((x) => x.path), head: true, sel: { kind: 'slot', name: slot } })
         for (const x of props) rows.push({ label: x.label, paths: [x.path], color: x.color, indent: 1 })
