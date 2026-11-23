@@ -934,8 +934,10 @@ html body [data-nf-json-import="1"]:hover {
   background-color: #3b3b3b !important;
 }
 
-/* 3.1c 工程管理: the JSON / ATLAS / 贴图 rows and 开始导入 gave way to one 导入JSON button
-   (user 2026-11-23); they stay in the DOM for the runtime's own checks, like 清空. */
+/* 3.1c 工程管理: the JSON / ATLAS / 贴图 rows, 开始导入 and 导入PS工程 gave way to one 导入JSON
+   button (user 2026-11-23); they stay in the DOM for the runtime's own checks, like 清空
+   (导入PS工程 also anchors the panel's buttons and is 导入JSON's route where no file picker exists). */
+html body [data-novaflow-spine-inline-import-panel="1"] [data-nf-ps-import="1"],
 html body [data-novaflow-spine-inline-import-panel="1"] [data-novaflow-spine-inline-import-row="1"],
 html body [data-novaflow-spine-inline-import-panel="1"] [data-novaflow-spine-inline-import-start="1"] {
   display: none !important;
