@@ -3468,6 +3468,48 @@
       dropHint(false)
       importDrop(ev)
     })
+    // 导入JSON: one button in place of the JSON / ATLAS / 贴图 rows and 开始导入 (user 2026-11-23):
+    // pick the JSON, its atlas and pictures come from its own folder, imported straight away
+    const jsonButton = el('button', null, '导入JSON')
+    jsonButton.type = 'button'
+    styleButton(jsonButton, false)
+    jsonButton.setAttribute('data-nf-json-import', '1')
+    jsonButton.title = '选择 JSON，同一文件夹里的 ATLAS 和贴图自动带上并直接导入；也可以把 JSON 拖到这个按钮或画布上'
+    jsonButton.addEventListener('click', async () => {
+      if (state.busy) return
+      const helper = window.FoartJsonFolder
+      // no file system access API (or the desktop app): the PS import route picks the JSON the same way
+      if (typeof window.showOpenFilePicker !== 'function' || !helper || typeof helper.filesForJson !== 'function') { button.click(); return }
+      let handle
+      try {
+        [handle] = await window.showOpenFilePicker({ id: 'foart-ps-json', types: [{ description: 'Spine / PS 导出的 JSON', accept: { 'application/json': ['.json'], 'application/octet-stream': ['.skel'] } }] })
+      } catch (e) {
+        if (e && e.name === 'AbortError') return
+        button.click(); return
+      }
+      if (!handle) return
+      guardWith(sayHere)(async () => {
+        window.__NovaFlowLastProjectDirectory = null // only this JSON's own folder may be kept below
+        const res = await helper.filesForJson(handle, (t) => sayHere(t))
+        const files = (res.files || []).map((x) => {
+          const file = x.file
+          try { Object.defineProperty(file, 'webkitRelativePath', { value: x.relativePath || x.name }) } catch { /* read-only in some engines */ }
+          return file
+        })
+        if (!files.length) throw new Error('没有选到 JSON')
+        rememberProjectFolder(files, true)
+        const n = await importPhotoshopProject(files, (t) => sayHere(t))
+        sayHere((n && n.canceled ? '已取消' : n && n.projects != null ? `已打开 Foart 工程（${n.projects} 个工程）` : n && n.pages != null ? `已载入工程（${n.pages} 张图集页面）` : (n ? `已载入 ${n} 张贴图,勾选图层后生成` : '已导入 JSON：没找到贴图，在「图片」里点「指定文件夹…」选贴图所在的文件夹')), 'ok')
+      })
+    })
+    jsonButton.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; jsonButton.style.outline = '1px dashed #7ee787'; jsonButton.style.outlineOffset = '2px' })
+    jsonButton.addEventListener('dragleave', () => { jsonButton.style.outline = ''; jsonButton.style.outlineOffset = '' })
+    jsonButton.addEventListener('drop', (ev) => {
+      ev.preventDefault()
+      jsonButton.style.outline = ''
+      jsonButton.style.outlineOffset = ''
+      importDrop(ev)
+    })
     picker.addEventListener('change', () => {
       // `picker.files` is LIVE: resetting picker.value empties the very list we
       // are holding, so snapshot first or the pick silently turns into nothing.
@@ -3488,9 +3530,6 @@
     const psNote = el('div', { marginTop: '0', fontSize: '11px', lineHeight: '1.5', color: 'rgba(255,255,255,0.45)' },
       '选择 PS 导出的 JSON（贴图从同一文件夹读取），也可以把 JSON 拖到按钮或画布上')
     psNote.setAttribute('data-novaflow-ps-import-note', '1')
-    // a line between the file-by-file import above and the project buttons (user 2026-10-13)
-    const divider = el('div', { height: '1px', margin: '4px 0', background: '#272727', width: '100%' })
-    divider.setAttribute('data-novaflow-import-divider', '1')
     // 导入工程 / 保存工程: NovaFlow's own project file (.foart, every project of the tree in one file).
     // 导入工程 picks the file (a folder picker cannot), 保存工程 writes it straight away (user 2026-10-13)
     const editorApi = () => { const ed = window.NovaFlowSkeletonEditor; return ed && ed.api ? ed.api() : null }
@@ -3602,8 +3641,8 @@
     }
     // Ctrl+S / Ctrl+Shift+S are the editor's own keys (the host forwards page keys into it)
     save.addEventListener('click', () => saveProject(false))
-    state.psImport = { button, picker, status: psStatus, note: psNote, divider, create, open, save, nfPicker, dirPicker, importDrop }
-    busyButtons.push(button)
+    state.psImport = { jsonButton, button, picker, status: psStatus, note: psNote, create, open, save, nfPicker, dirPicker, importDrop }
+    busyButtons.push(jsonButton, button)
     return state.psImport
   }
   function homePsImport() {
@@ -3616,7 +3655,7 @@
     const body = panel && panel.querySelector('.nf-panel-body')
     if (!body) return
     if (kit.button.parentElement !== body) body.appendChild(kit.button)
-    if (kit.divider && kit.divider.nextElementSibling !== kit.button) kit.button.before(kit.divider)
+    if (kit.jsonButton && kit.jsonButton.nextElementSibling !== kit.button) kit.button.before(kit.jsonButton)
     if (kit.note && kit.note.previousElementSibling !== kit.button) kit.button.after(kit.note)
     if (kit.create && kit.create.previousElementSibling !== (kit.note || kit.button)) (kit.note || kit.button).after(kit.create)
     if (kit.open && kit.open.previousElementSibling !== (kit.create || kit.note || kit.button)) (kit.create || kit.note || kit.button).after(kit.open)
@@ -3626,6 +3665,7 @@
     if (kit.status && kit.status.parentElement !== body) body.appendChild(kit.status)
     if (!kit.picker.isConnected) document.body.appendChild(kit.picker)
     dressLikePanel(kit.button, body)
+    if (kit.jsonButton) dressLikePanel(kit.jsonButton, body)
     if (kit.create) dressLikePanel(kit.create, body)
     if (kit.open) dressLikePanel(kit.open, body)
     if (kit.save) dressLikePanel(kit.save, body)

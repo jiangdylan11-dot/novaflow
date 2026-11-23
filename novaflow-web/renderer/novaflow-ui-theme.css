@@ -928,9 +928,17 @@ html body :is([role="dialog"], [data-novaflow-protected-modal-dialog="1"], [data
 
 /* 3.1b 导入PS工程 sits under 清空 with the same rest look (copied inline), so it takes
    清空's hover too. */
-html body [data-nf-ps-import="1"]:hover {
+html body [data-nf-ps-import="1"]:hover,
+html body [data-nf-json-import="1"]:hover {
   background: #3b3b3b !important;
   background-color: #3b3b3b !important;
+}
+
+/* 3.1c 工程管理: the JSON / ATLAS / 贴图 rows and 开始导入 gave way to one 导入JSON button
+   (user 2026-11-23); they stay in the DOM for the runtime's own checks, like 清空. */
+html body [data-novaflow-spine-inline-import-panel="1"] [data-novaflow-spine-inline-import-row="1"],
+html body [data-novaflow-spine-inline-import-panel="1"] [data-novaflow-spine-inline-import-start="1"] {
+  display: none !important;
 }
 
 /* 3.1d 视频抠图's brush cursor shows 视频编辑's two circles: the brush (its own border) and the
