@@ -148,9 +148,9 @@
     const value = Number(input instanceof HTMLInputElement ? input.value : 0)
     return Number.isFinite(value) && value > 0 ? clamp(value, 1, 120) : 0
   }
-  // A short notice over the page instead of the browser's alert box; decoder
-  // internals (RuntimeError, ffmpeg) never reach the user as they are.
   function notify(message) {
+    // A short notice over the page instead of the browser's alert box; decoder
+    // internals (RuntimeError, ffmpeg) never reach the user as they are.
     try {
       if (!document.getElementById(NOTICE_ID + '-style')) {
         const style = document.createElement('style')
