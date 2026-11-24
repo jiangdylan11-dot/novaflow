@@ -4516,8 +4516,12 @@
     const A = window.NovaFlowSequenceAtlas, write = options.write || A.createFileWriter({ handle: directory }), encoder = options.encoder
     const progress = window.parent && window.parent.NovaFlowExportProgressDialog
     const token = progress && progress.begin({ title: options.kind === 'video' ? '导出视频' : '导出序列帧', detail: '准备勾选的工程…' })
+    // 独立导出一个工程接一个写：进度写明第几个工程、在渲染还是编码，写完才说一共写出了什么
+    const written = []
+    let done = false
     try {
-      for (const plan of plans) {
+      for (const [index, plan] of plans.entries()) {
+        const step = plans.length > 1 ? `第 ${index + 1}/${plans.length} 个工程 · ${plan.name}` : plan.name
         const scene = createMediaRenderer(plan.entries, artboard), output = document.createElement('canvas')
         output.width = scene.canvas.width; output.height = scene.canvas.height
         const g = output.getContext('2d', { willReadFrequently: true })
@@ -4534,19 +4538,28 @@
             const rgba = g.getImageData(0, 0, output.width, output.height).data, bytes = await A.encodePng(rgba, output.width, output.height)
             if (temp) { const r = await encoder.writeBinaryFile({ dir: temp, fileName: `f_${String(f).padStart(6, '0')}.png`, bytes }); if (r.ok === false) throw new Error(r.error || '写入编码帧失败') }
             else await write(`${plan.name}/${plan.name}_${String(f).padStart(4, '0')}.png`, bytes)
-            if (progress) progress.update(token, { detail: `${plan.name}：${f + 1}/${scene.count} 帧` })
+            if (progress) progress.update(token, { detail: `${step} · 渲染 ${f + 1}/${scene.count} 帧` })
           }
-          if (temp) {
+          if (!temp) written.push(plan.name)
+          else {
             const format = ['webm', 'gif'].includes(options.format) ? options.format : 'mp4'
+            if (progress) progress.update(token, { detail: `${step} · 编码中…` })
             const r = await encoder.exportEncodeFramesToVideo({ dir: temp, pattern: 'f_%06d.png', fps: FPS, width: output.width, height: output.height, format, keepAlpha: format === 'webm' && !!options.transparent, returnBytesOnly: true, preservePixels: true })
             if (r.ok === false || !r.base64) throw new Error(r.error || '视频编码未返回文件')
             await write(`${plan.name}.${format}`, Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0)))
+            written.push(`${plan.name}.${format}`)
           }
         } finally { if (temp) await encoder.exportCleanupDir({ dir: temp }).catch(() => {}); scene.dispose() }
       }
-    } finally { if (progress) progress.end(token) }
+      done = true
+    } finally {
+      if (progress && done) {
+        progress.update(token, { title: '导出完成', detail: `已写出 ${written.length} 个${options.kind === 'video' ? '文件' : '序列帧文件夹'}：${written.join('、')}` })
+        setTimeout(() => progress.end(token), 2000)
+      } else if (progress) progress.end(token)
+    }
     status(`已${options.mode === 'merged' ? '合并' : '独立'}导出 ${plans.length} 个${options.kind === 'video' ? '视频' : '序列帧结果'}`, 'ok')
-    return { canceled: false, count: plans.length }
+    return { canceled: false, count: plans.length, files: written }
   }
 
   function openExportDialog(opts) {
