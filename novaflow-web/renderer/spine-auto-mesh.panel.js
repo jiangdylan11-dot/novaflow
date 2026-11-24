@@ -3403,10 +3403,11 @@
         return (await ed.ready()).openProjectFolder(handle)
       }
       if (handle.kind === 'file' && /\.(?:foart|nfproj)$/i.test(handle.name) && typeof handle.getFile === 'function') {
-        sayHere('打开 Foart 工程…')
+        sayHere('打开 Foart 工程…（浏览器询问文件夹权限时请点允许）')
         const helper = window.FoartJsonFolder
         let dir = null
         try { dir = helper && typeof helper.folderOf === 'function' ? await helper.folderOf(handle) : null } catch { dir = null }
+        sayHere('打开 Foart 工程…')
         return (await ed.ready()).openProjectFile(await handle.getFile(), handle, dir ? { directory: { handle: dir } } : {})
       }
       return null
@@ -3622,6 +3623,7 @@
         const helper = window.FoartJsonFolder
         let dir = null
         try { dir = helper && typeof helper.folderOf === 'function' ? await helper.folderOf(handle) : null } catch { dir = null }
+        sayHere('打开 Foart 工程…')
         const n = await (await ed.ready()).openProjectFile(await handle.getFile(), handle, dir ? { directory: { handle: dir } } : {})
         sayHere(n ? `已打开 Foart 工程（${n} 个工程）` : '已取消', 'ok')
       })

@@ -426,16 +426,21 @@
       }
       await save([dir, ...rest]);
     };
+    const ASK_WAIT_MS = 10000;
+    let askUnanswered = false;
     const permission = async (handle, ask) => {
       for (const mode of ['readwrite', 'read']) {
         try {
           let state = typeof handle.queryPermission === 'function' ? await handle.queryPermission({ mode }) : 'granted';
-          // Chrome can leave this request unanswered without showing a prompt: after 30 s the folder counts
-          // as not allowed, so 导入工程 opens with its pictures missing instead of hanging (2026-11-24).
+          // Chrome can leave this request unanswered without showing a prompt. One unanswered request
+          // ends asking for this page (every kept folder holding the file was asked in turn, 30 s each,
+          // so 导入工程 sat at 打开 Foart 工程… for minutes): the folder counts as not allowed and the
+          // project opens with its pictures missing (2026-11-24).
           if (state !== 'granted' && ask && typeof handle.requestPermission === 'function') {
+            if (askUnanswered) return false;
             let timer;
-            state = await Promise.race([handle.requestPermission({ mode }), new Promise((resolve) => { timer = root.setTimeout(() => resolve('timeout'), 30000); })]).finally(() => root.clearTimeout(timer));
-            if (state === 'timeout') return false;
+            state = await Promise.race([handle.requestPermission({ mode }), new Promise((resolve) => { timer = root.setTimeout(() => resolve('timeout'), ASK_WAIT_MS); })]).finally(() => root.clearTimeout(timer));
+            if (state === 'timeout') { askUnanswered = true; return false; }
           }
           if (state === 'granted') return true;
         } catch (_) { /* no gesture, or refused: try the next mode / the next way */ }

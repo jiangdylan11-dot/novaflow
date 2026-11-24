@@ -394,7 +394,7 @@ ok(/^web-file:\/\//.test(clipToken), 'a dropped file gets a web-file token: ' + 
   const caps = await readFile(new URL('../../renderer/novaflow-web-capabilities.js', import.meta.url), 'utf8');
   ok(caps.includes('askJsonFolder(fileHandle, jsonFile.name)') && caps.includes("startIn: fileHandle"), 'a JSON no allowed folder holds asks for its own folder, opening there');
   ok(caps.includes("input.addEventListener('cancel'"), 'a closed folder chooser ends the import instead of leaving it busy');
-  ok(/requestPermission\(\{ mode \}\), new Promise\(\(resolve\) => \{ timer = root\.setTimeout\(\(\) => resolve\('timeout'\), 30000\)/.test(caps), 'an unanswered folder permission request gives up after 30 s instead of holding 导入工程 (2026-11-24)');
+  ok(caps.includes("resolve('timeout'), ASK_WAIT_MS)") && caps.includes('if (askUnanswered) return false;') && caps.includes("if (state === 'timeout') { askUnanswered = true; return false; }"), 'one unanswered folder permission request ends asking: 导入工程 never waits once per kept folder (2026-11-24)');
   sandbox.showOpenFilePicker = async () => [fileHandle(json), fileHandle(png)];
   const picked = await api.openPhotoshopProject();
   equal(picked.result.files.map((f) => f.relativePath), ['character.json', 'arm_l.png'], 'JSON + pictures picked together come back as they are');
