@@ -223,3 +223,37 @@ test('a word that describes the picture is not a request for a tool',async()=>{
   // The tools by their own names.
   for(const tool of ['帮我压缩这张PNG','打开粒子编辑','把这个转成GIF','做成图集','模板制作里加一个'])assert.equal(upload.toolRequest(tool),true,tool);
 });
+test('"弄错了，要的是首尾帧" after a 多参 video moves the pictures already given into the frames and makes it',async()=>{
+  const made={surface:'video',mode:'multi_reference',seconds:10,baseRequest:'用这两张图做一个10秒的视频'};
+  const p=await probe({page:'video',genType:'multi_reference',task:made,plans:[generateVideo('首尾帧')]});
+  const png='data:image/png;base64,iVBORw0KGgo=',frames={},board=[{kind:'image',fileName:'a.png',previewUrl:png},{kind:'image',fileName:'b.png',previewUrl:png}];
+  p.root.fetch=async()=>({blob:async()=>({type:'image/png'})});
+  p.root.File=class{constructor(parts,name){this.name=name;}};
+  p.root.NovaFlowAiSequenceGeneration.optimizationContext=async()=>({resources:p.video.genType==='multi_reference'?board
+    :['first_frame','last_frame'].map(key=>({key,kind:'image',occupied:!!frames[key],fileName:frames[key]||''}))});
+  p.root.NovaFlowXiaotaoUpload={...p.root.NovaFlowXiaotaoUpload,switchMode:(doc,mode)=>{p.video.genType=mode;return true;},
+    createUploadHost:()=>({place:async item=>{frames[item.destination.id]=item.name;return {ok:true};}})};
+  const r=await p.say('弄错了。要的是首尾帧制作。首帧和尾帧需完全对准');
+  assert.equal(p.video.genType,'first_last');
+  assert.deepEqual(frames,{first_frame:'a.png',last_frame:'b.png'});
+  assert.deepEqual(r.ops,['generate_video']);
+  assert.match(r.sent,/首帧 = a\.png，[^\n]*尾帧 = b\.png/);
+});
+test('a correction that did not get made is what "再试" retries',async()=>{
+  const p=await probe({page:'video',genType:'multi_reference',task:{surface:'video',mode:'multi_reference',seconds:10,baseRequest:'做视频'},plans:[generateVideo('首尾帧')]});
+  p.root.NovaFlowFoartTools.execute=async()=>{throw Error('素材未就绪');};
+  const r=await p.say('弄错了。要的是首尾帧制作');assert.notEqual(r.error,'');
+  assert.equal(p.c.state.activeTask.mode,'first_last');
+  const upload=p.root.NovaFlowXiaotaoUpload;
+  assert.equal(upload.inferTask('再试',[],p.c.state.activeTask,{surface:'video',mode:'multi_reference'}).mode,'first_last');
+  for(const words of ['再试一次','重试'])assert.equal(upload.inferTask(words,[],p.c.state.activeTask,{surface:'video',mode:'first_last'}).revision,true,words);
+});
+test('two pictures joined by "然后" go from the first to the second: 首尾帧, not 多参',async()=>{
+  const p=await probe({page:'video'});
+  const upload=p.root.NovaFlowXiaotaoUpload,two=[{kind:'image',name:'a.png'},{kind:'image',name:'b.png'}];
+  const words='做10秒动画。@参考图1三个猴子检查遗迹，然后到遗迹外面@参考图2。你先规划整个动画节奏和内容。视频需要大气，酷炫。史诗级级大片的开头。';
+  assert.equal(upload.inferTask(words,two,null,{surface:'video',mode:'multi_reference'}).mode,'first_last');
+  assert.equal(upload.planRoutes(words,two,null,null).place.map(item=>item.destination.id).join(),'first_frame,last_frame');
+  // Two pictures with no movement between them are still 多参 material.
+  assert.equal(upload.inferTask('用@参考图1的角色和@参考图2的场景做个视频',two,null,null).mode,'multi_reference');
+});

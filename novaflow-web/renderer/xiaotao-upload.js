@@ -271,7 +271,8 @@
     let mode = surface === 'image' ? (kinds.includes('image') ? 'img2img' : 'txt2img')
       : surface === 'video' ? kinds.some(kind => kind !== 'image') || /多参/.test(positive) ? 'multi_reference'
         : /首尾帧|首帧|尾帧/.test(positive) || loop && kinds.includes('image') ? 'first_last'
-          : imageCount === 2 && (/变成|变为|变回|变到|过渡|最后|最终|结尾|结束/.test(positive) || previousSurface==='video' && previous?.mode==='first_last') ? 'first_last'
+          // "@参考图1 三个猴子检查遗迹，然后到遗迹外面 @参考图2": the clip moves from the first picture to the second (live 2.0.452 went to 多参).
+          : imageCount === 2 && (/变成|变为|变回|变到|过渡|最后|最终|结尾|结束/.test(positive) || /参考图s*1[^]*?(?:然后|接着|之后|随后|再)[^]*?参考图s*2/.test(positive) || previousSurface==='video' && previous?.mode==='first_last') ? 'first_last'
             : imageCount > 1 ? 'multi_reference' : kinds.includes('image') ? 'image_video' : 'text_video' : '';
     if (surface==='image' && imageEdit && kinds.includes('image')) mode = 'img2img';
     if (fromPage && !kinds.length && page.mode) mode = page.mode;

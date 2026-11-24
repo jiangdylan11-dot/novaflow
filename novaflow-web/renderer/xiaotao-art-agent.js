@@ -986,7 +986,6 @@
     let mediaAbort = null, promptAbort = null, foartAbort = null, activeFoartBilling=null, activeChatBilling=null;
     const recapture = snapshot => bridge.captureCreation({includeResult:snapshot.images.some(i=>i.role==='result')});
     const sessions = {local:{messages:[],history:[],conversationId:''}, api:{messages:[],history:[],conversationId:''}};
-    const modelSessions = Object.create(null), transientSessions = Object.create(null);
     const cancelledPromptSourceModels = new Set();
     state.staged = []; state.pendingUploads = []; state.pendingUploadId = '';
     // The one picture kept across messages: the subject of the last style transfer, until a new subject or 新对话.
@@ -1423,7 +1422,6 @@
       localErrorAsReply();
       creditShortageAsReply();
       sessions[state.provider] = {messages:state.messages.slice(-60),history:state.history,conversationId:state.conversationId};
-      modelSessions[state.modelId]={messages:state.messages.slice(-60),history:state.history,conversationId:state.conversationId,activeTask:state.activeTask,historyOriginUnknown:state.historyOriginUnknown===true};
       onChange(state);
     }
     function recordBusinessBillingNotice(notice,{selection,owner,sessionGuard}={}) {
@@ -1895,6 +1893,27 @@
             }catch(error){root.console?.warn?.('[Foart tools] first frame not copied to the end:',String(error?.message||error));}
           }
         }
+        // "弄错了，要的是首尾帧" after a video made from pictures: the pictures already given go into the frames by the app,
+        // first picture → 首帧, second → 尾帧 (one picture fills both ends). Left to the planner, the frames stayed empty,
+        // the video could not be submitted and the turn ended in "已打开工具，但实际修改尚未完成" with the planning paid (live 2.0.452).
+        if(intent?.surface==='video'&&!intent.discussion&&intent.revision&&intent.mode==='first_last'&&!turnBroughtFiles&&state.provider==='api'&&root.NovaFlowAiSequenceGeneration?.optimizationContext){
+          try{
+            if(root.NovaFlowAudioStudio?.isOpen?.()!==true||root.NovaFlowAudioStudio?.sub?.()!=='video')await tools.execute({action:'open',surface:'video'},{signal});
+            const before=videoPage()?.genType,given=before==='first_last'?[]:((await root.NovaFlowAiSequenceGeneration.optimizationContext())?.resources||[]).filter(item=>item.kind==='image'&&item.occupied!==false&&(item.previewUrl||item.dataUrl)).slice(0,2);
+            if(before!=='first_last'&&given.length){
+              uploadApi()?.switchMode?.(root.document,'first_last');
+              for(let i=0;i<30&&videoPage()?.genType!=='first_last';i++)await new Promise(done=>root.setTimeout(done,100));
+              const slots=((await root.NovaFlowAiSequenceGeneration.optimizationContext())?.resources||[]);
+              for(const [key,picture] of [['first_frame',given[0]],['last_frame',given[1]||given[0]]]){
+                if(slots.find(item=>item.key===key)?.occupied)continue;
+                const blob=await (await root.fetch(picture.previewUrl||picture.dataUrl)).blob(),name=picture.fileName||picture.name||key+'.png',destination=uploadApi().destinationById(key);
+                await host().place({destination,file:new root.File([blob],name,{type:blob.type||'image/png'}),kind:'image',name});
+                turnPlacements.push({label:destination.label,name,module:destination.module});
+              }
+              state.messages.push({role:'status',content:'已改用首尾帧，用之前的图：首帧 '+(given[0].fileName||given[0].name||'图1')+'，尾帧 '+((given[1]||given[0]).fileName||(given[1]||given[0]).name||'图1')});notify();
+            }
+          }catch(error){root.console?.warn?.('[Foart tools] earlier pictures not moved into the frames:',String(error?.message||error));}
+        }
         const saidSize=reading?.width&&reading?.height?[null,reading.width,reading.height]:/(\d{3,4})\s*[*x×X＊]\s*(\d{3,4})/.exec(positiveRequest);
         const sizeNamed=!!(reading?.width&&reading?.height)||SIZE_SAID.test([...(intent?.revision?[priorTask?.baseRequest,...(priorTask?.revisions||[])]:[]),message].filter(Boolean).join('\n'));
         let sizeNote='';
@@ -2227,7 +2246,9 @@
         if(billing?.inFlight){billing.inFlight=false;billing.unknown=true;publishBilling(billing);}
         // The planner's fee settles when the operation closes, so close it first: the failure text then tells the turn's real charge.
         await closeFoartOperation();
-        if(operation===serial){state.error=turnFailureText(plainFoartError(error),turnCharge(billing));state.status=signal.aborted?'已停止等待；请按工具当前状态确认未结束任务':'工具操作未全部完成';
+        if(operation===serial){state.error=turnFailureText(plainFoartError(error),turnCharge(billing));
+          // A correction that did not get made still stands: "再试" after it retries the corrected task, not the old one.
+          if(intent?.revision&&priorTask&&intent.surface===priorTask.surface)state.activeTask={...priorTask,...(intent.mode?{mode:intent.mode}:{}),...(Number.isFinite(intent.seconds)?{seconds:intent.seconds}:{}),revisions:[...(priorTask.revisions||[]),message].slice(-8)};state.status=signal.aborted?'已停止等待；请按工具当前状态确认未结束任务':'工具操作未全部完成';
           if(receipts.length){
             const meaningful=receipts.filter(row=>row.phase==='completed'||row.action==='set_control'||row.action==='draw'||row.action==='ui_layout'||row.action==='image_optimize'&&row.phase==='applied'||row.action==='animation'&&row.phase==='applied'&&!!row.message);
             const rows=[...new Map(meaningful.map(row=>[row.action+'|'+row.control+'|'+String(row.value)+'|'+row.id,row])).values()];
@@ -3482,7 +3503,7 @@
       stopStatusPolling(); releaseStagedMedia();
       return true;
     }
-    function reset() {if(folderJob){folderJob.stop=true;folderJob=null;}if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; lastUploads=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; delete modelSessions[state.modelId];delete transientSessions[state.modelId]; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
+    function reset() {if(folderJob){folderJob.stop=true;folderJob=null;}if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; lastUploads=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
     function setProvider(provider) {
       if (!['local','api'].includes(provider) || provider === state.provider || state.pending || state.generating || state.applying || state.uploading) return false;
       return setModel(provider === 'local' ? 'qwen3.5-9b-heretic' : DEFAULT_XIAOTAO_MODEL_ID);
@@ -3498,12 +3519,10 @@
       businessModelEpoch++;
       for(const listener of businessModelListeners){try{listener();}catch{}}
       ++serial; notify();
-      // Placed attachments belong to the message being written, not to a model: they stay when only the brain switches.
-      transientSessions[state.modelId]={carryAttachments,carryAsk,lastUploads,lastPreparedTask,pendingIntent,lastRequestMessage};
+      // One conversation for every brain: switching models keeps the chat, its history, the current task
+      // and the pictures already given, so a follow-up after a switch still knows what was asked.
       bridge.clearPrepared(); activeSnapshot = null; activeMode='chat';
-      const saved=modelSessions[modelId] || {}, transient=transientSessions[modelId] || {};
-      carryAttachments=transient.carryAttachments || null;carryAsk=transient.carryAsk || null;lastUploads=transient.lastUploads || [];lastPreparedTask=transient.lastPreparedTask || '';pendingIntent=transient.pendingIntent || null;lastRequestMessage=transient.lastRequestMessage || '';
-      Object.assign(state, {provider:model.provider,modelId,messages:saved.messages || [],history:saved.history || [],historyOriginUnknown:saved.historyOriginUnknown===true,activeTask:saved.activeTask || null,conversationId:'',mode:'chat',proposal:null,proposalSnapshot:null,applied:false,confirmation:null,samplingApproval:null,operation:null,error:'',toolTrace:[],model:model.label,localSession:null,localModelStatus:null,qwenExecutionDevice:null,status:model.provider==='api'?(currentPricingPolicy()?(modelAvailable(modelId)?'':model.detail):'正在获取在线模型状态…'):model.detail});
+      Object.assign(state, {provider:model.provider,modelId,conversationId:'',mode:'chat',proposal:null,proposalSnapshot:null,applied:false,confirmation:null,samplingApproval:null,operation:null,error:'',toolTrace:[],model:model.label,localSession:null,localModelStatus:null,qwenExecutionDevice:null,status:model.provider==='api'?(currentPricingPolicy()?(modelAvailable(modelId)?'':model.detail):'正在获取在线模型状态…'):model.detail});
       const showCancelledPromptSource=wasPendingPromptSource || cancelledPromptSourceModels.has(modelId);
       cancelledPromptSourceModels.delete(modelId);
       state.promptSourceCancelledNotice=showCancelledPromptSource?'先前的提示词来源选择已因切换模型取消，请重新发送需要优化的内容；未提交或扣费。':'';
