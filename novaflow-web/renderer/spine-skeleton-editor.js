@@ -4423,6 +4423,15 @@
   }
   // 视频 / 序列帧：只导当前动画，或每个动画一个文件（工程名_动画名），和 Spine 的导出一样
   const storedMediaAnims = () => { try { const v = localStorage.getItem('nf-skel-media-anims'); return v === 'all' || v === 'chain' ? v : 'current' } catch { return 'current' } }
+  // 帧范围（导出窗口勾选「帧范围」后填的起止帧，含两端）；没勾选 = 整段
+  const storedMediaRange = () => {
+    try {
+      const r = JSON.parse(localStorage.getItem('nf-skel-media-range') || 'null')
+      if (!r || !r.on) return null
+      const start = Math.max(0, Math.floor(Number(r.start) || 0)), end = r.end === '' || r.end == null || !Number.isFinite(Number(r.end)) ? Infinity : Math.max(start, Math.floor(Number(r.end)))
+      return { start, end }
+    } catch { return null }
+  }
   const animFilePart = (name) => String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'animation'
   function selectedProjectEntries() {
     return projects.flatMap((p, i) => {
@@ -4546,6 +4555,7 @@
   }
   async function exportMedia(options) {
     const animations = options.animations || (options.write ? 'current' : storedMediaAnims())
+    const range = options.range !== undefined ? options.range : options.write ? null : storedMediaRange()
     const plans = mediaExportPlans(options.mode, options.mode === 'merged' ? options.name : undefined, animations)
     const directory = options.write ? null : options.directory || await pickDirectory()
     if (!options.write && !directory) return { canceled: true }
@@ -4553,7 +4563,7 @@
     const progress = window.parent && window.parent.NovaFlowExportProgressDialog
     const token = progress && progress.begin({ title: options.kind === 'video' ? '导出视频' : '导出序列帧', detail: '准备勾选的工程…' })
     // 独立导出一个工程接一个写：进度写明第几个工程、在渲染还是编码，写完才说一共写出了什么
-    const written = []
+    const written = [], skipped = []
     let done = false
     try {
       for (const [index, plan] of plans.entries()) {
@@ -4563,18 +4573,23 @@
         const g = output.getContext('2d', { willReadFrequently: true })
         let temp
         try {
+          // 动画比起始帧还短：这一个不导出（不拿最后一帧凑数），结束时说明
+          if (range && range.start > scene.count - 1) { skipped.push(plan.name); continue }
           if (options.kind === 'video') {
             if (!encoder || !encoder.exportEncodeFramesToVideo) throw new Error('视频编码器尚未就绪')
             const r = await encoder.exportCreateTempDir({ prefix: 'foart_project_' }); if (!r.dir || r.ok === false) throw new Error(r.error || '无法创建编码临时目录'); temp = r.dir
           }
-          for (let f = 0; f < scene.count; f++) {
+          // 帧范围：只导出起止帧之间（含两端），文件从 0 重新编号
+          const first = range ? Math.min(scene.count - 1, range.start) : 0, last = range ? Math.min(scene.count - 1, Math.max(first, range.end)) : scene.count - 1
+          for (let f = first; f <= last; f++) {
+            const n = f - first
             g.clearRect(0, 0, output.width, output.height)
             if (!options.transparent) { g.fillStyle = options.backgroundColor || '#ffffff'; g.fillRect(0, 0, output.width, output.height) }
             g.drawImage(scene.render(f / FPS), 0, 0)
             const rgba = g.getImageData(0, 0, output.width, output.height).data, bytes = await A.encodePng(rgba, output.width, output.height)
-            if (temp) { const r = await encoder.writeBinaryFile({ dir: temp, fileName: `f_${String(f).padStart(6, '0')}.png`, bytes }); if (r.ok === false) throw new Error(r.error || '写入编码帧失败') }
-            else await write(`${plan.name}/${plan.name}_${String(f).padStart(4, '0')}.png`, bytes)
-            if (progress) progress.update(token, { detail: `${step} · 渲染 ${f + 1}/${scene.count} 帧` })
+            if (temp) { const r = await encoder.writeBinaryFile({ dir: temp, fileName: `f_${String(n).padStart(6, '0')}.png`, bytes }); if (r.ok === false) throw new Error(r.error || '写入编码帧失败') }
+            else await write(`${plan.name}/${plan.name}_${String(n).padStart(4, '0')}.png`, bytes)
+            if (progress) progress.update(token, { detail: `${step} · 渲染 ${n + 1}/${last - first + 1} 帧` })
           }
           if (!temp) written.push(plan.name)
           else {
@@ -4590,12 +4605,12 @@
       done = true
     } finally {
       if (progress && done) {
-        progress.update(token, { title: '导出完成', detail: `已写出 ${written.length} 个${options.kind === 'video' ? '文件' : '序列帧文件夹'}：${written.join('、')}` })
+        progress.update(token, { title: '导出完成', detail: `已写出 ${written.length} 个${options.kind === 'video' ? '文件' : '序列帧文件夹'}：${written.join('、')}` + (skipped.length ? `；跳过 ${skipped.length} 个（帧数不到起始帧）：${skipped.join('、')}` : '') })
         setTimeout(() => progress.end(token), 2000)
       } else if (progress) progress.end(token)
     }
-    status(`已${options.mode === 'merged' ? '合并' : '独立'}导出 ${plans.length} 个${options.kind === 'video' ? '视频' : '序列帧结果'}`, 'ok')
-    return { canceled: false, count: plans.length, files: written }
+    status(`已${options.mode === 'merged' ? '合并' : '独立'}导出 ${written.length} 个${options.kind === 'video' ? '视频' : '序列帧结果'}` + (skipped.length ? `，跳过 ${skipped.length} 个帧数不到起始帧的动画` : ''), 'ok')
+    return { canceled: false, count: written.length, files: written, skipped }
   }
 
   function openExportDialog(opts) {
@@ -15529,6 +15544,8 @@
     exportSelectedProjects,
     exportMedia,
     mediaExportPlans,
+    /** the current animation's frame count (the 帧范围 fields' default end) */
+    currentFrames: () => Math.max(1, Math.round(duration() * FPS)),
     useImageFolder: (files) => useImageFolder(files),
     /** A folder picked on disk (showDirectoryPicker) as the project's live image folder; the atlas, if any, unpacked into it. */
     useFolderHandle: (handle) => useFolderHandle(handle),
