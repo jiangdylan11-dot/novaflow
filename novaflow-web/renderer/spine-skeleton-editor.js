@@ -4422,7 +4422,7 @@
     return name
   }
   // 视频 / 序列帧：只导当前动画，或每个动画一个文件（工程名_动画名），和 Spine 的导出一样
-  const storedMediaAnims = () => { try { return localStorage.getItem('nf-skel-media-anims') === 'all' ? 'all' : 'current' } catch { return 'current' } }
+  const storedMediaAnims = () => { try { const v = localStorage.getItem('nf-skel-media-anims'); return v === 'all' || v === 'chain' ? v : 'current' } catch { return 'current' } }
   const animFilePart = (name) => String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'animation'
   function selectedProjectEntries() {
     return projects.flatMap((p, i) => {
@@ -4437,6 +4437,7 @@
     let plans
     if (mode === 'merged') {
       const base = exportProjectName(mergedName || entries[0].name + '_合并')
+      if (animations === 'chain') return [{ name: `${base}_串联`, entries: entries.map((e) => ({ ...e, src: { ...e.src, chain: animsOf(e) } })) }]
       if (animations !== 'all') return [{ name: base, entries }]
       // 合并 + 全部动画：每个动画名一个结果，有这个动画的勾选工程一起出现
       const names = [...new Set(entries.flatMap(animsOf))]
@@ -4448,6 +4449,7 @@
         if (projectNames.has(name.toLowerCase())) throw new Error('勾选的工程同名，请先在工程树改名：' + name)
         projectNames.add(name.toLowerCase())
         const src = { ...entry.src, offset: { x: 0, y: 0 } }
+        if (animations === 'chain') return [{ name: `${name}_串联`, entries: [{ ...entry, src: { ...src, chain: animsOf(entry) } }] }]
         if (animations !== 'all') return [{ name, entries: [{ ...entry, src }] }]
         const anims = animsOf(entry)
         return (anims.length ? anims : [src.anim]).map((anim) => ({ name: anims.length ? `${name}_${animFilePart(anim)}` : name, entries: [{ ...entry, src: { ...src, anim } }] }))
@@ -4502,11 +4504,22 @@
         })
         const data = readProjectData(src.json, atlas, gl, src.images), skeleton = new spine.Skeleton(data)
         if (src.skin && src.skin !== 'default' && data.findSkin(src.skin)) skeleton.setSkinByName(src.skin)
-        const animation = data.findAnimation(src.anim) || data.animations[0]
-        actors.push({ atlas, skeleton, animation, offset: src.offset || { x: 0, y: 0 } })
+        // 串联成一个：src.chain 里的动画首尾相接，每段占整数帧
+        const anims = (src.chain || [src.anim]).map((n) => data.findAnimation(n)).filter(Boolean)
+        if (!anims.length && data.animations[0]) anims.push(data.animations[0])
+        let length = 0
+        const segments = anims.map((animation) => { const s = { animation, start: length }; length += Math.max(1, Math.round(animation.duration * FPS)) / FPS; return s })
+        actors.push({ atlas, skeleton, segments, length, offset: src.offset || { x: 0, y: 0 } })
       }
-      const duration = Math.max(1 / FPS, ...actors.map((a) => a.animation ? a.animation.duration : 0)), count = Math.max(1, Math.round(duration * FPS))
-      const poseAt = (time) => { for (const a of actors) { a.skeleton.setToSetupPose(); if (a.animation) a.animation.apply(a.skeleton, 0, Math.min(time, a.animation.duration), false, null, 1, spine.MixBlend.setup, spine.MixDirection.mixIn); a.skeleton.updateWorldTransform() } }
+      const duration = Math.max(1 / FPS, ...actors.map((a) => a.length)), count = Math.max(1, Math.round(duration * FPS))
+      const poseAt = (time) => {
+        for (const a of actors) {
+          a.skeleton.setToSetupPose()
+          const s = a.segments.filter((x) => x.start <= time + 1e-6).at(-1) || a.segments[0]
+          if (s) s.animation.apply(a.skeleton, 0, Math.min(Math.max(0, time - s.start), s.animation.duration), false, null, 1, spine.MixBlend.setup, spine.MixDirection.mixIn)
+          a.skeleton.updateWorldTransform()
+        }
+      }
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
       // 画板：输出就是画板的尺寸和位置，画板外的内容不出现
       if (board) { const c = boardCenter(entries); x0 = c.x - board.w / 2; x1 = c.x + board.w / 2; y0 = c.y - board.h / 2; y1 = c.y + board.h / 2 }

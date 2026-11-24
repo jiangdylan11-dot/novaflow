@@ -59,3 +59,10 @@ test('全部动画: one media result per animation named project_animation, merg
   const merged=f.c.mediaExportPlans('merged','combined','all')
   assert.deepEqual(J(merged.map(p=>[p.name,p.entries.map(e=>e.name+':'+e.src.anim)])),[['combined_idle',['one.v1:idle','two:idle']],['combined_win_big',['one.v1:win/big']],['combined_fall',['two:fall']]])
 })
+
+test('串联成一个: each project chains all its animations into one result named project_串联',()=>{
+  const J=x=>JSON.parse(JSON.stringify(x)),f=fixture();vm.runInContext(source.match(/^  const animFilePart = .*$/m)[0],f.c)
+  f.state.json.animations={idle:{},win:{}};f.other.json.animations={fall:{}}
+  assert.deepEqual(J(f.c.mediaExportPlans('independent',undefined,'chain').map(p=>[p.name,p.entries[0].src.chain])),[['one.v1_串联',['idle','win']],['two_串联',['fall']]])
+  assert.deepEqual(J(f.c.mediaExportPlans('merged','combined','chain').map(p=>[p.name,p.entries.map(e=>e.src.chain)])),[['combined_串联',[['idle','win'],['fall']]]])
+})
