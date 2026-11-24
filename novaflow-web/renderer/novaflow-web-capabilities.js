@@ -430,7 +430,13 @@
       for (const mode of ['readwrite', 'read']) {
         try {
           let state = typeof handle.queryPermission === 'function' ? await handle.queryPermission({ mode }) : 'granted';
-          if (state !== 'granted' && ask && typeof handle.requestPermission === 'function') state = await handle.requestPermission({ mode });
+          // Chrome can leave this request unanswered without showing a prompt: after 30 s the folder counts
+          // as not allowed, so 导入工程 opens with its pictures missing instead of hanging (2026-11-24).
+          if (state !== 'granted' && ask && typeof handle.requestPermission === 'function') {
+            let timer;
+            state = await Promise.race([handle.requestPermission({ mode }), new Promise((resolve) => { timer = root.setTimeout(() => resolve('timeout'), 30000); })]).finally(() => root.clearTimeout(timer));
+            if (state === 'timeout') return false;
+          }
           if (state === 'granted') return true;
         } catch (_) { /* no gesture, or refused: try the next mode / the next way */ }
       }
