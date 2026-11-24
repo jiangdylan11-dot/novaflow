@@ -1601,7 +1601,11 @@
       h('div', { class: 'hd' }, h('b', {}, '连接工程图片'), h('button', { class: 'xx', onclick: done, title: '稍后连接' }, '×')),
       h('div', { class: 'msg' },
         h('div', {}, `已打开「${context.handle?.name || context.data.name || state.name}」，图片目录尚未连接。`),
-        h('div', {}, `请选择工程文件所在的文件夹，将按记录的「${state.imagePath || '.'}」目录读取图片。`),
+        h('div', {}, (() => {
+          const same = projects.filter((p) => { const s = p === projects[activeProject] ? state : p.snap, from = s && s.projectAccessContext; return from && (from.handle || from.data) === (context.handle || context.data) })
+          const outside = same.some((p) => /(^|\/)\.\.(\/|$)/.test(String((p === projects[activeProject] ? state : p.snap).imagePath || '')))
+          return `请选择工程文件所在的文件夹，选一次即可接上这个文件里的${same.length > 1 ? `全部 ${same.length} 个工程` : '工程'}，各自按记录的目录读取图片。` + (outside ? '有工程的图片在上级目录，请选包含它们的上级文件夹。' : '')
+        })()),
         h('div', {}, '只读取现有图片；原工程和图片都不会被改写。以后在这个网站打开会恢复已保存的目录连接。')),
       h('div', { class: 'ft' }, btn('稍后连接', done), connect)))
     document.body.append(mask)
