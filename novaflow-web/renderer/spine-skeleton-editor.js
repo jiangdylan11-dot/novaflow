@@ -5650,11 +5650,12 @@
     p.textContent = ''
     if (!t) return
     const count = h('span', { class: 'wv' }, t.pts ? `顶点：${t.pts.length}` : t.err)
-    let queued = false
+    // the outline follows the sliders once they rest a moment: tracing a big picture takes tens of
+    // milliseconds, run on every input it made the sliders stutter (user 2026-11-24)
+    let timer = 0
     const live = () => {
-      if (queued) return
-      queued = true
-      requestAnimationFrame(() => { queued = false; computeTrace(); count.textContent = t.pts ? `顶点：${t.pts.length}` : t.err })
+      clearTimeout(timer)
+      timer = setTimeout(() => { if (state.meshEdit && state.meshEdit.trace === t) { computeTrace(); count.textContent = t.pts ? `顶点：${t.pts.length}` : t.err; draw() } }, 90)
     }
     const slider = (key, min, max, step, label, title) => {
       const v = h('b', {}, String(t.opts[key]))
@@ -5923,9 +5924,10 @@
     const p = $('#meshPanel')
     const me = state.meshEdit
     const ctx = me && meshEditContext()
-    p.hidden = !ctx
+    // 描绘 open: its own panel takes this one's place (Spine), only its sliders / 刷新 / 取消 / 确定 work
+    p.hidden = !ctx || !!me.trace
     p.textContent = ''
-    if (!ctx) return
+    if (!ctx || me.trace) { layoutFloats(); return }
     const tool = (id, label, title) => h('button', { class: 'mt', 'aria-pressed': String(me.tool === id && !me.draft), title, onclick: () => { me.tool = id; me.draft = null; renderMeshPanel() } }, label)
     const act = (id, label, title) => h('button', { class: 'mt', 'aria-pressed': String((id === 'new' && !!me.draft) || (id === 'trace' && !!me.trace)), title, onclick: () => meshAction(id) }, label)
     const tg = (key, label, title) => h('label', { class: 'mc', title }, h('input', { type: 'checkbox', checked: !!me[key], onchange: (e) => { me[key] = e.target.checked } }), label)
@@ -9132,7 +9134,7 @@
     const gen = window.NovaFlowAutoMesh.buildMesh(px, W, Hh, { density, coverage: false })
     if (!gen) throw new Error('图片没有不透明的地方')
     const edge = gen.edge || Math.hypot(W, Hh) / density
-    const outline = ME().traceOutline(px, W, Hh, CORE(), { eps: Math.max(0.8, 0.03 * edge), concavity: 92, refine: 100, padding: 1 })
+    const outline = ME().traceOutline(px, W, Hh, CORE(), { eps: Math.max(0.8, 0.03 * edge), concavity: 92, refine: 100, padding: 1, bridge: false })
     const hull = []
     outline.forEach((a, i) => {
       const b = outline[(i + 1) % outline.length]
@@ -14149,7 +14151,7 @@
         const me = state.meshEdit
         if (e.key === 'Escape') { e.preventDefault(); if (me.trace) closeTrace(false); else if (me.draft) { me.draft = null; renderMeshPanel() } else exitMeshEdit(); return }
         if (e.key === 'Enter') { e.preventDefault(); if (me.trace) closeTrace(true); else if (me.draft) finishDraft(); else exitMeshEdit(); return }
-        if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteMeshVertices(); return }
+        if ((e.key === 'Delete' || e.key === 'Backspace') && !me.trace) { e.preventDefault(); deleteMeshVertices(); return }
       }
       if (e.key === 'Escape') {
         if (document.getElementById('menu')) { closeMenu(); return }

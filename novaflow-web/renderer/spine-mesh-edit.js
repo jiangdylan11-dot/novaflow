@@ -420,7 +420,9 @@
    *   refine     0-100  how much the edges are pushed out to cover the pixels a straight edge cuts
    *   threshold  0-255  alpha at or under which a pixel counts as empty
    *   padding    px     the outline stands this far off the art
-   * Pieces that do not touch are joined into one outline (a mesh has one hull).
+   * Pieces that do not touch each get their own outline, joined by thin bridges into the one hull a
+   * mesh has (Spine: four separate coins = four tight outlines, not their bounding box). With
+   * `bridge: false` the pieces are grown together into one blob instead (自动蒙皮).
    */
   function traceOutline(rgba, W, H, core, opts) {
     const o = { ...TRACE_DEFAULTS, ...(opts || {}) }
@@ -448,33 +450,57 @@
     // 凹度: dents and gaps narrower than this are bridged
     const close = Math.pow(1 - Math.max(0, Math.min(100, o.concavity)) / 100, 2) * size * 0.08
     let m = close >= 1 ? core.fillHoles(shrink(grow(mask, close), close), W, H) : mask
-    // separate pieces: bridge just enough to make one
-    for (let r = Math.max(2, close * 1.5); core.largestComponents(m, W, H, 0).count > 1 && r < size; r *= 1.6) {
-      m = core.fillHoles(shrink(grow(mask, r), r), W, H)
+    if (o.bridge === false) {
+      // separate pieces: grow just enough to make one
+      for (let r = Math.max(2, close * 1.5); core.largestComponents(m, W, H, 0).count > 1 && r < size; r *= 1.6) {
+        m = core.fillHoles(shrink(grow(mask, r), r), W, H)
+      }
+      if (core.largestComponents(m, W, H, 0).count > 1) m = core.largestComponents(m, W, H, 1).mask
     }
-    if (core.largestComponents(m, W, H, 0).count > 1) m = core.largestComponents(m, W, H, 1).mask
     // 填充
     m = grow(m, Math.max(0, Number(o.padding) || 0))
     const rings = core.traceContours(m, W, H)
     if (!rings.length) fail('轮廓太小')
+    const pieces = []
+    for (const r of rings) {
+      const P = traceRing(r, size, o, core)
+      if (P) pieces.push(P)
+    }
+    if (!pieces.length) fail('轮廓太小（提高细节试试）')
+    const clamp = (P) => P.map(([x, y]) => [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))])
+    return clamp(pieces.length > 1 ? bridgePieces(pieces) : pieces[0])
+  }
+
+  /** One piece's pixel ring → its simplified outline (凹度 0 = convex hull; 细节, 精致度). */
+  function traceRing(raw, size, o, core) {
     let ring = []
-    for (let i = 0; i < rings[0].length; i += 2) ring.push([rings[0][i] + 0.5, rings[0][i + 1] + 0.5])
+    for (let i = 0; i < raw.length; i += 2) ring.push([raw[i] + 0.5, raw[i + 1] + 0.5])
     if (ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop()
+    if (ring.length < 3) return null
     if (polyArea(ring) < 0) ring.reverse()
-    if (o.concavity <= 0) return convexHull(ring)
-    // 细节: the simplification tolerance (0 → a tenth of the image, 100 → a third of a pixel at 1000 px)
-    const eps = o.eps != null ? Math.max(0.35, o.eps) : Math.max(0.35, size * 0.1 * Math.pow(0.03, Math.max(0, Math.min(100, o.detail)) / 100))
+    if (o.concavity <= 0) { const hull = convexHull(ring); return hull.length >= 3 ? hull : null }
+    // 细节: the simplification tolerance (0 → a tenth of the piece, 100 → a third of a pixel at 1000 px);
+    // by the piece's own size, so four small coins on a big picture get as many corners each as one would alone
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (const [x, y] of ring) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+    const piece = Math.max(1, Math.min(size, Math.max(x1 - x0, y1 - y0)))
+    let eps = o.eps != null ? Math.max(0.35, o.eps) : Math.max(0.35, piece * 0.1 * Math.pow(0.03, Math.max(0, Math.min(100, o.detail)) / 100))
     // keep the contour index of each kept point, so the edges know the pixels they cut
     const flat = []
     for (const [x, y] of ring) flat.push(x, y)
     flat.push(ring[0][0], ring[0][1])
-    const simp = core.dpSimplify(flat, eps)
-    const keep = []
-    for (let i = 0, k = 0; i < simp.length / 2 && k < ring.length; i++) {
-      while (k < ring.length && (ring[k][0] !== simp[2 * i] || ring[k][1] !== simp[2 * i + 1])) k++
-      if (k < ring.length && keep[keep.length - 1] !== k) keep.push(k)
+    let keep = []
+    // a small piece the tolerance flattens to a line: a finer tolerance for it, so it keeps a few corners
+    for (let tries = 0; keep.length < 3 && tries < 12; tries++, eps = Math.max(0.35, eps / 2)) {
+      const simp = core.dpSimplify(flat, eps)
+      keep = []
+      for (let i = 0, k = 0; i < simp.length / 2 && k < ring.length; i++) {
+        while (k < ring.length && (ring[k][0] !== simp[2 * i] || ring[k][1] !== simp[2 * i + 1])) k++
+        if (k < ring.length && keep[keep.length - 1] !== k) keep.push(k)
+      }
+      if (eps <= 0.35) break
     }
-    if (keep.length < 3) fail('轮廓太小（提高细节试试）')
+    if (keep.length < 3) { const hull = convexHull(ring); return hull.length >= 3 ? hull : null }
     let P = keep.map((k) => ring[k].slice())
     // 精致度: push every edge out by the farthest contour pixel it cuts off
     const f = Math.max(0, Math.min(100, o.refine)) / 100
@@ -504,7 +530,91 @@
         return len > lim ? [V[0] + tx / len * lim, V[1] + ty / len * lim] : [V[0] + tx, V[1] + ty]
       })
     }
-    return P.map(([x, y]) => [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))])
+    return P
+  }
+
+  const segCross = (a, b, c, d) => {
+    const cr = (o, p, q) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    const d1 = cr(c, d, a), d2 = cr(c, d, b), d3 = cr(a, b, c), d4 = cr(a, b, d)
+    return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+  }
+  /** A segment crosses none of the outlines' edges (the edges at its own two ends excepted). */
+  function segClear(a, b, polys, skip) {
+    for (const P of polys) {
+      for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+        const p = P[j], q = P[i]
+        if (skip(p) || skip(q)) continue
+        if (segCross(a, b, p, q)) return false
+      }
+    }
+    return true
+  }
+
+  /**
+   * Thin bridges (Spine's Trace): the outline so far reaches the nearest free piece along the shortest
+   * clear segment between their vertices, goes once round that piece and comes back beside the way
+   * it went - the return leg starts and ends a bridge width along the edges next to the two vertices.
+   * Each bridge adds two vertices.
+   */
+  function bridgePieces(pieces) {
+    // the largest piece first; the others join in order of distance
+    const rest = pieces.slice().sort((a, b) => Math.abs(polyArea(b)) - Math.abs(polyArea(a)))
+    let out = rest.shift()
+    while (rest.length) {
+      let best = null
+      const polys = [out, ...rest]
+      for (let r = 0; r < rest.length; r++) {
+        const B = rest[r]
+        for (let i = 0; i < out.length; i++) {
+          for (let j = 0; j < B.length; j++) {
+            const d = Math.hypot(out[i][0] - B[j][0], out[i][1] - B[j][1])
+            if (best && d >= best.d) continue
+            const a = out[i], b = B[j]
+            if (!segClear(a, b, polys, (p) => p === a || p === b)) continue
+            best = { d, r, i, j }
+          }
+        }
+      }
+      if (!best) best = { d: 0, r: 0, i: 0, j: 0 } // nothing clear: join anyway rather than drop art
+      const B = rest.splice(best.r, 1)[0]
+      out = spliceBridge(out, best.i, B, best.j)
+    }
+    return out
+  }
+
+  function spliceBridge(A, i, B, j) {
+    const a = A[i], b = B[j]
+    const along = (p, q, w) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1]); const t = L > 1e-9 ? Math.min(0.45, w / L) : 0; return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t] }
+    const w = Math.max(1, Math.min(3, Math.hypot(a[0] - b[0], a[1] - b[1]) * 0.05))
+    const nA = A.length, nB = B.length
+    const walkB = []
+    for (let k = 0; k < nB; k++) walkB.push(B[(j + k) % nB])
+    // both outlines run the same way round, so the union's boundary walks B in its own order
+    const candidates = [
+      // out a → b, round B, back from beside b (on the edge before b) to beside a (on the edge after a)
+      () => [...A.slice(0, i + 1), ...walkB, along(b, B[(j - 1 + nB) % nB], w), along(a, A[(i + 1) % nA], w), ...A.slice(i + 1)],
+      // the mirror: leave from beside a and come back to a itself
+      () => [...A.slice(0, i), along(a, A[(i - 1 + nA) % nA], w), along(b, B[(j + 1) % nB], w), ...walkB.slice(1), b, a, ...A.slice(i + 1)],
+    ]
+    let first = null
+    for (const make of candidates) {
+      const P = make()
+      first = first || P
+      if (simplePolygon(P)) return P
+    }
+    return first
+  }
+
+  function simplePolygon(P) {
+    const n = P.length
+    for (let i = 0; i < n; i++) {
+      const a = P[i], b = P[(i + 1) % n]
+      for (let k = i + 2; k < n; k++) {
+        if (i === 0 && k === n - 1) continue
+        if (segCross(a, b, P[k], P[(k + 1) % n])) return false
+      }
+    }
+    return true
   }
 
   /** 描绘 → 确定: the hull becomes the traced outline (inner vertices go, like Spine). */
