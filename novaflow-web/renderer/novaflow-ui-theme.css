@@ -2074,6 +2074,22 @@ html body #novaflow-mp4-compress-root :is(.nf-mp4-format.active, .nf-mp4-preset-
 html body #novaflow-mp4-compress-root .nf-mp4-list {
   padding: 0 !important;
 }
+/* 工具 file columns: everything above the list keeps its own height and the
+   list takes the rest of the column, scrolling inside it. With the max-content
+   grid rows above, a long list grew past the column bottom and never scrolled. */
+html body :is(#novaflow-png-remove-black-root .nf-prb-side, #novaflow-video-format-convert-root .nf-vfc-side, #novaflow-spine-atlas-webp-root .nf-saw-side, #novaflow-mp4-compress-root .nf-mp4-side) {
+  display: flex !important;
+  flex-direction: column !important;
+}
+html body :is(#novaflow-png-remove-black-root .nf-prb-side, #novaflow-video-format-convert-root .nf-vfc-side, #novaflow-spine-atlas-webp-root .nf-saw-side, #novaflow-mp4-compress-root .nf-mp4-side) > * {
+  flex: 0 0 auto !important;
+}
+html body :is(#novaflow-png-remove-black-root .nf-prb-list, #novaflow-video-format-convert-root .nf-vfc-list, #novaflow-spine-atlas-webp-root .nf-saw-list, #novaflow-mp4-compress-root .nf-mp4-list) {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+}
 html body #novaflow-mp4-compress-root .nf-mp4-upload {
   height: 88px !important;
   min-height: 88px !important;
