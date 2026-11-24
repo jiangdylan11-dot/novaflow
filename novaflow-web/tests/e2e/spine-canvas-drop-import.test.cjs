@@ -22,6 +22,7 @@ function harness({ busy = false } = {}) {
   }
   const ctx = vm.createContext({
     state: { busy },
+    setTimeout, clearTimeout,
     window: { NovaFlowSkeletonEditor: { ready: async () => api } },
     sayHere: (text, tone) => calls.said.push([text, tone]),
     watchedOpen: (say, run) => run((text) => say(text)),
@@ -100,4 +101,18 @@ test('the embedded editor hands a canvas drop to the panel', () => {
   const drop = section(editor, "stage.addEventListener('drop'", 'async function filesFromDrop')
   assert.match(drop, /if \(EMBED\) \{[\s\S]*panel\.importDrop\(e\)/)
   assert.match(panel, /importDrop: \(ev\) =>/)
+})
+
+// user 2026-11-24 (2.0.446): his Chrome never answered getAsFileSystemHandle, every drop sat at
+// 读取拖进来的文件… and the panel stayed busy. The drop must go on through its plain files.
+test('a drop whose file-system handle never arrives still opens through the file list', async () => {
+  const h = harness()
+  const item = fileItem('scene.foart')
+  item.getAsFileSystemHandle = () => new Promise(() => {})
+  const started = Date.now()
+  assert.equal(h.drop([item]), true)
+  await h.done
+  assert(Date.now() - started < 5000)
+  assert.equal(h.calls.error, undefined)
+  assert.deepEqual(h.calls.imported, [['scene.foart']])
 })

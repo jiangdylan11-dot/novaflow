@@ -630,12 +630,22 @@
     if (typeof root.showOpenFilePicker === 'function') {
       let handles;
       try {
-        handles = await root.showOpenFilePicker({
+        // A chooser that opens takes the focus off the page; one the browser never opens (its file access
+        // stopped answering, user 2026-11-24) leaves 导入JSON dead. Still focused after 2.5 s = use the plain input.
+        const picking = root.showOpenFilePicker({
           id: 'foart-ps-json',
           multiple: true,
           types: [{ description: 'PS 导出的 JSON', accept: { 'application/json': ['.json'], 'image/*': ['.png', '.jpg', '.jpeg', '.webp'], 'application/octet-stream': ['.skel', '.atlas'] } }],
           excludeAcceptAllOption: false
         });
+        let timer;
+        const early = await Promise.race([picking.then((picked) => ({ picked }), (error) => ({ error })), new Promise((resolve) => { timer = root.setTimeout(() => resolve(null), 2500); })]).finally(() => root.clearTimeout(timer));
+        if (!early && root.document && typeof root.document.hasFocus === 'function' && root.document.hasFocus()) { picking.catch(() => {}); handles = null; }
+        else {
+          const settled = early || await picking.then((picked) => ({ picked }), (error) => ({ error }));
+          if (settled.error) throw settled.error;
+          handles = settled.picked;
+        }
       } catch (error) {
         if (error && error.name === 'AbortError') return ok({ canceled: true });
         handles = null;

@@ -3430,6 +3430,10 @@
      * drop here — user 2026-11-16): JSON/SKEL + ATLAS + pictures together, a PS export folder,
      * or a Foart project. Answers whether the drop carried files and was taken.
      */
+    const within = (promise, ms, fallback) => {
+      let timer
+      return Promise.race([Promise.resolve(promise).catch(() => fallback), new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), ms) })]).finally(() => clearTimeout(timer))
+    }
     const importDrop = (ev) => {
       if (state.busy) return false
       // the item list is emptied as soon as the handler returns, so take the entries NOW
@@ -3451,15 +3455,18 @@
         sayHere('读取拖进来的文件…')
         let files = null
         if (handles.length === 1 && roots.length <= 1) {
-          const handle = await handles[0]
+          // The browser can leave this handle unanswered (user 2026-11-24, 2.0.446: every drop sat at
+          // 读取拖进来的文件… and the other buttons stayed dead). After 2 s the drop goes on through its
+          // plain files, which need nothing from the browser's stored folder permissions.
+          const handle = await within(handles[0], 2000, null)
           const opened = await openDroppedFoart(handle)
           if (opened != null) { sayHere(opened ? `已打开 Foart 工程（${opened} 个工程）` : '已取消', 'ok'); return }
           // one JSON dropped: its pictures come from its own folder, as with 导入PS工程 (user 2026-11-16)
           const helper = window.FoartJsonFolder
           if (handle && handle.kind === 'file' && /\.json$/i.test(handle.name) && helper && typeof helper.filesForJson === 'function') {
             window.__NovaFlowLastProjectDirectory = null // only this JSON's own folder may be kept below
-            const res = await helper.filesForJson(handle, (t) => sayHere(t))
-            files = (res.files || []).map((x) => {
+            const res = await within(helper.filesForJson(handle, (t) => sayHere(t)), 15000, null) || { files: [] }
+            files = !(res.files || []).length ? null : (res.files || []).map((x) => {
               const file = x.file
               try { Object.defineProperty(file, 'webkitRelativePath', { value: x.relativePath || x.name }) } catch { /* read-only in some engines */ }
               return file
@@ -3623,7 +3630,15 @@
       if (typeof window.showOpenFilePicker !== 'function') { nfPicker.click(); return }
       let handle
       try {
-        [handle] = await window.showOpenFilePicker({ id: 'foart-project', types: [{ description: 'Foart 工程', accept: { 'application/x-foart': ['.foart', '.nfproj'] } }] })
+        // A file chooser that opens takes the focus off the page. One that the browser never opens (its
+        // file access stopped answering, user 2026-11-24) leaves the click dead: after 2.5 s with the
+        // page still focused, the plain file input is used instead.
+        const picking = window.showOpenFilePicker({ id: 'foart-project', types: [{ description: 'Foart 工程', accept: { 'application/x-foart': ['.foart', '.nfproj'] } }] })
+        const first = await within(picking.then((picked) => ({ picked }), (error) => ({ error })), 2500, null)
+        if (!first && document.hasFocus()) { picking.catch(() => {}); nfPicker.click(); return }
+        const settled = first || await picking.then((picked) => ({ picked }), (error) => ({ error }))
+        if (settled.error) throw settled.error
+        handle = settled.picked[0]
       } catch (e) {
         if (e && e.name === 'AbortError') return
         nfPicker.click(); return
