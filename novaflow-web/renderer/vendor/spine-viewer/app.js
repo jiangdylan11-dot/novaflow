@@ -2869,11 +2869,23 @@ function scenePlaybackRate(item) {
   return speed * timeScale;
 }
 
+function animationDuration(item, name) {
+  const animations = item.player?.skeleton?.data?.animations || [];
+  return Number(animations.find((animation) => animation.name === name)?.duration) || 0;
+}
+
+// With 轮播 on, an export plays every animation of each skeleton once, in order.
+function sceneChainsForExport(item) {
+  return state.carouselEnabled && item.animationNames.length > 1 && !item.player.paused;
+}
+
 function longestAnimationSeconds() {
   let longest = 0;
   state.sceneItems.forEach((item) => {
     const entry = item.player?.animationState?.getCurrent?.(0) || item.player?.animationState?.tracks?.[0];
-    const duration = Number(entry?.animation?.duration) || 0;
+    const duration = sceneChainsForExport(item)
+      ? item.animationNames.reduce((sum, name) => sum + animationDuration(item, name), 0)
+      : Number(entry?.animation?.duration) || 0;
     const rate = scenePlaybackRate(item);
     if (duration > 0 && rate > 0 && !item.player.paused) longest = Math.max(longest, duration / rate);
   });
@@ -2893,6 +2905,17 @@ function stepSceneForExport(item, seconds) {
     const delta = seconds * (Number.isFinite(player.speed) ? player.speed : 1);
     if (typeof player.skeleton.update === "function") player.skeleton.update(delta);
     player.animationState.update(delta);
+    if (item.exportChain) {
+      const entry = player.animationState.getCurrent?.(0) || player.animationState.tracks?.[0];
+      const duration = Number(entry?.animation?.duration) || 0;
+      if (entry && duration > 0 && entry.trackTime >= duration) {
+        const index = item.animationNames.indexOf(item.animationName);
+        applyAnimation(item, item.animationNames[(index + 1) % item.animationNames.length]);
+        player.paused = true;
+        const next = player.animationState.getCurrent?.(0) || player.animationState.tracks?.[0];
+        if (next) next.trackTime = entry.trackTime - duration;
+      }
+    }
     player.animationState.apply(player.skeleton);
   }
   updateWorldTransformForPlayer(player);
@@ -2943,6 +2966,11 @@ async function exportMp4() {
   syncExportControls();
   const busy = host.NovaFlowWebBusy || null;
   const jobId = `spine-viewer-mp4-${Date.now()}`;
+  state.sceneItems.forEach((item) => {
+    if (!sceneChainsForExport(item)) return;
+    item.exportChain = { restore: item.animationName };
+    if (item.animationName !== item.animationNames[0]) applyAnimation(item, item.animationNames[0]);
+  });
   const seconds = longestAnimationSeconds();
   const count = Math.max(1, Math.round(seconds * EXPORT_FPS));
   busy?.begin(jobId, "正在导出 MP4…", 0);
@@ -3002,6 +3030,12 @@ async function exportMp4() {
       delete item.exportHeld;
       if (item.disposed) return;
       item.player.paused = paused;
+      if (item.exportChain) {
+        const { restore } = item.exportChain;
+        delete item.exportChain;
+        item.carouselPending = false;
+        applyAnimation(item, restore);
+      }
       if (!paused && item.player.time && typeof item.player.time.update === "function") item.player.time.update();
     });
     if (exportDpr !== nativeDpr) {
