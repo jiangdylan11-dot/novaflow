@@ -479,12 +479,12 @@
     if (ring.length < 3) return null
     if (polyArea(ring) < 0) ring.reverse()
     if (o.concavity <= 0) { const hull = convexHull(ring); return hull.length >= 3 ? hull : null }
-    // 细节: the simplification tolerance (0 → a tenth of the piece, 100 → a third of a pixel at 1000 px);
-    // by the piece's own size, so four small coins on a big picture get as many corners each as one would alone
+    // 细节: the simplification tolerance (0 → a quarter of the piece, 100 → under a pixel at 1000 px), set so
+    // big_9 (four coins) at Spine's 20/50/50 gives 29 vertices like Spine's 28; by the piece's own size, so a coin among others gets the corners it would alone
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
     for (const [x, y] of ring) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
     const piece = Math.max(1, Math.min(size, Math.max(x1 - x0, y1 - y0)))
-    let eps = o.eps != null ? Math.max(0.35, o.eps) : Math.max(0.35, piece * 0.1 * Math.pow(0.03, Math.max(0, Math.min(100, o.detail)) / 100))
+    let eps = o.eps != null ? Math.max(0.35, o.eps) : Math.max(0.35, piece * 0.25 * Math.pow(0.03, Math.max(0, Math.min(100, o.detail)) / 100))
     // keep the contour index of each kept point, so the edges know the pixels they cut
     const flat = []
     for (const [x, y] of ring) flat.push(x, y)
