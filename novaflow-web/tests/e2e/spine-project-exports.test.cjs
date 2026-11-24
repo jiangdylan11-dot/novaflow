@@ -48,3 +48,14 @@ test('audio resources export under each project alongside its skeleton with port
  const json=JSON.parse(f.files.get('one.v1/one.v1.json'));assert.equal(json.skeleton.audio,'audio/');assert.equal(json.events.hit.audio,'voices/hit.wav');
  assert(![...f.files.keys()].some(n=>n.startsWith('two/audio/')));
 });
+
+test('全部动画: one media result per animation named project_animation, merged groups by animation name',()=>{
+  const J=x=>JSON.parse(JSON.stringify(x)),f=fixture();vm.runInContext(source.match(/^  const animFilePart = .*$/m)[0],f.c)
+  f.state.json.animations={idle:{},'win/big':{}};f.other.json.animations={idle:{},fall:{}}
+  const all=f.c.mediaExportPlans('independent',undefined,'all')
+  assert.deepEqual(J(all.map(p=>p.name)),['one.v1_idle','one.v1_win_big','two_idle','two_fall'])
+  assert.deepEqual(J(all.map(p=>p.entries[0].src.anim)),['idle','win/big','idle','fall'])
+  assert.equal(f.c.mediaExportPlans('independent').length,2)
+  const merged=f.c.mediaExportPlans('merged','combined','all')
+  assert.deepEqual(J(merged.map(p=>[p.name,p.entries.map(e=>e.name+':'+e.src.anim)])),[['combined_idle',['one.v1:idle','two:idle']],['combined_win_big',['one.v1:win/big']],['combined_fall',['two:fall']]])
+})

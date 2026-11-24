@@ -4416,28 +4416,50 @@
   }
 
   function setProjectExport(index, value) { if (projects[index]) { projects[index].exported = !!value; renderTree(); renderProps() } }
-  const projectExportInfo = () => projects.map((p, i) => ({ id: p.id, name: projectName(i), exported: p.exported !== false }))
+  const projectExportInfo = () => projects.map((p, i) => ({ id: p.id, name: projectName(i), exported: p.exported !== false, animations: Object.keys(((i === activeProject ? state : p.snap) || {}).json?.animations || {}).length }))
   function exportProjectName(name) {
     if (!name || /[<>:"/\\|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) throw new Error('工程名不能用于文件名，请先在工程树改名：' + name)
     return name
   }
+  // 视频 / 序列帧：只导当前动画，或每个动画一个文件（工程名_动画名），和 Spine 的导出一样
+  const storedMediaAnims = () => { try { return localStorage.getItem('nf-skel-media-anims') === 'all' ? 'all' : 'current' } catch { return 'current' } }
+  const animFilePart = (name) => String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'animation'
   function selectedProjectEntries() {
     return projects.flatMap((p, i) => {
       const s = i === activeProject ? state : p.snap
       return p.exported === false || !s || !s.json ? [] : [{ id: p.id, name: projectName(i), src: { ...s, json: Ops.exportable(s.json), images: new Map(s.images) } }]
     })
   }
-  function mediaExportPlans(mode = 'independent', mergedName) {
+  function mediaExportPlans(mode = 'independent', mergedName, animations = 'current') {
     const entries = selectedProjectEntries()
     if (!entries.length) throw new Error('请先在工程树勾选需要导出的工程')
-    if (mode === 'merged') return [{ name: exportProjectName(mergedName || entries[0].name + '_合并'), entries }]
-    const names = new Set()
-    return entries.map((entry) => {
-      const name = exportProjectName(entry.name)
-      if (names.has(name.toLowerCase())) throw new Error('勾选的工程同名，请先在工程树改名：' + name)
-      names.add(name.toLowerCase())
-      return { name, entries: [{ ...entry, src: { ...entry.src, offset: { x: 0, y: 0 } } }] }
-    })
+    const animsOf = (entry) => Object.keys(entry.src.json.animations || {})
+    let plans
+    if (mode === 'merged') {
+      const base = exportProjectName(mergedName || entries[0].name + '_合并')
+      if (animations !== 'all') return [{ name: base, entries }]
+      // 合并 + 全部动画：每个动画名一个结果，有这个动画的勾选工程一起出现
+      const names = [...new Set(entries.flatMap(animsOf))]
+      plans = names.map((anim) => ({ name: `${base}_${animFilePart(anim)}`, entries: entries.filter((e) => animsOf(e).includes(anim)).map((e) => ({ ...e, src: { ...e.src, anim } })) }))
+    } else {
+      const projectNames = new Set()
+      plans = entries.flatMap((entry) => {
+        const name = exportProjectName(entry.name)
+        if (projectNames.has(name.toLowerCase())) throw new Error('勾选的工程同名，请先在工程树改名：' + name)
+        projectNames.add(name.toLowerCase())
+        const src = { ...entry.src, offset: { x: 0, y: 0 } }
+        if (animations !== 'all') return [{ name, entries: [{ ...entry, src }] }]
+        const anims = animsOf(entry)
+        return (anims.length ? anims : [src.anim]).map((anim) => ({ name: anims.length ? `${name}_${animFilePart(anim)}` : name, entries: [{ ...entry, src: { ...src, anim } }] }))
+      })
+    }
+    const seen = new Set()
+    for (const plan of plans) {
+      if (seen.has(plan.name.toLowerCase())) throw new Error('导出的文件同名，请先给工程或动画改名：' + plan.name)
+      seen.add(plan.name.toLowerCase())
+    }
+    if (!plans.length) throw new Error('勾选的工程没有动画')
+    return plans
   }
   async function exportSelectedProjects(options = {}) {
     const plans = mediaExportPlans()
@@ -4510,7 +4532,8 @@
     } catch (error) { dispose(); throw error }
   }
   async function exportMedia(options) {
-    const plans = mediaExportPlans(options.mode, options.mode === 'merged' ? options.name : undefined)
+    const animations = options.animations || (options.write ? 'current' : storedMediaAnims())
+    const plans = mediaExportPlans(options.mode, options.mode === 'merged' ? options.name : undefined, animations)
     const directory = options.write ? null : options.directory || await pickDirectory()
     if (!options.write && !directory) return { canceled: true }
     const A = window.NovaFlowSequenceAtlas, write = options.write || A.createFileWriter({ handle: directory }), encoder = options.encoder
@@ -4521,7 +4544,7 @@
     let done = false
     try {
       for (const [index, plan] of plans.entries()) {
-        const step = plans.length > 1 ? `第 ${index + 1}/${plans.length} 个工程 · ${plan.name}` : plan.name
+        const step = plans.length > 1 ? `第 ${index + 1}/${plans.length} 个${animations === 'all' ? '动画' : '工程'} · ${plan.name}` : plan.name
         const scene = createMediaRenderer(plan.entries, artboard), output = document.createElement('canvas')
         output.width = scene.canvas.width; output.height = scene.canvas.height
         const g = output.getContext('2d', { willReadFrequently: true })

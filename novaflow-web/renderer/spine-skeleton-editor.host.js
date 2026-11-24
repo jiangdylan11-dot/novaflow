@@ -572,6 +572,7 @@
   let syncPromise = null
   let bypass = false
   let nativeProjectExporting = false
+  const mediaAnims = () => { try { return localStorage.getItem('nf-skel-media-anims') === 'all' ? 'all' : 'current' } catch { return 'current' } }
   const mediaMode = () => { try { return localStorage.getItem('nf-skel-media-export') === 'merged' ? 'merged' : 'independent' } catch { return 'independent' } }
   function syncNativeProjectExport(root) {
     if (!api || !api.projectExportInfo || !api.exportSelectedProjects) return false
@@ -594,8 +595,9 @@
       if (!row) {
         row = document.createElement('div'); row.setAttribute('data-nf-project-media', '1'); row.setAttribute('data-novaflow-runtime-ignore', '1'); row.className = 'nf-atlas-controls'
         row.style.cssText = 'margin:0 0 12px'
-        row.innerHTML = '<div class="nf-atlas-row" style="justify-content:flex-start;gap:6px"><span style="font-size:12px;margin-right:6px">工程输出</span><button type="button" class="nf-atlas-button" data-media-mode="independent">独立导出</button><button type="button" class="nf-atlas-button" data-media-mode="merged">合并导出</button></div><p class="nf-atlas-hint" data-media-hint style="margin:6px 0 0"></p>'
+        row.innerHTML = '<div class="nf-atlas-row" style="justify-content:flex-start;gap:6px"><span style="font-size:12px;margin-right:6px">工程输出</span><button type="button" class="nf-atlas-button" data-media-mode="independent">独立导出</button><button type="button" class="nf-atlas-button" data-media-mode="merged">合并导出</button></div><div class="nf-atlas-row" style="justify-content:flex-start;gap:6px;margin-top:6px"><span style="font-size:12px;margin-right:6px">导出动画</span><button type="button" class="nf-atlas-button" data-media-anims="current">当前动画</button><button type="button" class="nf-atlas-button" data-media-anims="all">全部动画</button></div><p class="nf-atlas-hint" data-media-hint style="margin:6px 0 0"></p>'
         row.querySelectorAll('[data-media-mode]').forEach((b) => b.addEventListener('click', () => { localStorage.setItem('nf-skel-media-export', b.getAttribute('data-media-mode')); syncNativeProjectExport(root) }))
+        row.querySelectorAll('[data-media-anims]').forEach((b) => b.addEventListener('click', () => { localStorage.setItem('nf-skel-media-anims', b.getAttribute('data-media-anims')); syncNativeProjectExport(root) }))
       }
       // Anchor to the persistent tabs, not a tab's conditional export/toggle button.
       const tab = Array.from(root.querySelectorAll('button')).find((b) => (b.textContent || '').trim() === '序列帧')
@@ -603,7 +605,12 @@
       if (tabs) { if (tabs.nextElementSibling !== row) tabs.after(row) }
       else if (run.previousElementSibling !== row) run.before(row)
       row.querySelectorAll('[data-media-mode]').forEach((b) => b.classList.toggle('primary', b.getAttribute('data-media-mode') === mode))
-      const text = `已勾选 ${info.length} 个工程，` + (mode === 'independent' ? '各自导出，文件名使用工程名。' : '合并为一个结果，只包含勾选的工程。')
+      const anims = mediaAnims()
+      row.querySelectorAll('[data-media-anims]').forEach((b) => b.classList.toggle('primary', b.getAttribute('data-media-anims') === anims))
+      const total = info.reduce((n, p) => n + Math.max(1, p.animations || 0), 0)
+      const text = `已勾选 ${info.length} 个工程，` + (anims === 'all'
+        ? (mode === 'independent' ? `每个动画一个结果（共 ${total} 个），文件名为 工程名_动画名。` : '每个动画名合并为一个结果，文件名为 合并名_动画名。')
+        : (mode === 'independent' ? '各自导出当前动画，文件名使用工程名。' : '合并为一个结果，只包含勾选的工程。'))
       const hint = row.querySelector('[data-media-hint]'); if (hint.textContent !== text) hint.textContent = text
     }
     run.removeAttribute('data-nf-skeleton-wait')
