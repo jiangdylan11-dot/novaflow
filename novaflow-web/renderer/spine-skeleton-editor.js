@@ -8188,6 +8188,82 @@
     input.focus(); input.select()
   }
 
+  // ------------------------------------------------------------------ hover preview (Spine's hierarchy)
+  // Hovering an image row (图片 files, attachments, placeholders) pops a dark box beside the pointer with
+  // the picture and its size in the corner, as Spine does (user 2026-11-24).
+  const previewSource = new WeakMap() // 图片 file rows: the folder entry (file / region) behind the row
+  const previewBitmaps = new Map() // folder file rel -> Promise<ImageBitmap | null>
+  function bindTreePreview() {
+    const tree = $('#tree')
+    const box = h('div', { id: 'treePreview', hidden: true })
+    const canvas = h('canvas', { width: 1, height: 1 })
+    const size = h('span', { class: 'tp-size' })
+    box.append(canvas, size)
+    document.body.append(box)
+    let row = null, token = 0, at = { x: 0, y: 0 }
+    const MAX = 240
+    const place = () => {
+      if (box.hidden) return
+      const r = box.getBoundingClientRect(), W = innerWidth, H = innerHeight
+      let x = at.x + 18, y = at.y + 14
+      if (x + r.width > W - 4) x = at.x - r.width - 14
+      if (y + r.height > H - 4) y = Math.max(4, H - r.height - 4)
+      box.style.left = Math.max(4, x) + 'px'; box.style.top = y + 'px'
+    }
+    const hide = () => { row = null; token++; box.hidden = true }
+    // draws the picture at its original size (trim offsets put back), scaled down to fit
+    const show = (w, hgt, paint) => {
+      const k = Math.min(MAX / w, MAX / hgt, 1)
+      const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(hgt * k))
+      canvas.width = cw; canvas.height = ch
+      const g = canvas.getContext('2d')
+      g.clearRect(0, 0, cw, ch)
+      g.save(); g.scale(cw / w, ch / hgt); paint(g); g.restore()
+      size.textContent = `${w} x ${hgt}`
+      box.hidden = false
+      place()
+    }
+    const paintRegion = (r) => {
+      const img = r.texture && r.texture.getImage ? r.texture.getImage() : null
+      if (!img) return false
+      const ow = r.originalWidth || r.width, oh = r.originalHeight || r.height
+      show(ow, oh, (g) => {
+        const pw = r.rotate ? r.height : r.width, ph = r.rotate ? r.width : r.height
+        // Spine 3.8 offsets are from the bottom-left corner of the original image
+        g.translate(r.offsetX || 0, oh - (r.offsetY || 0) - r.height)
+        if (r.rotate) { g.translate(r.width, 0); g.rotate(Math.PI / 2) }
+        g.drawImage(img, r.x, r.y, pw, ph, 0, 0, pw, ph)
+      })
+      return true
+    }
+    const open = (el) => {
+      row = el
+      const my = ++token
+      const name = el.dataset.previewImage, src = previewSource.get(el)
+      const region = (src && src.region) || (rt.atlas && name ? rt.atlas.findRegion(name) : null)
+      if (region && paintRegion(region)) return
+      if (!src || !src.file) { box.hidden = true; return }
+      let p = previewBitmaps.get(src.rel)
+      if (!p) {
+        p = Promise.resolve().then(() => src.file()).then((f) => createImageBitmap(f)).catch(() => null)
+        previewBitmaps.set(src.rel, p)
+      }
+      p.then((bm) => {
+        if (my !== token || !bm) return
+        show(bm.width, bm.height, (g) => g.drawImage(bm, 0, 0))
+      })
+    }
+    tree.addEventListener('pointermove', (e) => {
+      at = { x: e.clientX, y: e.clientY }
+      const el = e.buttons ? null : e.target.closest('.row[data-preview-image]')
+      if (el !== row) { if (el) open(el); else hide() } else place()
+    })
+    tree.addEventListener('pointerleave', hide)
+    tree.addEventListener('pointerdown', hide)
+    tree.addEventListener('scroll', hide, { passive: true })
+    tree.addEventListener('dragstart', hide)
+  }
+
   function bindTreeRename() {
     const tree = $('#tree')
     const rename = (s, row) => renameTreeItem(s.kind, s.name, { ...s, rowKey: row.dataset.key })
@@ -8363,6 +8439,7 @@
           class: 'row', 'data-selected': isSel('att', a.name, { slot: s.name, skin: 'default' }) ? '1' : null,
           'data-multi': selectedAttachments().some((x) => x.skin === 'default' && x.slot === s.name && x.name === a.name) && !isSel('att', a.name, { slot: s.name, skin: 'default' }) ? '1' : null,
           'data-att-skin': 'default', 'data-att-slot': s.name, 'data-att-name': a.name,
+          'data-preview-image': a.type === 'region' || a.type === 'mesh' || a.type === 'linkedmesh' ? a.image : null,
           'data-rename': JSON.stringify({ kind: 'att', name: a.name, slot: s.name, skin: 'default' }),
           'data-key': `att:default:${s.name}:${a.name}`, 'data-match': m && m.direct.has('a:' + s.name + '/' + a.name) ? '1' : null, style: pad(attDepth),
           'data-noexport': Ops.isExported(j, 'default', s.name, a.name) ? null : '1', title: Ops.isExported(j, 'default', s.name, a.name) ? null : '不导出',
@@ -8383,6 +8460,7 @@
           'data-key': `ph:${s.name}:${ph.name}`, 'data-match': m && m.direct.has('a:' + s.name + '/' + ph.name) ? '1' : null, style: pad(attDepth),
           title: ph.current ? `${s.name} / ${ph.current.skin} / ${ph.current.image}` : `${s.name} / 空占位符`,
           'data-rename': JSON.stringify({ kind: 'ph', name: ph.name, slot: s.name }),
+          'data-preview-image': ph.current && /^(region|mesh|linkedmesh)$/.test(ph.current.type) ? ph.current.image : null,
           onclick: () => { if (pick) return; select({ kind: 'ph', name: ph.name, slot: s.name }, false, { noReveal: true }) },
         },
         visDot(shown, () => showAttachment(s.name, shown ? null : ph.name), null, true),
@@ -9587,6 +9665,8 @@
           caret(null), h('span', { class: 'ico', html: ICON.region }), h('span', { class: 'label' }, f.name.replace(/\.[^.]+$/, '')))
         const picture = { type: 'image', name, rel: f.rel, file: f.file, region: f.region }
         if (state.imgSel.has(name)) row.setAttribute('data-selected', '1')
+        row.setAttribute('data-preview-image', name)
+        previewSource.set(row, picture)
         row.addEventListener('click', (e) => pickImage(picture, e))
         wireDrag(row, picture, null)
         shown.push(picture)
@@ -14124,6 +14204,7 @@
   bindChrome()
   bindViewport()
   bindTreeRename()
+  bindTreePreview()
   bindDope()
   bindCurve()
   refresh()
