@@ -2557,6 +2557,15 @@
       return operation;
     };
   }
+  // A probe only adds fps/duration: behind a stuck ffmpeg job it must give up, or a finished
+  // video stays at 生成中 100% waiting for it (2026-11-24).
+  {
+    const probe=api.aiSeqProbeVideoMeta;
+    api.aiSeqProbeVideoMeta=function(...args){
+      let timer;
+      return Promise.race([probe.apply(this,args),new Promise(resolve=>{timer=setTimeout(()=>resolve(fail('视频探测超时')),60000);})]).finally(()=>clearTimeout(timer));
+    };
+  }
 
   runtime.capabilities = {
     fileSystemAccess: canUseFileSystemAccess,

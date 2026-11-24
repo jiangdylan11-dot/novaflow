@@ -249,7 +249,9 @@
       }
     };
     try {
-      if (root.navigator.locks) await root.navigator.locks.request('novaflow-warehouse-write', run);
+      // Another Foart tab holding the write lock must not hold this tab's queue forever (2026-11-24):
+      // after 30 s the results stay pending and 重试保存 can write them.
+      if (root.navigator.locks) await root.navigator.locks.request('novaflow-warehouse-write', root.AbortSignal && root.AbortSignal.timeout ? { signal: root.AbortSignal.timeout(30000) } : {}, run);
       else await run();
       lastError = '';
     } catch (error) { lastError = '未写入本地文件夹，结果仅在当前页面临时保留，请及时重试或下载：' + error.message; }
@@ -282,6 +284,7 @@
     try {
       // Call the picker before any await so the button's user activation is kept.
       const selected = await root.showDirectoryPicker({ id: 'novaflow-warehouse', mode: 'readwrite' });
+      busy = false;
       await ready;
       await enqueue(async () => {
         directory = selected; permission = await selected.queryPermission({ mode: 'readwrite' });
@@ -298,9 +301,10 @@
     busy = true;
     try {
       permission = await directory.requestPermission({ mode: 'readwrite' });
-      if (permission === 'granted') await enqueue(flushNow);
+      if (permission === 'granted') { lastError = ''; void enqueue(flushNow); }
       else lastError = '未取得写入权限，生成结果保留待保存。';
     } catch (error) { lastError = error.message; }
+    // busy covers the permission prompt only: a queued write never leaves 恢复授权 dead (2026-11-24).
     finally { busy = false; tell(); }
   }
   async function disconnect() {

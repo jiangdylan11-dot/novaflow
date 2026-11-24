@@ -3122,14 +3122,17 @@
         const url = grant.endpoint.replace(/\/+$/, '') +
           '/gw/tasks/' + entry.id + '/output/' + encodeURIComponent(filename) +
           '?grant=' + encodeURIComponent(grant.token);
-        const res = await fetch(url);
+        // A stalled tunnel must end in an error the page shows, never an endless 生成中 (2026-11-24).
+        const res = await fetch(url, root.AbortSignal && root.AbortSignal.timeout ? { signal: root.AbortSignal.timeout(180000) } : undefined);
         if (!res.ok) return { ok: false, error: '取回结果失败：' + res.status };
         const buffer = await res.arrayBuffer();
         if(scoped && !h3Guard())throw new Error('登录状态已变化，请重新打开视频结果。');
         // The shared legacy warehouse is not account-scoped. Do not copy a
         // session-bound video into that store when the account can change.
+        // The result is handed back without waiting for the warehouse: a folder
+        // that lost its permission or a stuck write held 生成中 at 100% (2026-11-24).
         if (!scoped && root.NovaFlowWebWarehouse && !splitTasks.has(entry.id)) {
-          await root.NovaFlowWebWarehouse.save({ blob: new Blob([buffer], { type: mimeFor(filename) }), name: filename });
+          Promise.resolve(root.NovaFlowWebWarehouse.save({ blob: new Blob([buffer], { type: mimeFor(filename) }), name: filename })).catch(() => {});
         }
         const bytes = new Uint8Array(buffer);
         let binary = '';

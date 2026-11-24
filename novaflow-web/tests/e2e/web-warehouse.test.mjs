@@ -82,7 +82,7 @@ function idb() {
     }
   };
 }
-function boot() {
+function boot(extra = {}) {
   const elements = new Map();
   const document = {
     body: { appendChild(node) { elements.set(node.id, node); } },
@@ -93,7 +93,8 @@ function boot() {
     showDirectoryPicker: async () => {
       if (cancel) throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
       granted = true; return handle;
-    }
+    },
+    ...extra
   };
   runInContext(source, createContext(sandbox)); return sandbox.NovaFlowWebWarehouse;
 }
@@ -185,6 +186,18 @@ try {
   check(await readdir(dir), beforeCleanup);
   await warehouse.save({ name: 'new-session.png', blob: image });
   check((await readdir(dir)).length, beforeCleanup.length + 1);
+
+  // Another tab holding the write lock forever must not freeze this tab (2026-11-24: 生成中 stuck at
+  // 100% and 恢复授权 did nothing): the save gives up, keeps the result pending, and 恢复授权 still works.
+  const stuckLocks = { request(name, options, run) { const signal = typeof options === 'object' ? options.signal : null; return new Promise((resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason))); } };
+  const stuckTab = boot({ navigator: { locks: stuckLocks }, AbortSignal: { timeout: () => { const controller = new AbortController(); setTimeout(() => controller.abort(new Error('timed out')), 50); return controller.signal; } }, setTimeout, clearTimeout });
+  await stuckTab.ready; granted = true;
+  const held = await stuckTab.save({ name: 'held.png', blob: new Blob(['held'], { type: 'image/png' }) });
+  check(held.pending, true);
+  granted = false;
+  const before = requests;
+  await stuckTab.authorize(); await stuckTab.authorize();
+  check(requests, before + 2); // Neither click is swallowed by a busy flag.
 
 } finally { await rm(dir, { recursive: true, force: true }); }
 console.log(checks + ' passed, 0 failed: local warehouse persistence and permissions');

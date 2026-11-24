@@ -26,12 +26,13 @@ const assert = new Proxy(strictAssert, { get(target, key) {
 } });
 const submissions = [];
 const warehouseFiles = [];
+let warehouseStuck = false;
 const response = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 let task;
 const sandbox = createDomSandbox({
   HTMLButtonElement: class {}, HTMLInputElement: class {}, HTMLTextAreaElement: class {}, HTMLSelectElement: class {},
   Response, Request, Blob, FormData,
-  NovaFlowWebWarehouse: { save: async item => { warehouseFiles.push(item); }, open: async () => ({ ok: true, warehouse: true }) },
+  NovaFlowWebWarehouse: { save: item => { warehouseFiles.push(item); return warehouseStuck ? new Promise(() => {}) : Promise.resolve(); }, open: async () => ({ ok: true, warehouse: true }) },
   NOVAFLOW_WEB_CONFIG: { controlUrl: 'https://control.test' },
   fetch: async (input, init = {}) => {
     const url = String(input);
@@ -79,6 +80,13 @@ assert.equal(binary.dataBase64, 'AQID');
 assert.equal(binary.contentType, 'video/mp4');
 assert.equal(warehouseFiles.at(-1).name, 'Foart_result-task.mp4');
 assert.deepEqual([...new Uint8Array(await warehouseFiles.at(-1).blob.arrayBuffer())], [1, 2, 3]);
+// A warehouse that never finishes (folder permission lost, another tab's write) must not hold the
+// result: the page got 生成中 100% forever while the bytes sat here (2026-11-24).
+warehouseStuck = true;
+const unblocked = await Promise.race([sandbox.electronAPI.runtimeRequestBinary({ path: '/view?filename=Foart_result-task.mp4' }), new Promise(resolve => setTimeout(() => resolve('stuck'), 2000))]);
+assert.notEqual(unblocked, 'stuck');
+assert.equal(unblocked.dataBase64, 'AQID');
+warehouseStuck = false;
 const direct = await sandbox.fetch('http://127.0.0.1:8189/view?filename=Foart_result-task.mp4&type=output');
 assert.deepEqual([...new Uint8Array(await direct.arrayBuffer())], [1, 2, 3]);
 assert.equal((await sandbox.fetch('http://127.0.0.1:8189/object_info')).status, 503);
