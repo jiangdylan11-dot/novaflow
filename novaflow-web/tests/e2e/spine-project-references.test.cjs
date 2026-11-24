@@ -986,3 +986,26 @@ test('a stored folder that never answers leaves the project open with MISSING wi
   assert.match(f.status.at(-1)[0], /MISSING/)
   assert(steps.some((text) => /载入「scene」（1\/1）/.test(text)), 'the panel is told which project is loading')
 })
+
+// user 2026-11-24: icon_all.foart holds 15 projects, each with its own picture folder under 图标.
+// 图标 was picked once and only the selected project got its pictures.
+test('one folder pick connects every project of the file, each from the place it recorded', async () => {
+  const d = disk(), f = fixture()
+  await d.put('a/pic.png', 'pixels of a'); await d.put('b/images/pic.png', 'pixels of b')
+  const make = (name, imagePath, folderKey) => ({ name, json: json(), atlasText: atlas(), imagePath, folderKey, images: [{ fileName: 'pic.png', path: 'pic.png' }] })
+  const file = await d.put('all.foart', await gzip({ format: 'novaflow-spine-projects', version: 2, active: 0,
+    projects: [make('one', 'a', 'key-a'), make('two', 'b/images', 'key-b'), make('gone', 'nowhere', 'key-c')] }))
+  await f.open(await file.getFile(), file)
+  assert.equal(f.projects.length, 3)
+  f.window.directory = d.root
+  const remembered = []
+  f.c.useRememberedFolder = async (target, handle) => { target.imageFolder = f.c.folderFromHandle(handle, handle.name); target.imageFolder.recordedPaths = true; await f.c.connectProjectImages(target, target.imageFolder) }
+  f.c.rememberFolder = (handle, target) => { remembered.push((target || f.state).folderKey) }; f.c.restoreAudioDirectory = async () => {}
+  await f.c.connectProjectImageDirectory()
+  assert.equal(f.picker.length, 1, 'the folder is asked for once')
+  const states = f.projects.map((p) => p.snap || f.state)
+  const text = async (s) => (s.images.get('pic.png') ? s.images.get('pic.png').blob.text() : null)
+  assert.deepEqual((await Promise.all(states.map(text))).map(String).sort(), ['null', 'pixels of a', 'pixels of b'])
+  assert.deepEqual(remembered.sort(), ['key-a', 'key-b'])
+  assert.match(f.status.at(-1)[0], /另外 1 个工程也已接上/)
+})

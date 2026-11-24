@@ -1544,16 +1544,44 @@
     if (!found) throw new Error(`请选择包含「${context.handle?.name || context.data.name || PROJECT_EXT}」的工程文件夹`)
     if (projects[activeProject] !== project || state.json !== json) throw new Error('工程已切换或修改，请返回此工程重新连接')
     const directory = await projectSubdir(root, found.parentParts)
-    const imageDir = await projectSubdir(root, projectPath(state.imagePath || '.', found.parentParts))
+    // the selected project's own folder may be missing under this pick: the others of the file still connect
+    let imageDir = null
+    try { imageDir = await projectSubdir(root, projectPath(state.imagePath || '.', found.parentParts)) } catch { imageDir = null }
     if (projects[activeProject] !== project || state.json !== json) throw new Error('工程已切换或修改，请返回此工程重新连接')
     state.projectDirectory = directory; state.projectAccessRoot = root
     if (context.handle && projectFile === context.handle) projectSaveDirectory = directory
-    await useRememberedFolder(state, imageDir)
-    if (projects[activeProject] !== project || state.projectAccessContext !== context) return false
-    await rememberFolder(imageDir)
-    await restoreAudioDirectory(state, state.json.skeleton?.audio, state.folderKey)
+    if (imageDir) {
+      await useRememberedFolder(state, imageDir)
+      if (projects[activeProject] !== project || state.projectAccessContext !== context) return false
+      await rememberFolder(imageDir)
+      await restoreAudioDirectory(state, state.json.skeleton?.audio, state.folderKey)
+    }
+    // The other projects of the same file take their pictures from the same pick, each from the
+    // place it recorded under that folder (user 2026-11-24: icon_all.foart holds 15 projects, the
+    // folder was picked once and only the selected project got its pictures).
+    let others = 0
+    for (const other of projects) {
+      const snap = other !== project && other.snap
+      const from = snap && snap.projectAccessContext
+      if (!snap || !snap.json || snap.imageFolder || !from || (from.handle || from.data) !== (context.handle || context.data)) continue
+      try {
+        const dir = await projectSubdir(root, projectPath(snap.imagePath || '.', found.parentParts))
+        snap.projectDirectory = directory; snap.projectAccessRoot = root
+        await useRememberedFolder(snap, dir)
+        if (!snap.imageFolder) continue
+        await rememberFolder(dir, snap)
+        others++
+      } catch { /* its recorded folder is not under this one: it stays MISSING and keeps its own 连接 button */ }
+    }
+    if (others && typeof refresh === 'function') refresh()
+    if (!imageDir) {
+      const note = `当前工程「${state.name}」记录的「${state.imagePath || '.'}」目录不在所选文件夹里，图片仍缺失`
+      if (!others) throw new Error(note)
+      status(`同一工程文件里的 ${others} 个工程已接上图片；${note}`, 'error')
+      return true
+    }
     const missing = missingProjectImageRefs(state.json, state.atlasText, state.projectImageRefs, [...state.images.values()])
-    status(missing.length ? `目录已连接，仍缺少 ${missing.length} 张实际使用的图片：${missing.map(r => r.path || r.fileName).join('、')}` : `已连接工程图片目录「${imageDir.name}」，图片已恢复`, missing.length ? 'error' : 'ok')
+    status(missing.length ? `目录已连接，仍缺少 ${missing.length} 张实际使用的图片：${missing.map(r => r.path || r.fileName).join('、')}` : `已连接工程图片目录「${imageDir.name}」，图片已恢复${others ? `；同一工程文件里的另外 ${others} 个工程也已接上` : ''}`, missing.length ? 'error' : 'ok')
     return true
   }
 
@@ -3740,12 +3768,12 @@
       })
     } finally { db.close() }
   }
-  function rememberFolder(handle) {
-    const key = state.folderKey
+  function rememberFolder(handle, target = state) {
+    const key = target.folderKey
     if (!key || !handle) return
-    const record = { handle, projectDirectory: state.projectDirectory,
-      projectAccessRoot: state.projectAccessRoot, name: handle.name,
-      imagePath: state.imagePath || '.', at: Date.now() }
+    const record = { handle, projectDirectory: target.projectDirectory,
+      projectAccessRoot: target.projectAccessRoot, name: handle.name,
+      imagePath: target.imagePath || '.', at: Date.now() }
     return folderDbDo('readwrite', (store) => store.put(record, key)).catch(() => {})
   }
   /** The project (picked, or one in the tree) that `fill` writes to, wherever it now sits. */
