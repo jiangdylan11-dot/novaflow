@@ -86,7 +86,7 @@ function fixture() {
   const state = { json: json(), atlasText: atlas(), fileName: 'scene.json', name: 'scene', images: new Map(), folderKey: 'key', sections: new Set(), pma: false, history: [], future: [] }
   const projects = [{ snap: null }], records = new Map(), status = [], picker = []
   const w = { NovaFlowSequenceAtlas: { safeName: s => s }, showSaveFilePicker: async () => { throw Error('not configured') }, showDirectoryPicker: async opts => { picker.push(opts); if (!w.directory) return null; return w.directory } }; w.parent = w
-  const c = vm.createContext({ console, window: w, state, projects, activeProject: 0, Blob, File, Response, CompressionStream, DecompressionStream, Uint8Array, fetch,
+  const c = vm.createContext({ console, setTimeout, clearTimeout, window: w, state, projects, activeProject: 0, Blob, File, Response, CompressionStream, DecompressionStream, Uint8Array, fetch,
     sourceAudio: async () => [], audioPlayer: { stop() {} },
     Attach, lower: s => String(s).toLowerCase(), stem: s => s.replace(/\.[^.]+$/, ''), baseName: s => s.split('/').pop(),
     rt: {}, pagePixels: new Map(), frameThumbs: new Map(), imgTree: null, refresh() {}, applyJson(j) { state.json = j }, prepareExternalPage: im => im,
@@ -966,4 +966,23 @@ test('the 画板 size saves with the .foart, reopens into a fresh workspace, and
   assert.equal(vm.runInContext('artboard', g.c), null)
   vm.runInContext('artboard = null', f.c)
   assert.equal((await f.save(d.root)).artboard, undefined)
+})
+
+// user 2026-11-24: his Chrome stopped answering for folders it had stored (another browser opened the
+// same file at once). A stored folder that never answers must not hold 导入工程.
+test('a stored folder that never answers leaves the project open with MISSING within the time limit', async () => {
+  const d = disk(), f = fixture()
+  await d.put('img/pic.png', 'pixels')
+  const real = await d.root.getDirectoryHandle('img')
+  const silent = { kind: 'directory', name: 'img', queryPermission: () => new Promise(() => {}), requestPermission: () => new Promise(() => {}),
+    entries: () => ({ next: () => new Promise(() => {}) }), resolve: () => new Promise(() => {}), isSameEntry: async () => false, getDirectoryHandle: real.getDirectoryHandle.bind(real) }
+  f.records.set('own-key', { handle: silent, projectDirectory: silent, projectAccessRoot: silent, imagePath: 'img' })
+  const p = { name: 'scene', json: json(), atlasText: atlas(), imagePath: 'img', folderKey: 'own-key', images: [{ fileName: 'pic.png', path: 'pic.png' }] }
+  const file = await d.put('scene.foart', await gzip({ format: 'novaflow-spine-projects', version: 2, projects: [p] }))
+  const steps = [], started = Date.now()
+  assert.equal(await f.open(await file.getFile(), file, { onStep: (text) => steps.push(text) }), 1)
+  assert(Date.now() - started < 9000, 'the import ended inside the stored-folder time limit')
+  assert.equal(f.state.images.get('pic.png'), undefined)
+  assert.match(f.status.at(-1)[0], /MISSING/)
+  assert(steps.some((text) => /载入「scene」（1\/1）/.test(text)), 'the panel is told which project is loading')
 })

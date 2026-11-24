@@ -24,6 +24,7 @@ function harness({ busy = false } = {}) {
     state: { busy },
     window: { NovaFlowSkeletonEditor: { ready: async () => api } },
     sayHere: (text, tone) => calls.said.push([text, tone]),
+    watchedOpen: (say, run) => run((text) => say(text)),
     guardWith: () => async (fn) => { try { await fn() } catch (e) { calls.error = e } finally { settled() } },
     entryFiles: async (roots) => roots.flatMap((r) => r.files),
     rememberProjectFolder: (files) => { calls.remembered = files },

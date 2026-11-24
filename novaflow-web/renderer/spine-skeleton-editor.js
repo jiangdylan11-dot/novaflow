@@ -1187,8 +1187,26 @@
     return [...parentParts.slice(i).map(() => '..'), ...dirParts.slice(i)].join('/') || '.'
   }
 
+  /**
+   * A folder handle the browser stored can stop answering (Chrome with dormant grants, user
+   * 2026-11-24: 导入工程 sat at 打开 Foart 工程… for good, another browser opened the same file at
+   * once). No question to a stored handle is waited on for more than 3 s, and one import spends
+   * at most 6 s on them in all: past that every stored folder counts as not usable and the
+   * project opens with its pictures missing.
+   */
+  const HANDLE_WAIT_MS = 3000
+  let handleDeadline = 0
+  function answered(promise, fallback) {
+    const left = handleDeadline ? Math.min(HANDLE_WAIT_MS, handleDeadline - Date.now()) : HANDLE_WAIT_MS
+    if (left <= 0) { Promise.resolve(promise).catch(() => {}); return Promise.resolve(fallback) }
+    let timer
+    return Promise.race([
+      Promise.resolve(promise).catch(() => fallback),
+      new Promise((resolve) => { timer = setTimeout(() => { if (handleDeadline) handleDeadline = Date.now(); resolve(fallback) }, left) }),
+    ]).finally(() => clearTimeout(timer))
+  }
   async function folderHandleReadable(handle) {
-    if (!(handle && typeof handle.queryPermission === 'function' && await handle.queryPermission({ mode: 'read' }).catch(() => 'denied') === 'granted')) return false
+    if (!(handle && typeof handle.queryPermission === 'function' && await answered(handle.queryPermission({ mode: 'read' }), 'denied') === 'granted')) return false
     return folderHandleExists(handle)
   }
   /**
@@ -1199,12 +1217,14 @@
    */
   async function folderHandleExists(handle) {
     if (!handle || typeof handle.entries !== 'function') return !!handle
-    try {
-      const it = handle.entries()
-      await it.next()
-      if (typeof it.return === 'function') await it.return().catch(() => {})
-      return true
-    } catch { return false }
+    return answered((async () => {
+      try {
+        const it = handle.entries()
+        await it.next()
+        if (typeof it.return === 'function') it.return().catch(() => {})
+        return true
+      } catch { return false }
+    })(), false)
   }
 
   /** The cached handle is this project's image folder only when it is that path. */
@@ -1305,7 +1325,7 @@
     for (const root of new Set(roots.filter(Boolean))) {
       if (!await folderHandleReadable(root)) continue
       if (handle && typeof root.resolve === 'function') {
-        const parts = await root.resolve(handle).catch(() => null)
+        const parts = await answered(root.resolve(handle), null)
         if (parts && parts.length) return { directory: root, parentParts: parts.slice(0, -1) }
       }
       // Upload-input fallback has a File, not a FileSystemFileHandle. A matching name
@@ -1371,8 +1391,15 @@
     let d
     try { d = JSON.parse(await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text()) } catch { throw new Error('不是 Foart 工程文件') }
     if (!d || !PROJECT_FILE_FORMATS.includes(d.format) || ![1, 2].includes(d.version) || !Array.isArray(d.projects) || !d.projects.length) throw new Error('不是受支持的 Foart 工程文件')
+    const step = typeof options.onStep === 'function' ? options.onStep : () => {}
+    if (state.json && projects.length && !['append', 'replace', 'refresh'].includes(options.operation)) step('请在画布上选择「新增独立工程」或「替换全部工程」', true)
     const operation = await chooseProjectOperation('import', options.operation)
     if (!operation) return 0
+    step('查找工程记录的图片文件夹…')
+    handleDeadline = Date.now() + 6000
+    try { return await openParsedProject(d, data, handle, options, operation, wasEmpty, step) } finally { handleDeadline = 0 }
+  }
+  async function openParsedProject(d, data, handle, options, operation, wasEmpty, step) {
     let directory = options.directory && options.directory.handle
     const cachedRecords = new Map()
     let parentParts = []
@@ -1390,8 +1417,8 @@
       const known = [projectSaveDirectory, state.projectDirectory, state.projectAccessRoot,
         ...projects.flatMap((p) => p.snap ? [p.snap.projectDirectory, p.snap.projectAccessRoot] : [])]
       for (const root of new Set(known.filter(Boolean))) {
-        if (typeof root.resolve !== 'function' || typeof root.queryPermission !== 'function' || await root.queryPermission({ mode: 'read' }).catch(() => 'denied') !== 'granted') continue
-        const parts = await root.resolve(handle).catch(() => null)
+        if (typeof root.resolve !== 'function' || typeof root.queryPermission !== 'function' || await answered(root.queryPermission({ mode: 'read' }), 'denied') !== 'granted') continue
+        const parts = await answered(root.resolve(handle), null)
         if (parts && parts.length) { directory = root; parentParts = parts.slice(0, -1); break }
       }
     }
@@ -1399,7 +1426,7 @@
     // both file-picker handles and upload Files, even when no project root exists.
     for (const p of d.projects) {
       if (!p.folderKey || cachedRecords.has(p.folderKey)) continue
-      const rec = await folderDbDo('readonly', store => store.get(p.folderKey)).catch(() => null)
+      const rec = await answered(folderDbDo('readonly', store => store.get(p.folderKey)), null)
       if (rec) cachedRecords.set(p.folderKey, rec)
     }
     if (!directory && !supplied) {
@@ -1422,7 +1449,8 @@
       const record = cachedRecords.get(p.folderKey) || null
       // Replace and reopen both re-resolve from imagePath below. A shared folderKey
       // becomes a new slot when this file's image directory is not the cached one.
-      const keyRecord = record || await folderDbDo('readonly', store => store.get(p.folderKey)).catch(() => null)
+      const keyRecord = record || await answered(folderDbDo('readonly', store => store.get(p.folderKey)), null)
+      step(`载入「${p.name || p.fileName || '工程'}」（${imported.length + 1}/${d.projects.length}）…`)
       const duplicate = await folderKeyIsDuplicate(p.folderKey || '', imagePath, directory, parentParts, keyRecord)
       const ignoreCache = duplicate
       // a remembered folder that is gone from disk (moved or deleted) is no folder at all

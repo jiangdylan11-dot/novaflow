@@ -127,6 +127,22 @@
     } finally { setBusy(false) }
   }
   let setStatusFn = () => {}
+  /**
+   * Opening a project shows the step it is at, and a step that does not end within 60 s frees
+   * the panel with that step named (user 2026-11-24: 导入工程 sat at 打开 Foart 工程… for good with
+   * every button greyed, and nothing said where). A step waiting for the user's own choice on
+   * the canvas is not timed.
+   */
+  const watchedOpen = (say, run) => {
+    let label = '打开 Foart 工程…', waiting = false, at = Date.now(), timer
+    const onStep = (text, forUser) => { label = String(text || label); waiting = !!forUser; at = Date.now(); say(label) }
+    const watch = new Promise((resolve, reject) => {
+      timer = setInterval(() => {
+        if (!waiting && Date.now() - at > 60000) reject(new Error(`导入工程停在「${label.replace(/…$/, '')}」这一步超过 60 秒，已停止等待；请刷新页面后重试`))
+      }, 1000)
+    })
+    return Promise.race([run(onStep), watch]).finally(() => clearInterval(timer))
+  }
 
   // ------------------------------------------------------- hover coupling ---
   // The list and the preview point at the same thing, so hovering either one
@@ -3400,12 +3416,12 @@
         try { for await (const [name, child] of handle.entries()) if (child && child.kind === 'file' && /\.(?:foart|nfproj)$/i.test(name)) { has = true; break } } catch { return null }
         if (!has) return null
         sayHere('打开 Foart 工程…')
-        return (await ed.ready()).openProjectFolder(handle)
+        return watchedOpen(sayHere, async (onStep) => (await ed.ready()).openProjectFolder(handle, { onStep }))
       }
       if (handle.kind === 'file' && /\.(?:foart|nfproj)$/i.test(handle.name) && typeof handle.getFile === 'function') {
         sayHere('打开 Foart 工程…')
         // the pictures come from the folder this project recorded; no other allowed folder is looked through (user 2026-11-24)
-        return (await ed.ready()).openProjectFile(await handle.getFile(), handle)
+        return watchedOpen(sayHere, async (onStep) => (await ed.ready()).openProjectFile(await handle.getFile(), handle, { onStep }))
       }
       return null
     }
@@ -3543,7 +3559,7 @@
         sayHere('打开 Foart 工程…')
         const ed = window.NovaFlowSkeletonEditor
         if (!ed || !ed.ready) throw new Error('骨骼动画编辑器还没准备好')
-        const n = await (await ed.ready()).openProjectFile(f)
+        const n = await watchedOpen(sayHere, async (onStep) => (await ed.ready()).openProjectFile(f, null, { onStep }))
         sayHere(n ? `已打开 Foart 工程（${n} 个工程）` : '已取消', 'ok')
       })
     })
@@ -3619,7 +3635,7 @@
         if (!ed || !ed.ready) throw new Error('骨骼动画编辑器还没准备好')
         // the pictures come from the folder this project recorded; none recorded or usable = pictures missing,
         // no other allowed folder is looked through (user 2026-11-24)
-        const n = await (await ed.ready()).openProjectFile(await handle.getFile(), handle)
+        const n = await watchedOpen(sayHere, async (onStep) => (await ed.ready()).openProjectFile(await handle.getFile(), handle, { onStep }))
         sayHere(n ? `已打开 Foart 工程（${n} 个工程）` : '已取消', 'ok')
       })
     })
