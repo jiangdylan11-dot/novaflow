@@ -12389,7 +12389,7 @@
     const fit = Array.from(overlay.querySelectorAll('button')).find(node => node.textContent.trim() === '自动适配'), fitBox = fit?.parentElement?.getBoundingClientRect()
     const left = tabs ? tabs.right - frame.left + 12 : 112, right = fitBox && fitBox.width < frame.width / 2 ? fitBox.left - frame.left - 12 : frame.width - 136
     const center = frame.width / 2, available = Math.max(0, 2 * Math.min(center - left, right - center))
-    Object.assign(host.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', top: SPLIT_PREVIEW_UI_GAP, width: available + 'px', height: '34px', zIndex: '7', pointerEvents: 'none', minWidth: '0', display: state.activePartId && available > 48 ? 'flex' : 'none', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' })
+    Object.assign(host.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', top: '7px', width: available + 'px', height: '38px', zIndex: '7', pointerEvents: 'none', minWidth: '0', display: state.activePartId && available > 48 ? 'flex' : 'none', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' })
     return host
   }
   function assertUiLayerMutation(part, allowUnlock) {

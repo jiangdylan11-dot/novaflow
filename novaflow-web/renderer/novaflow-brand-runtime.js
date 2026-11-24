@@ -36101,6 +36101,12 @@
         }
       },
       {
+        // UI 图层's X / Y / 缩放 / 透明度 row floats over the canvas: it sits on the
+        // same solid plate as the edit tools' bar, not straight on the picture.
+        selector: '[data-novaflow-ui-layer-properties="1"]',
+        style: { ...canvasBarPillStyle(), padding: "4px 12px", "scrollbar-width": "none" }
+      },
+      {
         // Its buttons read as the bar's: bare until hovered or on.
         selector: '[data-novaflow-edit-tool-bar="1"] > button',
         style: (node) => canvasBarButtonStyle(node)
