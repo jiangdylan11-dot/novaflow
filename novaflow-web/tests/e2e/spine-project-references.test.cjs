@@ -816,7 +816,9 @@ test('an empty project file shows the empty-file message and does not import', a
   assert.equal(f.state.json, null)
 })
 
-for (const uploadOnly of [false, true]) test(`project directory grant survives a changed folderKey (${uploadOnly ? 'upload File' : 'file handle'})`, async () => {
+// user 2026-11-24: 工程导入是什么就是什么 — only this file's own recorded folder is used; another project's record
+// that happens to hold the file is not looked through, the pictures show MISSING until a folder is given.
+for (const uploadOnly of [false, true]) test(`another project's folder record is not used for a file with a new folderKey (${uploadOnly ? 'upload File' : 'file handle'})`, async () => {
   const d = disk(), f = fixture()
   await d.put('img/pic.png', 'authorized current pixels')
   const p = { name: 'scene', json: json(), atlasText: atlas(), imagePath: 'img', folderKey: 'copied-new-key', images: [{ fileName: 'pic.png', path: 'pic.png' }] }
@@ -824,8 +826,8 @@ for (const uploadOnly of [false, true]) test(`project directory grant survives a
   f.records.set('previous-key', { projectDirectory: d.root, handle: await d.root.getDirectoryHandle('img') })
   await f.open(await file.getFile(), uploadOnly ? null : file)
   assert.equal(f.picker.length, 0)
-  assert.equal(await f.state.images.get('pic.png').blob.text(), 'authorized current pixels')
-  assert.equal(f.state.projectDirectory, d.root)
+  assert.equal(f.state.images.get('pic.png'), undefined)
+  assert.match(f.status.at(-1)[0], /MISSING/)
 })
 
 test('upload file must match complete bytes before reusing a remembered directory', async () => {
@@ -874,7 +876,7 @@ test('an unmatched saved path stays missing without forcing a directory picker',
   assert(!source.includes('askProjectAccessDirectory'))
 })
 
- test('a saved current-directory image handle restores siblings even with legacy shared keys', async () => {
+ test('a legacy shared key never borrows another copy of the pictures: the file opens with MISSING', async () => {
   const d = disk(), f = fixture()
   await d.put('img/pic.png', 'original pixels')
   await d.put('copy/pic.png', 'copy pixels')
@@ -883,9 +885,9 @@ test('an unmatched saved path stays missing without forcing a directory picker',
   const p = { name: 'scene', json: json(), atlasText: atlas(), imagePath: 'img', folderKey: 'shared', images: [{ fileName: 'pic.png', path: 'pic.png' }] }
   const file = await d.put('scene.foart', await gzip({ format: 'novaflow-spine-projects', version: 2, projects: [p] }))
   await f.open(await file.getFile(), file)
-  assert.equal(await f.state.images.get('pic.png').blob.text(), 'original pixels')
+  assert.equal(f.state.images.get('pic.png'), undefined)
+  assert.match(f.status.at(-1)[0], /MISSING/)
   assert.equal(f.picker.length, 0)
-  assert.notEqual(f.state.folderKey, 'shared')
 })
 
 test('a remembered image folder requiring permission stays reconnectable instead of silently losing its handle',async()=>{

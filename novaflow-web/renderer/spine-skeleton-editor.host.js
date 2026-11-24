@@ -934,7 +934,12 @@
     enabled,
     active: () => !!(frame && frame.style.display === 'block' && api),
     attach,
-    ready,
+    // For the panel's buttons: an editor page that never came up (a script that failed to load) ends in a
+    // message after 30 s instead of leaving 导入工程 at 打开 Foart 工程… with every button greyed (2026-11-24).
+    ready: () => (api ? Promise.resolve(api) : new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('骨骼动画编辑器没有加载出来，请刷新页面后重试')), 30000)
+      waiting.push((value) => { clearTimeout(timer); resolve(value) })
+    })),
     call,
     api: () => api,
     syncExportDialog: (root) => { if (window.NovaFlowSkeletonEditor.active() && exportRoot(root)) syncNativeProjectExport(root) },

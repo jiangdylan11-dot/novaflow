@@ -1403,10 +1403,9 @@
       if (rec) cachedRecords.set(p.folderKey, rec)
     }
     if (!directory && !supplied) {
-      const records = await folderDbDo('readonly', store => store.getAll()).catch(() => []) || []
-      // folderKey can change on Save As. The file's real containment, not its key,
-      // decides whether a previously granted project directory can be reused.
-      const roots = records.flatMap(rec => [rec.projectDirectory, rec.projectAccessRoot, rec.handle])
+      // Only the folders this file's own projects recorded (user 2026-11-24: 工程导入是什么就是什么，
+      // 没有就直接图片缺失). Every stored record used to be looked through here, other projects' too.
+      const roots = [...cachedRecords.values()].flatMap(rec => [rec.projectDirectory, rec.projectAccessRoot, rec.handle])
       const restored = await locateReadableProject(data, handle, roots)
       if (restored) { directory = restored.directory; parentParts = restored.parentParts }
 

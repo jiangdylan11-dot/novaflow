@@ -3404,11 +3404,8 @@
       }
       if (handle.kind === 'file' && /\.(?:foart|nfproj)$/i.test(handle.name) && typeof handle.getFile === 'function') {
         sayHere('打开 Foart 工程…')
-        const helper = window.FoartJsonFolder
-        let dir = null
-        try { dir = helper && typeof helper.folderOf === 'function' ? await helper.folderOf(handle) : null } catch { dir = null }
-        sayHere('打开 Foart 工程…')
-        return (await ed.ready()).openProjectFile(await handle.getFile(), handle, dir ? { directory: { handle: dir } } : {})
+        // the pictures come from the folder this project recorded; no other allowed folder is looked through (user 2026-11-24)
+        return (await ed.ready()).openProjectFile(await handle.getFile(), handle)
       }
       return null
     }
@@ -3620,11 +3617,9 @@
         sayHere('打开 Foart 工程…')
         const ed = window.NovaFlowSkeletonEditor
         if (!ed || !ed.ready) throw new Error('骨骼动画编辑器还没准备好')
-        const helper = window.FoartJsonFolder
-        let dir = null
-        try { dir = helper && typeof helper.folderOf === 'function' ? await helper.folderOf(handle) : null } catch { dir = null }
-        sayHere('打开 Foart 工程…')
-        const n = await (await ed.ready()).openProjectFile(await handle.getFile(), handle, dir ? { directory: { handle: dir } } : {})
+        // the pictures come from the folder this project recorded; none recorded or usable = pictures missing,
+        // no other allowed folder is looked through (user 2026-11-24)
+        const n = await (await ed.ready()).openProjectFile(await handle.getFile(), handle)
         sayHere(n ? `已打开 Foart 工程（${n} 个工程）` : '已取消', 'ok')
       })
     })
