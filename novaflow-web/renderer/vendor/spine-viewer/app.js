@@ -925,7 +925,114 @@ function handleLayerDrop(event) {
   clearLayerDrag();
 }
 
+// Copy / paste / duplicate scene instances. A copy keeps the same loaded files,
+// animation, skin, speed, mix and premultiply, and lands slightly offset.
+const DUPLICATE_OFFSET_PX = 24;
+let sceneClipboard = [];
+let duplicating = false;
+
+function selectedSceneItemsInLayerOrder() {
+  return state.sceneItems.filter((item) => state.selectedSceneIds.has(item.id) && item.player && !item.disposed)
+    .sort((a, b) => a.zIndex - b.zIndex);
+}
+
+function snapshotSceneItem(item) {
+  return {
+    project: item.project, x: item.x, y: item.y, animationName: item.animationName, skinName: item.skinName,
+    speed: item.speed, mix: item.mix, premultipliedAlpha: item.premultipliedAlpha, premultiplyTouched: item.premultiplyTouched,
+    paused: Boolean(item.player?.paused),
+  };
+}
+
+function copySelectedScenes() {
+  const items = selectedSceneItemsInLayerOrder();
+  if (!items.length) return false;
+  sceneClipboard = items.map(snapshotSceneItem);
+  setStatus(`已复制 ${items.length} 个动画，Ctrl+V 粘贴`);
+  return true;
+}
+
+async function pasteSceneSnapshots(snapshots) {
+  if (duplicating || !snapshots.length) return [];
+  duplicating = true;
+  const created = [];
+  const errors = [];
+  try {
+    for (const source of snapshots) {
+      try {
+        const resources = await buildRawDataURIs(source.project.skeletonFile, source.project.atlasFile);
+        const nextOrder = state.sceneItems.reduce((max, item) => Math.max(max, item.order), -1) + 1;
+        const item = await tryLoadProjectWithRuntime(source.project, resources, nextOrder);
+        state.sceneItems.push(item);
+        applyMix(item, source.mix);
+        applySpeed(item, source.speed);
+        if (source.animationName && item.animationNames.includes(source.animationName)) applyAnimation(item, source.animationName);
+        if (source.skinName && item.skinNames.includes(source.skinName)) applySkin(item, source.skinName);
+        if (source.premultipliedAlpha !== item.premultipliedAlpha) applyPremultipliedAlpha(item, source.premultipliedAlpha);
+        item.premultiplyTouched = source.premultiplyTouched;
+        if (source.paused && typeof item.player.pause === 'function') { item.player.pause(); item.paused = true; }
+        const next = clampScenePosition(item, source.x + DUPLICATE_OFFSET_PX, source.y + DUPLICATE_OFFSET_PX);
+        item.x = next.x;
+        item.y = next.y;
+        item.positionTouched = true;
+        applySceneItemTransform(item);
+        created.push(item);
+      } catch (error) {
+        errors.push(error.message || String(error));
+      }
+    }
+  } finally {
+    duplicating = false;
+  }
+  syncViewerPlayback();
+  syncLegacyRuntimeResizeHandler();
+  syncResetControl();
+  updateEmptyState();
+  if (created.length) {
+    state.selectedSceneIds.clear();
+    created.forEach((item) => state.selectedSceneIds.add(item.id));
+    selectSceneItem(created[created.length - 1].id, { preserveSelection: true });
+  }
+  setStatus(errors.length ? `已复制 ${created.length} 个动画；${errors.join('；')}` : `已复制 ${created.length} 个动画，画布共 ${state.sceneItems.length} 个`, Boolean(errors.length));
+  return created;
+}
+
+async function pasteScenes() {
+  const created = await pasteSceneSnapshots(sceneClipboard);
+  // Each further paste steps on from the last copy instead of stacking on it.
+  if (created.length === sceneClipboard.length) sceneClipboard = created.map(snapshotSceneItem);
+  return created;
+}
+
+function duplicateSelectedScenes() {
+  return pasteSceneSnapshots(selectedSceneItemsInLayerOrder().map(snapshotSceneItem));
+}
+
+function handleDuplicateShortcut(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing || !viewerIsActive()) return false;
+  if (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable]:not([contenteditable="false"]),[aria-haspopup="listbox"],[role="listbox"]')) return false;
+  const key = event.key.toLowerCase();
+  if (key === 'c') {
+    if (String(window.getSelection?.() || '')) return false;
+    if (copySelectedScenes()) event.preventDefault();
+    return true;
+  }
+  if (key === 'v') {
+    if (!sceneClipboard.length) return false;
+    event.preventDefault();
+    void pasteScenes();
+    return true;
+  }
+  if (key === 'd') {
+    event.preventDefault();
+    void duplicateSelectedScenes();
+    return true;
+  }
+  return false;
+}
+
 function handleLayerShortcut(event) {
+  if (handleDuplicateShortcut(event)) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && viewerIsActive() && !event.target.closest?.('input,select,textarea,[contenteditable],[aria-haspopup="listbox"],[role="listbox"]')) {
     event.preventDefault();
     state.sceneItems.forEach((item) => state.selectedSceneIds.add(item.id));

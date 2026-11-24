@@ -461,6 +461,36 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
     const overflowIds = await frame.evaluate(() => state.sceneItems.filter((item) => item.project.label.startsWith('scroll-')).map((item) => item.id));
     for (const id of overflowIds) await frame.locator(`.layer-item[data-scene-id="${id}"] [data-action="remove"]`).click();
     assert.equal(await frame.locator('.layer-item').count(), 5);
+    // Copy / paste / duplicate: same files, settings carried over, offset copy selected.
+    const copySource = await frame.evaluate(() => getLayerItemsTopFirst()[0].id);
+    await frame.locator(`.layer-item[data-scene-id="${copySource}"] .layer-name`).click();
+    await frame.evaluate((id) => { const item = getSceneItemById(id); applyAnimation(item, 'turn'); applySpeed(item, 1.5); item.x = -40; item.y = 20; applySceneItemTransform(item); selectSceneItem(id); }, copySource);
+    await page.screenshot({ path: path.join(output, 'copy-before.png') });
+    const loadsBefore = await frame.evaluate(() => state.projects.length);
+    await page.keyboard.press('Control+c');
+    await page.keyboard.press('Control+v');
+    await frame.waitForFunction(() => state.sceneItems.length === 6);
+    const pasted = await frame.evaluate((sourceId) => {
+      const source = getSceneItemById(sourceId), copy = getActiveSceneItem();
+      return { sameProject: copy.project === source.project, label: copy.label, sourceLabel: source.label, animation: copy.animationName, speed: copy.speed,
+        dx: copy.x - source.x, dy: copy.y - source.y, selected: [...state.selectedSceneIds], id: copy.id, top: getLayerItemsTopFirst()[0].id, projects: state.projects.length };
+    }, copySource);
+    assert(pasted.sameProject);
+    assert.equal(pasted.label, `${pasted.sourceLabel} (2)`);
+    assert.deepEqual([pasted.animation, pasted.speed, pasted.dx, pasted.dy, pasted.selected, pasted.top, pasted.projects], ['turn', 1.5, 24, 24, [pasted.id], pasted.id, loadsBefore]);
+    await page.keyboard.press('Control+v');
+    await frame.waitForFunction(() => state.sceneItems.length === 7);
+    assert.equal(await frame.evaluate((sourceId) => getActiveSceneItem().x - getSceneItemById(sourceId).x, copySource), 48, 'a second paste steps on from the first copy');
+    const pairIds = await frame.evaluate(() => getLayerItemsTopFirst().slice(3, 5).map((item) => item.id));
+    await frame.locator(`.layer-item[data-scene-id="${pairIds[0]}"] .layer-name`).click();
+    await frame.locator(`.layer-item[data-scene-id="${pairIds[1]}"] .layer-name`).click({ modifiers: ['Control'] });
+    await page.keyboard.press('Control+d');
+    await frame.waitForFunction(() => state.sceneItems.length === 9);
+    assert.equal(await frame.evaluate(() => state.selectedSceneIds.size), 2, 'duplicating two selects both copies');
+    await page.screenshot({ path: path.join(output, 'copy-after.png') });
+    const copyIds = await frame.evaluate(() => state.sceneItems.slice(5).map((item) => item.id));
+    for (const id of copyIds) await frame.locator(`.layer-item[data-scene-id="${id}"] [data-action="remove"]`).click();
+    assert.equal(await frame.locator('.layer-item').count(), 5);
     if (process.env.NF_VIEWER_FIXTURES) {
       const fixtureDir = path.resolve(process.env.NF_VIEWER_FIXTURES);
       const files = (await fs.readdir(fixtureDir)).filter((name) => /\.(json|skel|atlas|png)$/i.test(name)).map((name) => path.join(fixtureDir, name));
