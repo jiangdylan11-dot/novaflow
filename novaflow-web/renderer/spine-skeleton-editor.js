@@ -14003,11 +14003,14 @@
     stage.style.setProperty('--dockh', dock.hidden ? '0px' : `${dock.offsetHeight + 10}px`)
     stage.style.setProperty('--xfh', xf.hidden ? '0px' : `${xf.offsetHeight + 10}px`)
     // the 编辑网格 panel stays centred unless that would put it over the transform panel
-    for (const mp of [$('#meshPanel'), $('#clipPanel')]) {
+    for (const mp of [$('#meshPanel'), $('#clipPanel'), $('#tracePanel')]) {
       if (mp.hidden) continue
       const xr = xf.hidden ? 0 : xf.offsetLeft + xf.offsetWidth + 10
-      const left = Math.max(stage.clientWidth / 2 - mp.offsetWidth / 2, xr)
+      // a stage too narrow for both side by side: the panel sits centred above the transform panel
+      const fits = xr + mp.offsetWidth <= stage.clientWidth - 10
+      const left = fits ? Math.max(stage.clientWidth / 2 - mp.offsetWidth / 2, xr) : Math.max(0, stage.clientWidth / 2 - mp.offsetWidth / 2)
       mp.style.left = `${left}px`
+      mp.style.bottom = fits || xf.hidden ? '' : `${xf.offsetHeight + 22}px`
       mp.style.transform = 'none'
     }
   }
