@@ -148,8 +148,35 @@
     const value = Number(input instanceof HTMLInputElement ? input.value : 0)
     return Number.isFinite(value) && value > 0 ? clamp(value, 1, 120) : 0
   }
+  // A short notice over the page instead of the browser's alert box; decoder
+  // internals (RuntimeError, ffmpeg) never reach the user as they are.
   function notify(message) {
-    try { window.alert(String(message)) } catch (_) {}
+    try {
+      if (!document.getElementById(NOTICE_ID + '-style')) {
+        const style = document.createElement('style')
+        style.id = NOTICE_ID + '-style'
+        style.textContent = `#${NOTICE_ID}{position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:2147483000;max-width:min(520px,90vw);padding:10px 16px;background:#1f1f1f;color:#e8e8e8;font-size:13px;font-weight:400;line-height:1.5;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.45);cursor:pointer}`
+        document.head.appendChild(style)
+      }
+      let box = document.getElementById(NOTICE_ID)
+      if (!box) {
+        box = document.createElement('div')
+        box.id = NOTICE_ID
+        box.setAttribute('role', 'status')
+        box.addEventListener('click', () => box.remove())
+        document.body.appendChild(box)
+      }
+      box.textContent = friendlyMessage(message)
+      window.clearTimeout(noticeTimer)
+      noticeTimer = window.setTimeout(() => box.remove(), 5000)
+    } catch (_) {}
+  }
+  const NOTICE_ID = 'novaflow-video-frame-edit-notice'
+  let noticeTimer = 0
+  function friendlyMessage(message) {
+    const text = String(message || '')
+    if (/RuntimeError|memory access|unreachable|abort|ffmpeg|wasm/i.test(text)) return '读取视频的帧失败，请再试一次；仍然失败请刷新网页后重试。'
+    return text || '帧编辑打开失败'
   }
   function emitState() {
     try { window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail: { open: state.open, busy: state.busy } })) } catch (_) {}
@@ -668,7 +695,7 @@
     if (state.busy) return false
     const coreApi = core()
     const bridge = api()
-    const reportError = message => { if(typeof options.onError==='function')options.onError(String(message));else notify(message) }
+    const reportError = message => { if(typeof options.onError==='function')options.onError(friendlyMessage(message));else notify(message) }
     if (!coreApi?.createModel) { reportError('帧编辑组件未加载，请刷新网页后重试。'); return false }
     if (!bridge?.exportDecodeVideoFrames || !bridge.exportCreateTempDir || !bridge.exportEncodeFramesToVideo || !bridge.writeBinaryFile) { reportError('当前环境不支持帧编辑。'); return false }
     const viewport = findViewport()

@@ -849,10 +849,32 @@
   const FFMPEG_VENDOR_VERSION = '0.12.15';
   const ffmpegVendorUrl = (file) => new URL('vendor/ffmpeg/' + file + '?v=' + FFMPEG_VENDOR_VERSION, capabilitiesBase || root.location.href).href;
   let ffmpegPromise = null;
+  let currentFfmpeg = null;
   let ffmpegJob = null;
   // Progress and log lines belong to the job that is running; the tools get
   // the progress by job id, the log feeds the audio probe and error text.
+  // A trap inside the WebAssembly (out-of-bounds, unreachable) leaves the
+  // instance unusable: every later job on it fails with the same error until
+  // the page reloads (帧编辑 kept saying "memory access out of bounds" after
+  // another video job had trapped). Every exec that traps drops the instance,
+  // so the next job loads a fresh one, whatever path ran it.
+  const isFfmpegTrap = (error) => /RuntimeError|memory access|unreachable|abort/i.test(String((error && error.message) || error));
+  function dropFfmpeg(ffmpeg) {
+    if (ffmpeg && ffmpeg === currentFfmpeg) { ffmpegPromise = null; currentFfmpeg = null; }
+    try { if (ffmpeg && typeof ffmpeg.terminate === 'function') ffmpeg.terminate(); } catch (_) { /* already gone */ }
+  }
   function listenToFfmpeg(ffmpeg) {
+    if (!ffmpeg.__nfTrapGuard && typeof ffmpeg.exec === 'function') {
+      const exec = ffmpeg.exec.bind(ffmpeg);
+      ffmpeg.exec = async (...args) => {
+        try { return await exec(...args); } catch (error) {
+          if (isFfmpegTrap(error)) dropFfmpeg(ffmpeg);
+          throw error;
+        }
+      };
+      ffmpeg.__nfTrapGuard = true;
+    }
+    currentFfmpeg = ffmpeg;
     ffmpeg.on('progress', (event) => {
       if (!ffmpegJob || !event) return;
       const progress01 = Math.max(0, Math.min(1, Number(event.progress) || 0));
@@ -1938,8 +1960,6 @@
       names = [];
     };
     try {
-      ffmpeg = await loadFfmpeg();
-      if (typeof ffmpeg.listDir !== 'function') throw new Error('当前解码器不支持读取序列帧');
       let bytes;
       if (source) bytes = await bytesOf(source);
       else {
@@ -1948,7 +1968,34 @@
         bytes = new Uint8Array(await response.arrayBuffer());
       }
       if (!bytes.length) throw new Error('画板视频是空的');
-      await ffmpeg.writeFile(input, bytes);
+      // A trapped instance is dropped by its exec; the clip is read again on a
+      // fresh one (twice at most), and a trap in the alpha decoder drops alpha.
+      let allowAlpha = tryAlpha;
+      for (let attempt = 0; ; attempt += 1) {
+        let stage = 'load';
+        try {
+          return await decodeOnce(bytes, allowAlpha, (value) => { stage = value; });
+        } catch (error) {
+          if (!isFfmpegTrap(error) || attempt >= 2) throw error;
+          if (stage === 'alpha') allowAlpha = false;
+          names = [];
+          ffmpeg = null;
+        }
+      }
+    } catch (error) {
+      if (isFfmpegTrap(error)) return fail('读取画板视频的帧失败：视频处理组件出错，请刷新网页后重试');
+      return fail(String(error?.message || error));
+    } finally {
+      await cleanup();
+      if (ffmpeg) await ffmpeg.deleteFile(input).catch(() => {});
+      busy.end(jobId);
+      ffmpegJob = previous;
+    }
+    async function decodeOnce(bytes, allowAlpha, setStage) {
+      ffmpeg = await loadFfmpeg();
+      if (typeof ffmpeg.listDir !== 'function') throw new Error('当前解码器不支持读取序列帧');
+      // writeFile hands the buffer to the worker; keep the original for a retry.
+      await ffmpeg.writeFile(input, bytes.slice());
       const run = async (alpha) => {
         const filters = [];
         if (fps) filters.push('fps=' + fps);
@@ -1965,8 +2012,13 @@
         return true;
       };
       let alpha = false;
-      if (tryAlpha && await run(true)) alpha = true;
-      else if (!(await run(false))) throw new Error('画板视频没有可读取的帧');
+      setStage('alpha');
+      if (allowAlpha && await run(true)) alpha = true;
+      else {
+        setStage('plain');
+        if (!(await run(false))) throw new Error('画板视频没有可读取的帧');
+      }
+      setStage('read');
       const info = sourceFromLog(ffmpegJob.log);
       const frames = [];
       for (let index = 0; index < names.length; index += 1) {
@@ -1976,13 +2028,6 @@
       }
       busy.update(jobId, label, 1);
       return { ok: true, frames, alpha, fps: fps || info.fps || 0, sourceFps: info.fps || 0, width: info.width || 0, height: info.height || 0 };
-    } catch (error) {
-      return fail(String(error?.message || error));
-    } finally {
-      await cleanup();
-      if (ffmpeg) await ffmpeg.deleteFile(input).catch(() => {});
-      busy.end(jobId);
-      ffmpegJob = previous;
     }
   };
 
