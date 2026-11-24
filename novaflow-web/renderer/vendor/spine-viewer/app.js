@@ -2948,9 +2948,12 @@ async function exportMp4() {
   busy?.begin(jobId, "正在导出 MP4…", 0);
   setStatus(`正在导出 MP4 · ${width} × ${height} · ${seconds.toFixed(2)}s`);
 
-  // A zoomed-out canvas is drawn small; record a frame at 100% so it stays sharp.
-  const zoomBefore = state.previewZoom;
-  if (frame && zoomBefore < 1) setPreviewZoom(1);
+  // The view stays as the user set it. A zoomed-out canvas is drawn small, so
+  // the players render at a higher pixel ratio while exporting to stay sharp.
+  const nativeDpr = window.devicePixelRatio || 1;
+  const exportDpr = frame ? Math.min(4, Math.max(nativeDpr, 1 / state.previewZoom)) : nativeDpr;
+  const ownDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+  if (exportDpr !== nativeDpr) Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => exportDpr });
   const mount = elements.playerMount.getBoundingClientRect();
   const span = frame ? { width: width * state.previewZoom, height: height * state.previewZoom } : mount;
   const region = {
@@ -3001,7 +3004,10 @@ async function exportMp4() {
       item.player.paused = paused;
       if (!paused && item.player.time && typeof item.player.time.update === "function") item.player.time.update();
     });
-    if (state.previewZoom !== zoomBefore) setPreviewZoom(zoomBefore);
+    if (exportDpr !== nativeDpr) {
+      if (ownDpr) Object.defineProperty(window, "devicePixelRatio", ownDpr); else delete window.devicePixelRatio;
+      state.sceneItems.forEach((item) => { if (!item.disposed && typeof item.player?.drawFrame === "function") item.player.drawFrame(false); });
+    }
     busy?.end(jobId);
     exportRunning = false;
     syncExportControls();
