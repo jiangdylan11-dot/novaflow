@@ -12458,6 +12458,123 @@
     assertUiLayerMutation(part)
     return runUiLayerMutation(async () => { const set = await ensureUiLayerSet(); pushSplitLayerUndoSnapshot('ui layer delete', ''); await commitUiLayerParts(set, state.parts.filter(item => item.id !== id), state.parts.find(item => item.id !== id)?.id) })
   }
+  // UI 图层：画布上直接拖动图层（移动工具）。按下点在当前选中图层的不透明像素上就拖选中的那些，
+  // 否则拖鼠标下最上层的可见、未锁定、非背景图层；Shift 锁定水平/垂直，Esc 取消，松手记一步撤销。
+  let uiLayerCanvasMove = null
+  function uiLayerIsBackground(part) {
+    return (part && part.metadata && part.metadata.legacyUiLayer && part.metadata.legacyUiLayer.kind) === 'background'
+  }
+  function uiLayerCanvasArt() {
+    const overlay = document.getElementById(WORKSPACE_OVERLAY_ID)
+    return overlay ? overlay.querySelector('[data-novaflow-split-canvas-art="1"]') : null
+  }
+  async function uiLayerPixelHit(part, x, y) {
+    const px = Math.floor(x - (Number(part.x) || 0)), py = Math.floor(y - (Number(part.y) || 0))
+    if (px < 0 || py < 0 || px >= (Number(part.width) || 0) || py >= (Number(part.height) || 0)) return false
+    const img = await loadSplitPreviewImage(part.dataUrl)
+    const probe = uiLayerPixelHit.canvas || (uiLayerPixelHit.canvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }))
+    const ctx = probe.getContext('2d', { willReadFrequently: true })
+    ctx.clearRect(0, 0, 1, 1); ctx.drawImage(img, -px, -py)
+    return ctx.getImageData(0, 0, 1, 1).data[3] > 8
+  }
+  function drawUiLayerCanvasMove(move) {
+    move.frame = 0
+    const ctx = move.canvas.getContext('2d')
+    ctx.clearRect(0, 0, move.canvas.width, move.canvas.height)
+    for (const entry of move.stack) ctx.drawImage(entry.img, entry.part.x + (move.ids.has(entry.part.id) ? move.dx : 0), entry.part.y + (move.ids.has(entry.part.id) ? move.dy : 0))
+    const active = state.parts.find(part => part.id === state.activePartId)
+    if (active && move.ids.has(active.id)) for (const axis of ['x', 'y']) {
+      const field = document.querySelector(`[data-ui-layer-field="${axis}"]`)
+      if (field) field.value = String(Math.round((Number(active[axis]) || 0) + (axis === 'x' ? move.dx : move.dy)))
+    }
+  }
+  function updateUiLayerCanvasMove(event) {
+    const move = uiLayerCanvasMove
+    if (!move || (event.pointerId != null && event.pointerId !== move.pointerId)) return
+    event.preventDefault(); event.stopPropagation()
+    move.lastX = event.clientX; move.lastY = event.clientY; move.shift = event.shiftKey
+    if (!move.ready) return
+    let dx = (move.lastX - move.startX) / move.scale, dy = (move.lastY - move.startY) / move.scale
+    if (!move.active && Math.hypot(move.lastX - move.startX, move.lastY - move.startY) < 3) return
+    move.active = true
+    if (move.shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0 }
+    move.dx = Math.round(dx); move.dy = Math.round(dy)
+    move.canvas.style.display = 'block'
+    if (!move.frame) move.frame = requestAnimationFrame(() => drawUiLayerCanvasMove(move))
+  }
+  async function endUiLayerCanvasMove(event, cancelled) {
+    const move = uiLayerCanvasMove
+    if (!move || (event && event.pointerId != null && event.pointerId !== move.pointerId)) return
+    if (event) { event.preventDefault(); event.stopPropagation() }
+    uiLayerCanvasMove = null
+    window.removeEventListener('pointermove', updateUiLayerCanvasMove, true)
+    window.removeEventListener('pointerup', endUiLayerCanvasMove, true)
+    window.removeEventListener('pointercancel', cancelUiLayerCanvasMove, true)
+    window.removeEventListener('keydown', keyUiLayerCanvasMove, true)
+    if (move.frame) cancelAnimationFrame(move.frame)
+    try {
+      if (cancelled || !move.ready || !move.active || (!move.dx && !move.dy)) return
+      await runUiLayerMutation(async () => {
+        const set = await ensureUiLayerSet(), selectedIds = (state.selectedPartIds || []).slice(), activeId = state.activePartId
+        pushSplitLayerUndoSnapshot('ui layer move', '')
+        await commitUiLayerParts(set, state.parts.map(part => move.ids.has(part.id) ? { ...part, x: (Number(part.x) || 0) + move.dx, y: (Number(part.y) || 0) + move.dy } : part), activeId)
+        if (selectedIds.length > 1) { state.selectedPartIds = selectedIds; render(); emitUiLayerState() }
+      })
+    } catch (error) {
+      setMessage(String(error && error.message || error || '图层移动失败'), true)
+    } finally {
+      move.canvas.remove()
+      emitUiLayerState()
+    }
+  }
+  function cancelUiLayerCanvasMove(event) { endUiLayerCanvasMove(event, true) }
+  function keyUiLayerCanvasMove(event) {
+    const move = uiLayerCanvasMove
+    if (!move) return
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); endUiLayerCanvasMove(null, true); return }
+    if (event.key === 'Shift' && move.lastX != null) updateUiLayerCanvasMove({ clientX: move.lastX, clientY: move.lastY, shiftKey: true, preventDefault() {}, stopPropagation() {} })
+  }
+  function beginUiLayerCanvasMove(event) {
+    if (uiLayerCanvasMove || event.button !== 0 || !isUiLayerMode() || splitCanvasPan) return
+    if (uiLayerMutation || uiLayerGeneration || state.busy || isSplitEditToolActive() || isMaskStencilActive()) return
+    if (splitCanvasSource().mode !== 'parts' || !state.parts.length) return
+    const target = event.target instanceof Element ? event.target : null
+    if (target && target.closest('button, input, select, textarea, label, [role="button"], [data-ui-layer-toolbar-host]')) return
+    const art = uiLayerCanvasArt(), box = art && art.getBoundingClientRect()
+    if (!box || !box.width || event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) return
+    const size = sourceCanvasSizeSync(null), scale = box.width / size.width
+    const x = (event.clientX - box.left) / scale, y = (event.clientY - box.top) / scale
+    event.preventDefault(); event.stopPropagation()
+    const canvas = Object.assign(document.createElement('canvas'), { width: size.width, height: size.height })
+    canvas.setAttribute('data-novaflow-ui-layer-move-preview', '1')
+    Object.assign(canvas.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', display: 'none', pointerEvents: 'none', zIndex: '3' })
+    art.appendChild(canvas)
+    const additive = event.ctrlKey || event.metaKey
+    const move = uiLayerCanvasMove = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, shift: event.shiftKey, scale, canvas, ids: new Set(), stack: [], dx: 0, dy: 0, ready: false, active: false, frame: 0 }
+    window.addEventListener('pointermove', updateUiLayerCanvasMove, true)
+    window.addEventListener('pointerup', endUiLayerCanvasMove, true)
+    window.addEventListener('pointercancel', cancelUiLayerCanvasMove, true)
+    window.addEventListener('keydown', keyUiLayerCanvasMove, true)
+    ;(async () => {
+      const ordered = partsForComposite(state.parts), selected = new Set(state.selectedPartIds || [])
+      let hit = null
+      for (const part of ordered.slice().reverse()) {
+        if (part.locked || (uiLayerIsBackground(part) && !selected.has(part.id))) continue
+        if (await uiLayerPixelHit(part, x, y)) { hit = part; if (!uiLayerIsBackground(part)) break }
+      }
+      const keepSelection = !!hit && selected.has(hit.id)
+      if (uiLayerCanvasMove !== move) return
+      if (!hit) { endUiLayerCanvasMove(null, true); return }
+      if (additive) { setLayerSelection(hit.id, { ctrlKey: true, button: 0 }); endUiLayerCanvasMove(null, true); return }
+      if (!keepSelection) setLayerSelection(hit.id, null)
+      const ids = keepSelection ? (state.selectedPartIds || []) : [hit.id]
+      ids.forEach(id => { const part = state.parts.find(item => item.id === id); if (part && !part.locked) move.ids.add(id) })
+      move.stack = await Promise.all(ordered.map(async part => ({ part, img: await loadSplitPreviewImage(part.dataUrl) })))
+      if (uiLayerCanvasMove !== move) return
+      move.ready = true
+      updateUiLayerCanvasMove({ clientX: move.lastX, clientY: move.lastY, shiftKey: move.shift, preventDefault() {}, stopPropagation() {} })
+    })().catch(error => { if (uiLayerCanvasMove === move) endUiLayerCanvasMove(null, true); setMessage(String(error && error.message || error), true) })
+  }
   async function moveUiLayer(id, direction) {
     const part = state.parts.find(item => item.id === id); if (!part) return
     assertUiLayerMutation(part)
@@ -30952,6 +31069,7 @@
     }
     const source = splitCanvasSource()
     const canvasInteractive = !!(source && source.src)
+    if (!overlay.__novaflowUiLayerMoveBound) { overlay.__novaflowUiLayerMoveBound = true; overlay.addEventListener('pointerdown', beginUiLayerCanvasMove, true) }
     overlay.onpointerdown = canvasInteractive ? beginSplitCanvasPan : null
     overlay.onpointermove = canvasInteractive ? moveSplitCanvasPan : null
     overlay.onpointerup = canvasInteractive ? endSplitCanvasPan : null
