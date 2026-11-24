@@ -438,6 +438,9 @@
           // project opens with its pictures missing (2026-11-24).
           if (state !== 'granted' && ask && typeof handle.requestPermission === 'function') {
             if (askUnanswered) return false;
+            // The browser only shows this prompt right after a click. A file chooser or a drop has used
+            // the click up by the time the folder is asked for, so nothing can appear: do not wait at all.
+            if (root.navigator && root.navigator.userActivation && !root.navigator.userActivation.isActive) return false;
             let timer;
             state = await Promise.race([handle.requestPermission({ mode }), new Promise((resolve) => { timer = root.setTimeout(() => resolve('timeout'), ASK_WAIT_MS); })]).finally(() => root.clearTimeout(timer));
             if (state === 'timeout') { askUnanswered = true; return false; }

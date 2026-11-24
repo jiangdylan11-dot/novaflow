@@ -3403,7 +3403,7 @@
         return (await ed.ready()).openProjectFolder(handle)
       }
       if (handle.kind === 'file' && /\.(?:foart|nfproj)$/i.test(handle.name) && typeof handle.getFile === 'function') {
-        sayHere('打开 Foart 工程…（浏览器询问文件夹权限时请点允许）')
+        sayHere('打开 Foart 工程…')
         const helper = window.FoartJsonFolder
         let dir = null
         try { dir = helper && typeof helper.folderOf === 'function' ? await helper.folderOf(handle) : null } catch { dir = null }
