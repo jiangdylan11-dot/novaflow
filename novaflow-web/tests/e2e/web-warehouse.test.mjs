@@ -198,6 +198,13 @@ try {
   const before = requests;
   await stuckTab.authorize(); await stuckTab.authorize();
   check(requests, before + 2); // Neither click is swallowed by a busy flag.
+  // Chrome can leave a permission request unanswered without a prompt: 连接 / 更换文件夹 must still open the picker.
+  const realRequest = handle.requestPermission; handle.requestPermission = () => new Promise(() => {});
+  let pickerOpened = false;
+  const silentPicker = boot({ showDirectoryPicker: async () => { pickerOpened = true; throw Object.assign(new Error('cancelled'), { name: 'AbortError' }); } });
+  await silentPicker.ready; void silentPicker.authorize(); await silentPicker.connect();
+  check(pickerOpened, true);
+  handle.requestPermission = realRequest;
 
 } finally { await rm(dir, { recursive: true, force: true }); }
 console.log(checks + ' passed, 0 failed: local warehouse persistence and permissions');

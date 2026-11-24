@@ -7,7 +7,7 @@
   const AUDIO = /\.(wav|mp3|flac|ogg)$/i;
   const records = new Map();
   let db, directory = null, permission = 'prompt', lastError = '', panel, status, listing, preview, previousFocus;
-  let serial = Promise.resolve(), previewUrl = '', busy = false, feedback = '', shadow = null;
+  let serial = Promise.resolve(), previewUrl = '', feedback = '', shadow = null;
   let folderLabel, connectionLabel, errorLabel, summary, breadcrumbs, search, sort, viewer, warehouseTitle;
   let folderTrail = [], entries = [], filter = 'all', listingVersion = 0, thumbnailObserver, listingSignature = '', listingFresh = false, scanVersion = 0;
   const thumbnailUrls = new Set();
@@ -275,37 +275,37 @@
     } catch (error) { lastError = '结果入库失败：' + error.message; tell(); return { ok: false, error: lastError }; }
   }
 
+  // Neither button is ever held "busy": Chrome can leave a permission request
+  // unanswered without showing its prompt, and a flag kept for it made both
+  // 恢复授权 and 连接 / 更换文件夹 do nothing at all (2026-11-24).
   async function connect() {
-    if (busy) return;
     if (!root.showDirectoryPicker) {
       lastError = '当前浏览器不支持文件夹映射，请使用 Chrome 或 Edge；待保存结果仍可在下方下载。'; tell(); return;
     }
-    busy = true;
     try {
       // Call the picker before any await so the button's user activation is kept.
       const selected = await root.showDirectoryPicker({ id: 'novaflow-warehouse', mode: 'readwrite' });
-      busy = false;
       await ready;
       await enqueue(async () => {
         directory = selected; permission = await selected.queryPermission({ mode: 'readwrite' });
         folderTrail = [];
-        lastError = '';
+        lastError = ''; feedback = '';
         if (db) await transaction('settings', 'readwrite', store => store.put(selected, 'directory'));
         await flushNow(); await refreshList();
       });
     } catch (error) { if (error.name !== 'AbortError') lastError = '连接文件夹失败：' + error.message; }
-    finally { busy = false; tell(); }
+    finally { tell(); }
   }
   async function authorize() {
-    if (!directory || busy) return;
-    busy = true;
+    if (!directory) return;
+    const asking = directory.requestPermission({ mode: 'readwrite' });
+    feedback = '请在浏览器弹出的提示中选择允许；没有看到提示时，点「连接 / 更换文件夹」重新选择这个文件夹。'; tell();
     try {
-      permission = await directory.requestPermission({ mode: 'readwrite' });
-      if (permission === 'granted') { lastError = ''; void enqueue(flushNow); }
+      permission = await asking;
+      if (permission === 'granted') { lastError = ''; feedback = ''; void enqueue(async () => { await flushNow(); await refreshList(); }); }
       else lastError = '未取得写入权限，生成结果保留待保存。';
     } catch (error) { lastError = error.message; }
-    // busy covers the permission prompt only: a queued write never leaves 恢复授权 dead (2026-11-24).
-    finally { busy = false; tell(); }
+    finally { tell(); }
   }
   async function disconnect() {
     await enqueue(async () => {
