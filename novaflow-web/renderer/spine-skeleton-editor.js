@@ -1892,7 +1892,20 @@
       pv.gl = c.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true })
       pv.renderer = new spine.webgl.SceneRenderer(c, pv.gl, true)
       keepAlphaUnderAdditive(pv.renderer, pv.gl)
+      // A lost context left the window white with Chrome's broken-picture mark for good (user
+      // 2026-11-24): ask for it back, and rebuild the renderer and every project's textures in it.
+      c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); pv.lost = true })
+      c.addEventListener('webglcontextrestored', () => {
+        pv.lost = false
+        checkerPrograms.delete(pv.gl)
+        pv.renderer = new spine.webgl.SceneRenderer(c, pv.gl, true)
+        keepAlphaUnderAdditive(pv.renderer, pv.gl)
+        // the textures died with the old context: nothing to dispose; what played starts over
+        pv.items.clear()
+        renderPreview()
+      })
     }
+    if (pv.lost) return []
     const list = pvEntries()
     // projects that went away
     for (const [id, it] of pv.items) if (!list.some((e) => e.id === id)) { if (it.atlas) try { it.atlas.dispose() } catch {} pv.items.delete(id) }
@@ -1952,6 +1965,7 @@
     if (c.width !== w || c.height !== hh) { c.width = w; c.height = hh }
     let list
     try { list = pvBuild() } catch (e) { return }
+    if (pv.lost) return
     const gl = pv.gl, r = pv.renderer
     gl.viewport(0, 0, w, hh)
     paintChecker(gl, hh, 12 * dpr, ...PREVIEW_CHECKER)
