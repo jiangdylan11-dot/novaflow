@@ -4267,12 +4267,19 @@
     const out = []
     const walk = async (node) => {
       const l = await node.list()
-      for (const f of l.files) if (!INTERNAL_PICTURE.test(f.name)) out.push({ name: folderPictureName(f), file: f.file })
+      for (const f of l.files) if (!INTERNAL_PICTURE.test(f.name)) out.push({ name: folderPictureName(f), file: f.file, dir: String(f.rel || '').replace(/\/?[^/]*$/, '') })
       for (const d of l.dirs) await walk(d)
     }
     if (source.imageFolder) await walk(source.imageFolder)
     else for (const name of Attach.parseAtlas(source.atlasText).keys()) out.push({ name })
     return out
+  }
+
+  /** 文件夹 packing: the folder each used picture sits in (Spine packs every folder onto its own pages). */
+  async function usedPictureFolders(names, source = state) {
+    const at = new Map()
+    for (const f of await folderImages(source)) if (f.dir != null && !at.has(f.name)) at.set(f.name, f.dir)
+    return new Map(names.map((n) => [n, at.has(n) ? at.get(n) : String(n).replace(/\/?[^/]*$/, '')]))
   }
 
   /** The images drawn by meshes (mesh / linkedmesh): exported untrimmed, like Spine's packer, since mesh UVs cover the whole picture. */
@@ -4413,8 +4420,9 @@
     // out as the version asked for (none = the one the project came in as; 3.8 for a 3.8 file)
     const version = SV ? SV.short(opts.version || ownVersion(source)) : '3.8'
     const json = SV ? SV.fromSpine38(edited, version) : edited
-    const items = opts.mode === 'folder' ? await folderImages(source) : exportImageNames(json).map((name) => ({ name }))
-    if (stash && opts.mode !== 'folder' && (version === '4.1' || version === '4.2')) {
+    // 附件 and 文件夹 both pack only the pictures the attachments use; 文件夹 keeps each folder on its own pages
+    const items = exportImageNames(json).map((name) => ({ name }))
+    if (stash && (version === '4.1' || version === '4.2')) {
       // 4.1 sequences: every frame, not only the one the editor shows
       const have = new Set(items.map((i) => i.name))
       for (const seq of Object.values(stash.sequences || {})) {
@@ -4433,11 +4441,17 @@
     const imageCache = createExportImageCache(source, opts.signal)
     try {
     const missing = [], meshImages = meshImageNames(json)
+    if (opts.mode === 'folder') {
+      const dirs = await usedPictureFolders(items.map((i) => i.name), source)
+      const order = [...new Set(items.map((i) => dirs.get(i.name)))]
+      for (const it of items) it.group = dirs.get(it.name)
+      items.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
+    }
     for (const it of items) {
       await imageCache.checkpoint()
       const img = await imageRgba(it.name, it.file, source, imageCache)
       if (!img) { missing.push(it.name); continue }
-      await writer.addRgba(img.rgba, img.width, img.height, it.name, { keepWhitespace: meshImages.has(it.name) })
+      await writer.addRgba(img.rgba, img.width, img.height, it.name, { keepWhitespace: meshImages.has(it.name), group: it.group ?? null })
     }
     const audioRoot = AudioAssets.path(json.skeleton?.audio) || 'audio'
     if (source.audio?.size) {
@@ -4656,7 +4670,7 @@
     const own = ownVersion()
     const o = { name: pref.name || stem(state.fileName) || 'skeleton', packed: pref.packed !== false, mode: pref.mode === 'folder' ? 'folder' : 'atts', version: own, skel: pref.skel === true, kind: saving && pref.kind === 'novaflow' ? 'novaflow' : 'spine' }
     let folderN = null
-    folderImages().then((l) => { folderN = l.length; if (mask.isConnected) fill() }, () => {})
+    usedPictureFolders(exportImageNames(Ops.exportable(state.json))).then((m) => { folderN = new Set(m.values()).size; if (mask.isConnected) fill() }, () => {})
     const close = () => mask.remove()
     const body = h('div', { class: 'fm' })
     const fill = () => {
@@ -4689,7 +4703,7 @@
           h('div', { class: 'seg' }, seg('atts', `附件（${usedN}）`), seg('folder', folderN == null ? '文件夹' : `文件夹（${folderN}）`)),
           btn('打包设置…', openAtlasSettings)) : null,
         h('div', { class: 'hint' }, (o.version === own ? `按工程原版本 ${own} 导出` : `从 ${own} 转成 ${o.version}`) + (o.packed
-          ? `，${fmt}＋atlas＋图集 PNG` + (o.mode === 'atts' ? '，只打包附件用到的图片。' : '，文件夹里的图片全部打包。')
+          ? `，${fmt}＋atlas＋图集 PNG` + (o.mode === 'atts' ? '，只打包附件用到的图片。' : '，只打包附件用到的图片，每个图片文件夹单独成页，不同文件夹不混在一页。')
           : `，${fmt}＋images 文件夹（每张图一个 PNG）。`)),
         h('button', { class: 'btn primary big', onclick: run }, saving ? '保存动画工程' : '导出动画工程'))
     }
@@ -15695,9 +15709,12 @@
     saveProjectFile: (opts) => saveProjectFileNow(opts),
     projectCount: () => projects.length,
     openAtlasSettings: () => openAtlasSettings(),
-    /** how many pictures each 打包 choice takes: 附件 (used) / 图片文件夹 */
+    /** 附件: the pictures the attachments use; 文件夹: how many picture folders they sit in (each gets its own pages) */
     packCounts: async () => {
-      const counts = await Promise.all(selectedProjectEntries().map(async (entry) => ({ atts: exportImageNames(entry.src.json).length, folder: (await folderImages(entry.src)).length })))
+      const counts = await Promise.all(selectedProjectEntries().map(async (entry) => {
+        const names = exportImageNames(entry.src.json)
+        return { atts: names.length, folder: new Set((await usedPictureFolders(names, entry.src)).values()).size }
+      }))
       return counts.reduce((sum, c) => ({ atts: sum.atts + c.atts, folder: sum.folder + c.folder }), { atts: 0, folder: 0 })
     },
     imageRevision: () => state.imageFolderGen || 0,

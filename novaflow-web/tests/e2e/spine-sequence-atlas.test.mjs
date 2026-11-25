@@ -337,3 +337,21 @@ test('mesh pictures keep their whitespace so mesh UVs never reach neighbouring a
   assert.match(atlas, /card\n  rotate: false\n  xy: \d+, \d+\n  size: 20, 30\n  orig: 20, 30\n  offset: 0, 0/);
   assert.match(atlas, /icon\n  rotate: false\n  xy: \d+, \d+\n  size: 1, 1\n  orig: 20, 30/);
 });
+
+test('文件夹 packing: each picture folder gets its own pages, the 4.2 runtime reads them', async () => {
+  const pic = (name, group) => [frame(20, 20, 10, 10), 20, 20, name, { group }];
+  // callers sort by folder; a folder never shares a page with another even when it would fit
+  const pictures = [pic('a1', 'blue/images'), pic('a2', 'blue/images'), pic('b1', '资料'), pic('b2', '资料'), pic('c1', '')];
+  const json = { skeleton: { spine: '4.2.19' }, bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root', attachment: 'a1' }],
+    skins: [{ name: 'default', attachments: { s: Object.fromEntries(pictures.map(([, , , n]) => [n, { width: 20, height: 20 }])) } }], animations: {} };
+  const { files } = await output({ baseName: 'f', version: '4.2', packed: true, json, settings: { maxWidth: 256, maxHeight: 256, dedupe: false } }, pictures);
+  const atlas = String(files.get('f.atlas'));
+  const pages = atlas.split(/\n(?=[^\s].*\.png\n)/).map((block) => ({ page: block.trim().split('\n')[0], regions: [...block.matchAll(/^(\w\d)$/gm)].map((m) => m[1]) }));
+  assert.deepEqual(pages, [{ page: 'f.png', regions: ['a1', 'a2'] }, { page: 'f_2.png', regions: ['b1', 'b2'] }, { page: 'f_3.png', regions: ['c1'] }]);
+  const sandbox = { console, TextDecoder, TextEncoder, Math, Float32Array, Int16Array, Uint16Array, Uint8Array, DataView, Map, Set, Error, setTimeout };
+  sandbox.globalThis = sandbox; sandbox.window = sandbox;
+  vm.runInContext(await readFile(new URL('../fixtures/spine-runtimes/spine-core-4.2.120.js', import.meta.url), 'utf8') + '\n;this.__spine = spine', vm.createContext(sandbox));
+  const spine = sandbox.__spine, read = new spine.TextureAtlas(atlas);
+  assert.deepEqual([...read.pages.map((p) => p.name)], ['f.png', 'f_2.png', 'f_3.png']);
+  assert.equal(read.findRegion('b2').page.name, 'f_2.png');
+});

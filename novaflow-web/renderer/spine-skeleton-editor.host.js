@@ -883,7 +883,7 @@
     const hint = row.querySelector('[data-pack-hint]')
     const target = ver
     const count = api.projectExportInfo ? api.projectExportInfo().filter((p) => p.exported).length : 1
-    const t = `分别导出勾选的 ${count} 个工程，文件名和图集名使用工程名；` + (chosenVersion ? `目标版本 ${target}` : '各工程保留原版本') + `，${fmt}＋atlas＋图集 PNG。`
+    const t = `分别导出勾选的 ${count} 个工程，文件名和图集名使用工程名；` + (chosenVersion ? `目标版本 ${target}` : '各工程保留原版本') + `，${fmt}＋atlas＋图集 PNG` + (mode === 'folder' ? '；只打包附件用到的图片，每个图片文件夹单独成页，不同文件夹不混在一页。' : '；只打包附件用到的图片。')
     if (hint.textContent !== t) hint.textContent = t
   }
 

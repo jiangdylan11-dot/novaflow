@@ -409,6 +409,8 @@
     const settings = normalizeSettings(options.settings), baseName = options.exactBaseName ? String(options.baseName) : safeName(options.baseName), packed = options.packed === true;
     const frames = [], pages = [], names = new Set(), seen = new Map(), counters = new Map(), thumbs = [];
     let pixels = null, free = [], regions = [], usedWidth = 0, usedHeight = 0, finished = false, disposed = false, busy = false, previous = null;
+    // group: Spine's folder packing - pictures of one folder share pages, a new folder starts a new page
+    let group = null;
     const checkpoint = createCooperator(options.signal, () => disposed);
     // Unique frames are numbered consecutively per name prefix so native Sequences stay contiguous after duplicates drop out.
     function describe(name, rgba, width, height, sourceWidth, sourceHeight) {
@@ -448,7 +450,7 @@
     }
     // keepWhitespace: images drawn by meshes keep their full size. A mesh's UVs span the whole
     // original picture, so a trimmed region would make the viewer sample neighbouring atlas pictures.
-    async function addRgba(rgba, width, height, name = frameName(baseName, frames.length), { keepWhitespace = false } = {}) {
+    async function addRgba(rgba, width, height, name = frameName(baseName, frames.length), { keepWhitespace = false, group: pictureGroup = null } = {}) {
       if (busy) throw new Error('Atlas writer is already processing an image');
       busy = true;
       try {
@@ -469,6 +471,7 @@
       } else {
         const paddedWidth = bounds.width + px * 2, paddedHeight = bounds.height + py * 2;
         if (paddedWidth > settings.maxWidth || paddedHeight > settings.maxHeight) throw new Error(`图片「${name}」需要 ${paddedWidth}×${paddedHeight}（含间距），超出图集尺寸 ${settings.maxWidth}×${settings.maxHeight}，请增大图集或减小导出缩放`);
+        if (pictureGroup !== group) { await flush(); group = pictureGroup; }
         if (!pixels) newPage();
         let placement = await placeResponsive(free, paddedWidth, paddedHeight, checkpoint);
         if (!placement) { await flush(); newPage(); placement = await placeResponsive(free, paddedWidth, paddedHeight, checkpoint); }
