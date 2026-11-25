@@ -4472,7 +4472,7 @@
   }
   // 视频 / 序列帧：只导当前动画，或每个动画一个文件（工程名_动画名），和 Spine 的导出一样
   const storedMediaAnims = () => { try { const v = localStorage.getItem('nf-skel-media-anims'); return v === 'all' || v === 'chain' ? v : 'current' } catch { return 'current' } }
-  // 帧范围（导出窗口勾选「帧范围」后填的起止帧，含两端）；没勾选 = 整段
+  // 帧范围（序列帧页勾选「帧范围」后填的起止帧，含两端）；没勾选 = 整段；视频总是整段
   const storedMediaRange = () => {
     try {
       const r = JSON.parse(localStorage.getItem('nf-skel-media-range') || 'null')
@@ -4604,7 +4604,7 @@
   }
   async function exportMedia(options) {
     const animations = options.animations || (options.write ? 'current' : storedMediaAnims())
-    const range = options.range !== undefined ? options.range : options.write ? null : storedMediaRange()
+    const range = options.range !== undefined ? options.range : options.write || options.kind === 'video' ? null : storedMediaRange()
     const plans = mediaExportPlans(options.mode, options.mode === 'merged' ? options.name : undefined, animations)
     const directory = options.write ? null : options.directory || await pickDirectory()
     if (!options.write && !directory) return { canceled: true }
