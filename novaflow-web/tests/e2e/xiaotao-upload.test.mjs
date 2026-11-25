@@ -62,14 +62,6 @@ await test('dialog filters are only the slot formats, and the IPC handler uses t
   const filters = api.dialogFilters();
   assert.equal(JSON.stringify(filters[0].extensions), JSON.stringify(['atlas', 'json', 'skel', 'gif', 'avi', 'mkv', 'png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'webm', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac']));
   assert.equal(JSON.stringify(filters.map(item => item.name)), JSON.stringify(['参考资源', '图片', '视频', '音频']));
-  const main = read('particle-editor-desktop/main.js');
-  const preload = read('particle-editor-desktop/preload.js');
-  assert.match(main, /xiaotao-pick-uploads/);
-  assert.match(main, /multiSelections/);
-  assert.match(preload, /pickXiaotaoUploads:\s*\(\)\s*=>\s*ipcRenderer\.invoke\("xiaotao-pick-uploads"\)/);
-  // The maintained website uses fileAccept; old desktop IPC is not expanded.
-  for (const ext of ['png','jpg','mp4','wav']) assert.match(main, new RegExp(`"${ext}"`));
-  assert.doesNotMatch(main.slice(main.indexOf('xiaotao-pick-uploads'), main.indexOf('open-spine-image')), /All Files|extensions:\s*\[\s*"\*"\s*\]/);
 });
 
 await test('validation accepts slot formats and rejects extension, MIME, and size mismatches', () => {

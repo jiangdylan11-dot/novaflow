@@ -4046,11 +4046,9 @@ test("美工 role reference reports its in-call content grading beside the promp
   });
   assert.equal(calls, 2);
   assert.deepEqual(repaired.data.contentSafety, { sensitiveContent: true, explicitMinorEvidence: false });
-  // The Edge and Admin handlers pass the field through beside the prompt.
+  // The Edge handler passes the field through beside the prompt.
   const edgeIndexSource = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-  const desktopSource = readFileSync(new URL("../../../particle-editor-desktop/admin-server/server.js", import.meta.url), "utf8");
   assert.match(edgeIndexSource, /prompt: data\.output_text,[\s\S]{0,300}contentSafety: data\.contentSafety \|\| null/);
-  assert.match(desktopSource, /prompt: grok\.data\.output_text,[\s\S]{0,300}contentSafety: grok\.data\.contentSafety \|\| null/);
 });
 
 test("nf.visual.v2 is explicit opt-in for one static reference and never widens legacy routes", () => {
