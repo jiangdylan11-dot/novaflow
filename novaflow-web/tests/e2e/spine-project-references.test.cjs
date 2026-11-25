@@ -120,7 +120,7 @@ function fixture() {
       })
       w.confirm = () => true
       vm.runInContext(section('  function createEditorState()', '  const state =') +
-        [fn('clearReplacedWorkspace'), fn('loadParts'), fn('loadSource'), fn('newProject'), fn('deleteProject')].join('\n'), c)
+        [fn('clearReplacedWorkspace'), fn('gridKeys'), fn('relayOldSequenceKeys'), fn('loadParts'), fn('loadSource'), fn('newProject'), fn('deleteProject')].join('\n'), c)
     },
     save: async dir => { c.dir = dir; return unpack((await vm.runInContext('projectFileBytes(dir)', c)).bytes) },
     open: async (data, handle, options) => { if (!opened) { projects.length = 0; state.json = null; c.activeProject = -1; opened = true } c.input = data; c.handle = handle; c.options = options; return vm.runInContext('openProjectFile(input, handle, options)', c) },

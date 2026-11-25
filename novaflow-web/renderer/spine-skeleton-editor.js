@@ -336,6 +336,7 @@
     const fromVersion = SV && (SV.is4(json) || SV.short(SV.versionOf(json)) === '3.7') ? SV.versionOf(json) : ''
     if (fromVersion) json = SV.toSpine38(json)
     Attach.normalizeToSpine38(json)
+    relayOldSequenceKeys(json)
     const jsonFile = { name: p.jsonName || 'skeleton.json' }
     const label = p.label
     // the same project loaded again (a write-back) keeps the folder it was given
@@ -10332,6 +10333,41 @@
       delete out.time
       return f ? { time: Math.round((f / FPS) * 10000) / 10000, ...out } : out
     })
+  }
+
+  /**
+   * Foart 序列帧工程 (skeleton.hash ai_seq_…) exported before 2026-11-22 keyed each picture at
+   * index / 源帧率 (16 fps → every 1.875 frames), so the keys sat between the ruler's frames.
+   * Re-lay them the way today's export does: up to 30 fps each picture holds round(30 / fps)
+   * whole frames; faster clips go through gridKeys. Spine-made projects keep their own times.
+   */
+  function relayOldSequenceKeys(json) {
+    const sk = json && json.skeleton
+    if (!sk || !/^ai_seq_/.test(String(sk.hash || ''))) return false
+    const off = (t) => Math.abs((t || 0) * FPS - Math.round((t || 0) * FPS)) > 0.01
+    let changed = false
+    for (const a of Object.values(json.animations || {})) {
+      for (const tl of Object.values((a && a.slots) || {})) {
+        const keys = tl && tl.attachment
+        if (!Array.isArray(keys) || keys.length < 2 || !keys.some((k) => off(k.time))) continue
+        const t0 = keys[0].time || 0
+        const steps = []
+        for (let i = 1; i < keys.length; i++) { const s = (keys[i].time || 0) - (keys[i - 1].time || 0); if (s > 1e-6) steps.push(s) }
+        const dt = steps.length ? Math.min(...steps) : 0
+        const even = dt > 0 && keys.every((k) => { const n = ((k.time || 0) - t0) / dt; return Math.abs(n - Math.round(n)) < 0.01 })
+        if (even && dt * FPS >= 1 - 1e-6) {
+          const h = Math.max(1, Math.round(dt * FPS)), f0 = Math.round(t0 * FPS)
+          tl.attachment = keys.map((k) => {
+            const f = f0 + Math.round(((k.time || 0) - t0) / dt) * h, out = { ...k }
+            delete out.time
+            return f ? { time: Math.round((f / FPS) * 10000) / 10000, ...out } : out
+          })
+        } else tl.attachment = gridKeys(keys)
+        changed = true
+      }
+    }
+    if (changed) sk.fps = FPS
+    return changed
   }
 
   /**

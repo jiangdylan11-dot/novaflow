@@ -84,3 +84,27 @@ test('小桃加特效: a squeezed loop keeps the effect pictures on whole frames
     assertOnFrames(row.attachment, `merge at ${time}`);
   }
 });
+
+// 2026-11-25 Dylan: 图标工程的 K 帧不在刻度上 = 11-22 之前导出的 16 帧/秒序列（每 1.875 帧一张）
+test('opening an old Foart sequence project re-lays its 1/16 s keys on whole frames', () => {
+  const m = editorSource.match(/\n  function relayOldSequenceKeys\(json\) \{[\s\S]*?\n  \}\n/);
+  assert.ok(m, 'relayOldSequenceKeys is in the editor');
+  const gridKeys = editorGridKeys();
+  const relay = vm.runInNewContext(`const FPS = ${FPS};${m[0]};relayOldSequenceKeys`, { gridKeys });
+  const seq = (n, fps) => [...Array.from({ length: n }, (_, i) => ({ time: i / fps, name: `p${i}` })), { time: n / fps, name: `p${n - 1}` }];
+  const json = { skeleton: { hash: 'ai_seq_test', fps: 16 }, animations: {
+    idle: { slots: { a: { attachment: seq(24, 16) }, b: { attachment: [{ time: 0, name: null }] } } },
+    fast: { slots: { a: { attachment: seq(10, 60) } } } } };
+  assert.equal(relay(json), true);
+  const idle = json.animations.idle.slots.a.attachment;
+  assertOnFrames(idle, '16 fps');
+  assert.deepEqual(idle.map((k) => frameOf(k.time)), Array.from({ length: 25 }, (_, i) => i * 2));
+  assert.equal(idle[0].time, undefined);
+  assertOnFrames(json.animations.fast.slots.a.attachment, '60 fps');
+  assert.equal(json.skeleton.fps, 30);
+  // a Spine-made project keeps its own key times
+  const spine = { skeleton: {}, animations: { a: { slots: { s: { attachment: seq(8, 16) } } } } };
+  assert.equal(relay(spine), false);
+  assert.equal(spine.animations.a.slots.s.attachment[1].time, 1 / 16);
+  assert.match(editorSource, /Attach\.normalizeToSpine38\(json\)\n    relayOldSequenceKeys\(json\)/);
+});
