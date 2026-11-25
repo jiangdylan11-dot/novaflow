@@ -7,6 +7,7 @@ const { execFile } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { cpuSnapshot, cpuPercent, gpuRows, thermalZoneCelsius } = require('../src/resource-telemetry.cjs');
 const { createAutostart, startedByAutostart } = require('../src/autostart.cjs');
+const { rotateLogSync } = require('../src/log-rotate.cjs');
 const WEBSITE = 'https://foart.net/';
 const CONTROL = 'https://cjakoblszlmbmotchzva.supabase.co/functions/v1/novaflow-web';
 app.setName('Foart');
@@ -50,6 +51,9 @@ function sampleResources() {
   });
 }
 const lines = [];
+// compute.log is checked on the first line and every 500th after; past 10 MB it moves to compute.log.1.
+const COMPUTE_LOG_MAX_BYTES = 10 * 1024 * 1024;
+let logWrites = 0;
 const serial = fn => { const next = queue.then(fn); queue = next.catch(() => {}); return next; };
 const defaults = () => ({ workerName: ('foart-' + require('node:os').hostname()).slice(0, 80), modelsRoot: '' });
 function readConfig() {
@@ -65,7 +69,9 @@ function log(message, meta) {
   const line = new Date().toISOString() + ' ' + message + (meta ? ' ' + JSON.stringify(meta) : '');
   lines.push(line); if (lines.length > 400) lines.shift();
   if (win && !win.isDestroyed()) win.webContents.send('compute:log', line);
-  try { fs.appendFileSync(path.join(dataDir, 'compute.log'), line + '\n'); } catch { /* status remains available */ }
+  const file = path.join(dataDir, 'compute.log');
+  if (++logWrites % 500 === 1) rotateLogSync(file, COMPUTE_LOG_MAX_BYTES);
+  try { fs.appendFileSync(file, line + '\n'); } catch { /* status remains available */ }
 }
 const resource = name => app.isPackaged ? path.join(process.resourcesPath, name) : path.join(__dirname, '../..', name);
 async function connect() {

@@ -76,11 +76,8 @@ import { MODEL_MANIFEST, QWEN21_MODEL_ID, RETIRED_MODEL_IDS, findModel } from '.
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_PROMPT_CHARS = 12000;
 const UI_CPU_CAPABILITY = 'foart-ui-cpu-compiler-v1';
-const UI_LAYER_SPLIT_CAPABILITY = 'foart-ui-split-v2';      // 粗拆 / 细拆; nodes still on the old split report another name
+const UI_LAYER_SPLIT_CAPABILITY = 'foart-ui-split-v2';
 const UI_LAYER_SPLIT_SCOPE = 'layer-split-v1';
-function rejectPausedUiSplit() {
-  throw new HttpError(503, 'ui-split-paused', 'UI 拆图暂时停用，待新版验收后开放。');
-}
 const QWEN21_NATIVE_REWRITE_V3_CAPABILITY = 'qwen3.5-9b-heretic-qwen21-native-rewrite-v3';
 const QWEN_PLAN_SCOPE = 'qwen-foart-plan-v1';
 const QWEN_PLAN_CAPABILITY = 'qwen3.5-9b-heretic-foart-plan-v1';
@@ -2071,6 +2068,10 @@ export function createControlPlane({ store, secrets, logger=()=>{}, companion=nu
     const qwen35BusinessTrial = user ? await store.countCapableWorkers(PROMPT_ASSISTANT_QWEN_BUSINESS_CAPABILITY, 0,
       HEARTBEAT_TIMEOUT_SECONDS, workerId, canUsePremiumNodes(user.plan), user.id,
       canUseSharedCompute(user.plan)).catch(() => 0) : 0;
+    // UI 拆图 completes layers on a node that reported it can; the page crops the boxes itself otherwise.
+    const uiLayerSplit = user ? await store.countCapableWorkers(UI_LAYER_SPLIT_CAPABILITY, 0,
+      HEARTBEAT_TIMEOUT_SECONDS, workerId, canUsePremiumNodes(user.plan), user.id,
+      canUseSharedCompute(user.plan)).catch(() => 0) : 0;
     let qwen21NativeRewriteV3=false;
     if(user && workerId && typeof store.getWorkerById==='function') {
       const node=await store.getWorkerById(workerId).catch(()=>null);
@@ -2080,10 +2081,6 @@ export function createControlPlane({ store, secrets, logger=()=>{}, companion=nu
         qwen21NativeRewriteV3=Number(count)>0;
       }
     }
-    // 拆图 (粗拆 / 细拆) runs on a node that reported it can.
-    const uiLayerSplit = user ? await store.countCapableWorkers(UI_LAYER_SPLIT_CAPABILITY, 0,
-      HEARTBEAT_TIMEOUT_SECONDS, workerId, canUsePremiumNodes(user.plan), user.id,
-      canUseSharedCompute(user.plan)).catch(() => 0) : 0;
     let qwenPlanReady=false;
     if(qwenPlanEnabled===true && user && workerId) {
       const actor=await requireArtActor(headers).catch(()=>null);
@@ -2315,7 +2312,6 @@ export function createControlPlane({ store, secrets, logger=()=>{}, companion=nu
         }
       }
       if(method==='POST'&&path==='/api/web/companion/operation/prepare'){
-        if (body?.intent?.mode === 'style-analysis' && body.intent.kind === 'ui-layers') rejectPausedUiSplit();
         // Disabled unless a server-owned handler is explicitly injected. This
         // is not wired to v2 or to a provider and never enables paid traffic.
         const operationHeaders={authorization:String(headers.authorization || headers.Authorization || '')};

@@ -6,6 +6,9 @@ import { spawn, execFile } from 'node:child_process';
 import { assertLocalOnly } from './comfy/comfy-client.mjs';
 import { installQwen21Bf16Node } from './comfy/install-qwen21-bf16.mjs';
 import { foartRuntimeRoot } from './runtime-location.mjs';
+import logRotate from './log-rotate.cjs';
+const { rotateLogSync } = logRotate;
+const RUNTIME_LOG_MAX_BYTES = 20 * 1024 * 1024;
 // The batch file starts a long-lived Python process. execFile waits for its
 // inherited output pipes to close, even after the launcher itself has exited.
 // Runtime logs already go to files; wait for the launcher's exit, not Python.
@@ -240,6 +243,8 @@ export function createRuntimeServices({
           const config = JSON.parse((await readFile(join(entry.root, 'runtime.json'), 'utf8')).replace(/^\uFEFF/, ''));
           if (Number(config.port) !== Number(portOf(entry))) throw new Error('运行环境端口与设置不一致');
           await reap(entry);
+          // The start script appends ComfyUI's output to these for good; start each run below 20 MB.
+          for (const name of ['runtime.out.log', 'runtime.err.log']) rotateLogSync(join(entry.root, 'logs', name), RUNTIME_LOG_MAX_BYTES);
           await script(entry, 'start');
           onProgress('正在等待' + (entry.kind === 'image' ? '图像' : '视频') + '服务就绪');
           owned.add(entry);

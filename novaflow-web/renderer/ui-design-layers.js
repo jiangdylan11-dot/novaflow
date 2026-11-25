@@ -154,22 +154,6 @@
       const raster = await composite({ width: bounds.width, height: bounds.height, layers: [{ ...layer, x: layer.x - bounds.x, y: layer.y - bounds.y, visible: true }] }, doc)
       const dataUrl = raster.toDataURL('image/png')
       parts.push({ id: layer.id, name: layer.name, label: layer.name, prompt: layer.prompt, x: bounds.x, y: bounds.y, width: raster.width, height: raster.height, layer: index, manualLayer: true, visible: layer.visible, locked: layer.locked, pivot: { x: 0.5, y: 0.5 }, dataUrl, imageDataUrl: dataUrl, needsInpaint: false, metadata: { kind: 'legacy-ui-project', legacyLayerIndex: index, legacyUiLayer: clone(layer), legacyNativeBounds: bounds, legacyRenderedDataUrl: dataUrl } })
-      if (layer.uiSplit?.maskRecipe === 'qwen21-rgba-atlas-v1' && layer.kind !== 'background') {
-        const ctx = raster.getContext('2d')
-        const pixels = ctx.getImageData(0, 0, raster.width, raster.height)
-        const matte = ctx.createImageData(raster.width, raster.height)
-        for (let p = 0; p < pixels.data.length; p += 4) {
-          const alpha = pixels.data[p + 3]
-          matte.data[p] = matte.data[p + 1] = matte.data[p + 2] = alpha
-          matte.data[p + 3] = 255
-          pixels.data[p + 3] = alpha ? 255 : 0
-        }
-        const part = parts[parts.length - 1]
-        ctx.putImageData(pixels, 0, 0)
-        part.imageDataUrl = raster.toDataURL('image/png')
-        ctx.putImageData(matte, 0, 0)
-        part.layerMaskDataUrl = raster.toDataURL('image/png')
-      }
     }
     return { width: project.width, height: project.height, parts, previewDataUrl: (await composite(project, doc)).toDataURL('image/png'), originalProject: clone(value) }
   }
@@ -233,7 +217,9 @@
       build(); if (!section) return
       const host = bridge().getUiLayerToolbarHost?.(); if (host && section.parentElement !== host) host.appendChild(section)
       snapshot = next?.selected !== undefined ? next : bridge().getUiLayerEditingSnapshot()
-      section.style.display = snapshot.selected ? 'block' : 'none'
+      // 布局编辑 edits blocks, not layers: the layer bar stays away while it is open.
+      const layoutOpen = !!doc.querySelector?.('[data-novaflow-ui-layout-section="1"][data-open="1"]')
+      section.style.display = snapshot.selected && !layoutOpen ? 'block' : 'none'
       status.style.display = error ? 'block' : 'none'; status.textContent = error
       const selected = snapshot.selected, nextSignature = JSON.stringify({ setId: snapshot.setId, busy: snapshot.busy, selected: selected ? { id: selected.id, x: selected.x, y: selected.y, width: selected.width, height: selected.height, opacity: selected.opacity, locked: selected.locked } : null })
       if (signature !== nextSignature) { signature = nextSignature; fields() }
@@ -252,8 +238,8 @@
       pending = Promise.resolve().then(() => bridge().importUiLayerProject(legacy, { name: project.title || project.name || '\u56fe\u5c42\u9879\u76ee', activateIfEmpty: true })).catch(report).finally(() => { pending = null; refresh() }); return pending
     }
     const unsubscribeStore = store.subscribe(sync), onResize = () => refresh()
-    root.addEventListener?.('resize', onResize); sync()
-    return { sync, get pending() { return pending }, get error() { return error }, destroy() { alive = false; unsubscribeStore?.(); unsubscribeLayers?.(); unsubscribeState?.(); root.removeEventListener?.('resize', onResize); section?.remove() } }
+    root.addEventListener?.('resize', onResize); root.addEventListener?.('novaflow-ui-layout-toggle', onResize); sync()
+    return { sync, get pending() { return pending }, get error() { return error }, destroy() { alive = false; unsubscribeStore?.(); unsubscribeLayers?.(); unsubscribeState?.(); root.removeEventListener?.('resize', onResize); root.removeEventListener?.('novaflow-ui-layout-toggle', onResize); section?.remove() } }
   }
 
 

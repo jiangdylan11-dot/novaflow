@@ -85,13 +85,6 @@ test('with no node able to take it, the page gets a marked refusal and creates n
   assert.ok(h.counted.includes(UI_LAYER_SPLIT_CAPABILITY), 'the page asked the server how many nodes can split');
 });
 
-test('paid UI recognition stays paused', async () => {
-  const plane = createControlPlane({ store: {}, secrets: { sessionSecret: secret } });
-  const result = await plane.handle({ method: 'POST', path: '/api/web/companion/operation/prepare', headers, body: { intent: { mode: 'style-analysis', kind: 'ui-layers' } } });
-  assert.equal(result.status, 503);
-  assert.equal(result.body.code, 'ui-split-paused');
-});
-
 test('other prompt requests keep their own refusal', async () => {
   const result = await harness({ nodes: 1 }).run('reverse-image-prompt', { surface: 'art', images: splitRequest.images });
   assert.equal(result.ok, false);

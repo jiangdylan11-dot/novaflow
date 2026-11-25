@@ -35,6 +35,7 @@ const sandbox = createContext({ __dirname: 'C:/fixture/app/electron', process: {
     if (name === 'node:os') return { hostname: () => 'fixture', totalmem: () => 16 * 1024 ** 3, freemem: () => 4 * 1024 ** 3, cpus: () => [{times:{user:1,nice:0,sys:0,idle:1,irq:0}}] };
     if (name === 'node:child_process') return { execFile: (_exe, _args, _options, callback) => callback(null, 'Test GPU, 2048, 8192, 55, 18') };
     if (name === '../src/resource-telemetry.cjs') return requireTelemetry('../../worker/src/resource-telemetry.cjs');
+    if (name === '../src/log-rotate.cjs') return { rotateLogSync: () => false };
     if (name === '../src/autostart.cjs') { const real = requireTelemetry('../../worker/src/autostart.cjs');
       return { ...real, createAutostart: () => real.createAutostart({ executable: 'C:\\Program Files\\FoartCompute\\FoartCompute.exe', run: fakeReg, platform: 'win32' }) }; }
     if (name === 'electron') return { app, BrowserWindow: Window, ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
