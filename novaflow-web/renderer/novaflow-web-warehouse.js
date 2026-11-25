@@ -270,7 +270,10 @@
           records.set(id, record);
         }
         await flushNow();
-        return { ok: !records.get(id).blob, pending: !!records.get(id).blob };
+        // name = the file name in the folder (Video_20261125_034.mp4), so a caller can show
+        // the same name in the 资源列表 that the 仓库 lists.
+        const kept = records.get(id);
+        return { ok: !kept.blob, pending: !!kept.blob, name: kept.savedName || kept.name };
       });
     } catch (error) { lastError = '结果入库失败：' + error.message; tell(); return { ok: false, error: lastError }; }
   }

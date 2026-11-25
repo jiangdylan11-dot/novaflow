@@ -822,6 +822,11 @@
       console.warn('[NovaFlow web] 仓库保存失败', error);
     }
   }
+  // The 仓库 renames every file (Video_20261125_034.mp4); a saved result shows that same
+  // name in the 资源列表, or the user cannot find it in the 仓库 (2026-11-25).
+  function warehouseName(saved, fallback) {
+    return saved && saved.ok && typeof saved.name === 'string' && saved.name ? saved.name : fallback;
+  }
   // A video export lands in the folder picked when it was reserved
   // (exportPickSaveFile); without one it goes to the 仓库 as before.
   const videoExportTargets = new Map();
@@ -2339,11 +2344,12 @@
       const token = filePath || ('web-video://' + seq + '/' + fileName);
       // Keep the returned URL on the held entry so releaseVideoOutputs can revoke it.
       const url = URL.createObjectURL(blob);
-      videoOutputs.set(token, { tool: 'video-merge', token, blob, fileName, url });
+      const held = { tool: 'video-merge', token, blob, fileName, url };
+      videoOutputs.set(token, held);
       for (const entry of cache.values()) if (entry && entry.path === token) { entry.blob = blob; entry.bytes = blob.size; }
-      await saveToWarehouse(blob, fileName);
+      held.fileName = warehouseName(await saveToWarehouse(blob, fileName), fileName);
       report('done', 1, '视频合成完成');
-      return { ok: true, jobId, filePath: token, path: token, blob, url, bytes: blob.size, format, mimeType, width, height, fps };
+      return { ok: true, jobId, filePath: token, path: token, blob, url, bytes: blob.size, fileName: held.fileName, format, mimeType, width, height, fps };
     } catch (error) {
       const message = String((error && error.message) || error);
       if (/RuntimeError|memory access|unreachable|abort/i.test(message)) {
@@ -2520,11 +2526,12 @@
       const fileName = (filePath.split('/').pop() || ('foart_video_edit.' + format));
       const token = filePath || ('web-video://' + seq + '/' + fileName);
       const url = URL.createObjectURL(blob);
-      videoOutputs.set(token, { tool: 'video-edit', token, blob, fileName, url });
+      const held = { tool: 'video-edit', token, blob, fileName, url };
+      videoOutputs.set(token, held);
       for (const entry of cache.values()) if (entry && entry.path === token) { entry.blob = blob; entry.bytes = blob.size; }
-      await saveToWarehouse(blob, fileName);
+      held.fileName = warehouseName(await saveToWarehouse(blob, fileName), fileName);
       report('done', 1, '视频合成完成');
-      return { ok: true, jobId, filePath: token, path: token, blob, url, bytes: blob.size, fileName, format, mimeType, width, height, fps, duration };
+      return { ok: true, jobId, filePath: token, path: token, blob, url, bytes: blob.size, fileName: held.fileName, format, mimeType, width, height, fps, duration };
     } catch (error) {
       const message = String((error && error.message) || error);
       if (/RuntimeError|memory access|unreachable|abort/i.test(message)) {
@@ -2594,11 +2601,12 @@
       const fileName = (filePath.split('/').pop() || ('foart_video_mix.' + format));
       const token = filePath || ('web-video://' + seq + '/' + fileName);
       const url = URL.createObjectURL(blob);
-      videoOutputs.set(token, { tool: 'video-mix', token, blob, fileName, url });
+      const held = { tool: 'video-mix', token, blob, fileName, url };
+      videoOutputs.set(token, held);
       for (const entry of cache.values()) if (entry && entry.path === token) { entry.blob = blob; entry.bytes = blob.size; }
-      await saveToWarehouse(blob, fileName);
+      held.fileName = warehouseName(await saveToWarehouse(blob, fileName), fileName);
       report('done', 1, '混合视频完成');
-      return { ok: true, jobId, filePath: token, path: token, blob, url, bytes: blob.size, fileName, format, mimeType };
+      return { ok: true, jobId, filePath: token, path: token, blob, url, bytes: blob.size, fileName: held.fileName, format, mimeType };
     } catch (error) {
       const message = String((error && error.message) || error);
       report('error', 0, message);

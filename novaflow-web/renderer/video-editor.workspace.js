@@ -807,7 +807,7 @@
         if (!result || result.ok === false) throw new Error(result?.error || '视频合成失败')
         const seconds = ((performance.now() - t0) / 1000).toFixed(1)
         if (publish) {
-          const published = await dropAdapter.publishExportedVideo({ filePath: text(result.filePath || result.path, reserved), mimeType: format === 'webm' ? 'video/webm' : 'video/mp4' })
+          const published = await dropAdapter.publishExportedVideo({ filePath: text(result.filePath || result.path, reserved), fileName: text(result.fileName, ''), mimeType: format === 'webm' ? 'video/webm' : 'video/mp4' })
           const note = '已存入资源列表和仓库：' + text(published?.fileName, result.fileName || '') + '（' + (finite(result.bytes, 0) / 1024 / 1024).toFixed(2) + ' MB）'
           setStatus(note, false, true); busy('done', '已保存', note, null)
         } else {
