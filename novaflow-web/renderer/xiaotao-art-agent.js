@@ -3601,7 +3601,7 @@
       menu.hidden=true;backdrop.hidden=!retainBackdrop;onClose();trigger.setAttribute('aria-expanded','false');trigger.removeAttribute?.('aria-activedescendant');if(focus)trigger.focus();
     }
     function open() {
-      if(trigger.disabled)return;beforeOpen();sync();index=Math.max(0,ids.indexOf(current()));
+      if(trigger.disabled)return;watch(trigger.ownerDocument);beforeOpen();sync();index=Math.max(0,ids.indexOf(current()));
       backdrop.hidden=false;menu.hidden=false;trigger.setAttribute('aria-expanded','true');paintActive();
     }
     const pick=id=>{close();choose(id);};
@@ -3616,9 +3616,13 @@
       if(event.key==='Enter'||event.key===' '){event.preventDefault();if(menu.hidden)open();else pick(ids[index]);}
     };
     for(const [id,item] of buttons){item.onpointerdown=event=>event.preventDefault();item.onclick=()=>pick(id);}
-    if(typeof doc.addEventListener==='function'){
-      const view=doc.defaultView||root;
-      doc.addEventListener('pointerdown',event=>{
+    // Outside pointer / Esc close the menu. The 桃子 dock moves the picker out of the editor
+    // frame into the site shell, so the listeners follow whichever document holds the trigger.
+    const watched=new WeakSet();
+    function watch(d) {
+      if(!d||typeof d.addEventListener!=='function'||watched.has(d))return;watched.add(d);
+      const view=d.defaultView||root;
+      d.addEventListener('pointerdown',event=>{
         // The editor reactivates its current tool with synthetic pointers on
         // resize/zoom. Only a real outside pointer should dismiss this menu.
         if(event.isTrusted===false)return;
@@ -3628,10 +3632,12 @@
         if(suppressTimer!==null)view.clearTimeout(suppressTimer);
         suppressTimer=view.setTimeout(()=>{suppressOutsideClick=false;backdrop.hidden=true;suppressTimer=null;},1000);
       },true);
-      doc.addEventListener('pointerup',event=>{if(!suppressOutsideClick)return;backdrop.hidden=true;event.preventDefault();event.stopImmediatePropagation();},true);
-      doc.addEventListener('pointercancel',()=>{if(suppressOutsideClick)backdrop.hidden=true;},true);
-      doc.addEventListener('click',event=>{if(!suppressOutsideClick)return;suppressOutsideClick=false;backdrop.hidden=true;if(suppressTimer!==null)view.clearTimeout(suppressTimer);suppressTimer=null;event.preventDefault();event.stopImmediatePropagation();},true);
+      d.addEventListener('pointerup',event=>{if(!suppressOutsideClick)return;backdrop.hidden=true;event.preventDefault();event.stopImmediatePropagation();},true);
+      d.addEventListener('pointercancel',()=>{if(suppressOutsideClick)backdrop.hidden=true;},true);
+      d.addEventListener('click',event=>{if(!suppressOutsideClick)return;suppressOutsideClick=false;backdrop.hidden=true;if(suppressTimer!==null)view.clearTimeout(suppressTimer);suppressTimer=null;event.preventDefault();event.stopImmediatePropagation();},true);
+      d.addEventListener('keydown',event=>{if(event.key!=='Escape'||menu.hidden||!isShown())return;event.preventDefault();event.stopImmediatePropagation();close({focus:true});},true);
     }
+    watch(doc);
     return Object.freeze({trigger,menu,backdrop,sync,setGroupLabel,open,close,isOpen:()=>!menu.hidden});
   }
   function mount() {
