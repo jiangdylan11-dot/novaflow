@@ -57,7 +57,7 @@ function test(name, fn) {
   try { fn(); passed++; console.log('ok  ', name) } catch (e) { console.log('FAIL', name, '\n     ', e.message); process.exitCode = 1 }
 }
 
-const wheelPath = path.join(ROOT, 'particle-editor/debug-assets/wheelspin-local/wheelspin.json')
+const wheelPath = path.join(ROOT, 'novaflow-web/tests/fixtures/spine-debug/wheelspin.json')
 const wheel = JSON.parse(fs.readFileSync(wheelPath, 'utf8'))
 
 test('wheelspin (4.0): converted to 3.8, every animation plays the same in the 3.8 runtime', () => {
@@ -159,7 +159,7 @@ test('4.1 sequences + attachment timelines, 4.2 physics + inherit: kept for the 
 })
 
 test('a 3.8 project exported as 4.0 / 4.1 / 4.2: loads in the 4.0 runtime and poses the same', () => {
-  const wild = JSON.parse(fs.readFileSync(path.join(ROOT, 'particle-editor/debug-assets/debug-assets/wild/wild.json'), 'utf8'))
+  const wild = JSON.parse(fs.readFileSync(path.join(ROOT, 'novaflow-web/tests/fixtures/spine-debug/wild.json'), 'utf8'))
   const a = load(S38, wild)
   for (const target of ['4.0', '4.1', '4.2']) {
     const out = V.fromSpine38(wild, target)
@@ -182,7 +182,7 @@ test('a 3.8 project exported as 4.0 / 4.1 / 4.2: loads in the 4.0 runtime and po
 })
 
 test('a 3.7 file (array curves) opens as 3.8 and plays the same', () => {
-  const wild = JSON.parse(fs.readFileSync(path.join(ROOT, 'particle-editor/debug-assets/debug-assets/wild/wild.json'), 'utf8'))
+  const wild = JSON.parse(fs.readFileSync(path.join(ROOT, 'novaflow-web/tests/fixtures/spine-debug/wild.json'), 'utf8'))
   // the same rig written the 3.7 way: curve: [c1, c2, c3, c4]
   const old = JSON.parse(JSON.stringify(wild))
   old.skeleton.spine = '3.7.94'
@@ -196,7 +196,7 @@ test('a 3.7 file (array curves) opens as 3.8 and plays the same', () => {
 })
 
 test('a 3.8 project is left alone', () => {
-  const wild = JSON.parse(fs.readFileSync(path.join(ROOT, 'particle-editor/debug-assets/debug-assets/wild/wild.json'), 'utf8'))
+  const wild = JSON.parse(fs.readFileSync(path.join(ROOT, 'novaflow-web/tests/fixtures/spine-debug/wild.json'), 'utf8'))
   assert(!V.is4(wild))
   assert.deepStrictEqual(V.toSpine38(wild), wild)
   assert.deepStrictEqual(V.fromSpine38(wild), wild)

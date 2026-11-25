@@ -11,7 +11,7 @@
 // went green is reported as FIXED, with a nudge to re-record.
 //
 //   npm test                    every group that needs no running service
-//   npm run test:unit           node:test + vitest only
+//   npm run test:unit           node:test only
 //   npm run test:contracts      static contract scripts only
 //   npm run test:py             python tests only
 //   npm run test:live           the groups that need 4783 / ComfyUI running
@@ -98,20 +98,6 @@ const GROUPS = {
         id: `${DESKTOP_TESTS}/${f}`.replace(/\\/g, "/"),
         exec: () => run(process.execPath, ["--test", path.join(DESKTOP_TESTS, f)], 180000)
       }));
-    }
-  },
-  vitest: {
-    title: "引擎测试 (vitest)",
-    live: false,
-    async collect() {
-      return [{
-        id: "particle-editor/vitest",
-        // Not via npm: Node 24 refuses to spawn a .cmd shim on Windows without a shell,
-        // and going through a shell would need quoting care for no benefit.
-        exec: () => run(process.execPath,
-          [path.join("node_modules", "vitest", "vitest.mjs"), "run"],
-          300000, path.join(repoRoot, "particle-editor"))
-      }];
     }
   },
   py: {

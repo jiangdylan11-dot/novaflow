@@ -62,7 +62,7 @@ function test(name, fn) {
 }
 
 const read = (p) => JSON.parse(fs.readFileSync(p, 'utf8'))
-const wild = read(path.join(ROOT, 'particle-editor/debug-assets/debug-assets/wild/wild.json'))
+const wild = read(path.join(ROOT, 'novaflow-web/tests/fixtures/spine-debug/wild.json'))
 const jiayePath = path.join(ROOT, 'work/skeleton-structure-lab/samples/jiaye/a.json')
 const jiaye = fs.existsSync(jiayePath) ? read(jiayePath) : null
 

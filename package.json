@@ -9,7 +9,7 @@
     "build:renderer": "npm --prefix novaflow-web run build:renderer",
     "sync:runtime": "npm --prefix novaflow-web run build:renderer",
     "test": "npm --prefix novaflow-web test",
-    "test:unit": "node scripts/run-tests.mjs --group unit,vitest",
+    "test:unit": "node scripts/run-tests.mjs --group unit",
     "test:contracts": "node scripts/run-tests.mjs --group contracts",
     "test:py": "node scripts/run-tests.mjs --group py",
     "test:live": "node scripts/run-tests.mjs --group live",

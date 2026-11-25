@@ -36,8 +36,6 @@ desktop.ini
 .vscode/*
 !.vscode/tasks.json
 
-particle-editor/_tmp_ai_seq_verify.mp4
-particle-editor/scripts/verify-ai-video-duration.mjs
 particle-editor-desktop/.localappdata/
 supabase/.temp/
 novaflow-web/supabase/.temp/

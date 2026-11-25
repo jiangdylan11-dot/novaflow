@@ -3,7 +3,6 @@
   "recordedAt": "2026-09-18",
   "groups": [
     "unit",
-    "vitest",
     "py",
     "contracts"
   ],
@@ -24,7 +23,6 @@
     "particle-editor-desktop/tests/ui-design-bridge.test.js",
     "particle-editor-desktop/tests/ui-design-execution-bridge-contract.test.js",
     "particle-editor-desktop/tests/ui-design-quality-review-workflow.test.js",
-    "particle-editor/vitest",
     "scripts/check-ai-seq-animation-perf-contract.mjs",
     "scripts/check-ai-seq-first-frame-mode-contract.mjs",
     "scripts/check-ai-seq-jimeng-r2v-4k.mjs",
