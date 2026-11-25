@@ -36847,6 +36847,10 @@
       } else if (record.attributeName === "style") {
         if (record.target instanceof HTMLElement && NOVAFLOW_SPEC_DESIRED.has(record.target)) touched.add(record.target);
       } else if (NOVAFLOW_SPEC_STATE_ATTRIBUTES.has(record.attributeName)) {
+        // Written again with the value it already had (a title, aria-pressed, the body class,
+        // set on every refresh): nothing a selector reads changed, so no pass. These were most
+        // of the passes on a page switch and kept two to seven a second running on an idle page.
+        if (record.oldValue === record.target.getAttribute(record.attributeName)) continue;
         fullPass = true;
       }
     }
@@ -36874,6 +36878,7 @@
       subtree: true,
       childList: true,
       attributes: true,
+      attributeOldValue: true,
       // Not name/type: the particle page's inputs flip those continuously.
       attributeFilter: ["style", ...NOVAFLOW_SPEC_STATE_ATTRIBUTES]
     });
