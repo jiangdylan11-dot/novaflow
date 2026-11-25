@@ -67,8 +67,10 @@ test('batch UI requires the active target skin and gives a selection hint',()=>{
  const start=src.indexOf('  const hasPlaceholderTarget'),end=src.indexOf('  /** The picked image',start),part=src.slice(start,end)
  assert.ok(part.includes('function multiAttachmentBody'))
  const json=fixture(),state={json,skin:'default'},items=[{skin:'default',slot:'A',name:'image0'}]; let button
- const ctx={state,Ops,selectedAttachments:()=>items,skinOf:n=>skin(json,n),duplicateAttachments:()=>{},deleteSelection:()=>{},batchConvertToPlaceholders:()=>{},h:()=>({}),ibtn:()=>({}),btn:(label,fn,options)=>(button=options,{})}
+ const ctx={state,Ops,selectedAttachments:()=>items,skinOf:n=>skin(json,n),duplicateAttachments:()=>{},deleteSelection:()=>{},batchConvertToPlaceholders:()=>{},h:()=>({}),ibtn:()=>({}),btn:(label,fn,options)=>(button=options,{}),checks:[],check:(label)=>(ctx.checks.push(label),{querySelector:()=>null})}
  vm.runInNewContext(part+'\nmultiAttachmentBody()',ctx);assert.equal(button.disabled,true);assert.match(button.title,/先选择目标非 default 皮肤/)
+ // multi-edit offers the shared 导出 / 网格 boxes (images only for 网格)
+ assert.deepEqual(ctx.checks,['导出','网格'])
  state.skin='chosen';vm.runInNewContext('multiAttachmentBody()',ctx);assert.equal(button.disabled,false)
  state.skin='missing';vm.runInNewContext('multiAttachmentBody()',ctx);assert.equal(button.disabled,true)
 })

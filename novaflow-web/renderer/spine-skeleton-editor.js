@@ -11605,6 +11605,28 @@
   /** 转为皮肤占位符 writes into the current skin only, so that skin must be a real non-default one. */
   const hasPlaceholderTarget = () => state.skin !== 'default' && !!skinOf(state.skin)
 
+  /** Spine's multi-edit: 导出 / 网格 act on every picked attachment; a mixed pick shows the box half-ticked. */
+  function multiAttachmentChecks(list) {
+    const tri = (label, vals, onChange, title) => {
+      const on = vals.filter(Boolean).length
+      const c = check(label, on === vals.length, onChange, { title })
+      const i = c.querySelector('input'); if (i) i.indeterminate = on > 0 && on < vals.length
+      return c
+    }
+    const typeOf = (a) => skinOf(a.skin)?.attachments[a.slot]?.[a.name]?.type || 'region'
+    const imgs = list.filter((a) => ['region', 'mesh'].includes(typeOf(a)))
+    const n = list.length
+    return h('div', { class: 'checks' },
+      tri('导出', list.map((a) => Ops.isExported(state.json, a.skin, a.slot, a.name)),
+        (v) => edit(v ? `${n} 个附件会导出` : `${n} 个附件不导出（工程里还在）`, (j) => list.reduce((r, a) => Ops.setAttachmentExport(r.json, a.skin, a.slot, a.name, v), { json: j })),
+        '不勾 = 留在工程里，导出时不带它'),
+      imgs.length ? tri('网格', imgs.map((a) => typeOf(a) === 'mesh'), (v) => {
+        const todo = imgs.filter((a) => (typeOf(a) === 'mesh') !== v)
+        edit(v ? `已把 ${todo.length} 个附件转成网格` : `已把 ${todo.length} 个附件转回图片（网格和变形关键帧去掉）`,
+          (j) => todo.reduce((r, a) => v ? Ops.regionToMesh(r.json, a.skin, a.slot, a.name) : Ops.meshToRegion(r.json, a.skin, a.slot, a.name), { json: j }))
+      }, `勾 = 选中的 ${imgs.length} 个图片全部转成网格；不勾 = 全部转回普通图片`) : null)
+  }
+
   function multiAttachmentBody() {
     const list = selectedAttachments()
     const canCopy = list.every((a) => !Ops.isPlaceholder(state.json, a.slot, a.name))
@@ -11616,8 +11638,8 @@
     return [h('div', { class: 'name-row' }, h('span', { class: 'nm' }, `${list.length} 个附件`),
       canCopy ? ibtn('copy', `复制这 ${list.length} 个附件（Ctrl+D）`, duplicateAttachments) : null,
       ibtn('trash', `删除这 ${list.length} 个附件（Delete）`, deleteSelection)),
+    multiAttachmentChecks(list),
     h('div', { class: 'hint' }, 'Ctrl 点选加选 / 取消，Shift 连选，Ctrl+A 全选当前插槽的附件。'),
-    h('div', { class: 'hint' }, list.map((a) => h('div', {}, a.name))),
     h('div', { class: 'btns' }, btn('\u8f6c\u4e3a\u76ae\u80a4\u5360\u4f4d\u7b26', batchConvertToPlaceholders, { full: true, disabled: !canConvert,
       title: canConvert ? `每个附件各转为一个占位符，只放进皮肤 ${state.skin}` : !hasTarget ? '先选择目标非 default 皮肤' : '\u53ea\u80fd\u9009\u62e9 default \u76ae\u80a4\u4e2d\u53ef\u8f6c\u6362\u7684\u666e\u901a\u9644\u4ef6' }))]
   }
