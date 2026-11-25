@@ -117,10 +117,16 @@
     headersTop.append(addVideo, addAudio);
     headers.appendChild(headersTop);
     const headerList = document.createElement('div'); headerList.className = 'nf-tl-header-list'; headers.appendChild(headerList);
+    // The canvas is only as big as the visible window (as 动画's dopesheet): it sits sticky at the
+    // scroller's top-left inside a content box as big as the whole timeline, so the native
+    // scrollbars still work, the ruler is painted at the top whatever the vertical scroll, and a
+    // long project at a high zoom never asks for a canvas past the browser's size limit.
     const scroller = document.createElement('div'); scroller.className = 'nf-tl-scroller';
+    const content = document.createElement('div'); content.className = 'nf-tl-content';
+    const view = document.createElement('div'); view.className = 'nf-tl-view';
     const canvas = document.createElement('canvas'); canvas.className = 'nf-tl-canvas';
-    scroller.appendChild(canvas);
-    const playheadEl = document.createElement('div'); playheadEl.className = 'nf-tl-playhead'; scroller.appendChild(playheadEl);
+    const playheadEl = document.createElement('div'); playheadEl.className = 'nf-tl-playhead';
+    view.append(canvas, playheadEl); content.appendChild(view); scroller.appendChild(content);
     wrap.appendChild(headers); wrap.appendChild(scroller);
     host.appendChild(wrap);
 
@@ -433,18 +439,27 @@
     function timeToX(t) { return Math.round(t * state.zoom); }
     function xToTime(x) { return x / state.zoom; }
     function laneTop(index) { return RULER_H + index * (LANE_H + LANE_GAP); }
-    function contentWidth() { return Math.max(scroller.clientWidth, timeToX(projectEnd() + 30)); }
-    function contentHeight() { return Math.max(scroller.clientHeight, RULER_H + state.tracks.length * (LANE_H + LANE_GAP) + 20); }
+    // viewport size and scroll offsets, kept from the resize observer / scroll event so the
+    // playback clock never reads layout (a forced layout per tick on this page is what lagged)
+    const vp = { w: 0, h: 0, left: 0, top: 0 };
+    function measureViewport() { vp.w = scroller.clientWidth; vp.h = scroller.clientHeight; vp.left = scroller.scrollLeft; vp.top = scroller.scrollTop; }
+    function contentWidth() { return Math.max(vp.w, timeToX(projectEnd() + 30)); }
+    function contentHeight() { return Math.max(vp.h, RULER_H + state.tracks.length * (LANE_H + LANE_GAP) + 20); }
 
     let drawQueued = false;
+    let contentSize = '';
     function layout() {
       const dpr = root.devicePixelRatio || 1;
       const w = contentWidth(), h = contentHeight();
-      const W = Math.round(w * dpr), H = Math.round(h * dpr);
+      const size = w + 'x' + h;
+      if (size !== contentSize) { contentSize = size; content.style.width = w + 'px'; content.style.height = h + 'px'; }
+      const vw = Math.max(1, vp.w), vh = Math.max(1, vp.h);
+      const W = Math.round(vw * dpr), H = Math.round(vh * dpr);
       if (canvas.width !== W || canvas.height !== H) {
-        canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+        view.style.width = vw + 'px'; view.style.height = vh + 'px';
+        canvas.style.width = vw + 'px'; canvas.style.height = vh + 'px';
         canvas.width = W; canvas.height = H;
-        playheadEl.style.height = h + 'px';
+        playheadEl.style.height = vh + 'px';
         // a resized canvas is blank until painted: paint now, not a task later
         drawQueued = false; paint();
         return;
@@ -460,47 +475,62 @@
     function paint() {
       const g = canvas.getContext('2d');
       const dpr = root.devicePixelRatio || 1;
-      const w = canvas.width / dpr, h = canvas.height / dpr;
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.fillStyle = COLORS.bg; g.fillRect(0, 0, w, h);
+      const vw = canvas.width / dpr, vh = canvas.height / dpr;
+      const sx = vp.left, sy = vp.top;
+      // everything below the ruler is drawn in content coordinates, shifted by the scroll
+      g.setTransform(dpr, 0, 0, dpr, -sx * dpr, -sy * dpr);
+      const x0 = sx, x1 = sx + vw, w = x1, h = sy + vh;
+      g.fillStyle = COLORS.bg; g.fillRect(x0, sy, vw, vh);
       state.tracks.forEach((track, i) => {
+        const top = laneTop(i);
+        if (top > h || top + LANE_H < sy) return;
         g.fillStyle = track.kind === 'audio' ? COLORS.laneAudio : (i % 2 ? COLORS.laneAlt : COLORS.lane);
-        g.fillRect(0, laneTop(i), w, LANE_H);
+        g.fillRect(x0, top, vw, LANE_H);
       });
       const unit = gridUnit();
+      const tFirst = Math.floor(xToTime(x0) / unit) * unit;
       g.strokeStyle = COLORS.grid; g.lineWidth = 1;
-      for (let t = 0; t * state.zoom < w; t += unit) {
+      for (let t = tFirst; t * state.zoom < w; t += unit) {
         const x = timeToX(t) + 0.5;
-        g.beginPath(); g.moveTo(x, RULER_H); g.lineTo(x, h); g.stroke();
+        g.beginPath(); g.moveTo(x, sy + RULER_H); g.lineTo(x, h); g.stroke();
       }
       state.tracks.forEach((track, i) => {
-        for (const clip of track.clips) paintClip(g, clip, track, laneTop(i));
+        const top = laneTop(i);
+        if (top > h || top + LANE_H < sy + RULER_H) return;
+        for (const clip of track.clips) {
+          if (timeToX(clip.start) > x1 || timeToX(clip.start + clip.length) < x0) continue;
+          paintClip(g, clip, track, top, x0, x1);
+        }
       });
       if (drag && snapHint !== null) {
         const x = timeToX(snapHint) + 0.5;
         g.strokeStyle = COLORS.snapLine; g.setLineDash([4, 3]);
-        g.beginPath(); g.moveTo(x, RULER_H); g.lineTo(x, h); g.stroke(); g.setLineDash([]);
+        g.beginPath(); g.moveTo(x, sy + RULER_H); g.lineTo(x, h); g.stroke(); g.setLineDash([]);
       }
       if (drag && drag.kind === 'marquee' && drag.moved) {
-        const bx = Math.min(drag.x0, drag.x1), by = Math.max(RULER_H, Math.min(drag.y0, drag.y1));
+        const bx = Math.min(drag.x0, drag.x1), by = Math.max(sy + RULER_H, Math.min(drag.y0, drag.y1));
         g.fillStyle = 'rgba(30,166,114,0.12)'; g.fillRect(bx, by, Math.abs(drag.x1 - drag.x0), Math.max(drag.y0, drag.y1) - by);
         g.strokeStyle = '#1EA672'; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, Math.abs(drag.x1 - drag.x0), Math.max(drag.y0, drag.y1) - by);
       }
-      g.fillStyle = COLORS.ruler; g.fillRect(0, 0, w, RULER_H);
+      // the ruler stays at the top of the window: only the horizontal scroll moves it
+      g.setTransform(dpr, 0, 0, dpr, -sx * dpr, 0);
+      g.fillStyle = COLORS.ruler; g.fillRect(x0, 0, vw, RULER_H);
       g.fillStyle = COLORS.rulerText; g.font = '10px system-ui, sans-serif'; g.textBaseline = 'top';
       g.strokeStyle = COLORS.tick;
       const labelEvery = unit * (unit * state.zoom < 46 ? Math.ceil(46 / (unit * state.zoom)) : 1);
-      for (let t = 0; t * state.zoom < w; t += unit) {
+      for (let t = Math.max(0, Math.floor(xToTime(x0 - 60) / labelEvery) * labelEvery); t * state.zoom < w; t += unit) {
         const x = timeToX(t) + 0.5;
         const major = Math.abs(t / labelEvery - Math.round(t / labelEvery)) < 1e-6;
         g.beginPath(); g.moveTo(x, major ? RULER_H - 10 : RULER_H - 5); g.lineTo(x, RULER_H); g.stroke();
         if (major) g.fillText(formatTime(t), x + 3, 4);
       }
-      g.strokeStyle = COLORS.grid; g.beginPath(); g.moveTo(0, RULER_H - 0.5); g.lineTo(w, RULER_H - 0.5); g.stroke();
+      g.strokeStyle = COLORS.grid; g.beginPath(); g.moveTo(x0, RULER_H - 0.5); g.lineTo(w, RULER_H - 0.5); g.stroke();
       positionPlayhead();
     }
-    function paintClip(g, clip, track, top) {
+    function paintClip(g, clip, track, top, visL, visR) {
       const x = timeToX(clip.start), wpx = Math.max(2, timeToX(clip.start + clip.length) - x);
+      // per-pixel / per-tile work only over the part of the clip in the window
+      const pxFrom = Math.max(0, Math.floor((visL === undefined ? x : visL) - x)), pxTo = Math.min(wpx, Math.ceil((visR === undefined ? x + wpx : visR) - x));
       const isAudio = clip.kind === 'audio';
       const pal = isAudio ? (track.mute ? COLORS.clipMuted : COLORS.audio) : ((track.visible && clip.visible) ? COLORS.clip : COLORS.clipMuted);
       const selected = state.picked.has(clip.id) || clip.id === state.selected;
@@ -510,7 +540,7 @@
         // waveform over the source window
         const mid = top + 2 + (LANE_H - 4) / 2, amp = (LANE_H - 4) / 2 - 3;
         g.fillStyle = pal[1];
-        for (let px = 0; px < wpx; px += 1) {
+        for (let px = pxFrom; px < pxTo; px += 1) {
           const srcT = clip.offset + xToTime(px) * rateOf(clip);
           const bin = Math.min(peaks.length - 1, Math.max(0, Math.floor(srcT / clip.source.durationSec * peaks.length)));
           const v = peaks[bin] * amp;
@@ -522,7 +552,7 @@
       if (strip && strip.frames.length) {
         const fh = LANE_H - 4, fw = Math.max(8, Math.round(fh * strip.aspect));
         g.save(); g.beginPath(); g.rect(x, top + 2, wpx, fh); g.clip();
-        for (let px = 0; px < wpx; px += fw) {
+        for (let px = Math.floor(pxFrom / fw) * fw; px < pxTo; px += fw) {
           const srcT = clip.isImage ? 0 : clip.offset + xToTime(px + fw / 2) * rateOf(clip);
           let best = strip.frames[0];
           for (const f of strip.frames) if (Math.abs(f.t - srcT) < Math.abs(best.t - srcT)) best = f;
@@ -552,10 +582,16 @@
       g.save(); g.beginPath(); g.rect(x, top, wpx, LANE_H); g.clip();
       g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(x, top + LANE_H - 18, wpx, 16);
       g.fillStyle = COLORS.text; g.font = '11px system-ui, sans-serif'; g.textBaseline = 'bottom';
-      g.fillText(clip.name + '  ' + formatTime(clip.length) + (Math.abs(rateOf(clip) - 1) > 0.005 ? '  ×' + rateOf(clip).toFixed(2) : '') + (clip.source.hasAudio && !track.mute && !isAudio && !clip.audioDetached ? '  ♪' : '') + (clip.mask && clip.maskRevision > 0 ? '  蒙版' : ''), x + 6, top + LANE_H - 4);
+      // the name stays readable when the clip's start is scrolled off to the left
+      const labelX = Math.max(x, Math.min((visL === undefined ? x : visL), x + wpx - 60));
+      g.fillText(clip.name + '  ' + formatTime(clip.length) + (Math.abs(rateOf(clip) - 1) > 0.005 ? '  ×' + rateOf(clip).toFixed(2) : '') + (clip.source.hasAudio && !track.mute && !isAudio && !clip.audioDetached ? '  ♪' : '') + (clip.mask && clip.maskRevision > 0 ? '  蒙版' : ''), labelX + 6, top + LANE_H - 4);
       g.restore();
     }
-    function positionPlayhead() { playheadEl.style.left = (timeToX(state.playhead) - 1) + 'px'; }
+    let playheadLeft = '';
+    function positionPlayhead() {
+      const left = (timeToX(state.playhead) - 1 - vp.left) + 'px';
+      if (left !== playheadLeft) { playheadLeft = left; playheadEl.style.transform = 'translateX(' + left + ')'; }
+    }
     function formatTime(t) {
       const s = Math.max(0, t);
       const m = Math.floor(s / 60), sec = s - m * 60;
@@ -564,8 +600,8 @@
 
     // ---- mouse ----------------------------------------------------------------------
     let drag = null;
-    function hit(px, py) {
-      if (py < RULER_H) return { kind: 'ruler' };
+    function hit(px, py, vy) {
+      if ((vy === undefined ? py : vy) < RULER_H) return { kind: 'ruler' };
       for (let i = 0; i < state.tracks.length; i += 1) {
         const top = laneTop(i);
         if (py < top || py > top + LANE_H) continue;
@@ -588,16 +624,18 @@
       return { kind: 'empty' };
     }
     function cursorFor(h) { return { ruler: 'col-resize', fadeIn: 'ew-resize', fadeOut: 'ew-resize', trimStart: 'ew-resize', trimEnd: 'ew-resize', move: 'grab' }[h.kind] || 'default'; }
-    function pointer(event) { const r = canvas.getBoundingClientRect(); return { x: event.clientX - r.left, y: event.clientY - r.top }; }
+    // content coordinates (x, y) plus the y inside the window (vy, for the fixed ruler)
+    function pointer(event) { const r = canvas.getBoundingClientRect(); const vy = event.clientY - r.top; return { x: event.clientX - r.left + vp.left, y: vy + vp.top, vy }; }
     canvas.addEventListener('pointermove', (event) => {
       if (drag) return;
       const p = pointer(event);
-      canvas.style.cursor = cursorFor(hit(p.x, p.y));
+      const cursor = cursorFor(hit(p.x, p.y, p.vy));
+      if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
     });
     canvas.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       const p = pointer(event);
-      const h = hit(p.x, p.y);
+      const h = hit(p.x, p.y, p.vy);
       try { canvas.setPointerCapture(event.pointerId); } catch (_) { /* synthetic pointer */ }
       if (h.kind === 'ruler') {
         seek(snapTime(xToTime(p.x)));
@@ -738,7 +776,26 @@
         scroller.scrollLeft = Math.max(0, timeToX(tAt) - (event.clientX - scroller.getBoundingClientRect().left));
       }
     }, { passive: false });
-    scroller.addEventListener('scroll', () => { headerList.style.transform = 'translateY(' + (-scroller.scrollTop) + 'px)'; });
+    // one vertical scroll for both columns: the header rows follow the lanes, and a wheel over
+    // the header column scrolls the lanes (the column itself never scrolls)
+    function syncHeaderScroll() { headerList.style.transform = 'translateY(' + (-vp.top) + 'px)'; }
+    scroller.addEventListener('scroll', () => {
+      const top = scroller.scrollTop, left = scroller.scrollLeft;
+      if (top === vp.top && left === vp.left) return;
+      const vertical = top !== vp.top;
+      vp.top = top; vp.left = left;
+      if (vertical) syncHeaderScroll();
+      drawQueued = false; paint();
+    }, { passive: true });
+    headers.addEventListener('wheel', (event) => {
+      if (event.ctrlKey) return;
+      event.preventDefault();
+      scroller.scrollTop += event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+    }, { passive: false });
+    // focusing a lower track's name input would scroll the clipped column on its own
+    headers.addEventListener('scroll', () => { if (headers.scrollTop || headers.scrollLeft) { headers.scrollTop = 0; headers.scrollLeft = 0; } });
+    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { measureViewport(); syncHeaderScroll(); layout(); }) : null;
+    if (resizeObserver) resizeObserver.observe(scroller);
 
     // drop a resource onto a lane
     scroller.addEventListener('dragover', (event) => { if (dropPayload(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } });
@@ -808,7 +865,7 @@
     function restartIfPlaying() { if (state.playing) { const t = state.playhead; pause(); state.playhead = t; play(); } }
     function keepPlayheadVisible() {
       const x = timeToX(state.playhead);
-      const left = scroller.scrollLeft, w = scroller.clientWidth;
+      const left = vp.left, w = vp.w;
       if (x > left + w - 40) scroller.scrollLeft = x - 40;
       else if (x < left) scroller.scrollLeft = Math.max(0, x - 40);
     }
@@ -838,7 +895,7 @@
     function setZoom(z) { state.zoom = clamp(z, MIN_ZOOM, MAX_ZOOM); layout(); onChange('zoom'); }
     function fitToWindow() {
       const end = Math.max(1, projectEnd());
-      setZoom((scroller.clientWidth - 24) / end);
+      setZoom((vp.w - 24) / end);
       scroller.scrollLeft = 0;
     }
     function changed() { syncHeaderIcons(); onChange('model'); }
@@ -871,11 +928,12 @@
       setSnap(v) { state.snap = Boolean(v); onChange('snap'); },
       setZoom, fitToWindow, zoom: () => state.zoom,
       projectEnd, playhead: () => state.playhead, formatTime, activeClips, allClips,
-      layout, draw,
+      layout, draw, syncHeaderIcons,
       commitEdit({tracksChanged=false}={}) { if(tracksChanged)renderHeaders();layout(); changed(); restartIfPlaying(); },
       clipCount: () => state.tracks.reduce((n, t) => n + t.clips.length, 0),
-      destroy() { pause(); document.removeEventListener('drop', onLaneDrop, true); wrap.remove(); }
+      destroy() { pause(); if (resizeObserver) resizeObserver.disconnect(); document.removeEventListener('drop', onLaneDrop, true); wrap.remove(); }
     };
+    measureViewport();
     if (!state.tracks.length) { addTrack(null, 'video'); addTrack(null, 'video'); addTrack(null, 'audio'); select(null); }
     return api;
   }

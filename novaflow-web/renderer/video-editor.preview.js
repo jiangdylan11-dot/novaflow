@@ -12,7 +12,16 @@
   if (root.NovaFlowVideoEditorPreview) return;
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const SYNC_DRIFT = 0.08;
+  // How far a playing <video> may drift from the clock before it is re-seeked. A seek drops the
+  // element to "no current frame" for a few frames, which painted as a black flash; the clock and
+  // the decoder drift a little all the time, so only a real slip is corrected.
+  const SYNC_DRIFT = 0.3;
+  // A clip about to start is loaded and parked on its first frame this far ahead, so it shows at
+  // once instead of a blank frame while its decoder spins up.
+  const PRELOAD_AHEAD = 1.2;
+  // While a shown clip has no frame (seeking, still loading), the stage keeps its last picture
+  // instead of painting black, for at most this long.
+  const HOLD_LAST_FRAME_MS = 600;
 
   function mount(options) {
     const host = options.host;
@@ -38,16 +47,23 @@
     let drawQueued = false;
     let onZoom = options.onZoomPercent || (() => {});
 
-    function resize() {
+    function resize(sync) {
       const dpr = root.devicePixelRatio || 1;
       const w = Math.max(1, host.clientWidth), h = Math.max(1, host.clientHeight);
-      canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
-      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+      const W = Math.round(w * dpr), H = Math.round(h * dpr);
+      let cleared = false;
+      // only a real size change touches the canvas: assigning width clears it
+      if (canvas.width !== W || canvas.height !== H) {
+        canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+        canvas.width = W; canvas.height = H; cleared = true;
+      }
       const project = editor.state.canvas;
       const pad = 16;
       const fitScale = Math.min((w - pad * 2) / project.width, (h - pad * 2) / project.height);
       fit = { scale: fitScale, originX: (w - project.width * fitScale) / 2, originY: (h - project.height * fitScale) / 2 };
       applyView();
+      // a cleared canvas is blank until painted: paint now, not a task later (the resize flash)
+      if (cleared && sync) { drawQueued = false; lastPaintOk = 0; paint(); }
     }
     function applyView() {
       const project = editor.state.canvas;
@@ -71,7 +87,7 @@
       applyView();
     }
     function fitToViewport() { view = { zoom: 1, panX: 0, panY: 0 }; resize(); }
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => resize(true)) : null;
     if (ro) ro.observe(host);
 
     function recordFor(entry) {
@@ -90,8 +106,8 @@
         video.playsInline = true; video.preload = 'auto'; video.crossOrigin = 'anonymous';
         video.src = entry.clip.source.url;
         record = { video, clipId: entry.clip.id, hasFrame: false, lastSeek: -1 };
-        video.addEventListener('seeked', () => { record.hasFrame = true; if (!playing) draw(); });
-        video.addEventListener('loadeddata', () => { record.hasFrame = true; if (!playing) draw(); });
+        video.addEventListener('seeked', () => { record.hasFrame = true; draw(); });
+        video.addEventListener('loadeddata', () => { record.hasFrame = true; draw(); });
         videos.set(entry.clip.id, record);
       }
       record.video.muted = entry.kind === 'audio' ? Boolean(entry.track.mute) : !(entry.clip.source.hasAudio && !entry.track.mute && !entry.clip.audioDetached);
@@ -130,7 +146,20 @@
         } else setVideoTime(video, entry.sourceTime);
       }
       for (const [id, record] of videos) if (!record.isImage && !activeIds.has(id) && !record.video.paused) record.video.pause();
+      if (playing) preloadUpcoming(t, activeIds);
       draw();
+    }
+    // the clips that start within PRELOAD_AHEAD: their element exists and sits on the first frame
+    function preloadUpcoming(t, activeIds) {
+      for (const track of editor.state.tracks) {
+        if (track.kind !== 'audio' && !track.visible) continue;
+        for (const clip of track.clips) {
+          if (activeIds.has(clip.id) || clip.isImage || clip.start < t || clip.start > t + PRELOAD_AHEAD) continue;
+          if (track.kind !== 'audio' && !clip.visible) continue;
+          const record = recordFor({ clip, track, kind: clip.kind, gain: 0 });
+          if (record.video.paused) setVideoTime(record.video, clip.offset);
+        }
+      }
     }
     function setPlaying(value) {
       playing = Boolean(value);
@@ -153,21 +182,40 @@
       drawQueued = true;
       setTimeout(() => { drawQueued = false; paint(); }, 0);
     }
-    function paint() {
-      const dpr = root.devicePixelRatio || 1;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // the host's own colour, so the board's 深色 / 白色 / 灰色 backdrop toggle still shows through
+    // the host's own colour, so the board's 深色 / 白色 / 灰色 backdrop toggle still shows through;
+    // read once and again only when the board colour changes (refreshBackdrop) - two
+    // getComputedStyle calls per played frame forced a style pass of the whole page
+    let backdrop = '';
+    function refreshBackdrop() {
       const win = host.ownerDocument.defaultView || root;
       const viewport = host.closest('[data-novaflow-ai-preview-bg]') || host.ownerDocument.querySelector('[data-novaflow-ai-preview-bg]');
       const boardColor = viewport ? win.getComputedStyle(viewport).getPropertyValue('--novaflow-ai-preview-color').trim() : '';
-      ctx.fillStyle = boardColor || win.getComputedStyle(host).backgroundColor || '#242424'; ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-      ctx.fillStyle = '#000'; ctx.fillRect(stage.originX, stage.originY, stage.width, stage.height);
-      ctx.save(); ctx.beginPath(); ctx.rect(stage.originX, stage.originY, stage.width, stage.height); ctx.clip();
+      backdrop = boardColor || win.getComputedStyle(host).backgroundColor || '#242424';
+    }
+    let lastPaintOk = 0;
+    function paint() {
+      const dpr = root.devicePixelRatio || 1;
       const active = editor.activeClips(time);
+      // a shown clip without a frame yet (a seek, a clip just starting): keep the last picture
+      // for a moment rather than paint the frame without it (the playback flicker)
+      const missing = active.some((entry) => {
+        if (entry.kind === 'audio') return false;
+        const record = videos.get(entry.clip.id);
+        return !record || (record.isImage ? !record.hasFrame : (record.video.readyState < 2 || record.video.seeking));
+      });
+      const now = performance.now();
+      if (missing && lastPaintOk && now - lastPaintOk < HOLD_LAST_FRAME_MS) return;
+      if (!missing) lastPaintOk = now;
+      if (!backdrop) refreshBackdrop();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = backdrop; ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+      // no black plate under the frame: the board looks as it does in the other sections (its own
+      // backdrop colour, the thin frame outline below); export keeps its own background
+      ctx.save(); ctx.beginPath(); ctx.rect(stage.originX, stage.originY, stage.width, stage.height); ctx.clip();
       for (const entry of active) {
         if (entry.kind === 'audio') continue;
         const record = videos.get(entry.clip.id);
-        if (!record || (record.isImage ? !record.hasFrame : record.video.readyState < 2)) continue;
+        if (!record || (record.isImage ? !record.hasFrame : (record.video.readyState < 2 || record.video.seeking))) continue;
         const g = geometry(entry.clip);
         const maskCanvas = entry.clip.mask && entry.clip.maskRevision > 0 ? entry.clip.mask.getCanvas() : (maskEditing && maskEditing.clipId === entry.clip.id ? maskEditing.surface.getCanvas() : null);
         ctx.globalAlpha = entry.gain == null ? 1 : entry.gain;
@@ -330,7 +378,7 @@
 
     resize();
     return {
-      canvas, tick, setPlaying, draw, resize, fitToViewport, setViewZoom, viewZoom: () => view.zoom, stageMetrics: () => ({ ...stage }), setMaskEditing, updateMaskBrush, isMaskEditing: () => Boolean(maskEditing),
+      canvas, tick, setPlaying, draw, resize, refreshBackdrop() { refreshBackdrop(); draw(); }, fitToViewport, setViewZoom, viewZoom: () => view.zoom, stageMetrics: () => ({ ...stage }), setMaskEditing, updateMaskBrush, isMaskEditing: () => Boolean(maskEditing),
       refresh() { dropStale(); tick(editor.playhead()); },
       destroy() { document.removeEventListener('drop', onStageDrop, true); if (ro) ro.disconnect(); for (const r of videos.values()) { try { if (!r.isImage) r.video.pause(); } catch (_) { /* fine */ } } videos.clear(); canvas.remove(); }
     };

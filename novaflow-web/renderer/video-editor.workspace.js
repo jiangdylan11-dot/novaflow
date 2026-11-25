@@ -34,7 +34,14 @@
     [${WORKSPACE_ATTRIBUTE}="1"] *,.nf-ve-panel *{box-sizing:border-box}
     [${WORKSPACE_ATTRIBUTE}="1"] button,[${WORKSPACE_ATTRIBUTE}="1"] input,.nf-ve-panel button,.nf-ve-panel input,.nf-ve-panel select{font:inherit;color:inherit}
     [${WORKSPACE_ATTRIBUTE}="1"] button:focus,.nf-ve-panel button:focus,.nf-ve-panel input:focus{outline:0}
-    .nf-vm-body{height:100%;min-height:0;display:grid;grid-template-rows:minmax(120px,1fr) 300px auto;gap:8px;background:#242424}
+    .nf-vm-body{height:100%;min-height:0;display:grid;grid-template-rows:minmax(120px,1fr) var(--nf-ve-timeline-h,300px) auto;gap:8px;background:#242424}
+    .nf-vm-body{grid-template-columns:minmax(0,1fr)}.nf-vm-body > .nf-vm-center > *{grid-column:1}.nf-vm-body > .nf-vm-center > .nf-vm-stage{grid-row:1}.nf-vm-body > .nf-vm-center > .nf-vm-timeline{grid-row:2}.nf-vm-body > .nf-vm-center > .nf-ve-transport{grid-row:3}
+    /* the timeline's top edge drags up / down, as 动画's dopesheet grip: it sits in the gap above the timeline */
+    .nf-ve-split{grid-row:2;align-self:start;position:relative;z-index:6;height:8px;margin-top:-8px;cursor:ns-resize;touch-action:none;outline:none}
+    .nf-ve-split::after{content:"";position:absolute;top:2px;left:calc(50% - 24px);width:48px;height:3px;border-radius:2px;background:#555}
+    .nf-ve-split:hover,.nf-ve-split[data-dragging="1"]{background:#1c4136}
+    .nf-ve-split:hover::after,.nf-ve-split[data-dragging="1"]::after{background:#1EA672}
+    html[data-nf-ve-resizing="1"],html[data-nf-ve-resizing="1"] *{cursor:ns-resize!important;user-select:none!important}
     .nf-vm-center{display:contents}
     .nf-vm-stage{min-width:0;min-height:0;position:relative;overflow:hidden;border-radius:10px;background:var(--novaflow-ai-preview-color,#242424)}
     .nf-vm-stage[data-drop-active="1"]::after{content:"释放以加入画板（起点 = 播放头）";position:absolute;inset:12px;z-index:3;display:flex;align-items:center;justify-content:center;border:2px dashed rgba(91,224,173,.85);border-radius:12px;background:rgba(10,61,44,.48);color:#d9fff0;font-size:13px;font-weight:600;pointer-events:none}
@@ -129,7 +136,7 @@
     /* timeline editor (the 音频 section sheet) */
     .nf-tl{position:absolute;inset:0;display:grid;grid-template-columns:132px minmax(0,1fr)}
     .nf-tl-headers{position:relative;background:#161616;border-right:1px solid #2a2a2a;overflow:hidden}
-    .nf-tl-headers-top{height:24px;line-height:24px;padding:0 6px 0 8px;font-size:11px;color:#8d8d8d;background:#161616;border-bottom:1px solid #2a2a2a;display:flex;align-items:center;gap:4px;white-space:nowrap}
+    .nf-tl-headers-top{position:relative;z-index:2;height:24px;line-height:24px;padding:0 6px 0 8px;font-size:11px;color:#8d8d8d;background:#161616;border-bottom:1px solid #2a2a2a;display:flex;align-items:center;gap:4px;white-space:nowrap}
     .nf-tl-add-track{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;margin-left:auto;height:18px;padding:0 4px;border:1px solid #343434;border-radius:4px;background:#262626;color:#bdbdbd;font-size:11px;line-height:16px;white-space:nowrap;flex:none;cursor:pointer}
     .nf-tl-add-track + .nf-tl-add-track{margin-left:0}.nf-tl-add-track:hover{border-color:#1EA672;color:#9be4cd}
     .nf-tl-header-list{will-change:transform}
@@ -149,8 +156,10 @@
     .nf-tl-track-btns .nf-tl-track-detach{color:#9be4cd;font-weight:400}.nf-tl-track-btns .nf-tl-track-detach:hover{border-color:#1EA672}
     .nf-tl-scroller{position:relative;overflow:auto;background:#1d1d1d}
     .nf-tl-scroller::-webkit-scrollbar{width:8px;height:8px}.nf-tl-scroller::-webkit-scrollbar-thumb{background:#3a3a3a;border-radius:4px}
+    .nf-tl-content{position:relative}
+    .nf-tl-view{position:sticky;top:0;left:0;overflow:hidden}
     .nf-tl-canvas{display:block}
-    .nf-tl-playhead{position:absolute;top:0;width:2px;background:#ef4444;pointer-events:none}
+    .nf-tl-playhead{position:absolute;top:0;left:0;width:2px;background:#ef4444;pointer-events:none;will-change:transform}
     .nf-tl-playhead::before{content:"";position:absolute;left:-4px;top:0;border:5px solid transparent;border-top:8px solid #ef4444}
   `
 
@@ -280,10 +289,14 @@
       <button class="nf-ve-btn" data-act="split" title="在播放头处分割片段（S）">分割</button>
       <button class="nf-ve-btn" data-act="copy" title="复制选中片段到播放头（Ctrl+C / Ctrl+V）">复制</button>
       <button class="nf-ve-btn" data-act="del" title="删除选中片段（Delete）">删除</button>
+      <button class="nf-ve-btn" data-act="detach" title="把选中视频片段的声音拆到音频轨，视频片段变为无声" disabled>分离音轨</button>
       <label class="check"><input type="checkbox" data-act="snap" checked> 吸附</label>
       <div class="zoom">缩放 <input type="range" class="nf-ve-range" data-act="zoom" min="6" max="400" step="1" value="40"></div>`
     timelineCard.title = '快捷键：Shift+画板拖动 锁定水平/垂直 · 方向键 移动 1 像素（Shift 加速至 10 像素） · 空格 播放/暂停 · S 分割 · Delete 删除 · Ctrl+C / Ctrl+V 复制粘贴 · Ctrl+A 全选 · Ctrl/Shift 点选多选 · 空白处拖动框选 · Ctrl+滚轮 缩放时间轴'
-    center.append(stageHost, timelineCard, transport)
+    const splitGrip = el(documentRef, 'div', 'nf-ve-split')
+    splitGrip.setAttribute('role', 'separator'); splitGrip.setAttribute('aria-orientation', 'horizontal')
+    splitGrip.title = '上下拖动调整时间轴高度；双击恢复默认'
+    center.append(stageHost, splitGrip, timelineCard, transport)
     body.appendChild(center)
     // the zoom HUD plate the board shows beside 自动适配
     const zoomReadout = el(documentRef, 'div', 'nf-vm-zoom-readout', '100%')
@@ -356,7 +369,12 @@
       const want = pr && hr && pr.width > 40 && pr.left > hr.left ? Math.max(0, Math.round(hr.right - pr.left + 8)) + 'px' : ''
       if (shell.style.getPropertyValue('right') !== want) { if (want) shell.style.setProperty('right', want, 'important'); else shell.style.removeProperty('right') }
     }
-    const shellRightTimer = windowRef.setInterval(fitShellRight, 250)
+    // a forced layout every 250 ms on this page was part of the lag; follow size changes instead,
+    // with a slow fallback for the resource column moving without resizing the board
+    const shellRightTimer = windowRef.setInterval(fitShellRight, 1500)
+    const shellRightObserver = typeof windowRef.ResizeObserver === 'function' ? new windowRef.ResizeObserver(() => fitShellRight()) : null
+    if (shellRightObserver) { shellRightObserver.observe(previewHost); const panel = documentRef.querySelector('[data-novaflow-ai-resource-sidebar-panel="1"]'); if (panel) shellRightObserver.observe(panel) }
+    windowRef.setTimeout(fitShellRight, 0)
 
     // ---- editor + preview
     const MaskTool = modules.mask
@@ -393,6 +411,49 @@
       },
     })
     fitButton.addEventListener('click', () => preview.fitToViewport())
+
+    // ---- timeline height: drag the grip above it (remembered, double-click = default)
+    const TIMELINE_HEIGHT_KEY = 'nf-ve-timeline-height', TIMELINE_DEFAULT_H = 300
+    let timelinePreferred = TIMELINE_DEFAULT_H, timelineDrag = null
+    try { const saved = Number(windowRef.localStorage?.getItem(TIMELINE_HEIGHT_KEY)); if (Number.isFinite(saved) && saved > 0) timelinePreferred = saved } catch (_) {}
+    function applyTimelineHeight() {
+      // the stage keeps at least 120 px, the timeline at least 110 px
+      const room = body.clientHeight - transport.offsetHeight - 16
+      const max = Math.max(110, room - 120), min = Math.min(110, max)
+      const height = Math.round(Math.max(min, Math.min(max, timelinePreferred)))
+      const value = height + 'px'
+      if (body.style.getPropertyValue('--nf-ve-timeline-h') !== value) body.style.setProperty('--nf-ve-timeline-h', value)
+      return { min, max, height }
+    }
+    function saveTimelineHeight() { try { windowRef.localStorage?.setItem(TIMELINE_HEIGHT_KEY, String(Math.round(timelinePreferred))) } catch (_) {} }
+    function finishTimelineResize() {
+      if (!timelineDrag) return
+      const id = timelineDrag.id
+      timelineDrag = null
+      delete splitGrip.dataset.dragging
+      delete documentRef.documentElement.dataset.nfVeResizing
+      try { if (splitGrip.hasPointerCapture(id)) splitGrip.releasePointerCapture(id) } catch (_) {}
+      saveTimelineHeight()
+    }
+    splitGrip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || timelineDrag) return
+      e.preventDefault()
+      timelineDrag = { id: e.pointerId, y: e.clientY, height: timelineCard.getBoundingClientRect().height }
+      splitGrip.dataset.dragging = '1'
+      documentRef.documentElement.dataset.nfVeResizing = '1'
+      try { splitGrip.setPointerCapture(e.pointerId) } catch (_) {}
+    })
+    splitGrip.addEventListener('pointermove', (e) => {
+      if (!timelineDrag || e.pointerId !== timelineDrag.id) return
+      timelinePreferred = timelineDrag.height + timelineDrag.y - e.clientY
+      timelinePreferred = applyTimelineHeight().height
+    })
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) splitGrip.addEventListener(type, (e) => { if (timelineDrag && e.pointerId === timelineDrag.id) finishTimelineResize() })
+    splitGrip.addEventListener('dblclick', () => { timelinePreferred = TIMELINE_DEFAULT_H; applyTimelineHeight(); saveTimelineHeight() })
+    // a smaller window clamps the timeline without forgetting the height the user picked
+    const timelineResizeObserver = typeof windowRef.ResizeObserver === 'function' ? new windowRef.ResizeObserver(() => applyTimelineHeight()) : null
+    if (timelineResizeObserver) timelineResizeObserver.observe(body)
+    applyTimelineHeight()
     // the runtime lays out every canvas in the preview viewport as the board's own;
     // this attribute is its opt-out (the one 视频合并's canvas used)
     for (const canvas of [preview.canvas, timelineCard.querySelector('.nf-tl-canvas')]) if (canvas) canvas.setAttribute('data-novaflow-ai-video-merge-canvas', '1')
@@ -435,7 +496,7 @@
           const buffer = await audioContext().decodeAudioData(await data.arrayBuffer())
           source.peaks = peaksOf(buffer)
         } catch (_) { source.hasAudio = false }
-        if (alive) { editor.draw(); preview.refresh() }
+        if (alive) { editor.syncHeaderIcons(); editor.draw(); preview.refresh(); syncDetach() }
       })()
       return source
     }
@@ -581,6 +642,7 @@
     // ---- clip panel
     function syncTime() { transport.querySelector('.time').textContent = editor.formatTime(editor.playhead()) + ' / ' + editor.formatTime(editor.projectEnd()) }
     function syncClipBox() {
+      syncDetach()
       const clip = editor.selectedClip()
       $('ve-clip-empty').hidden = Boolean(clip); $('ve-clip-box').hidden = !clip
       if (!clip) return
@@ -623,11 +685,26 @@
 
     // ---- 分离音轨 (track header icon)
     function audioSourceFor(clip) { return { kind: 'audio', url: clip.source.url, durationSec: clip.source.durationSec, width: 0, height: 0, hasAudio: true, peaks: clip.source.peaks || null, blob: clip.source.blob, fileName: clip.source.fileName } }
-    function detachTrack(track) {
+    const canDetach = (c) => Boolean(c && c.kind === 'video' && !c.isImage && c.source.hasAudio && !c.audioDetached)
+    function detachClips(clips) {
       const names = []
-      for (const c of track.clips.filter((x) => x.source.hasAudio && !x.audioDetached && !x.isImage)) { if (editor.detachAudio(c.id, audioSourceFor(c))) names.push(c.name) }
+      for (const c of clips.filter(canDetach)) { if (editor.detachAudio(c.id, audioSourceFor(c))) names.push(c.name) }
       if (names.length) { preview.refresh(); setStatus('已把 ' + names.join('、') + ' 的声音分离到音频轨', false, true) }
+      syncDetach()
+      return names.length
     }
+    function detachSelected() {
+      const picked = editor.pickedClips()
+      const clips = picked.length ? picked : [editor.selectedClip()].filter(Boolean)
+      if (!clips.some(canDetach)) { setStatus('先在时间轴上选中一个带声音的视频片段', true); return }
+      detachClips(clips)
+    }
+    function syncDetach() {
+      const button = transport.querySelector('[data-act="detach"]'); if (!button) return
+      const picked = editor.pickedClips()
+      button.disabled = !(picked.length ? picked : [editor.selectedClip()]).some(canDetach)
+    }
+    function detachTrack(track) { detachClips(track.clips.slice()) }
 
     // ---- 蒙版
     let maskEdit = null
@@ -702,6 +779,7 @@
       else if (act === 'split') { editor.splitAtPlayhead(); preview.refresh() }
       else if (act === 'copy') { if (copySelected()) pasteAtPlayhead() }
       else if (act === 'del') { if (editor.deleteSelected()) preview.refresh() }
+      else if (act === 'detach') detachSelected()
     })
     transport.querySelector('[data-act="snap"]').addEventListener('change', (e) => editor.setSnap(e.target.checked))
     transport.querySelector('[data-act="zoom"]').addEventListener('input', (e) => editor.setZoom(finite(e.target.value, 40)))
@@ -837,7 +915,7 @@
       for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) heading.dispatchEvent(type.startsWith('pointer') && windowRef.PointerEvent ? new windowRef.PointerEvent(type, init) : new windowRef.MouseEvent(type, init))
     })
     // the board's 深色 / 白色 / 灰色 dots: repaint once the runtime has applied the colour
-    const onBoardColor = (event) => { if (event.target instanceof Element && event.target.closest('[data-novaflow-ai-preview-bg-option]')) { windowRef.requestAnimationFrame(() => preview.draw()); windowRef.setTimeout(() => preview.draw(), 120) } }
+    const onBoardColor = (event) => { if (event.target instanceof Element && event.target.closest('[data-novaflow-ai-preview-bg-option]')) { windowRef.requestAnimationFrame(() => preview.refreshBackdrop()); windowRef.setTimeout(() => preview.refreshBackdrop(), 120) } }
     documentRef.addEventListener('click', onBoardColor, true)
 
     const handle = Object.freeze({
@@ -852,6 +930,9 @@
         windowRef.removeEventListener(RESOURCE_IMPORT_EVENT, handleSharedResourceImport)
         windowRef.removeEventListener('keydown', handleKey, true)
         windowRef.clearInterval(shellRightTimer)
+        try { shellRightObserver?.disconnect() } catch (_) {}
+        try { finishTimelineResize() } catch (_) {}
+        try { timelineResizeObserver?.disconnect() } catch (_) {}
         documentRef.removeEventListener('click', onBoardColor, true)
         try { progressUnsubscribe?.() } catch (_) {}
         try { if (maskEdit) endMask(false) } catch (_) {}
