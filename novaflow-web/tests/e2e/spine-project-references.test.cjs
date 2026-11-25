@@ -1009,3 +1009,26 @@ test('one folder pick connects every project of the file, each from the place it
   assert.deepEqual(remembered.sort(), ['key-a', 'key-b'])
   assert.match(f.status.at(-1)[0], /另外 1 个工程也已接上/)
 })
+
+test('one file feeding two one-picture pages refreshes both, and a stuck folder read gives up', async () => {
+  const d = disk(), f = fixture()
+  await d.put('images/e/dark 2.png', 'first')
+  f.state.json = json()
+  f.state.json.skins[0].attachments.pic = { 'dark 2': { path: 'images/e/dark 2', width: 1, height: 1 }, other: { path: 'dark 2', width: 1, height: 1 } }
+  f.state.atlasText = Attach.synthesizeAtlas([{ fileName: 'dark 2.png', name: 'dark 2', width: 1, height: 1 }, { fileName: 'images/e/dark 2.png', name: 'images/e/dark 2', width: 1, height: 1 }])
+  const folder = f.state.imageFolder = f.c.folderFromHandle(d.root, d.root.name)
+  f.state.projectImageRefs = [{ fileName: 'dark 2.png', path: 'images/e/dark 2.png' }, { fileName: 'images/e/dark 2.png', path: 'images/e/dark 2.png' }]
+  for (const fileName of ['dark 2.png', 'images/e/dark 2.png']) f.state.images.set(fileName, { fileName, blob: new Blob(['first']), img: { naturalWidth: 1, naturalHeight: 1 }, sourceFolder: folder, sourcePath: 'images/e/dark 2.png' })
+  await f.c.refreshFolderPictures(f.state, folder)
+  await d.put('images/e/dark 2.png', 'second')
+  await f.c.refreshFolderPictures(f.state, folder)
+  assert.equal(await f.state.images.get('images/e/dark 2.png').blob.text(), 'second', 'the page the mesh shows takes the new pixels')
+  assert.equal(await f.state.images.get('dark 2.png').blob.text(), 'second')
+  const entries = d.root.entries
+  d.root.entries = () => ({ [Symbol.asyncIterator]() { return this }, next: () => new Promise(() => {}) })
+  await assert.rejects(f.c.refreshFolderPictures(f.state, folder), (e) => e.folderTimeout === true)
+  d.root.entries = entries
+  await d.put('images/e/dark 2.png', 'third')
+  await f.c.refreshFolderPictures(f.state, folder)
+  assert.equal(await f.state.images.get('images/e/dark 2.png').blob.text(), 'third', 'the watch recovers after a stuck read')
+})

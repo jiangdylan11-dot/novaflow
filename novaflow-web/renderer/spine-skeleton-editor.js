@@ -3370,6 +3370,15 @@
   // a file replaced while the project is open is 换图 on disk: its attachments take the new size.
   const folderImageVersions = new WeakMap()
   const folderRefreshes = new WeakMap()
+  // Chrome's folder handles can stop answering: every read the folder watch makes gives up after a
+  // few seconds, so one stuck read never stops the 2.5 s refresh for good
+  const FOLDER_READ_MS = 4000
+  function folderRead(promise, ms = FOLDER_READ_MS) {
+    let timer
+    return Promise.race([promise, new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error('读取图片文件夹超时'), { folderTimeout: true })), ms)
+    })]).finally(() => clearTimeout(timer))
+  }
   function withoutAtlasPictures(text, names) {
     return String(text).trim().split(/\r?\n\s*\r?\n/).map((block) => {
       let skip = false, kept = false
@@ -3385,7 +3394,7 @@
   async function refreshFolderPictures(target, folder) {
     const running = folderRefreshes.get(target)
     if (running && running.folder === folder) return running.promise
-    const job = { folder, promise: refreshFolderPicturesNow(target, folder) }
+    const job = { folder, promise: folderRead(refreshFolderPicturesNow(target, folder), 60000) }
     folderRefreshes.set(target, job)
     try { return await job.promise } finally { if (folderRefreshes.get(target) === job) folderRefreshes.delete(target) }
   }
@@ -3401,36 +3410,44 @@
     const updates = [], pageUpdates = [], present = new Set(), aliases = new Map()
     const pageRegions = new Map()
     for (const r of regions.values()) { if (!pageRegions.has(r.page)) pageRegions.set(r.page, []); pageRegions.get(r.page).push(r) }
+    // one file on disk can feed several one-picture pages (images/e/dark 2.png as page "dark 2.png"
+    // and as page "images/e/dark 2.png"): each of them takes the new pixels, not only the last one
     for (const im of target.images.values()) if (im.sourceFolder === folder && im.sourcePath) {
       const group = pageRegions.get(im.fileName) || []
-      if (group.length === 1 && !group[0].rotate && !group[0].x && !group[0].y && group[0].w === group[0].origW && group[0].h === group[0].origH) aliases.set(im.sourcePath, group[0].name)
+      if (group.length === 1 && !group[0].rotate && !group[0].x && !group[0].y && group[0].w === group[0].origW && group[0].h === group[0].origH) {
+        const names = aliases.get(im.sourcePath) || []
+        if (!names.includes(group[0].name)) names.push(group[0].name)
+        aliases.set(im.sourcePath, names)
+      }
     }
     const walk = async (node) => {
-      const list = await node.list()
+      const list = await folderRead(node.list())
       for (const f of list.files) {
         present.add(f.rel)
-        const name = aliases.get(f.rel) || folderPictureName(f)
         const packed = [...target.images.values()].filter((im) => im.sourceFolder === folder && im.sourcePath === f.rel && !aliases.has(f.rel))
         if (packed.length) {
-          const file = await f.file(), stamp = `${file.size}|${file.lastModified}`
+          const file = await folderRead(f.file()), stamp = `${file.size}|${file.lastModified}`
           if (versions.get(f.rel) !== stamp) { const img = await imageFromBlob(file); for (const im of packed) pageUpdates.push(prepareExternalPage({ ...im, img, blob: file, stamp }, atlasText)) }
           continue
         }
-        if (!wanted.has(name)) continue
-        const old = regions.get(name), loaded = old && target.images.get(lower(old.page))
-        if (loaded && loaded.sessionGenerated) continue
-        const ref = folder.recordedPaths && (target.projectImageRefs || []).find((r) => old && lower(r.fileName) === lower(old.page))
-        if (ref && lower(f.rel) !== lower(ref.path || ref.fileName)) continue
-        if (loaded && loaded.sourceFolder === folder && loaded.sourcePath && loaded.sourcePath !== f.rel) continue
-        const file = await f.file(), stamp = `${file.size}|${file.lastModified}`
-        if (versions.get(f.rel) === stamp) continue
-        const reuse = loaded && loaded.sourceFolder === folder && loaded.blob.size === file.size && loaded.blob.lastModified === file.lastModified
-        let blob = file, img = reuse ? loaded.img : await imageFromBlob(blob)
-        let fileName = old && [...regions.values()].filter((r) => r.page === old.page).length === 1 ? old.page : `__foart_folder/${name}.png`
-        while ((!old || fileName !== old.page) && target.images.has(lower(fileName))) fileName = '_' + fileName
-        const prev = loaded && loaded.sourceFolder === folder && loaded.sourcePath === f.rel && loaded.img
-          ? { width: loaded.img.naturalWidth, height: loaded.img.naturalHeight } : null
-        updates.push({ name, rel: f.rel, stamp, fileName, blob, img, prev, pma: loaded && loaded.sourceFolder === folder && loaded.sourcePath === f.rel ? pagePma(target.images, old.page, target.pma) : false })
+        let read = null, decoded = null
+        for (const name of aliases.get(f.rel) || [folderPictureName(f)]) {
+          if (!wanted.has(name)) continue
+          const old = regions.get(name), loaded = old && target.images.get(lower(old.page))
+          if (loaded && loaded.sessionGenerated) continue
+          const ref = folder.recordedPaths && (target.projectImageRefs || []).find((r) => old && lower(r.fileName) === lower(old.page))
+          if (ref && lower(f.rel) !== lower(ref.path || ref.fileName)) continue
+          if (loaded && loaded.sourceFolder === folder && loaded.sourcePath && loaded.sourcePath !== f.rel) continue
+          const file = read || (read = await folderRead(f.file())), stamp = `${file.size}|${file.lastModified}`
+          if (versions.get(f.rel) === stamp) continue
+          const reuse = loaded && loaded.sourceFolder === folder && loaded.blob.size === file.size && loaded.blob.lastModified === file.lastModified
+          let blob = file, img = reuse ? loaded.img : decoded || (decoded = await imageFromBlob(blob))
+          let fileName = old && [...regions.values()].filter((r) => r.page === old.page).length === 1 ? old.page : `__foart_folder/${name}.png`
+          while ((!old || fileName !== old.page) && target.images.has(lower(fileName))) fileName = '_' + fileName
+          const prev = loaded && loaded.sourceFolder === folder && loaded.sourcePath === f.rel && loaded.img
+            ? { width: loaded.img.naturalWidth, height: loaded.img.naturalHeight } : null
+          updates.push({ name, rel: f.rel, stamp, fileName, blob, img, prev, pma: loaded && loaded.sourceFolder === folder && loaded.sourcePath === f.rel ? pagePma(target.images, old.page, target.pma) : false })
+        }
       }
       for (const child of list.dirs) await walk(child)
     }
@@ -9604,7 +9621,7 @@
     if (imgWatch) return
     const names = (l) => l.dirs.map((d) => 'd:' + d.name).concat(l.files.map((f) => 'f:' + f.name)).join('\n')
     imgWatch = setInterval(async () => {
-      if (imgWatchBusy) return
+      if (imgWatchBusy || document.hidden) return
       const folder = state.imageFolder
       if (!state.json || !(folder && folder.live)) { watchImageFolder(false); return }
       imgWatchBusy = true
@@ -9613,8 +9630,8 @@
         await refreshFolderPictures(state, folder)
         for (const path of new Set(['', ...imgTree.nodes.keys()])) {
           let node = folder
-          for (const seg of path.split('/').filter(Boolean)) { const l = await node.list(); node = l.dirs.find((d) => d.name === seg); if (!node) break }
-          const now = names(node ? await node.list() : { dirs: [], files: [] })
+          for (const seg of path.split('/').filter(Boolean)) { const l = await folderRead(node.list()); node = l.dirs.find((d) => d.name === seg); if (!node) break }
+          const now = names(node ? await folderRead(node.list()) : { dirs: [], files: [] })
           if (state.imageFolder !== folder) return
           const cached = imgTree.nodes.get(path)
           const before = imgSeen.names.has(path) ? imgSeen.names.get(path) : cached ? names(cached) : null
@@ -9627,7 +9644,7 @@
             return
           }
         }
-      } catch (error) { status('图片文件夹刷新失败：' + (error.message || error), 'error') }
+      } catch (error) { if (!error.folderTimeout) status('图片文件夹刷新失败：' + (error.message || error), 'error') }
       finally { imgWatchBusy = false }
     }, 2500)
   }
