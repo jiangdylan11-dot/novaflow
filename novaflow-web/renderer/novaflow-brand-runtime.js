@@ -19151,9 +19151,17 @@
       else media.style.removeProperty("clip-path");
     });
   }
+  // One window resize listener for every watched viewport. 动画 remounts its preview viewport
+  // on each visit; a resize listener per viewport kept every old viewport (and the whole page
+  // tree under it) alive for the rest of the session.
+  const AI_BOARD_MEDIA_CLIP_ACTIVE = new Map();
+  function pruneAiSequenceBoardMediaClips() {
+    AI_BOARD_MEDIA_CLIP_ACTIVE.forEach((watch, viewport) => { if (!viewport.isConnected) watch.stop(); });
+  }
   function watchAiSequenceBoardMediaClip(viewport) {
     if (!(viewport instanceof HTMLElement) || AI_BOARD_MEDIA_CLIP_WATCHED.has(viewport)) return;
     AI_BOARD_MEDIA_CLIP_WATCHED.add(viewport);
+    pruneAiSequenceBoardMediaClips();
     let queued = false;
     const run = () => { queued = false; if (viewport.isConnected) clipAiSequenceBoardMedia(viewport); };
     const queue = () => { if (queued) return; queued = true; window.requestAnimationFrame(run); };
@@ -19166,10 +19174,22 @@
         mediaObserver.observe(node, { attributes: true, attributeFilter: ["style", "src", "width", "height"] });
       });
     };
-    new MutationObserver(() => { attach(); queue(); }).observe(viewport, { childList: true, attributes: true, attributeFilter: ["style"] });
-    window.addEventListener("resize", queue, { passive: true });
+    const viewportObserver = new MutationObserver(() => { attach(); queue(); });
+    viewportObserver.observe(viewport, { childList: true, attributes: true, attributeFilter: ["style"] });
+    if (!AI_BOARD_MEDIA_CLIP_ACTIVE.size) window.addEventListener("resize", queueAiSequenceBoardMediaClips, { passive: true });
+    AI_BOARD_MEDIA_CLIP_ACTIVE.set(viewport, { queue, stop: () => {
+      mediaObserver.disconnect();
+      viewportObserver.disconnect();
+      AI_BOARD_MEDIA_CLIP_ACTIVE.delete(viewport);
+      AI_BOARD_MEDIA_CLIP_WATCHED.delete(viewport);
+      if (!AI_BOARD_MEDIA_CLIP_ACTIVE.size) window.removeEventListener("resize", queueAiSequenceBoardMediaClips);
+    } });
     attach();
     queue();
+  }
+  function queueAiSequenceBoardMediaClips() {
+    pruneAiSequenceBoardMediaClips();
+    AI_BOARD_MEDIA_CLIP_ACTIVE.forEach((watch) => watch.queue());
   }
 
   function applyAiSequencePreviewBgMode(viewport) {

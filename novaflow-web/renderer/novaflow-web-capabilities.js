@@ -956,11 +956,17 @@
           const ffmpeg = listenToFfmpeg(new FFmpeg());
           const wasmURL = await ffmpegWasmUrl();
           busy.update('ffmpeg-load', '正在启动视频处理组件…', null);
-          await ffmpeg.load({
-            classWorkerURL: ffmpegVendorUrl('worker.js'),
-            coreURL: ffmpegVendorUrl('core/ffmpeg-core.js'),
-            wasmURL
-          });
+          try {
+            await ffmpeg.load({
+              classWorkerURL: ffmpegVendorUrl('worker.js'),
+              coreURL: ffmpegVendorUrl('core/ffmpeg-core.js'),
+              wasmURL
+            });
+          } finally {
+            // The joined 32 MB core is read once by load(); each reload after a trap or cancel
+            // made a new one, and the old copies stayed in memory until the page closed.
+            if (wasmURL.startsWith('blob:')) URL.revokeObjectURL(wasmURL);
+          }
           return ffmpeg;
         } finally {
           busy.end('ffmpeg-load');

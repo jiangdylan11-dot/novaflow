@@ -142,7 +142,10 @@
     const tick = () => {
       if (!state.canvas) {                       // not in 骨骼动画: do nothing at all
         if (state.pending.length) state.pending = []
-        schedule()
+        // Only check back a few times a second: a per-frame wake-up here kept every other
+        // page drawing frames while idle.
+        const token = ++tickToken
+        window.setTimeout(() => { if (token === tickToken) tick() }, 250)
         return
       }
       const sig = sourceSignature()
