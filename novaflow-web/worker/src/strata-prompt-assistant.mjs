@@ -529,13 +529,13 @@ export function createStrataPromptAssistant({worker,comfyUrls=[],configPath,conf
   }
   // UI 拆图: no brain model runs; the split's own process takes the graphics card, so the resident chat lets go first.
   async function runUiLayerSplit(payload,context={}) {
-    if(context.isCancelled?.())return {ok:false,error:'任务已取消',errorCode:'task-cancelled'};
+    if(context.isCancelled?.() || (!context.taskId && promptRequestCancelled(payload)))return {ok:false,error:'任务已取消',errorCode:'task-cancelled'};
     if(typeof legacyApi?.uiLayerSplit!=='function')return {ok:false,errorCode:'ui-layer-split-unavailable',error:'当前算力节点缺少拆图所需的组件'};
     if(stopping || cleanupFault || lease || generationTaskId || handoffPending)return {ok:false,errorCode:'prompt-assistant-busy',error:'本地 AI 或生成任务正在执行或交接，请等待完成',retryable:true};
     try {await closeChatForHandoff();} catch {return {ok:false,errorCode:'prompt-assistant-busy',error:'本地 AI 资源尚未释放，请稍后重试',retryable:true};}
     if(stopping || cleanupFault || lease || generationTaskId || handoffPending)return {ok:false,errorCode:'prompt-assistant-busy',error:'本地 AI 或生成任务正在执行或交接，请等待完成',retryable:true};
     const ticket=claimLease('uiLayerSplit',payload,false,'ui-layer-split');
-    try {return context.taskId ? await legacyApi.runForTask(context.taskId,'reverseImagePrompt',payload,context) : await legacyApi.uiLayerSplit(payload);}
+    try {return context.taskId ? await legacyApi.runForTask(context.taskId,'reverseImagePrompt',payload,context) : await legacyApi.uiLayerSplit(payload,{isCancelled:()=>promptRequestCancelled(payload)});}
     catch(error){return {ok:false,error:String(error?.message || error),errorCode:'ui-layer-split-failed'};}
     finally {finishLease(ticket);}
   }
@@ -564,6 +564,8 @@ export function createStrataPromptAssistant({worker,comfyUrls=[],configPath,conf
     cancelRequest(payload={}) {
       const requestId=promptRequestId(payload);
       if(!requestId)return Promise.resolve({ok:false,errorCode:'invalid-request',error:'缺少要取消的提示词分析请求'});
+      // 中止 of a direct 拆图 (本机): the split watches its request id and stops its own processes; the rest keeps running.
+      if(lease?.requestId===requestId && lease.method==='uiLayerSplit'){cancelledPromptRequests.set(requestId,Date.now()+16*60*1000);return Promise.resolve({ok:true,cancelled:true,matched:true});}
       if(lease?.requestId===requestId && !cancellablePromptMethods.has(lease.method))return Promise.resolve({ok:false,errorCode:'prompt-request-not-current',error:'未停止其他任务'});
       // A cancellation may overtake the original HTTP request. Remember this
       // exact ID so a delayed request cannot load Flash after switching to 无AI.

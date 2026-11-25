@@ -576,6 +576,7 @@ export function createWorker(options) {
   const listeners = new Set();
   let activeRegistrationCode = registrationCode;
   let activeTask = null;
+  const CANCEL_WATCH_MS = 3000;
   let shareEpoch = 0;
   function checkCancelled(taskId) {
     if ((activeTask?.id === taskId && activeTask.controller.signal.aborted) || localTasks?.get(taskId)?.status === 'cancelled') {
@@ -1092,6 +1093,8 @@ export function createWorker(options) {
         token: state.workerToken,
         body: { status, progress, note, prompt_id: promptId }
       });
+      // The cancel watch repeats the last accepted report; a scope that refuses plain reports is never repeated.
+      if (activeTask?.id === taskId) activeTask.lastReport = [status, progress, note, promptId];
     } catch (error) {
       const message = String(error?.message || error);
       log('progress report failed', { taskId, error: message });
@@ -1275,24 +1278,13 @@ export function createWorker(options) {
     checkCancelled(task.id);
     await reportProgress(task.id, TASK_STATE.PROCESSING, 12, 'queued in ComfyUI', promptId);
 
-    // ComfyUI reports progress only when it changes, which can be minutes apart; the same report
-    // every few seconds is how a cancel from the page reaches a long render.
-    let lastReport = [12, 'queued in ComfyUI'];
-    const cancelWatch = setInterval(() => {
-      reportProgress(task.id, TASK_STATE.PROCESSING, lastReport[0], lastReport[1], promptId).catch(() => {});
-    }, 5000);
-    let history;
-    try {
-      history = await comfy.waitForPrompt(promptId, {
-        signal: activeTask.controller.signal,
-        onProgress: async (pct, note) => {
-          lastReport = [pct, note];
-          await reportProgress(task.id, TASK_STATE.PROCESSING, pct, note, promptId);
-        }
-      });
-    } finally {
-      clearInterval(cancelWatch);
-    }
+    // A cancel from the page reaches this render through the task's cancel watch (claimAndRun).
+    const history = await comfy.waitForPrompt(promptId, {
+      signal: activeTask.controller.signal,
+      onProgress: async (pct, note) => {
+        await reportProgress(task.id, TASK_STATE.PROCESSING, pct, note, promptId);
+      }
+    });
 
     // 4. Pull results out of ComfyUI and into this task's folder, so the
     //    browser fetches them from the gateway and never touches ComfyUI.
@@ -1833,6 +1825,16 @@ export function createWorker(options) {
     state.currentTaskId = task.id;
     state.status = 'busy';
     emit();
+    // 中止 on the page only cancels the task in the control plane; this node learns it from the answer to a
+    // progress report. Many jobs (拆图, 抠图, AI 助手, model loading) report nothing for minutes, so the last
+    // accepted report is repeated every few seconds for every task. Without it a cancelled job ran to its end
+    // and every new task waited in 排队中 behind it.
+    const watched = activeTask;
+    const cancelWatch = local ? null : setInterval(() => {
+      if (activeTask !== watched || watched.controller.signal.aborted || !watched.lastReport || watched.probing) return;
+      watched.probing = true;
+      reportProgress(task.id, ...watched.lastReport).catch(() => {}).finally(() => { watched.probing = false; });
+    }, CANCEL_WATCH_MS);
     try {
       await runTask(task);
     } catch (error) {
@@ -1863,6 +1865,7 @@ export function createWorker(options) {
         log('failure report failed', { taskId: task.id, error: String(reportError?.message || reportError) });
       }
     } finally {
+      if (cancelWatch) clearInterval(cancelWatch);
       activeTask = null;
       idleReclaimer.noteActivity();
       state.currentTaskId = null;

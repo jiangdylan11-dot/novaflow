@@ -767,7 +767,8 @@ export function createPromptAssistant({ worker, comfyUrls = [], logger, pythonPa
     // UI 拆图: cut the confirmed boxes into complete layers. No brain model is involved, so this does not need a
     // Flash session; the image service hands its memory over first because SAM3 loads in the split's own process.
     probeUiLayerSplit() { const cfg = config(); return uiLayerSplitFiles({ python: cfg.pythonPath, serviceScript: cfg.serviceScript, runtimeJson: cfg.runtimeJsonPath }); },
-    async uiLayerSplit(payload) {
+    // options.isCancelled: a direct call (本机) is stopped by its request id; a pool task by its task (runForTask).
+    async uiLayerSplit(payload, options = {}) {
       let normalized;
       try { normalized = normalizeReverseRequest(payload); } catch (error) { return invalid(error); }
       if (lease) return { ok: false, error: 'AI 助手正在处理另一项任务，请等待完成后重试', errorCode: 'prompt-assistant-busy', retryable: true };
@@ -782,7 +783,7 @@ export function createPromptAssistant({ worker, comfyUrls = [], logger, pythonPa
         const started = Date.now();
         const result = await runUiLayerSplit({ python: cfg.pythonPath, serviceScript: cfg.serviceScript, runtimeJson: cfg.runtimeJsonPath,
           payload: { visualSchema, images, regions, requirements, ...(mode ? { mode, pick } : {}), ...(comfyUrls[0] ? { comfyUrl: String(comfyUrls[0]).replace(/\/+$/, '') } : {}) },
-          isCancelled: () => taskIsCancelled(), onProgress: stage => log('ui layer split', { stage }) });
+          isCancelled: () => taskIsCancelled() || options.isCancelled?.() === true, onProgress: stage => log('ui layer split', { stage }) });
         log(result.ok ? 'ui layer split completed' : 'ui layer split failed', { ms: Date.now() - started, regions: regions.length, ...(result.ok ? { layers: result.data.layers.length } : { error: result.error }) });
         return result;
       } finally { lease = null; }

@@ -5,9 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runUiLayerSplit, uiLayerSplitFiles, UI_LAYER_SPLIT_CAPABILITY, UI_LAYER_SPLIT_SCOPE } from '../worker/src/ui-layer-split-node.mjs';
+import { releaseUiSplitComfyJobs, runUiLayerSplit, uiLayerSplitFiles, UI_LAYER_SPLIT_CAPABILITY, UI_LAYER_SPLIT_SCOPE } from '../worker/src/ui-layer-split-node.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'foart-ui-split-node-'));
 test.after(() => rm(dir, { recursive: true, force: true }));
@@ -79,4 +80,32 @@ test('the capability is reported only when every piece is on disk', async () => 
   assert.equal(probe().missing, 'atlas-workflow');
   await writeFile(join(scripts, 'prompt_assistant', 'ui_split_qwen21.json'), '{}');
   assert.equal(probe().missing, 'image-model');
+});
+
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+test('a stopped split takes its whole process tree down and clears only its own ComfyUI jobs', async () => {
+  // the stand-in starts a grandchild, as service.py -> cli.py does; in a real run that one holds the graphics card
+  const pidFile = join(dir, 'grandchild.pid');
+  let released = null;
+  const isCancelled = () => { try { return Number(readFileSync(pidFile, 'utf8')) > 0; } catch { return false; } };
+  const stopped = await run("const g=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});"
+    + 'fs.writeFileSync(' + JSON.stringify(pidFile) + ',String(g.pid));setInterval(()=>{},1000);',
+  { isCancelled, payload: { visualSchema: 'nf.ui.layers.v1', regions: [], comfyUrl: 'http://comfy.test/' }, releaseComfy: url => { released = url; } });
+  assert.deepEqual([stopped.ok, stopped.errorCode], [false, 'ui-layer-split-cancelled']);
+  const grandchild = Number(readFileSync(pidFile, 'utf8'));
+  for (let i = 0; i < 40 && alive(grandchild); i++) await new Promise(r => setTimeout(r, 100));
+  assert.equal(alive(grandchild), false, 'the process doing the work is gone too, not only the one the node started');
+  for (let i = 0; i < 20 && released === null; i++) await new Promise(r => setTimeout(r, 100));
+  assert.equal(released, 'http://comfy.test/', 'the split asks ComfyUI to drop its jobs');
+
+  const calls = [];
+  const queue = { queue_running: [[1, 'run-ours', {}, { client_id: 'uisplit_ab12' }]],
+    queue_pending: [[2, 'wait-ours', {}, { client_id: 'uisplit_cd34' }], [3, 'wait-other', {}, { client_id: 'art-page' }]] };
+  const fetchImpl = async (url, init) => { calls.push([url, init.method, init.body || '']); return { json: async () => queue }; };
+  assert.deepEqual(await releaseUiSplitComfyJobs('http://comfy.test/', { fetchImpl }), { removed: 1, interrupted: true });
+  assert.deepEqual(calls, [['http://comfy.test/queue', 'GET', ''], ['http://comfy.test/queue', 'POST', '{"delete":["wait-ours"]}'],
+    ['http://comfy.test/interrupt', 'POST', '{"prompt_id":"run-ours"}']], 'a waiting job of someone else stays');
+  queue.queue_running = [[4, 'run-other', {}, { client_id: 'art-page' }]]; queue.queue_pending = []; calls.length = 0;
+  assert.deepEqual(await releaseUiSplitComfyJobs('http://comfy.test', { fetchImpl }), { removed: 0, interrupted: false });
+  assert.deepEqual(calls.map(c => c[1]), ['GET'], 'a job that is not one of the split jobs is never interrupted');
 });

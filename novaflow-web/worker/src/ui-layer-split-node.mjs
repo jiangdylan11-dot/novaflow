@@ -35,8 +35,39 @@ export function uiLayerSplitFiles({ python, serviceScript, runtimeJson }) {
   return missing ? { ok: false, missing: missing[0] } : { ok: true };
 }
 
+// The split runs python inside python (service -> cli -> the pass itself), so killing the first process alone leaves
+// the one holding the graphics card running. On Windows the whole tree goes.
+function killTree(child) {
+  if (process.platform === 'win32' && child.pid) {
+    try {
+      const killer = spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
+      killer.on?.('error', () => { try { child.kill(); } catch { /* gone */ } });
+      return;
+    } catch { /* fall through */ }
+  }
+  try { child.kill(); } catch { /* gone */ }
+}
+
+// The split's passes are ComfyUI prompts sent with a client id starting "uisplit_". A stopped split takes its own
+// waiting prompts out of the queue and interrupts the one running, if it is one of them; nothing else is touched.
+export const UI_SPLIT_CLIENT_PREFIX = 'uisplit_';
+export async function releaseUiSplitComfyJobs(comfyUrl, { fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}) {
+  const base = String(comfyUrl || '').replace(/\/+$/, '');
+  if (!base || typeof fetchImpl !== 'function') return { removed: 0, interrupted: false };
+  const call = (path, body) => fetchImpl(base + path, { method: body ? 'POST' : 'GET', ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(timeoutMs) });
+  const ours = item => Array.isArray(item) && String(item[3]?.client_id || '').startsWith(UI_SPLIT_CLIENT_PREFIX);
+  try {
+    const queue = await (await call('/queue')).json();
+    const pending = (queue?.queue_pending || []).filter(ours).map(item => item[1]).filter(Boolean);
+    if (pending.length) await call('/queue', { delete: pending });
+    const running = (queue?.queue_running || []).filter(ours).map(item => item[1]).filter(Boolean);
+    for (const prompt_id of running) await call('/interrupt', { prompt_id });
+    return { removed: pending.length, interrupted: running.length > 0 };
+  } catch { return { removed: 0, interrupted: false }; }
+}
+
 /** Runs one split. Resolves with the service-shaped answer: { ok, data } or { ok:false, error, errorCode }. */
-export async function runUiLayerSplit({ python, serviceScript, runtimeJson, payload, isCancelled = () => false, onProgress = () => {}, timeoutMs = 15 * 60 * 1000, spawnProcess = spawn }) {
+export async function runUiLayerSplit({ python, serviceScript, runtimeJson, payload, isCancelled = () => false, onProgress = () => {}, timeoutMs = 15 * 60 * 1000, spawnProcess = spawn, releaseComfy = releaseUiSplitComfyJobs }) {
   const folder = await mkdtemp(join(tmpdir(), 'foart-ui-split-'));
   const result = join(folder, 'result.json');
   try {
@@ -44,7 +75,7 @@ export async function runUiLayerSplit({ python, serviceScript, runtimeJson, payl
       const child = spawnProcess(python, ['-B', '-m', CLI_MODULE], { cwd: dirname(serviceScript), windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'],
         env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } });
       let tail = '', pending = '', ended = false;
-      const stop = reason => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(watch); try { child.kill(); } catch { /* gone */ } reject(Object.assign(new Error(reason.message), { code: reason.code })); };
+      const stop = reason => { if (ended) return; ended = true; clearTimeout(timer); clearInterval(watch); killTree(child); if (reason.code === 'ui-layer-split-cancelled' || reason.code === 'ui-layer-split-timeout') setTimeout(() => { Promise.resolve().then(() => releaseComfy(payload?.comfyUrl)).catch(() => {}); }, 300); reject(Object.assign(new Error(reason.message), { code: reason.code })); };
       const timer = setTimeout(() => stop({ message: '拆图超时，本次没有结果', code: 'ui-layer-split-timeout' }), timeoutMs);
       const watch = setInterval(() => { if (isCancelled()) stop({ message: '拆图已取消', code: 'ui-layer-split-cancelled' }); }, 500);
       child.stderr.setEncoding('utf8');
