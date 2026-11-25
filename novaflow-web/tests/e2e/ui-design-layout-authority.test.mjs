@@ -63,7 +63,7 @@ function environment(references = [portrait()]) {
   drawing.mount({ leftHost, store });
   const input = limit => drawing.inputFor({ state, references: slots, referenceLimit: limit ?? 2 });
   return { context, drawing, state, slots, exports, analyses, layoutNode, input,
-    publish: () => nodes.find(value => value.textContent === '生成布局参考').listeners.click(),
+    publish: () => nodes.find(value => value.textContent === '生成布局图').listeners.click(),
     changed: () => workbenchOptions.onLayoutChange(),
   };
 }

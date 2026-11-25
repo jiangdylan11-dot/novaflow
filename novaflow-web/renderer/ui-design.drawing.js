@@ -170,13 +170,13 @@
 
     const actions = element(doc, 'div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' } }, [button('+ 布局块', () => editor.addBlock())])
 
-    const body = element(doc, 'div', { class: 'nf-panel-body', style: accordion.bodyStyle(false) }, [actions, inspectorHost, message, button('生成布局参考', () => {
+    const body = element(doc, 'div', { class: 'nf-panel-body', style: accordion.bodyStyle(false) }, [actions, inspectorHost, message, button('生成布局图', () => {
 
       editor.useLayout()
 
       publishLayout(true)
 
-    }, true)])
+    })])
 
     const section = element(doc, 'section', { class: 'nf-panel', 'data-novaflow-ui-layout-section': '1', 'data-open': '0', style: accordion.panelStyle() }, [header, body])
 
@@ -189,6 +189,8 @@
       host.style.display = opened ? 'block' : 'none'
 
       if (opened) { syncSize(); editor.showLayout(); position() }
+      // 布局编辑 open hides the UI 图层 X / Y / 缩放 / 透明度 bar over the canvas.
+      try { root.dispatchEvent?.(new root.CustomEvent('novaflow-ui-layout-toggle')) } catch {}
 
     }
 

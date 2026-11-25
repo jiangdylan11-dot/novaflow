@@ -470,7 +470,7 @@
     }, [help, inspectorHost])
     const add = createElement(documentRef, 'button', { type: 'button', text: '+ 添加模块', style: { padding: '8px', color: '#fff', background: '#292929', border: '1px solid #444', borderRadius: '6px' } })
     add.addEventListener('click', () => mounted?.workspaceHandle?.addBlock?.())
-    const use = createElement(documentRef, 'button', { type: 'button', text: '生成布局参考', style: { padding: '8px', color: '#fff', background: '#17a582', border: '0', borderRadius: '6px' } })
+    const use = createElement(documentRef, 'button', { type: 'button', text: '生成布局图', style: { padding: '8px', color: '#fff', background: '#292929', border: '1px solid #444', borderRadius: '6px' } })
     use.addEventListener('click', () => mounted?.workspaceHandle?.useLayout?.())
     body.prepend(add)
     body.appendChild(use)
