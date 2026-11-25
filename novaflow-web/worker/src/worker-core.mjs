@@ -972,7 +972,9 @@ export function createWorker(options) {
       await qwenReport.publish(reportKey, () => callControl('POST', '/api/worker/models', { body: { models }, token: state.workerToken }));
     }
     lastModelReportAt = Date.now();
-    log('models reported', { ready: models.filter((m) => m.status === 'ready').map((m) => m.model_id) });
+    // a node without UI 拆图 says why in its own log, so a fresh machine can be checked without the control plane
+    const uiSplitMissing = models.find((m) => m.model_id === UI_LAYER_SPLIT_CAPABILITY && m.status !== 'ready')?.detail?.reason;
+    log('models reported', { ready: models.filter((m) => m.status === 'ready').map((m) => m.model_id), ...(uiSplitMissing ? { uiSplitMissing } : {}) });
     emit();
     return models;
   }
