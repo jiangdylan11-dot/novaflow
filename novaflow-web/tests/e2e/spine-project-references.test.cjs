@@ -1032,3 +1032,26 @@ test('one file feeding two one-picture pages refreshes both, and a stuck folder 
   await f.c.refreshFolderPictures(f.state, folder)
   assert.equal(await f.state.images.get('images/e/dark 2.png').blob.text(), 'third', 'the watch recovers after a stuck read')
 })
+
+test('a picture resized on disk keeps a mesh as it is and resizes only plain region attachments (like Spine)', async () => {
+  const d = disk(), f = fixture()
+  await d.put('pic.png', '10x10')
+  require('../../renderer/spine-structure.ops.js'); f.c.Ops = globalThis.NovaFlowSpineStructureOps
+  f.c.imageFromBlob = async blob => { const [w, h] = (await blob.text()).split('x').map(Number); return { naturalWidth: w, naturalHeight: h, blob } }
+  vm.runInContext(source.match(/^  const pictureOf = .*$/m)[0] + '\n' + fn('attachmentsShowing'), f.c)
+  f.state.json = json()
+  f.state.json.slots.push({ name: 'mesh', bone: 'root', attachment: 'm' })
+  f.state.json.skins[0].attachments.pic = { pic: { width: 10, height: 10 } }
+  const mesh = { type: 'mesh', path: 'pic', width: 10, height: 10, uvs: [0, 0, 1, 0, 1, 1, 0, 1], triangles: [0, 1, 2, 0, 2, 3], vertices: [-5, 5, 5, 5, 5, -5, -5, -5], hull: 4 }
+  f.state.json.skins[0].attachments.mesh = { m: JSON.parse(JSON.stringify(mesh)) }
+  f.state.atlasText = Attach.synthesizeAtlas([{ fileName: 'pic.png', width: 10, height: 10 }])
+  const folder = f.state.imageFolder = f.c.folderFromHandle(d.root, d.root.name)
+  f.state.images.set('pic.png', { fileName: 'pic.png', blob: new Blob(['10x10']), img: { naturalWidth: 10, naturalHeight: 10 }, sourceFolder: folder, sourcePath: 'pic.png' })
+  await f.c.refreshFolderPictures(f.state, folder)
+  await d.put('pic.png', '20x40')
+  await f.c.refreshFolderPictures(f.state, folder)
+  const atts = f.state.json.skins[0].attachments
+  assert.equal(await f.state.images.get('pic.png').blob.text(), '20x40', 'the new pixels are in')
+  assert.deepEqual([atts.mesh.m.width, atts.mesh.m.height, atts.mesh.m.vertices, atts.mesh.m.uvs], [mesh.width, mesh.height, mesh.vertices, mesh.uvs], 'the mesh stays exactly as it was')
+  assert.deepEqual([atts.pic.pic.width, atts.pic.pic.height], [20, 40], 'a plain region takes the new size')
+})

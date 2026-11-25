@@ -3367,7 +3367,8 @@
 
   // A selected/restored folder supplies current pixels, including replacements with the same name.
   // Loading keeps the skeleton intact (a packed atlas may be scaled against the folder's originals);
-  // a file replaced while the project is open is 换图 on disk: its attachments take the new size.
+  // a file replaced while the project is open is 换图 on disk: its region attachments take the new size,
+  // meshes keep their own.
   const folderImageVersions = new WeakMap()
   const folderRefreshes = new WeakMap()
   // Chrome's folder handles can stop answering: every read the folder watch makes gives up after a
@@ -3473,7 +3474,9 @@
       const nw = u.img.naturalWidth, nh = u.img.naturalHeight
       if (!u.prev || (u.prev.width === nw && u.prev.height === nh)) continue
       fitted = Ops.prepare(fitted)
-      for (const t of attachmentsShowing(fitted, u.name)) fitted = Ops.fitAttachmentToImage(fitted, t.skin, t.slot, t.key, u.prev.width, u.prev.height, nw, nh).json
+      // like Spine: a mesh keeps its vertices, size and place, the new picture stretches over its UVs
+      // (Dylan 2026-11-25: 设置了网格，素材变了也不能变); only plain region attachments take the new size
+      for (const t of attachmentsShowing(fitted, u.name)) if (!t.mesh) fitted = Ops.fitAttachmentToImage(fitted, t.skin, t.slot, t.key, u.prev.width, u.prev.height, nw, nh).json
     }
     if (fitted !== json) target.json = fitted
     if (target === state) {
