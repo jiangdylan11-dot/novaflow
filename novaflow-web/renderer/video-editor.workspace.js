@@ -291,7 +291,7 @@
       <button class="nf-ve-btn" data-act="detach" title="把选中视频片段的声音拆到音频轨，视频片段变为无声" disabled>分离音轨</button>
       <label class="check"><input type="checkbox" data-act="snap" checked> 吸附</label>
       <div class="zoom">缩放 <input type="range" class="nf-ve-range" data-act="zoom" min="6" max="400" step="1" value="40"></div>`
-    timelineCard.title = '快捷键：Shift+画板拖动 锁定水平/垂直 · 方向键 移动 1 像素（Shift 加速至 10 像素） · 空格 播放/暂停 · S 分割 · Delete 删除 · Ctrl+C / Ctrl+V 复制粘贴 · Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做 · Ctrl+A 全选 · Ctrl/Shift 点选多选 · 空白处拖动框选 · Ctrl+滚轮 缩放时间轴'
+    timelineCard.title = '快捷键：Shift+画板拖动 锁定水平/垂直 · 方向键 移动 1 像素（Shift 加速至 10 像素） · 空格 播放/暂停 · S 分割 · A / D 上一帧 / 下一帧（连按两下到开头 / 结尾） · Delete 删除 ·Ctrl+C / Ctrl+V 复制粘贴 · Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做 · Ctrl+A 全选 · Ctrl/Shift 点选多选 · 空白处拖动框选 · Ctrl+滚轮 缩放时间轴'
     const splitGrip = el(documentRef, 'div', 'nf-ve-split')
     splitGrip.setAttribute('role', 'separator'); splitGrip.setAttribute('aria-orientation', 'horizontal')
     splitGrip.title = '上下拖动调整时间轴高度；双击恢复默认'
@@ -672,7 +672,13 @@
     const adoptFps = (source) => { if (fpsAdopted || !source || source.kind !== 'video' || !(source.fps > 0)) return; fpsAdopted = true; editor.setCanvas(editor.state.canvas.width, editor.state.canvas.height, source.fps); shell.setAttribute('data-nf-ve-fps', String(editor.state.canvas.fps)) }
 
     // ---- clip panel
-    function syncTime() { transport.querySelector('.time').textContent = editor.formatTime(editor.playhead()) + ' / ' + editor.formatTime(editor.projectEnd()) }
+    // time plus the frame number, so an A / D step shows even where the tenths do not change
+    function syncTime() {
+      const fps = Math.max(1, editor.state.canvas.fps || 30)
+      const value = editor.formatTime(editor.playhead()) + ' / ' + editor.formatTime(editor.projectEnd()) + ' · 第 ' + Math.round(editor.playhead() * fps) + ' 帧'
+      const node = transport.querySelector('.time')
+      if (node.textContent !== value) node.textContent = value
+    }
     function syncClipBox() {
       syncDetach()
       const clip = editor.selectedClip()
@@ -815,6 +821,7 @@
     })
     transport.querySelector('[data-act="snap"]').addEventListener('change', (e) => editor.setSnap(e.target.checked))
     transport.querySelector('[data-act="zoom"]').addEventListener('input', (e) => editor.setZoom(finite(e.target.value, 40)))
+    let frameKey = null
     function isTextTarget(target) { const tag = String(target?.tagName || '').toLowerCase(); return tag === 'input' || tag === 'select' || tag === 'textarea' || Boolean(target?.isContentEditable) }
     function handleKey(event) {
       if (!alive || isTextTarget(event.target)) return
@@ -858,6 +865,20 @@
       else if (event.code === 'Space') { event.preventDefault(); event.stopPropagation(); editor.toggle() }
       else if (key === 'Delete' || key === 'Backspace') { if (editor.deleteSelected()) { event.preventDefault(); preview.refresh() } }
       else if (key === 's' || key === 'S') { editor.splitAtPlayhead(); preview.refresh() }
+      // A / D: one frame back / forward; pressed twice quickly: to the start / end (as 动画's dopesheet)
+      else if (event.code === 'KeyA' || event.code === 'KeyD' || key === 'a' || key === 'A' || key === 'd' || key === 'D') {
+        event.preventDefault(); event.stopPropagation()
+        const k = (event.code === 'KeyA' || key === 'a' || key === 'A') ? 'a' : 'd'
+        const now = performance.now(), prev = frameKey
+        frameKey = { k, t: now }
+        editor.pause()
+        if (prev && prev.k === k && now - prev.t < 260) { frameKey = null; editor.seek(k === 'a' ? 0 : editor.projectEnd()) }
+        else {
+          const fps = Math.max(1, editor.state.canvas.fps || 30)
+          const frame = Math.round(editor.playhead() * fps) + (k === 'a' ? -1 : 1)
+          editor.seek(Math.max(0, frame) / fps)
+        }
+      }
     }
     windowRef.addEventListener('keydown', handleKey, true)
 
