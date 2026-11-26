@@ -221,12 +221,7 @@
         geometry.appendChild(field(label, block[key], { selection, key }))
       }
       shell.appendChild(geometry)
-      // Read both legacy fields; save the combined text once so removed requirements cannot reappear.
-      const description = [...new Set([block.purpose, block.requirements].map(value => String(value || '').trim()).filter(Boolean))].join('\n')
-      shell.appendChild(field('模块说明', description, {
-        selection: selection, key: 'purpose', multiline: true,
-        toPatch: value => ({ purpose: value, requirements: '' }),
-      }))
+      // 模块说明 is gone from the panel (2026-11-26); text a block already carries is kept as it is.
       shell.appendChild(action('删除布局块', 'data-novaflow-ui-design-inspector-remove', function () {
         if (typeof options.onRemoveSelection === 'function') options.onRemoveSelection(selection)
         else if (typeof options.onRemove === 'function') options.onRemove(block.id)

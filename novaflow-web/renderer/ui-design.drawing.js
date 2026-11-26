@@ -144,7 +144,7 @@
 
     let editor, inspector, alive = true, opened = false, frame = 0, lastSize = '', lastLayout = '', resizing = false, selectionBinding = null
 
-    const host = element(doc, 'div', { 'data-novaflow-ui-layout-overlay': '1', style: { display: 'none', position: 'fixed', zIndex: '2147483000', background: '#222', overflow: 'hidden' } })
+    const host = element(doc, 'div', { 'data-novaflow-ui-layout-overlay': '1', 'data-novaflow-runtime-ignore': '1', style: { display: 'none', position: 'fixed', zIndex: '2147483000', background: '#222', overflow: 'hidden' } })
 
     doc.body.appendChild(host)
 

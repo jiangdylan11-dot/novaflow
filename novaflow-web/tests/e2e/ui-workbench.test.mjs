@@ -91,30 +91,21 @@ class Element {
   querySelectorAll(){return []}
 }
 
-test('module description preserves both legacy fields and clears retired requirements on edit', () => {
+test('a picked block shows no 模块说明 box and keeps the text it already carries', () => {
   renderer('ui-design.inspector.tool.js');
   const inspector = globalThis.NovaFlowUiDesignInspectorTool;
   const doc = { createElement: tag => new Element(tag, doc) };
   const host = doc.createElement('main');
-  const block = { id: 'module', purpose: '辅助导航和版权信息', requirements: '版权居中，使用小号灰字' };
+  const block = { id: 'module', name: '底栏', purpose: '辅助导航和版权信息', requirements: '版权居中，使用小号灰字', x: 0, y: 0, width: 100, height: 40 };
   const handle = inspector.mount({ host, compact: true,
     getSelection: () => ({ kind: 'block', block, blockId: block.id }),
     onPatchSelection: (_, patch) => Object.assign(block, patch),
   });
   const descendants = node => [node, ...node.children.flatMap(descendants)];
-  const fields = () => descendants(host).filter(node => node.tagName === 'textarea');
-  assert.equal(fields().length, 1);
-  assert.equal(descendants(host).filter(node => node.attributes.type === 'checkbox').length, 0);
-  assert.equal(fields()[0].attributes['aria-label'], '模块说明');
-  assert.equal(fields()[0].value, '辅助导航和版权信息\n版权居中，使用小号灰字');
-  fields()[0].value = '只保留导航';
-  fields()[0].listeners.change();
-  assert.equal(block.purpose, '只保留导航');
-  assert.equal(block.requirements, '');
-  handle.update();
-  assert.equal(fields()[0].value, '只保留导航');
-  fields()[0].value = ''; fields()[0].listeners.blur(); handle.update();
-  assert.equal(fields()[0].value, '', 'clearing the description must not restore legacy text');
+  assert.equal(descendants(host).filter(node => node.tagName === 'textarea').length, 0);
+  assert.ok(!descendants(host).some(node => node.textContent === '模块说明'));
+  assert.equal(block.purpose, '辅助导航和版权信息');
+  assert.equal(block.requirements, '版权居中，使用小号灰字');
   handle.destroy();
 });
 function workbench(project) {
