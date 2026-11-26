@@ -943,6 +943,37 @@ html body [data-novaflow-spine-inline-import-panel="1"] [data-novaflow-spine-inl
   display: none !important;
 }
 
+/* 3.1e 工程管理's 导入JSON / 新建工程 / 导入工程 / 保存工程 and 架设工具's tools: plain text rows,
+   the 动画工具 list's look (Dylan 2026-11-26). */
+html body button[data-nf-project-row="1"] {
+  display: block !important;
+  width: 100% !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  margin: 0 !important;
+  padding: 0 10px !important;
+  text-align: left !important;
+  line-height: 1.2 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 7px !important;
+  box-shadow: none !important;
+  color: #b4b4b4 !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  cursor: pointer !important;
+}
+html body button[data-nf-project-row="1"]:hover:not(:disabled),
+html body button[data-nf-project-row="1"][aria-pressed="true"] {
+  background: #262626 !important;
+  color: #dedede !important;
+}
+html body button[data-nf-project-row="1"]:disabled {
+  color: #5a5a5a !important;
+  background: transparent !important;
+  cursor: default !important;
+}
+
 /* 3.1d 视频抠图's brush cursor shows 视频编辑's two circles: the brush (its own border) and the
    feather ring outside it, dashed, as far out as the feather reaches (scripts/patch-cutout-brush-like-editor.mjs). */
 html body [data-novaflow-ai-cutout-brush-cursor="1"][data-nf-feather="1"]::after {

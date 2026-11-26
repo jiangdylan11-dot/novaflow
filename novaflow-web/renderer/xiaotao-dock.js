@@ -1,7 +1,8 @@
 // 小桃 docked on the right (prototype): the chat lives in a column of the site shell beside the editor frame, so the
 // editor really gets narrower (its own resize, no overlap) instead of being covered. Drag the column's left edge to
 // resize, × collapses it to a narrow strip, the robot in the strip opens it again. Open/collapsed is remembered per
-// context; the 动画 editor starts collapsed so its timeline and property panels are not squeezed.
+// context; the 动画 editor starts open on every page load (Dylan 2026-11-26: 进入动画桃子默认展开), a fold there lasts
+// for the visit only.
 (function (root) {
   'use strict';
   const KEY = 'foart.xiaotao.dock.v1', STRIP = 54, MIN = 280, DEFAULT = 320;
@@ -12,7 +13,7 @@
   const read = () => {try {return JSON.parse(root.localStorage.getItem(KEY) || 'null') || {};} catch {return {};}};
   const write = value => {try {root.localStorage.setItem(KEY, JSON.stringify(value));} catch {}};
   const saved = read();
-  const state = {width:Number(saved.width) || DEFAULT, open:{main:saved.open?.main !== false, animation:saved.open?.animation === true}};
+  const state = {width:Number(saved.width) || DEFAULT, open:{main:saved.open?.main !== false, animation:true}};
   const maxWidth = () => Math.max(MIN, Math.min(600, Math.round(shell.innerWidth * 0.45)));
   const clamp = width => Math.max(MIN, Math.min(maxWidth(), Math.round(width)));
 

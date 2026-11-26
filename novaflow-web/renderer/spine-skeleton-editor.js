@@ -9508,15 +9508,78 @@
     ]
   }
 
+  /**
+   * 架设工具's buttons in the stage card's head (they were the left panels' bodies): one run at a
+   * time, the result in the toast. Plain buttons: green is for 桃子's send only.
+   */
+  function setupDockAction(label, title, run) {
+    return h('button', { class: 'ld-go alt', title, onclick: async (e) => {
+      const b = e.currentTarget
+      if (b.disabled || state.setupBusy) return
+      state.setupBusy = true
+      b.disabled = true
+      try { const text = await run(); if (text) status(text) } catch (error) { status(error && error.message ? error.message : String(error), 'error') }
+      finally { state.setupBusy = false; b.disabled = false }
+    } }, label)
+  }
+  function setupDockTools(kind) {
+    if (kind === 'mesh') {
+      const dv = h('b', { class: 'ld-dv' }, String(state.meshDensity))
+      return [
+        h('label', { class: 'ld-f', title: '自动蒙皮的默认密度：越高越密，20~24 通常够用，再高收益很小' }, '密度',
+          h('input', { type: 'range', class: 'ld-range', min: 2, max: 40, step: 1, value: state.meshDensity, oninput: (e) => {
+            state.meshDensity = Number(e.target.value); dv.textContent = String(state.meshDensity)
+            try { localStorage.setItem('novaflow.autoMesh.density', String(state.meshDensity)) } catch { /* private mode */ }
+          } }), dv),
+        setupDockAction('自动蒙皮', '给勾选的图层按默认密度生成网格', async () => (await runBatch(tickedOf(), '自动蒙皮', meshOneLayer)).text),
+        setupDockAction('还原初始图层', '勾选的图层回到刚导入时的样子（去掉这里生成的网格和权重）', async () => (await runBatch(tickedOf(), '还原初始图层', restoreOneLayer)).text),
+      ]
+    }
+    return [
+      setupDockAction('自动权重', '给勾选的图层自动分配骨骼并求解权重；图层卡片上的「权重」按钮可以手工细调', async () => (await runBatch(tickedOf(), '自动权重', (j, L) => weighOneLayer(j, L))).text),
+      setupDockAction('还原原始权重', '回到导入时的权重：Spine 里绑好的保留，这里自动或手动加的去掉；网格不动', async () => (await runBatch(tickedOf().filter((l) => l.mesh), '还原原始权重', unweighOneLayer)).text),
+    ]
+  }
+  const rigInUse = () => !!(state.json && state.json.bones.length > 1 && Object.values(state.json.animations || {}).some((a) => a && a.bones && Object.keys(a.bones).length))
+  /** 骨骼架设's card: 自动架设 / 还原初始骨架; the bones themselves are edited on the stage. */
+  function renderRigDock(dock) {
+    dock.textContent = ''
+    const armed = (state.rigArmedUntil || 0) > Date.now()
+    dock.append(h('div', { class: 'ld-hd' },
+      h('strong', { class: 'ld-title', title: '骨骼直接在画面里编辑：选工具（新建 / 移动 / 旋转 / 缩放），右侧工程树和属性里改数值' }, '骨骼架设'),
+      h('span', { class: 'ld-sep' }),
+      setupDockAction(armed ? '再点一次：替换现有骨架（动画会失效）' : '自动架设', '按每层的中轴自动搭一套骨架（躯干、四肢带 IK、头发、飘带）；搭完直接在画面里修', async () => {
+        // 自动架设 replaces the rig: on a project whose animations use it, it takes a second click
+        if (rigInUse() && Date.now() > (state.rigArmedUntil || 0)) {
+          state.rigArmedUntil = Date.now() + 8000
+          setTimeout(() => { if (Date.now() >= (state.rigArmedUntil || 0)) renderLayerDock() }, 8200)
+          setTimeout(() => renderLayerDock(), 0)
+          throw new Error('这个工程已经有骨架和动画。自动架设会整套换掉骨骼，原动画曲线会失效；只是修骨骼请直接在画面里改。')
+        }
+        state.rigArmedUntil = 0
+        status('准备图层…')
+        const r = await autoRig((t) => status(t))
+        renderLayerDock()
+        return `自动架设完成 · ${r.bones} 根骨 · ${r.ik} 个 IK · ${r.layers} 层`
+      }),
+      setupDockAction('还原初始骨架', '整个工程回到导入时的样子（撤销 Ctrl+Z 可以找回）', async () => {
+        if (state.initialJson && state.initialJson !== state.json) edit('已还原为导入时的工程', () => ({ json: state.initialJson }))
+        return '已还原为导入时的工程'
+      }),
+      h('span', { class: 'sp' }),
+      h('button', { class: 'xx', title: '关闭（左边的架设工具一起收起）', onclick: () => { state.leftClosedByUser = 'bones'; state.leftOpen = null; refresh() } }, '×')))
+  }
+
   /** The layer cards over the bottom of the stage while 自动蒙皮 / 自动权重 is open (序列K帧 / 序列扫光 show pictures there). */
   function renderLayerDock() {
     const dock = $('#layerDock')
     const frameTool = state.leftOpen === 'sequence' || state.leftOpen === 'sweep' || state.leftOpen === 'loop'
-    const kind = state.leftOpen === 'mesh' || state.leftOpen === 'weights' || frameTool ? state.leftOpen : null
+    const kind = state.leftOpen === 'mesh' || state.leftOpen === 'weights' || state.leftOpen === 'bones' || frameTool ? state.leftOpen : null
     const show = !!(kind && state.json && (frameTool ? animOn() : (state.mode === 'setup' || kind === 'weights')) && !state.meshEdit && !state.weightEdit)
     dock.hidden = !show
     if (!show) return
     if (frameTool) { if (kind === 'loop') renderLoopDock(dock); else renderFrameDock(dock, kind); return }
+    if (kind === 'bones') { renderRigDock(dock); return }
     const keep = dock.querySelector('.ld-grid') ? dock.querySelector('.ld-grid').scrollTop : 0
     dock.textContent = ''
     const layers = imageLayers(false, kind === 'weights')
@@ -9524,12 +9587,16 @@
     const ticked = layers.filter((l) => !U.has(l.slot))
     const L0 = layerSel()
     dock.append(h('div', { class: 'ld-hd' },
+      h('strong', { class: 'ld-title' }, kind === 'mesh' ? '蒙皮' : '权重'),
+      h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${layers.length}`),
       h('button', { class: 'tg', onclick: () => { U.clear(); renderLayerDock() } }, '全选'),
       h('button', { class: 'tg', title: '全部取消勾选', onclick: () => { U.clear(); for (const l of layers) U.add(l.slot); renderLayerDock() } }, '清空'),
+      h('span', { class: 'ld-sep' }),
+      ...setupDockTools(kind),
       h('span', { class: 'sp' }),
       // × closes the cards and folds the 自动蒙皮 / 自动权重 panel on the left
-      h('button', { class: 'xx', title: '关闭（左边的面板一起收起）', onclick: () => { state.leftOpen = null; renderLeft(); renderLayerDock(); renderStage(); layoutFloats() } }, '×')))
+      h('button', { class: 'xx', title: '关闭（左边的架设工具一起收起）', onclick: () => { state.leftClosedByUser = kind; state.leftOpen = null; renderLeft(); refresh() } }, '×')))
     const grid = h('div', { class: 'ld-grid' })
     for (const l of layers) {
       const c = h('canvas', { width: 32, height: 32 })
@@ -14508,7 +14575,9 @@
       // weight editing opens only from the card's 权重 / 编辑权重 (user 2026-10-13: no popup on open)
       if (open && kind === 'weights') { const dock = document.getElementById('layerDock'); if (dock) dock.dataset.last = '' }
     } else if (kind === 'bones') {
-      if (open) { state.leftOpen = null; if (state.mode !== 'setup') setMode('setup'); state.opt.boneVis = true }
+      // its buttons are a card over the stage, as 蒙皮 / 权重's (架设工具, Dylan 2026-11-26)
+      if (open) { state.leftOpen = 'bones'; if (state.mode !== 'setup') setMode('setup'); state.opt.boneVis = true }
+      else if (state.leftOpen === 'bones') state.leftOpen = null
     } else if (kind === 'sequence' || kind === 'sweep' || kind === 'loop') {
       // 序列K帧 / 序列扫光 (动画工具): the layer cards over the stage, in 动画
       if (open) {

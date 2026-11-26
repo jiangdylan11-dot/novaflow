@@ -59205,7 +59205,7 @@
           // the column pass pins the entry group, which is what gives the bone
           // panels their 3px pads and rule (46 -> 53 px rows): on the first
           // commit and on the one that brings the bone panels, not in between
-          if (passes === 1 || document.querySelector('[data-panel-id="bone-auto-weights"]')) {
+          if (passes === 1 || document.querySelector('[data-panel-id="bone-setup-tools"]')) {
             applySecondaryEntryLayout();
             try { normalizeNovaflowVisualRhythm(document.body); } catch (_) { void 0; }
           }
@@ -59214,7 +59214,7 @@
           const settled = document.body.classList.contains("novaflow-skeleton-animation-layout")
             && document.querySelector('[data-novaflow-ribbon-panel="1"]')
             && document.querySelector('[data-panel-id="bone-motion"]')
-            && document.querySelector('[data-panel-id="bone-auto-weights"]');
+            && document.querySelector('[data-panel-id="bone-setup-tools"]');
           // entering 骨骼: 导入工程 open - in the pass that creates it, so its
           // body is in the first painted frame (opening it later popped)
           if (!importOpened) {

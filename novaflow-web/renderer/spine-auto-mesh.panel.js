@@ -3693,10 +3693,16 @@
     if (kit.status && kit.status.parentElement !== body) body.appendChild(kit.status)
     if (!kit.picker.isConnected) document.body.appendChild(kit.picker)
     dressLikePanel(kit.button, body)
-    if (kit.jsonButton) dressLikePanel(kit.jsonButton, body)
-    if (kit.create) dressLikePanel(kit.create, body)
-    if (kit.open) dressLikePanel(kit.open, body)
-    if (kit.save) dressLikePanel(kit.save, body)
+    // 导入JSON / 新建工程 / 导入工程 / 保存工程 are plain text rows, as the 动画工具 list (Dylan 2026-11-26);
+    // their look is the theme sheet's [data-nf-project-row] rule
+    for (const b of [kit.jsonButton, kit.create, kit.open, kit.save]) if (b) dressAsRow(b)
+  }
+  function dressAsRow(btn) {
+    if (btn.getAttribute('data-nf-project-row') === '1') return
+    btn.setAttribute('data-nf-project-row', '1')
+    btn.removeAttribute('data-foart-action')
+    btn.removeAttribute('data-nf-style-sig')
+    btn.removeAttribute('style')
   }
   /**
    * Wear the panel's own button style: this row sits among the app's buttons, and its
@@ -4244,102 +4250,113 @@
     }
   }
 
-  /**
-   * 动画 mode: 骨骼架设 and 蒙皮 change the setup (bones, meshes) - folded, greyed and taking no
-   * input until 设置 again (user 2026-10-13, like Spine). A filter, not opacity: the runtime's spec
-   * owns the panels' inline styles.
-   */
-  function syncSetupOnlyPanels() {
+  // ------------------------------------------------------------- 架设工具 ---
+  //
+  // 骨骼架设 / 蒙皮 / 权重 are one group, 架设工具, a list like 动画工具's (Dylan 2026-11-26): a row
+  // opens its tool and the tool's buttons live in the card over the bottom of the stage (the
+  // editor's layer dock), one tool open at a time, 动画工具 included.
+  const SETUP_PANEL_ID = 'bone-setup-tools'
+  const SMARK = 'data-novaflow-setup-tools-panel'
+  const SETUP_TOOLS = [['bones', BTITLE], ['mesh', TITLE], ['weights', WTITLE]]
+  let setupSpecs = null
+  const specsOf = () => setupSpecs || (setupSpecs = { bones: bonesSpec(), mesh: meshSpec(), weights: weightsSpec() })
+  /** the open tool of 架设工具 (bones / mesh / weights), or null */
+  const openSetupTool = () => { const S = specsOf(); for (const [k] of SETUP_TOOLS) if (S[k].isOpen()) return k; return null }
+
+  /** 动画 mode: 骨骼架设 and 蒙皮 change the setup (bones, meshes) - closed and greyed until 设置 again (user 2026-10-13, like Spine). */
+  function animModeOn() {
     const ed = window.NovaFlowSkeletonEditor
     const a = ed && ed.api ? ed.api() : null
-    const anim = !!(a && a.loaded && a.loaded() && a.mode && a.mode() === 'animate')
-    for (const mark of [BMARK, MARK]) {
-      const p = document.querySelector(`[${mark}="1"]`)
-      if (!p) continue
-      if (anim && p.__nfSpec && p.__nfSpec.isOpen()) { p.__nfSpec.setOpen(false); p.__nfApplyOpen() }
-      if (p.inert !== anim) p.inert = anim
-      if (anim && p.getAttribute('data-nf-setup-only') !== '1') p.setAttribute('data-nf-setup-only', '1')
-      else if (!anim && p.hasAttribute('data-nf-setup-only')) p.removeAttribute('data-nf-setup-only')
-    }
-    if (!document.getElementById('nf-setup-only-style')) {
-      const style = document.createElement('style')
-      style.id = 'nf-setup-only-style'
-      style.textContent = '[data-nf-setup-only="1"]{filter:grayscale(.7) brightness(.5)!important}'
-      document.head.append(style)
+    return !!(a && a.loaded && a.loaded() && a.mode && a.mode() === 'animate')
+  }
+  function syncSetupOnlyPanels() {
+    const anim = animModeOn()
+    const S = specsOf()
+    if (anim) for (const k of ['bones', 'mesh']) if (S[k].isOpen()) S[k].setOpen(false)
+    syncSetupPanel()
+  }
+  /** the rows show what is open, and which tools 动画 mode leaves out */
+  function syncSetupPanel() {
+    const panel = document.querySelector(`[${SMARK}="1"]`)
+    if (!panel) return
+    const anim = animModeOn()
+    const S = specsOf()
+    for (const b of panel.querySelectorAll('[data-setup-tool]')) {
+      const k = b.getAttribute('data-setup-tool')
+      const pressed = String(!!S[k].isOpen())
+      if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed)
+      const off = anim && k !== 'weights'
+      if (b.disabled !== off) { b.disabled = off; b.title = off ? '在「设置」模式下用' : '' }
     }
   }
 
   function closeOtherPanels(keep) {
     // 动画编辑 is one of them too: nothing else stays open beside it
     if (keep) { try { if (window.NovaFlowMotionEditing) window.NovaFlowMotionEditing.collapse() } catch { /* not loaded */ } }
-    for (const mark of [BMARK, MARK, WMARK]) {
-      const other = document.querySelector(`[${mark}="1"]`)
-      if (!other || other === keep || !other.__nfSpec || !other.__nfSpec.isOpen()) continue
-      other.__nfSpec.setOpen(false)
-      other.__nfApplyOpen()
-    }
+    const S = specsOf()
+    for (const [k] of SETUP_TOOLS) if (k !== keep && S[k].isOpen()) S[k].setOpen(false)
+    syncSetupPanel()
   }
-  function buildPanel(spec) {
+  /** fold the 架设工具 list (its open tool closes with it) */
+  function foldSetupPanel() {
+    closeOtherPanels(null)
+    const panel = document.querySelector(`[${SMARK}="1"]`)
+    if (panel && panel.__nfSetOpen) panel.__nfSetOpen(false)
+  }
+
+  function buildSetupPanel() {
     const panel = el('div')
     panel.className = 'nf-panel'
-    panel.setAttribute('data-panel-id', spec.id)
-    panel.setAttribute(spec.mark, '1')
-    panel.setAttribute('data-open', spec.isOpen() ? '1' : '0')
-    // let the brand runtime's left-shell layout pass size us like the native panels
-    panel.setAttribute('data-novaflow-editor-panel', '1')
-    panel.setAttribute('data-novaflow-source-layout', '1')
-    panel.style.marginBottom = '0'
-    panel.style.overflow = 'hidden'
-
-    // Copied from the rules the brand runtime gives 导入工程, the panel directly above
-    // this one. `.nf-panel-header` itself only carries colours; the geometry comes from
-    // per-panel rules keyed on markers we do not carry, so without these the header is
-    // whatever its content happens to be. Hand-picked padding put it at 46px against
-    // everyone else's 35, with the icon and label in their own wrapper at their own
-    // spacing. SECONDARY_ENTRY_HEIGHT is 35.
-    const header = el('div', {
-      height: '35px', minHeight: '35px', maxHeight: '35px', boxSizing: 'border-box',
-      padding: '0 12px', display: 'flex', alignItems: 'center', justifyContent: 'flex-start',
-      gap: '10px', cursor: 'pointer', userSelect: 'none', fontSize: '13px',
-    })
-    header.className = 'nf-panel-header'
-    const icon = el('i', {
-      width: '16px', minWidth: '16px', maxWidth: '16px',
-      fontSize: '14px', lineHeight: '1', textAlign: 'center', pointerEvents: 'none',
-    })
-    icon.className = spec.icon
-    icon.setAttribute('aria-hidden', 'true')
-    const label = el('span', {
-      minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis',
-      whiteSpace: 'nowrap', pointerEvents: 'none',
-    })
-    label.textContent = spec.title
-    const chevron = el('i', { marginLeft: 'auto', fontSize: '12px', opacity: '0.7', pointerEvents: 'none' })
-    chevron.className = `fas fa-chevron-${spec.isOpen() ? 'down' : 'right'}`
-    chevron.setAttribute('aria-hidden', 'true')
-    header.appendChild(icon); header.appendChild(label); header.appendChild(chevron)
-
-    const body = spec.body()
-    const applyOpen = () => {
-      const open = spec.isOpen()
+    panel.setAttribute('data-panel-id', SETUP_PANEL_ID)
+    panel.setAttribute(SMARK, '1')
+    panel.setAttribute('data-open', '0')
+    panel.style.cssText = 'width:100%;font-size:12px'
+    const P = `[data-panel-id="${SETUP_PANEL_ID}"]`
+    // the 动画工具 group's own look (motion-calculation.tool.js), row for row
+    panel.innerHTML = `<style>
+      ${P}{border-bottom:1px solid #272727;padding:3px 0}
+      ${P} .nf-panel-header{width:100%;height:46px;padding:0 7px;display:flex;align-items:center;justify-content:space-between;text-align:left;background:transparent;color:#d4d4d4;border:0;border-radius:7px;font:inherit;font-weight:500;cursor:pointer}
+      ${P} .nf-panel-header:hover{background:#222}
+      ${P} .nf-panel-header .nf-setup-chevron{width:12px;font-size:12px;opacity:.7;text-align:center}
+      ${P} .nf-setup-tools{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;padding:5px 7px 17px;box-sizing:border-box}
+      ${P} .nf-setup-tools[hidden]{display:none}
+      ${P} [data-setup-tool]{width:100%;min-width:0;height:32px;padding:0 10px;text-align:left;line-height:1.2;background:transparent;border:0;border-radius:7px;color:#b4b4b4;font:inherit;font-size:12px;font-weight:500;cursor:pointer;box-shadow:none}
+      ${P} [data-setup-tool]:not([disabled]):hover,${P} [data-setup-tool][aria-pressed="true"]{background:#262626;color:#dedede}
+      ${P} [data-setup-tool][disabled]{color:#5a5a5a;cursor:default}
+    </style><button type="button" class="nf-panel-header" aria-expanded="false"><span style="display:flex;align-items:center"><i class="fas fa-bone" style="width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;margin-right:8px;background:#292929;border-radius:7px;font-size:14px;color:#bdbdbd" aria-hidden="true"></i>架设工具</span><i class="fas fa-chevron-right nf-setup-chevron" aria-hidden="true"></i></button><div class="nf-setup-tools" role="group" aria-label="架设工具" hidden>${SETUP_TOOLS.map(([k, label]) => `<button type="button" data-setup-tool="${k}" aria-pressed="false">${label}</button>`).join('')}</div>`
+    const header = panel.querySelector('.nf-panel-header')
+    const list = panel.querySelector('.nf-setup-tools')
+    const setListOpen = (open) => {
       panel.setAttribute('data-open', open ? '1' : '0')
-      body.style.display = open ? 'block' : 'none'
-      chevron.className = `fas fa-chevron-${open ? 'down' : 'right'}`
+      list.hidden = !open
+      header.setAttribute('aria-expanded', String(open))
+      panel.querySelector('.nf-setup-chevron').className = `fas fa-chevron-${open ? 'down' : 'right'} nf-setup-chevron`
     }
-    panel.__nfSpec = spec
-    panel.__nfApplyOpen = applyOpen
+    panel.__nfSetOpen = setListOpen
     header.addEventListener('click', (ev) => {
-      // something in the app clicks a freshly inserted panel header for us (an
-      // untrusted event, seen on 自动权重 right after mount); only a person may fold it
+      // something in the app clicks a freshly inserted panel header for us; only a person may fold it
       if (ev && ev.isTrusted === false) return
-      spec.setOpen(!spec.isOpen())
-      // 骨骼架设 / 自动蒙皮 / 自动权重 edit the same layers: one open at a time (user rule)
-      if (spec.isOpen()) closeOtherPanels(panel)
-      applyOpen()
+      const open = panel.getAttribute('data-open') !== '1'
+      // opened: no tool picked yet (as 动画工具); folded: its open tool closes
+      if (!open) closeOtherPanels(null)
+      setListOpen(open)
     })
-
-    panel.appendChild(header)
-    panel.appendChild(body)
+    for (const b of list.querySelectorAll('[data-setup-tool]')) {
+      b.addEventListener('click', () => {
+        if (b.disabled) return
+        const k = b.getAttribute('data-setup-tool')
+        const spec = specsOf()[k]
+        // the open tool's row closes it; another row switches to that tool (one open at a time)
+        if (spec.isOpen()) { spec.setOpen(false); syncSetupPanel(); return }
+        // opened before the others close: the editor then goes straight from one card to the next
+        // (the editor's calls are queued, and a moment with no card at all folds the whole group)
+        spec.setOpen(true)
+        closeOtherPanels(k)
+      })
+    }
+    // the editor's 蒙皮 starts at the density this browser last used
+    try { const H = window.NovaFlowSkeletonEditor; if (H && H.ready) H.ready().then((a) => { if (a && a.setDensity) a.setDensity(state.density) }) } catch { /* not up */ }
+    syncSetupPanel()
     return panel
   }
 
@@ -4354,20 +4371,9 @@
     const imp = document.querySelector(IMPORT_PANEL_SELECTOR)
     if (!imp || !imp.parentElement) return null
     const siblings = Array.from(imp.parentElement.children).filter(
-      (n) => n.classList && n.classList.contains('nf-panel') && !n.hasAttribute(MARK)
+      (n) => n.classList && n.classList.contains('nf-panel') && !n.hasAttribute(SMARK) && n.getAttribute('data-panel-id') !== 'bone-motion'
     )
     return siblings.length ? siblings[siblings.length - 1] : null
-  }
-
-  /** The brand runtime pins the native panels to a fixed width; follow it. */
-  function matchAnchorWidth(panel, anchor) {
-    const w = anchor.style && anchor.style.width
-    if (!w || panel.style.width === w) return
-    panel.style.setProperty('width', w, 'important')
-    panel.style.setProperty('min-width', w, 'important')
-    panel.style.setProperty('max-width', w, 'important')
-    panel.style.setProperty('margin', '0', 'important')
-    panel.style.setProperty('box-sizing', 'border-box', 'important')
   }
 
   /**
@@ -4377,32 +4383,20 @@
    */
   function mount(allowReorder) {
     const anchor = findAnchor()
-    const specs = [
-      { mark: BMARK, spec: bonesSpec },
-      { mark: MARK, spec: meshSpec },
-      { mark: WMARK, spec: weightsSpec }
-    ]
     if (!anchor) {
-      // the 骨骼动画 section is gone; take our panels with it
-      for (const s of specs) { const e = document.querySelector(`[${s.mark}="1"]`); if (e && e.parentElement) e.parentElement.removeChild(e) }
+      // the 骨骼动画 section is gone; take our panel with it
+      const e = document.querySelector(`[${SMARK}="1"]`); if (e && e.parentElement) e.parentElement.removeChild(e)
       if (bones.editing) { try { setBonesEditing(false) } catch { /* nothing to restore */ } }
       return
     }
-    // 骨骼架设 → 自动蒙皮 → 自动权重, in the order the work is done, each right after
-    // the one before; the first follows the last native panel
-    let prev = anchor
-    for (const s of specs) {
-      let panel = document.querySelector(`[${s.mark}="1"]`)
-      if (panel && panel.isConnected) {
-        const misplaced = panel.previousElementSibling !== prev
-        if (allowReorder && misplaced && prev.parentElement) prev.parentElement.insertBefore(panel, prev.nextSibling)
-        matchAnchorWidth(panel, anchor)
-      } else if (prev.parentElement) {
-        panel = buildPanel(s.spec())
-        prev.parentElement.insertBefore(panel, prev.nextSibling)
-        matchAnchorWidth(panel, anchor)
-      }
-      if (panel) prev = panel
+    // 架设工具 follows the last native panel (动画工具 comes after it)
+    let panel = document.querySelector(`[${SMARK}="1"]`)
+    if (panel && panel.isConnected) {
+      const misplaced = panel.previousElementSibling !== anchor
+      if (allowReorder && misplaced && anchor.parentElement) anchor.parentElement.insertBefore(panel, anchor.nextSibling)
+    } else if (anchor.parentElement) {
+      panel = buildSetupPanel()
+      anchor.parentElement.insertBefore(panel, anchor.nextSibling)
     }
   }
 
@@ -4422,7 +4416,7 @@
       if (scheduled || state.busy) return
       // a shell that just appeared gets its panels right now, in the same frame as the
       // native ones; the insert is idempotent, so the mutation it causes is harmless
-      if (!document.querySelector(`[${MARK}="1"]`) && findAnchor()) {
+      if (!document.querySelector(`[${SMARK}="1"]`) && findAnchor()) {
         try { mount(false) } catch { /* fall through to the frame below */ }
       }
       scheduled = true
@@ -4512,8 +4506,10 @@
     applyBones,
     setBonesEditing,
     bonesController: () => bones.ctl,
-    /** close 骨骼架设 / 自动蒙皮 / 自动权重 (动画编辑 opening) */
-    closePanels: () => closeOtherPanels(null),
+    /** close 骨骼架设 / 蒙皮 / 权重 and fold 架设工具 (动画编辑 opening, the stage card's ×) */
+    closePanels: () => foldSetupPanel(),
+    /** the open tool of 架设工具 (bones / mesh / weights), or null */
+    openTool: () => openSetupTool(),
     _bonesToScreen: () => bonesToScreen(),
     _buildSkeletonOffThread: (layers) => buildSkeletonOffThread(layers),
     _previewCanvas: () => previewCanvas(),

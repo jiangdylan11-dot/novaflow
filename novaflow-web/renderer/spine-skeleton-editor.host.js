@@ -513,10 +513,10 @@
   }
 
   function closeLeftPanels() {
-    // the editor's layer cards were closed (×): fold 蒙皮 / 权重 too
+    // the stage card was closed (×): its 架设工具 tool closes and the group folds
     try {
-      const open = document.querySelector('[data-novaflow-auto-mesh-panel="1"][data-open="1"], [data-novaflow-auto-weights-panel="1"][data-open="1"]')
-      if (open && window.NovaFlowAutoMeshPanel && window.NovaFlowAutoMeshPanel.closePanels) window.NovaFlowAutoMeshPanel.closePanels()
+      const P = window.NovaFlowAutoMeshPanel
+      if (P && P.openTool && P.openTool() && P.closePanels) P.closePanels()
     } catch { /* the panels are not mounted */ }
   }
 
