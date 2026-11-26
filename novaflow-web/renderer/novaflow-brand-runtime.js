@@ -32977,6 +32977,11 @@
       ".nf-wh-card",
       ".novaflow-art-export-dialog",
       ".novaflow-smart-ai-dialog",
+      // Prompt boxes take theme 2.7's 8px on every page (特效's was rounded to 7 here).
+      "[data-novaflow-art-generate-prompt-frame]",
+      "[data-novaflow-ai-prompt-frame]",
+      ".aifx-dock-prompt",
+      ".nf-as-prompt",
       "[data-novaflow-preview-workspace='1']",
       "[data-novaflow-bottom-controls='1']",
       "[data-novaflow-particle-project-action]",

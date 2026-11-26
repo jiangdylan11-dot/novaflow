@@ -24,3 +24,23 @@ test('animation, storyboard and audio prompt fields are not capped below the pan
   assert.match(audio, /\.nf-as-prompt\{[^}]*width:100%/);
   assert.match(audio, /\.nf-as-prompt textarea\{[^}]*width:100%/);
 });
+
+test('every prompt box takes one look from the theme: 美工 is the reference', () => {
+  const at = theme.indexOf('/* 2.7 One prompt box.');
+  assert.ok(at > 0);
+  const block = theme.slice(at, theme.indexOf('/* 2.8 One scrollbar'));
+  // one named list of boxes, no positional guessing: 美工, 视频 / 多参, 特效, 音频
+  const boxes = ':is(#novaflow-art-generate-workspace [data-novaflow-art-generate-prompt-frame], [data-novaflow-art-generate-prompt-frame], [data-novaflow-ai-prompt-frame], .aifx-dock-prompt, .nf-as-prompt)';
+  assert.ok(block.includes(`html body ${boxes} {`));
+  assert.match(block, /background: #202020 !important;[\s\S]{0,80}border: 1px solid #353535 !important;\s+border-radius: 8px !important/);
+  assert.ok(block.includes(`html body ${boxes} > :first-child {`));
+  assert.match(block, /border-bottom: 1px solid rgba\(255, 255, 255, 0\.08\) !important/);
+  // typing shows the green line under the header on all of them
+  assert.ok(block.includes(`html body ${boxes}:focus-within > :first-child {`));
+  assert.match(block, /:focus-within > :first-child \{\s+border-bottom: 1px solid var\(--nf-focus\) !important/);
+  assert.match(block, /font-family: "Segoe UI", "Microsoft YaHei", sans-serif !important/);
+  assert.match(block, /::placeholder,[\s\S]{0,400}color: rgba\(154, 160, 168, 0\.74\) !important/);
+  // the 7px rect-radius pass leaves prompt boxes alone
+  const skip = runtime.slice(runtime.indexOf('function shouldSkipNovaflowRectRadius('), runtime.indexOf('function isNovaflowTopOnlyRectRadius('));
+  for (const name of ['"[data-novaflow-art-generate-prompt-frame]"', '"[data-novaflow-ai-prompt-frame]"', '".aifx-dock-prompt"', '".nf-as-prompt"']) assert.ok(skip.includes(name), name);
+});
