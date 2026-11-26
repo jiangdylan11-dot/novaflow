@@ -1608,7 +1608,7 @@
                 </select>
               </span>
               <span class="aifx-dock-pair aifx-dock-model aifx-material-engine" data-aifx-material-engine>
-                <div class="aifx-material-engine-label">模型选择</div>
+                <div class="aifx-material-engine-label" title="用来读风格参考图材质的模型；生成特效用的模型不在这里选">识图模型</div>
                 <div id="aifx-material-model" class="aifx-material-model nf-xiaotao-model-host" data-aifx-material-model><div class="nf-xiaotao-brains" data-aifx-material-model-slot></div></div>
               </span>
               <span class="aifx-dock-pair">

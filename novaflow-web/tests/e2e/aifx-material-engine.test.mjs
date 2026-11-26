@@ -382,7 +382,8 @@ test('an @参考图N with nothing behind it stops the run before anything is rea
 });
 
 test('one material board: 风格库 pick and uploads side by side, no note, renamed picker', () => {
-  assert.match(runtimeSource, /<div class="aifx-material-engine-label">模型选择<\/div>/);
+  // 2026-11-26: the picker reads the reference pictures, so it is labelled 识图模型.
+  assert.match(runtimeSource, /<div class="aifx-material-engine-label"[^>]*>识图模型<\/div>/);
   assert.doesNotMatch(runtimeSource, />材质识别</);
   assert.match(runtimeSource, /data-material-board/);
   assert.doesNotMatch(runtimeSource, /风格让位|已让位给参考图|data-action="clear-style"|aifx-current-card/);
