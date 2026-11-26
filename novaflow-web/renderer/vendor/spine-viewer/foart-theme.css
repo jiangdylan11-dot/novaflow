@@ -41,6 +41,9 @@ body { min-width: 320px; font-size: 12px; overflow: hidden; }
   scrollbar-width: thin;
   scrollbar-color: #3a3a3a transparent;
 }
+/* Dragging on the canvas must not select sidebar labels. */
+.sidebar { user-select: none; -webkit-user-select: none; }
+.sidebar input, .sidebar textarea { user-select: text; -webkit-user-select: text; }
 .sidebar::-webkit-scrollbar { width: 4px; }
 .sidebar::-webkit-scrollbar-thumb { border: 0; background: #3a3a3a; }
 .panel { flex-shrink: 0; border: 0; padding: 0; border-radius: 0; box-shadow: none; background: transparent; }

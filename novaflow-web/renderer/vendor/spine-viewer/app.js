@@ -1081,7 +1081,7 @@ function handleLayerShortcut(event) {
 
 function updateProjectHint(item = getActiveSceneItem()) {
   if (!item) {
-    elements.detectedVersion.textContent = "画布中没有动画";
+    elements.detectedVersion.textContent = state.sceneItems.length ? `共 ${state.sceneItems.length} 个动画 · 未选中` : "画布中没有动画";
     return;
   }
   const countLabel = `共 ${state.sceneItems.length} 个动画`;
@@ -2208,8 +2208,10 @@ function initializeSceneItem(item) {
 function syncControlsFromSceneItem(item) {
   if (!item) {
     elements.premultiplyToggle.setAttribute('aria-pressed', 'true');
-    fillNameSelect(elements.animationSelect, [], "未加载");
-    fillNameSelect(elements.skinSelect, [], "未加载");
+    // Loaded animations with none picked read 未选中, not 未加载.
+    const placeholder = state.sceneItems.length ? "未选中" : "未加载";
+    fillNameSelect(elements.animationSelect, [], placeholder);
+    fillNameSelect(elements.skinSelect, [], placeholder);
     setControlAvailability(false);
     resetPlaybackDisplay();
     return;
@@ -2596,20 +2598,14 @@ function getFixedArtworkBounds(item) {
         updateWorldTransformForPlayer(player);
         drawSceneFrame(item);
         const gl = player.context.gl;
-        const flat = player.canvas.__ctx2d;
-        const width = flat ? player.canvas.width : gl.drawingBufferWidth, height = flat ? player.canvas.height : gl.drawingBufferHeight;
+        // A shared context still holds this player's frame at its bottom-left right after the draw.
+        // Never read back from the player's 2D canvas: one getImageData turns it into a CPU
+        // canvas and every later frame copy then stalls on a GPU readback.
+        const shared = Boolean(player.canvas.__sharedGl);
+        const width = shared ? player.canvas.width : gl.drawingBufferWidth, height = shared ? player.canvas.height : gl.drawingBufferHeight;
         if (!width || !height || width * height > 1024 * 1024 || gl.isContextLost()) continue;
-        let pixels;
-        if (flat) {
-          // The 2D copy is top-down; flip rows so the reading below stays bottom-up like GL.
-          const data = flat.getImageData(0, 0, width, height).data;
-          pixels = new Uint8Array(data.length);
-          const row = width * 4;
-          for (let y = 0; y < height; y++) pixels.set(data.subarray((height - 1 - y) * row, (height - y) * row), y * row);
-        } else {
-          pixels = new Uint8Array(width * height * 4);
-          gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        }
+        const pixels = new Uint8Array(width * height * 4);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
         const opaque = { __opaqueFxCanvas: Boolean(player.__opaqueFxCanvas) };
         const canvas = player.canvas.getBoundingClientRect(), r = element.getBoundingClientRect();
         for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
