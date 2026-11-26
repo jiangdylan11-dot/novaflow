@@ -2804,6 +2804,8 @@
         supplementEnglish = english && kept(english) === kept(toSay) ? english : toSay
       }
       supplementEnglish = unmark(supplementEnglish)
+      // 图片加特效、没放风格、话里也没说颜色：特效跟图自己的主色走，不出一片白
+      if (supplementEnglish && !presets.length && !references.length) supplementEnglish += iconColourWords(state.supplement)
       const supplementText = unmark(marked)
       const recolour = controls && controls.colour
       const overrides = { shape: currentShape(), spread: controls ? controls.spread : '', colour: recolour }
@@ -2900,7 +2902,56 @@
         const seed = state.lockedSeed == null
           ? Math.floor(Math.random() * 0xffffffff)
           : (state.lockedSeed + index) >>> 0
-        const workflow = restyle.buildWorkflow({
+        // 视频加特效又放了风格：分两步。第一步只按动作出特效，不给风格；第二步拿这段黑底特效去换风格。
+        // 一步做（把风格和原视频一起给模型）时，模型会把风格套在角色身上，出来一个冰雕的角色，不是能单独用的特效层。
+        const twoStep = Boolean(state.motion) && (Boolean(attribute) || (referencePicture && references.length > 0))
+        let restyleSource = state.source.uploadedName
+        const passLabel = (step) => [label, total > 1 ? '\u5019\u9009 ' + (index + 1) + '/' + total : '', twoStep ? '第 ' + step + ' 步，共 2 步' : ''].filter(Boolean).join(' \u00b7 ')
+        const runPass = async (passWorkflow, from, to) => {
+          restyle.validateWorkflow(passWorkflow)
+          const startedAt = Date.now()
+          return stoppable(client.submit(passWorkflow, {
+            signal,
+            // The node's own percentage when it reports one; otherwise a slow creep so the bar is alive.
+            onProgress: ({ progress } = {}) => {
+              if (signal.aborted) return
+              const reported = Number(progress)
+              const creep = 1 - Math.exp(-(Date.now() - startedAt) / 90000)
+              state.detail = stageLabel
+              setProgress(from + (to - from) * (reported > 0 ? reported / 100 : creep))
+            },
+          }))
+        }
+        const common = {
+          supplement: supplementText,
+          supplementEnglish,
+          lifecycle: state.lifecycle,
+          lifecycleClause: currentLifecycleClause(),
+          width: state.source.width,
+          height: state.source.height,
+          durationSec: state.source.duration,
+        }
+        if (twoStep) {
+          stageLabel = passLabel(1)
+          setStatus('生成中', stageLabel)
+          setProgress(0.03)
+          const plain = await runPass(restyle.buildWorkflow({
+            ...common, sourceVideo: state.source.uploadedName, referenceImages: [], referenceParts: [], attribute: '', seed,
+            ...motionWorkflowOverrides({ english: supplementEnglish || supplementText }),
+          }), 0.05, 0.45)
+          const plainVideo = plain && Array.isArray(plain.videos) ? plain.videos[0] : null
+          if (!plainVideo) throw new Error('AI 特效：第一步没有拿到特效视频，请再试一次')
+          const response = await stoppable(fetch(String(plainVideo)))
+          if (!response.ok) throw new Error('AI 特效：读取第一步的特效视频失败 (' + response.status + ')')
+          const plainBlob = new Blob([await stoppable(response.arrayBuffer())], { type: 'video/mp4' })
+          setStatus('上传素材', '第一步的特效')
+          restyleSource = await stoppable(client.uploadFile(plainBlob, 'fxpass-' + seed + '.mp4'))
+        }
+        const workflow = restyle.buildWorkflow(twoStep ? {
+          ...common, sourceVideo: restyleSource,
+          referenceImages: referencePicture ? references.map((entry) => entry.uploadedName) : [],
+          referenceParts, tint, attribute, strength: currentStrength(), seed,
+        } : {
           sourceVideo: state.source.uploadedName,
           referenceImages: referencePicture ? references.map((entry) => entry.uploadedName) : [],
           referenceParts,
@@ -2926,22 +2977,10 @@
           ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText, styled: Boolean(attribute) || references.length > 0 }),
           ...motionWorkflowOverrides({ english: supplementEnglish || supplementText, attribute, pictures: referencePicture ? references.length : 0 }),
         })
-        restyle.validateWorkflow(workflow)
-        stageLabel = [label, total > 1 ? '\u5019\u9009 ' + (index + 1) + '/' + total : ''].filter(Boolean).join(' \u00b7 ')
+        stageLabel = passLabel(2)
         setStatus('生成中', stageLabel)
-        setProgress(0.03)
-        const startedAt = Date.now()
-        const result = await stoppable(client.submit(workflow, {
-          signal,
-          // The node's own percentage when it reports one; otherwise a slow creep so the bar is alive.
-          onProgress: ({ progress } = {}) => {
-            if (signal.aborted) return
-            const reported = Number(progress)
-            const creep = 1 - Math.exp(-(Date.now() - startedAt) / 90000)
-            state.detail = stageLabel
-            setProgress(0.05 + 0.85 * (reported > 0 ? reported / 100 : creep))
-          },
-        }))
+        if (!twoStep) setProgress(0.03)
+        const result = await runPass(workflow, twoStep ? 0.5 : 0.05, 0.9)
         const frames = []
         for (const url of result.frames) {
           frames.push(await client.loadImage(url))
@@ -3057,6 +3096,11 @@
       if (!response.ok) throw new Error('HTTP ' + response.status)
       const bytes = await response.arrayBuffer()
       candidate.saved = await warehouse.save({ blob: new Blob([bytes], { type: 'video/mp4' }), name: candidateFileName(candidate) })
+      // 仓库会把文件改成自己的名字（Video_日期_序号）：资源列表里这一条跟着显示仓库里的真名，去仓库找得到
+      const named = (name) => { if (!name) return; candidate.savedName = String(name); resourcesKey = ''; renderResources() }
+      const saved = candidate.saved
+      if (saved && saved.pending && saved.id && typeof warehouse.whenSaved === 'function') warehouse.whenSaved(saved.id, named)
+      else if (saved && !saved.pending) named(saved.name)
     } catch (error) {
       console.warn('[Foart aifx] 结果入库失败', error)
     }
@@ -4344,8 +4388,9 @@
         words.className = 'aifx-res-text'
         const title = document.createElement('div')
         title.className = 'aifx-res-name'
-        title.textContent = String(entry.name || '').replace(/\.[a-z0-9]+$/i, '') + '_特效' + (index + 1)
-        title.title = title.textContent + ' · seed ' + candidate.seed
+        const made = String(entry.name || '').replace(/\.[a-z0-9]+$/i, '') + '_特效' + (index + 1)
+        title.textContent = candidate.savedName || made
+        title.title = (candidate.savedName ? '仓库里的文件：' + candidate.savedName + ' · ' : '') + made + ' · seed ' + candidate.seed
         const facts = document.createElement('div')
         facts.className = 'aifx-res-meta'
         const fw = first && (first.naturalWidth || first.width), fh = first && (first.naturalHeight || first.height)
@@ -4906,6 +4951,33 @@
     if (entry) entry.offset = state.motion.offset
     refreshUi()
     drawPreview()
+  }
+
+  /** 图的主色，说成一个颜色词：只数够鲜艳的像素，按色相分 12 档取最多的一档。灰白黑的图没有主色。 */
+  const HUE_NAMES = ['red', 'orange', 'golden yellow', 'lime green', 'green', 'emerald green', 'cyan', 'sky blue', 'blue', 'purple', 'magenta', 'rose red']
+  const iconMainColour = (rgba) => {
+    const bins = new Array(12).fill(0)
+    let all = 0
+    for (let i = 0; i < rgba.length; i += 16) {
+      if (rgba[i + 3] <= 128) continue
+      all += 1
+      const r = rgba[i] / 255, g = rgba[i + 1] / 255, b = rgba[i + 2] / 255
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min
+      if (max < 0.35 || d / max < 0.35) continue
+      const hue = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+      bins[Math.floor(hue * 2 + 0.5) % 12] += d
+    }
+    const top = bins.indexOf(Math.max(...bins))
+    return all && bins[top] > all * 0.02 ? HUE_NAMES[top] : ''
+  }
+  const SAYS_COLOUR = /红|橙|黄|金|绿|青|蓝|紫|粉|白|黑|银|彩|色|火|焰|炎|燃|烧|冰|霜|雪|寒|冻|雷|电|水|浪|潮|毒|red|orange|yellow|gold|green|cyan|blue|purple|pink|white|black|silver|rainbow|colou?r|fire|flame|burn|ice|frost|fr[eo]ez|lightning|thunder|electric|water/i
+  const iconColourWords = (sentence) => {
+    const icon = state.icon
+    if (!icon || !icon.pick || icon.pick.user || !icon.rgba || SAYS_COLOUR.test(String(sentence || ''))) return ''
+    // 贴着图形做的那几种留着动作自己的颜色（见 iconWorkflowOverrides）
+    try { if (icon.pick.route !== 'draw' && window.NovaFlowFxMaker.effectOf(icon.pick.id).usesImage) return '' } catch (_) {}
+    if (icon.mainColour == null) icon.mainColour = iconMainColour(icon.rgba)
+    return icon.mainColour ? ', glowing in vivid ' + icon.mainColour + ' light' : ''
   }
 
   /** 生成时给工作流的额外设置：直接画 = 垫底只定位置和时间，画成什么听那句话，所以重画得很彻底。 */

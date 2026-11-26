@@ -301,3 +301,31 @@ test('effects that hug the picture keep its outline: the silhouette is named and
   assert.ok(runtime.includes('hugs = !icon.pick.user && !!window.NovaFlowFxMaker.effectOf(icon.pick.id).usesImage'))
   assert.ok(runtime.includes('return hugs ? { denoise: 0.4, ...(styled ? {} : { desaturate: 0 }) } : {}'))
 })
+
+// 2026-11-27 第二轮测试
+test('视频加特效 with a style runs in two steps so the subject never comes back as a statue', () => {
+  assert.ok(runtime.includes('const twoStep = Boolean(state.motion) && (Boolean(attribute) || (referencePicture && references.length > 0))'))
+  // step 1: the motion pass alone, no style of any kind
+  assert.ok(runtime.includes("...common, sourceVideo: state.source.uploadedName, referenceImages: [], referenceParts: [], attribute: '', seed,"))
+  assert.ok(runtime.includes('...motionWorkflowOverrides({ english: supplementEnglish || supplementText }),'))
+  // step 2: the black-plate effect of step 1 is what gets restyled
+  assert.ok(runtime.includes("restyleSource = await stoppable(client.uploadFile(plainBlob, 'fxpass-' + seed + '.mp4'))"))
+  assert.ok(runtime.includes('...common, sourceVideo: restyleSource,'))
+})
+
+test('a sentence that names no colour takes the picture own main colour', () => {
+  assert.ok(runtime.includes('if (supplementEnglish && !presets.length && !references.length) supplementEnglish += iconColourWords(state.supplement)'))
+  assert.ok(runtime.includes("return icon.mainColour ? ', glowing in vivid ' + icon.mainColour + ' light' : ''"))
+  const from = runtime.indexOf('  const HUE_NAMES = '), to = runtime.indexOf('  const SAYS_COLOUR = ')
+  const iconMainColour = new Function(runtime.slice(from, to) + '; return iconMainColour')()
+  const flat = (r, g, b, a = 255) => { const d = new Uint8ClampedArray(64 * 64 * 4); for (let i = 0; i < d.length; i += 4) { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a } return d }
+  assert.equal(iconMainColour(flat(230, 40, 40)), 'red')
+  assert.equal(iconMainColour(flat(40, 90, 240)), 'blue')
+  assert.equal(iconMainColour(flat(200, 200, 200)), '')
+  assert.equal(iconMainColour(flat(230, 40, 40, 0)), '')
+})
+
+test('a result row shows the name the warehouse gave the file', () => {
+  assert.ok(runtime.includes("if (saved && saved.pending && saved.id && typeof warehouse.whenSaved === 'function') warehouse.whenSaved(saved.id, named)"))
+  assert.ok(runtime.includes('title.textContent = candidate.savedName || made'))
+})
