@@ -1576,10 +1576,6 @@
           <section class="aifx-preview-wrap">
             <canvas class="aifx-preview-grid" data-preview-grid></canvas>
             <canvas class="aifx-preview-canvas" data-preview></canvas>
-            <div class="aifx-board-zoom aifx-hidden" data-board-zoom>
-                <span data-board-zoom-value>100%</span>
-                <button type="button" data-action="board-fit" title="把画面整幅放回画板">自动适配</button>
-            </div>
             <div class="aifx-preview-status" data-preview-status data-tone="idle" role="status" aria-live="polite" aria-atomic="true">
               <span class="aifx-preview-status-title" data-preview-status-title>等待素材</span>
               <span class="aifx-preview-status-detail" data-preview-status-detail>上传一段黑底特效动画，或载入内置模板。</span>

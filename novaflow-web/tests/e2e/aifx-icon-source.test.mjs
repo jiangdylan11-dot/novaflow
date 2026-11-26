@@ -115,7 +115,8 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
 
 // Dylan, 2026-11-26: 自动适配 is not wanted; the top-right corner holds just 对比 and 结果.
 test('the board has no zoom bar; 对比 / 结果 sit top-right and are always shown', () => {
-  assert.ok(runtime.includes('<div class="aifx-board-zoom aifx-hidden" data-board-zoom>'))
+  // the bar is not in the page at all: hidden by a class, the page's own styling brought it back after a section switch
+  assert.ok(!runtime.includes('data-board-zoom>'))
   assert.ok(runtime.includes('const BOARD_ZOOM = false'))
   assert.ok(runtime.includes("if (!BOARD_ZOOM || !frameCount()) return"))
   assert.ok(runtime.includes("put(button, 'textContent', '对比')"))
@@ -216,4 +217,15 @@ test('the template library has no save card of its own; the dock button stores a
   assert.ok(!runtime.includes('grid.appendChild(add)'))
   assert.ok(runtime.includes("if (!(candidate && state.result) && state.source && !state.icon && !state.motion) {"))
   assert.ok(runtime.includes("put(refs.saveResultTemplate, 'hidden', !(viewingResult || (state.source && !state.icon && !state.motion)))"))
+})
+
+// Dylan, 2026-11-26: 特效 → 视频 → 特效 and the dock came back scrambled. 视频's prompt-frame finder picks, by position, the
+// framed box under its 正向提示词 heading; 特效's dock lies over that spot, so its input slots were taken for the prompt frame.
+test('the page-wide prompt-frame finder leaves the 特效 dock alone', () => {
+  const brand = readFileSync(path.join(renderer, 'novaflow-brand-runtime.js'), 'utf8')
+  const at = brand.indexOf('function findAiAnimationPromptFrames()')
+  const body = brand.slice(at, brand.indexOf('function styleAiAnimationPromptHistoryButtons', at))
+  assert.ok(body.includes(`!node.closest('[data-novaflow-runtime-ignore="1"]') &&`))
+  assert.ok(runtime.includes('<div class="aifx-material-board aifx-slots" data-material-board data-novaflow-runtime-ignore="1">'))
+  assert.ok(runtime.includes('<div class="aifx-dock-prompt" data-novaflow-runtime-ignore="1">'))
 })
