@@ -660,27 +660,8 @@
       /* stage */
       /* opaque: nothing of the section underneath (the particle canvas and its dot grid) may show through */
       .nf-as-stage{background:#242424;border-radius:0;overflow:visible}
-      .nf-as-topbar{position:absolute;left:0;top:7px;right:0;height:38px;pointer-events:none}
-      .nf-as-topbar > *{pointer-events:auto;position:absolute;top:0}
-      .nf-as-project{left:0;display:flex;align-items:center;gap:3px;height:38px;padding:4px;background:var(--nf-ref-panel,#161616);border:1px solid var(--nf-ref-bar-line,#333333);border-radius:var(--nf-ref-radius-bar,9px);box-shadow:0 3px 7px rgba(0,0,0,.133);white-space:nowrap}
-      .nf-as-tabs{display:flex;gap:3px}
-      .nf-as-project .nf-as-name{width:116px;height:28px;border:1px solid var(--nf-ref-soft,#343434);border-radius:var(--nf-r-control,6px);background:#262626;color:#e9e9e9;font-size:11px;padding:0 6px}
-      #${ROOT_ID} .nf-as-project .nf-as-tab[aria-pressed="false"]{background:#252629;color:#969aa2;border-color:transparent!important}
-      /* under the root id: the runtime clears every button's border while the AI workspace layers are up */
-      #${ROOT_ID} .nf-as-project .nf-as-tab{width:26px;height:28px;padding:4px 10px;display:flex;align-items:center;justify-content:center;border:1px solid #2c604f!important;border-radius:5px;background:#1c4136;color:#9be4cd;font-size:11px;font-weight:500}
-      .nf-as-project .nf-as-tab-add,.nf-as-project .nf-as-tab-del{width:38px;height:28px;padding:4px 10px;display:flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:5px;background:transparent;color:#a0a0a0;font-size:11px;font-weight:500}
-      .nf-as-project .nf-as-tab-add:hover{background:#373737;color:#fff}
-      .nf-as-project .nf-as-tab-del:hover{background:#4a2323;color:#ffb4b4}
-      .nf-as-project .nf-as-tab-del:disabled{background:#252629;color:#969aa2;opacity:.38!important;cursor:not-allowed}
-      .nf-as-project input{width:116px;height:28px;border:1px solid #343434;border-radius:6px;background:#262626;color:#e9e9e9;font-size:11px;padding:0 6px}
-      .nf-as-zoom{right:0;display:flex;align-items:center;height:38px;padding:4px;gap:3px;margin-right:0;background:var(--nf-ref-panel,#161616);border:1px solid var(--nf-ref-bar-line,#333333);border-radius:var(--nf-ref-radius-bar,9px);box-shadow:0 3px 7px rgba(0,0,0,.133);white-space:nowrap}
-      .nf-as-zoom span{min-width:44px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:7px;background:transparent;color:#9a9a9a;font-size:11px;font-weight:500;padding:0}
-      .nf-as-zoom button{height:28px;border:1px solid transparent;border-radius:5px;background:transparent;color:#a0a0a0;font-size:11px;font-weight:500;padding:4px 10px}
-      .nf-as-zoom button:hover{background:#373737;color:#fff}
-      .nf-as-zoom button[disabled]{opacity:.38!important;cursor:default}
-      .nf-as-zoom button[disabled]:hover{color:#a0a0a0;background:transparent}
       /* the timeline is a card in the same column as the dock and the transport: same edges, same surface */
-      .nf-as-timeline{position:absolute;left:0;right:0;top:53px;bottom:8px;border-radius:var(--nf-ref-radius-panel,12px);overflow:hidden;background:var(--nf-ref-panel,#161616);border:1px solid var(--nf-ref-line,#2e2e2e)}
+      .nf-as-timeline{position:absolute;left:0;right:0;top:0;bottom:8px;border-radius:var(--nf-ref-radius-panel,12px);overflow:hidden;background:var(--nf-ref-panel,#161616);border:1px solid var(--nf-ref-line,#2e2e2e)}
       .nf-as-empty{position:absolute;left:132px;top:24px;right:0;bottom:0;display:grid;place-items:center;text-align:center;color:#6f6f6f;font-size:12px;line-height:1.9;pointer-events:none;padding:0 12px}
       /* timeline editor */
       .nf-tl{position:absolute;inset:0;display:grid;grid-template-columns:132px minmax(0,1fr)}
@@ -979,25 +960,8 @@
     ui.left = left;
 
     // stage -----------------------------------------------------------------------
+    // 音频 keeps one implicit board: no 1 / + / - / name bar and no 自动适配 above the timeline
     const stage = el('div', 'nf-as-stage');
-    const topbar = el('div', 'nf-as-topbar');
-    const project = el('div', 'nf-as-project');
-    ui.tabs = el('div', 'nf-as-tabs');
-    const add = el('button', 'nf-as-tab-add', '+'); add.type = 'button'; add.title = '新建画板';
-    add.addEventListener('click', () => createBoard());
-    const del = el('button', 'nf-as-tab-del', '-'); del.type = 'button'; del.title = '删除当前画板';
-    del.addEventListener('click', () => removeBoard(state.board));
-    ui.boardDel = del;
-    const name = el('input', 'nf-as-name'); name.value = 'audio_1'; name.title = '画板名称'; name.setAttribute('data-novaflow-runtime-ignore', '1');
-    name.addEventListener('change', () => { const b = state.boards[state.board]; const v = name.value.trim().slice(0, 40) || ('audio_' + (state.board + 1)); name.value = v; if (b) b.name = v; });
-    ui.boardName = name;
-    project.appendChild(ui.tabs); project.appendChild(add); project.appendChild(del); project.appendChild(name);
-    const zoom = el('div', 'nf-as-zoom');
-    ui.zoomLabel = label(el('span'), '100%');
-    const fit = label(el('button'), '自动适配'); fit.type = 'button'; fit.setAttribute('data-novaflow-source-layout', '1'); fit.title = '缩放到整段可见'; fit.addEventListener('click', () => { editor.fitToWindow(); syncZoom(); });
-    zoom.appendChild(ui.zoomLabel); zoom.appendChild(fit); ui.fitButton = fit;
-    topbar.appendChild(project); topbar.appendChild(zoom);
-    stage.appendChild(topbar);
     const refStage = el('div', 'nf-as-ref'); refStage.hidden = true;
     ui.refEmpty = el('div', 'nf-as-ref-empty', '把资源列表里的视频拖到这里置入参照视频');
     ui.refVideo = el('video'); ui.refVideo.muted = true; ui.refVideo.playsInline = true; ui.refVideo.hidden = true;
@@ -1248,7 +1212,6 @@
       if (color && color !== 'transparent' && !/rgba\(0, 0, 0, 0\)/.test(color)) { backdropColor = color; break; }
     }
     const tl = ui.stage.querySelector('.nf-as-timeline');
-    const topbar = ui.stage.querySelector('.nf-as-topbar');
     const scroller = ui.scroller;
     if (tier.resourcesHeight) {
       // stack tier: a scrolling column from under the top bar; the section
@@ -1272,7 +1235,7 @@
       place(ui.transport, x, y, w, transportH); y += transportH + 8;
       ui.spacer.style.height = y + 'px';
       place(ui.backdrop, 0, 0, window.innerWidth - scLeft, y);
-      tl.style.right = '0px'; tl.style.bottom = '0px'; topbar.style.right = '0px';
+      tl.style.right = '0px'; tl.style.bottom = '0px';
     } else {
       scroller.classList.remove('nf-as-stacked');
       scroller.style.cssText = '';
@@ -1295,14 +1258,13 @@
       const timelineBottom = (dockVisible ? dockTop : transportTop) - 9;
       tl.style.right = '0px';
       tl.style.bottom = (bottom - timelineBottom) + 'px';
-      topbar.style.right = '0px';
       // 视频预览: the reference video takes the upper part of the stage, the timeline the rest
       if (state.refPreview.enabled) {
-        const refTop = 53, refH = Math.max(140, Math.round((timelineBottom - top - refTop) * 0.5));
+        const refTop = 0, refH = Math.max(140, Math.round((timelineBottom - top - refTop) * 0.5));
         ui.refStage.hidden = false;
         ui.refStage.style.right = '0px'; ui.refStage.style.top = refTop + 'px'; ui.refStage.style.height = refH + 'px';
         tl.style.top = (refTop + refH + 8) + 'px';
-      } else { ui.refStage.hidden = true; tl.style.top = '53px'; }
+      } else { ui.refStage.hidden = true; tl.style.top = '0px'; }
     }
     syncMask();
     if (editor) { editor.layout(); drawOverview(); }
@@ -1331,7 +1293,7 @@
     if (!ui || !editor || !ui.zoomRange) return;
     if (ui.fitButton) { const empty = !(editor.state && editor.state.tracks || []).some((track) => track.clips && track.clips.length); ui.fitButton.disabled = empty; ui.fitButton.style.setProperty('opacity', empty ? '0.38' : '1', 'important'); }
     const z = editor.zoom();
-    ui.zoomLabel.setAttribute('data-nf-label', Math.round(z / 40 * 100) + '%');
+    if (ui.zoomLabel) ui.zoomLabel.setAttribute('data-nf-label', Math.round(z / 40 * 100) + '%');
     const v = Math.log(z / 6) / Math.log(400 / 6) * 100;
     ui.zoomRange.value = String(Math.round(v));
     ui.zoomRange.style.setProperty('--nf-range-pct', Math.round(v) + '%');
@@ -1367,7 +1329,7 @@
     const px = editor.playhead() / end * w;
     g.fillStyle = '#ef4444'; g.fillRect(px - 1, 0, 2, h);
   }
-  // ---- boards: the animation section's 1 / + / -, each with a timeline of its own
+  // ---- boards: 音频 runs on one implicit board (no 1 / + / - bar); the board model stays for its timeline
   let boardSerial = 0;
   function editorOptions(host) {
     return {
@@ -1411,15 +1373,6 @@
     if (ui.boardName) ui.boardName.value = state.boards[state.board].name;
     renderTabs(); syncEmpty(); syncTime(); syncZoom(); drawOverview();
     editor.layout();
-  }
-  function removeBoard(index) {
-    const board = state.boards[index];
-    if (!board) return;
-    if (board.editor.clipCount() && !window.confirm('删除这个画板和它的时间轴？')) return;
-    board.editor.destroy(); board.host.remove();
-    state.boards.splice(index, 1);
-    if (!state.boards.length) { createBoard(); return; }
-    switchBoard(Math.min(index, state.boards.length - 1));
   }
   function renderTabs() {
     if (!ui.tabs) return;

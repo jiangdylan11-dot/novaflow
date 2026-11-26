@@ -32,10 +32,7 @@ fs.writeFileSync(doc,`<!doctype html><html><head><meta charset="utf-8"><style>bo
  await run(`window.stale=NovaFlowAudioStudio.captureTextReview('music'); true`);
  await click('.nf-as-mode-kind button:nth-child(2)');await click('.nf-as-mode-kind button:nth-child(1)');
  assert.equal(await run(`stale.isCurrent()`),false);
- await run(`window.staleBoard=NovaFlowAudioStudio.captureTextReview('music'); true`);
- await click('.nf-as-tab-add');await click('.nf-as-tabs button:first-child');
- assert.equal(await run(`staleBoard.isCurrent()`),false);
  assert.equal(await run(`NovaFlowAudioStudio.agentSettings().music.text`),'page melody');
- const result={ok:true,scope:'synthetic native audio page + programmatic draft bridge',checks:['typed page text','selected source preserves original native rules','confirmed apply and undo','mode and board switch ABA rejected'],network:'blocked',profile};
+ const result={ok:true,scope:'synthetic native audio page + programmatic draft bridge',checks:['typed page text','selected source preserves original native rules','confirmed apply and undo','mode switch ABA rejected'],network:'blocked',profile};
  if(receipt)fs.writeFileSync(receipt,JSON.stringify(result,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify(result));
  }catch(error){if(receipt)fs.writeFileSync(receipt,JSON.stringify({ok:false,error:String(error.stack||error),stage,messages,profile},null,2)+'\n',{flag:'wx'});console.error(error.stack||error);exitCode=1}finally{if(win&&!win.isDestroyed())win.destroy();app.exit(exitCode)}})();
