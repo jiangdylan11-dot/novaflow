@@ -2137,6 +2137,9 @@
   let AI_SEQUENCE_RESOURCE_CARD_COUNT_INITIALIZED = false;
   let AI_SEQUENCE_ACTIVE_RESOURCE_BOARD_ID = null;
   let AI_SEQUENCE_ACTIVE_RESOURCE_IDENTITY = "";
+  // 视频编辑: the resource card clicked while the editor is open. It only changes the card's
+  // look (the board under the editor stays as it is); cleared when the editor closes.
+  let AI_SEQUENCE_VIDEO_EDIT_PICKED_IDENTITY = "";
   let AI_SEQUENCE_PENDING_ACTIVE_ASSET = null;
   const AI_SEQUENCE_RESOURCE_CARD_STATE_KEYS = new WeakMap();
   const AI_SEQUENCE_RESOURCE_CARD_STABLE_CHROME_ATTEMPTED = new WeakSet();
@@ -18160,10 +18163,14 @@
     AI_SEQUENCE_LAST_RESOURCE_CARD_COUNT = cards.length;
     const activeBoardId = resolveAiSequenceActiveResourceBoardId(cards, session);
     const locked = isAiSequenceEditingLockedSession(session) && !isAiSequenceVideoMergeEditingSession(session);
+    if (!isAiSequenceVideoMergeEditingSession(session)) AI_SEQUENCE_VIDEO_EDIT_PICKED_IDENTITY = "";
+    const editPick = AI_SEQUENCE_VIDEO_EDIT_PICKED_IDENTITY;
     cards.forEach((card, index) => {
       const boardId = `board-${index + 1}`;
       const active = cards.length === 1 || boardId === activeBoardId;
-      const stateKey = getAiSequenceResourceCardStateKey(card, boardId, active, locked);
+      // the green frame follows the 视频编辑 pick while the editor has one, else the active board
+      const picked = editPick ? getAiSequenceResourceCardIdentity(card) === editPick : active;
+      const stateKey = getAiSequenceResourceCardStateKey(card, boardId, active, locked) + (editPick ? `|pick:${picked ? 1 : 0}` : "");
       if (isAiSequenceResourceCardStateAlreadyApplied(card, boardId, active, locked, stateKey)) {
         return;
       }
@@ -18173,12 +18180,14 @@
       setAttributeIfChanged(card, "data-novaflow-ai-resource-card-active", active ? "1" : "0");
       setAttributeIfChanged(card, "data-novaflow-ai-resource-card-disabled", locked ? "1" : "0");
       setAttributeIfChanged(card, "aria-disabled", locked ? "true" : "false");
+      if (editPick && picked) setAttributeIfChanged(card, "data-novaflow-ai-video-edit-picked", "1");
+      else if (card.hasAttribute("data-novaflow-ai-video-edit-picked")) card.removeAttribute("data-novaflow-ai-video-edit-picked");
       setImportantStyles(card, {
-        border: active ? `1px solid ${UI_ACCENT}` : "1px solid rgba(255, 255, 255, 0.12)",
+        border: picked ? `1px solid ${UI_ACCENT}` : "1px solid rgba(255, 255, 255, 0.12)",
         "border-width": "1px",
         "border-style": "solid",
-        "border-color": active ? UI_ACCENT : "rgba(255, 255, 255, 0.12)",
-        "box-shadow": active ? "0 0 0 1px rgba(30, 166, 114, 0.28)" : "none",
+        "border-color": picked ? UI_ACCENT : "rgba(255, 255, 255, 0.12)",
+        "box-shadow": picked ? "0 0 0 1px rgba(30, 166, 114, 0.28)" : "none",
         "box-sizing": "border-box",
         "pointer-events": locked ? "none" : "auto",
         opacity: locked ? "0.55" : "1",
@@ -18454,6 +18463,10 @@
         event.preventDefault();
         event.stopPropagation();
         if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+        // the click still picks the card (its green frame); the board under the editor is not switched
+        AI_SEQUENCE_VIDEO_EDIT_PICKED_IDENTITY = getAiSequenceResourceCardIdentity(card);
+        const pickPanel = card.closest('[data-novaflow-ai-resource-sidebar-panel="1"]');
+        if (pickPanel instanceof HTMLElement) applyAiSequenceResourceCardState(pickPanel, current);
         if (resourceId) {
           window.dispatchEvent(new CustomEvent("novaflow:ai-sequence-video-merge-import-resource", {
             detail: { resourceId }

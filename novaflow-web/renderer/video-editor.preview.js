@@ -247,7 +247,7 @@
       }
       if (!active.length && !editor.clipCount()) {
         ctx.fillStyle = '#6a6a6a'; ctx.font = '12px system-ui, sans-serif'; ctx.textAlign = 'center';
-        ctx.fillText('把资源列表的视频拖到下方轨道，或点击片段的 +', stage.originX + stage.width / 2, stage.originY + stage.height / 2);
+        ctx.fillText('把资源列表的视频拖到下方轨道，或双击资源加到播放头处', stage.originX + stage.width / 2, stage.originY + stage.height / 2);
         ctx.textAlign = 'start';
       }
     }

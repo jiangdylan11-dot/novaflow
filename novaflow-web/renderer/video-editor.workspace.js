@@ -548,6 +548,18 @@
       event.preventDefault?.()
     }
     windowRef.addEventListener(RESOURCE_IMPORT_EVENT, handleSharedResourceImport)
+    // a double-click on a resource card puts it on the timeline at the playhead (a click only picks it)
+    function handleCardDoubleClick(event) {
+      const target = event.target instanceof Element ? event.target : null
+      const card = target?.closest?.('[data-novaflow-ai-resource-card="1"]')
+      if (!card || target.closest('button, [role="button"]')) return
+      const resourceId = text(card.getAttribute('data-novaflow-ai-resource-id'), '')
+      if (!resourceId) return
+      event.preventDefault(); event.stopPropagation()
+      if (maskEdit || exporting) return
+      void importResource(resourceId)
+    }
+    documentRef.addEventListener('dblclick', handleCardDoubleClick, true)
     // the 'application/x-novaflow-video' type the lab used maps onto the resource MIME here
     const timelineDropTypes = (dt) => Array.from(dt?.types || [])
     function resourceDragPayload(event) {
@@ -936,6 +948,7 @@
         if (!alive) return false
         alive = false
         windowRef.removeEventListener(RESOURCE_IMPORT_EVENT, handleSharedResourceImport)
+        documentRef.removeEventListener('dblclick', handleCardDoubleClick, true)
         windowRef.removeEventListener('keydown', handleKey, true)
         windowRef.clearInterval(shellRightTimer)
         try { shellRightObserver?.disconnect() } catch (_) {}
