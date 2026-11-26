@@ -385,7 +385,8 @@ test('one material board: 风格库 pick and uploads side by side, no note, rena
   assert.doesNotMatch(runtimeSource, />材质识别</);
   assert.match(runtimeSource, /data-material-board/);
   assert.doesNotMatch(runtimeSource, /风格让位|已让位给参考图|data-action="clear-style"|aifx-current-card/);
-  assert.match(runtimeSource, /nf-upload-dropzone__hint">黑底特效动画 MP4 \/ WebM \/ GIF，或一组 PNG 序列帧</);
+  // 2026-11-26: the template upload box became 上传资源 on the 资源列表; it also takes one picture now.
+  assert.match(runtimeSource, /title="一张图、一段黑底特效动画（MP4 \/ WebM \/ GIF）或一组 PNG 序列帧；也可以直接拖进来">上传资源</);
   assert.doesNotMatch(runtimeSource, /data-template-help/);
 });
 

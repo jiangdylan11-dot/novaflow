@@ -45,7 +45,7 @@
   const AIFX_OVERLAY_SURFACE = 'rgba(12, 12, 12, 0.84)'
 
   const IDLE_STATUS = '等待素材'
-  const IDLE_DETAIL = '上传一段黑底特效动画，或点「模板制作」做一个。'
+  const IDLE_DETAIL = '在右侧「上传资源」放入一张图或一段黑底特效动画，再用一句话说要什么特效。'
   const PREVIEW_FPS = 16
   const RESTYLE = () => window.NovaFlowAifxRestyleWorkflow || null
   const CLIENT = () => window.NovaFlowAifxRestyleClient || null
@@ -88,6 +88,8 @@
     // The uploaded clip: its object URL for playback, the runtime-side name the
     // workflow refers to, and the decoded frames the preview scrubs through.
     source: null,
+    // 素材是一张图（图标）时：{ blob, fileName, objectUrl, image, w, h, rgba, choice, pick, builtKey }；模板由面板自己生成
+    icon: null,
     sourceFrames: [],
     // The look references, in the order they came in (up to MAX_MATERIALS with the 风格库 picks). H3 reads material,
     // colour and surface off them, which is why the slot is wired rather than decorative; several
@@ -130,7 +132,11 @@
     hostScrollFreezeEpoch: 0,
     hostScrollFreezeRafId: 0,
     hostScrollFreezeTimerId: 0,
-    sectionOpen: { template: false, mode: false },
+    sectionOpen: { mode: true },
+    // 资源列表：放进来的素材（图 / 特效动画）和它们各自生成出来的特效层；boardView = 画板看法
+    resources: [],
+    activeResource: '',
+    boardView: 'overlay',
   }
 
   window.__NOVA_AIFX_RUNTIME_SCOPE = {
@@ -1320,6 +1326,49 @@
         .aifx-preview-status[data-placement="top"] { top: 62px; max-width: calc(100% - 36px); }
       }
       .aifx-hidden { display: none !important; }
+      /* 版式同视频版块：中间画板 + 播放条，右侧一列资源列表（宽 210，和画板隔 10） */
+      #${APP_ID} { --aifx-res-w: 220px; }
+      body.novaflow-aifx-open #${APP_ID}.is-open .aifx-main::before,
+      body.novaflow-aifx-open #${APP_ID}.is-open .aifx-preview-wrap,
+      body.novaflow-aifx-open #${APP_ID}.is-open .aifx-timeline { right: var(--aifx-res-w) !important; }
+      #${APP_ID} .aifx-seed-lock[data-action="lock-seed"] { bottom: 76px; }
+      .aifx-resources {
+        position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
+        width: calc(var(--aifx-res-w) - 10px);
+        display: flex; flex-direction: column; min-height: 0;
+        background: #161616; border-radius: 10px; overflow: hidden;
+        box-shadow: inset 0 0 0 1px transparent;
+      }
+      .aifx-resources.is-dragover { box-shadow: inset 0 0 0 1px ${AIFX_ACCENT}; }
+      .aifx-resources-head { flex: none; height: 57px; display: flex; align-items: center; gap: 6px; padding: 0 12px; }
+      .aifx-resources-title { font-size: 11px; color: #c5c5c5; }
+      .aifx-resources-count { font-size: 11px; color: #8d8d8d; margin-right: auto; }
+      #${APP_ID} .aifx-resources-upload { flex: none; height: 28px; min-height: 28px; padding: 0 10px; font-size: 11px; font-weight: 400; }
+      .aifx-resources-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 10px; display: flex; flex-direction: column; gap: 6px; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
+      .aifx-resources-empty { position: absolute; left: 0; right: 0; top: 50%; text-align: center; font-size: 11px; color: #8d8d8d; pointer-events: none; }
+      .aifx-resources-empty[hidden] { display: none; }
+      .aifx-res-card { position: relative; flex: none; display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 6px; background: #1d1d1d; cursor: pointer; }
+      .aifx-res-card:hover { background: #242424; }
+      .aifx-res-card[data-current="1"] { background: #232323; }
+      .aifx-res-card[data-active="1"] { box-shadow: inset 2px 0 0 ${AIFX_ACCENT}; }
+      .aifx-res-thumb { flex: none; width: 48px; height: 48px; border-radius: 4px; overflow: hidden; background: #000; }
+      .aifx-res-thumb canvas, .aifx-res-layer canvas { display: block; width: 100%; height: 100%; }
+      .aifx-res-text { flex: 1; min-width: 0; }
+      .aifx-res-name { font-size: 11px; font-weight: 500; color: #e5ebf2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+      .aifx-res-meta { margin-top: 3px; font-size: 11px; color: #8d8d8d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+      #${APP_ID} .aifx-res-x { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: rgba(0,0,0,0.62); color: #fff; font-size: 12px; line-height: 18px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+      .aifx-res-card:hover .aifx-res-x { opacity: 1; }
+      #${APP_ID} .aifx-res-x:hover { background: #3a3a3a; }
+      .aifx-res-layers { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 0 0 2px 14px; }
+      #${APP_ID} .aifx-res-layer { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: #000; cursor: pointer; box-shadow: inset 0 0 0 1px #2c2c2c; }
+      #${APP_ID} .aifx-res-layer:hover { box-shadow: inset 0 0 0 1px #5a5a5a; }
+      #${APP_ID} .aifx-res-layer[data-active="1"] { box-shadow: inset 0 0 0 2px ${AIFX_ACCENT}; }
+      .aifx-res-layer span { position: absolute; left: 3px; top: 1px; font-size: 10px; color: rgba(255,255,255,0.75); text-shadow: 0 1px 2px #000; pointer-events: none; }
+      .aifx-board-view { position: absolute; left: 12px; top: 12px; z-index: 5; display: flex; gap: 2px; padding: 4px; border-radius: 8px; background: #161616; }
+      .aifx-board-view[hidden] { display: none; }
+      #${APP_ID} .aifx-board-view button { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: #b4b4b4; font-size: 11px; cursor: pointer; }
+      #${APP_ID} .aifx-board-view button:hover { color: #fff; background: #242424; }
+      #${APP_ID} .aifx-board-view button[data-active="1"] { background: rgba(30, 166, 114, 0.26); color: #fff; }
     `
     document.head.appendChild(style)
   }
@@ -1334,35 +1383,12 @@
       root.innerHTML = `
         <aside class="aifx-side">
           <div class="aifx-panel">
-            <div class="aifx-section nf-panel" data-novaflow-editor-panel="1" data-aifx-section="template" data-open="0">
-              <button class="aifx-section-header nf-panel-header" type="button" data-section-toggle="template" aria-expanded="false">
-                <span class="aifx-section-title-wrap"><i class="fas fa-layer-group aifx-section-title-icon" aria-hidden="true"></i><span class="aifx-section-title">特效模板</span></span>
-                <i class="fas fa-chevron-right aifx-section-chevron" data-section-chevron aria-hidden="true"></i>
-              </button>
-              <div class="aifx-section-body nf-panel-body" data-section-body="template" hidden>
-                <div class="nf-upload-dropzone nf-upload-dropzone--medium" data-nf-upload-dropzone="1" data-action="pick-template" data-template-zone>
-                  <div class="nf-upload-dropzone__preview" data-template-preview></div>
-                  <span class="nf-upload-dropzone__icon" data-template-empty>+</span>
-                  <div class="nf-upload-dropzone__title">上传素材</div>
-                  <div class="nf-upload-dropzone__hint">黑底特效动画 MP4 / WebM / GIF，或一组 PNG 序列帧</div>
-                  <div class="nf-upload-dropzone__meta" data-template-meta></div>
-                </div>
-                <div class="aifx-help aifx-detected" data-template-detected style="color:#6f7479; margin-top:6px"></div>
-                <div class="aifx-row" style="margin-top:8px">
-                  <button class="aifx-button" data-action="open-template-maker" type="button" style="flex:1" title="选效果、画轮廓、拉几个滑块，做一段黑底特效当素材或存进模板库">模板制作</button>
-                </div>
-                <div class="aifx-row" style="margin-top:8px">
-                  <button class="aifx-button" data-action="open-template-library" type="button" style="flex:1">模板库</button>
-                  <button class="aifx-button" data-action="clear-template" type="button" hidden style="display:none">清空</button>
-                </div>
-              </div>
-            </div>
-            <div class="aifx-section nf-panel" data-novaflow-editor-panel="1" data-aifx-section="mode" data-open="0">
-              <button class="aifx-section-header nf-panel-header" type="button" data-section-toggle="mode" aria-expanded="false">
+            <div class="aifx-section nf-panel" data-novaflow-editor-panel="1" data-aifx-section="mode" data-open="1">
+              <button class="aifx-section-header nf-panel-header" type="button" data-section-toggle="mode" aria-expanded="true">
                 <span class="aifx-section-title-wrap"><i class="fas fa-magic aifx-section-title-icon" aria-hidden="true"></i><span class="aifx-section-title">特效生成</span></span>
-                <i class="fas fa-chevron-right aifx-section-chevron" data-section-chevron aria-hidden="true"></i>
+                <i class="fas fa-chevron-down aifx-section-chevron" data-section-chevron aria-hidden="true"></i>
               </button>
-              <div class="aifx-section-body nf-panel-body" data-section-body="mode" hidden>
+              <div class="aifx-section-body nf-panel-body" data-section-body="mode">
                 <button class="aifx-primary" data-action="generate" type="button" style="width:100%">生成特效</button>
                 <div class="aifx-row" style="margin-top:12px">
                   <label>数量</label>
@@ -1377,8 +1403,13 @@
                   <div class="aifx-material-engine-settlement" data-aifx-material-settlement></div>
                 </div>
                 <div class="aifx-prompt-field">
-                  <label for="novaflow-aifx-prompt-supplement">提示词补充</label>
-                  <textarea id="novaflow-aifx-prompt-supplement" class="aifx-prompt-input" data-action="prompt-supplement" rows="6" maxlength="400" placeholder="可选。例：下缘不断滴落融水"></textarea>
+                  <label for="novaflow-aifx-prompt-supplement">一句话描述</label>
+                  <textarea id="novaflow-aifx-prompt-supplement" class="aifx-prompt-input" data-action="prompt-supplement" rows="6" maxlength="400" placeholder="说要什么特效。例：被火属性技能击中"></textarea>
+                </div>
+                <div class="aifx-help aifx-detected" data-template-detected style="color:#6f7479; margin-top:6px"></div>
+                <div class="aifx-row" data-icon-row hidden style="margin-top:6px; align-items:center; gap:8px">
+                  <span class="aifx-help" style="flex:none; color:#9aa0a6">动作</span>
+                  <select class="aifx-select" data-icon-motion style="flex:1; min-width:0" title="软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"></select>
                 </div>
                 <button class="aifx-button" data-action="open-style-library" type="button" style="width:100%; margin-top:12px">风格库</button>
                 <div class="aifx-material-board" data-material-board>
@@ -1390,6 +1421,23 @@
                 </div>
                 <div class="aifx-material-status" data-material-status></div>
               </div>
+            </div>
+            <div class="aifx-section nf-panel" data-novaflow-editor-panel="1" data-aifx-section="maker" data-open="0">
+              <button class="aifx-section-header nf-panel-header" type="button" data-action="open-template-maker" title="选效果、画轮廓、拉几个滑块，自己做一段黑底特效；做好的进资源列表，也能存进模板库">
+                <span class="aifx-section-title-wrap"><i class="fas fa-sliders-h aifx-section-title-icon" aria-hidden="true"></i><span class="aifx-section-title">模板制作</span></span>
+                <i class="fas fa-chevron-right aifx-section-chevron" data-section-chevron aria-hidden="true"></i>
+              </button>
+            </div>
+            <div class="aifx-section nf-panel" data-novaflow-editor-panel="1" data-aifx-section="library" data-open="0">
+              <button class="aifx-section-header nf-panel-header" type="button" data-action="tool-template-library" title="存过的模板，点一个放进资源列表">
+                <span class="aifx-section-title-wrap"><i class="fas fa-layer-group aifx-section-title-icon" aria-hidden="true"></i><span class="aifx-section-title">模板库</span></span>
+                <i class="fas fa-chevron-right aifx-section-chevron" data-section-chevron aria-hidden="true"></i>
+              </button>
+            </div>
+            <!-- 旧的「特效模板」上传区：素材现在进右侧资源列表，这几样留着只为老代码读写不落空 -->
+            <div class="aifx-hidden" data-legacy-template>
+              <div data-template-zone><div data-template-preview></div><span data-template-empty></span><div data-template-meta></div></div>
+              <button data-action="clear-template" type="button">清空</button>
             </div>
           </div>
         </aside>
@@ -1412,6 +1460,10 @@
               </div>
             </div>
           </section>
+          <div class="aifx-board-view" data-board-view hidden>
+            <button type="button" data-board-view-pick="overlay"></button>
+            <button type="button" data-board-view-pick="effect">只看特效</button>
+          </div>
           <section class="aifx-candidates" data-candidates hidden></section>
           <button class="aifx-seed-lock" data-action="lock-seed" type="button" hidden></button>
           <section class="aifx-timeline">
@@ -1419,6 +1471,14 @@
             <input data-action="timeline" type="range" min="0" max="0" value="0">
             <div data-frame-label>0 / 0</div>
           </section>
+          <aside class="aifx-resources" data-resources>
+            <div class="aifx-resources-head">
+              <span class="aifx-resources-title">资源列表</span><span class="aifx-resources-count" data-resources-count>0</span>
+              <button class="aifx-button aifx-resources-upload" data-action="pick-template" type="button" title="一张图、一段黑底特效动画（MP4 / WebM / GIF）或一组 PNG 序列帧；也可以直接拖进来">上传资源</button>
+            </div>
+            <div class="aifx-resources-list" data-resources-list></div>
+            <div class="aifx-resources-empty" data-resources-empty>暂无内容</div>
+          </aside>
         </main>
         <div class="aifx-library" data-library data-novaflow-runtime-ignore="1" hidden>
           <div class="aifx-library-panel">
@@ -1444,7 +1504,7 @@
             </div>
           </div>
         </div>
-        <input class="aifx-hidden" data-template-input type="file" multiple accept="video/mp4,video/webm,image/gif,image/apng,image/png">
+        <input class="aifx-hidden" data-template-input type="file" multiple accept="video/mp4,video/webm,image/gif,image/apng,image/png,image/jpeg,image/webp">
         <input class="aifx-hidden" data-style-input type="file" multiple accept="image/*">
       `
       document.body.appendChild(root)
@@ -1714,11 +1774,12 @@
   const setStatusFromState = () => {
     if (state.isGenerating) return
     if (state.result) return setStatus('完成', '已生成 ' + state.resultFrames.length + ' 帧，可直接导出带透明通道的序列。')
+    if (state.source && state.icon) return setStatus('就绪', '图标已放好。写一句话说要什么特效，再点生成特效。')
     if (state.source) return setStatus('就绪', '选好属性后点生成特效。')
     return setStatus(IDLE_STATUS, IDLE_DETAIL)
   }
 
-  const adoptSource = async (blob, fileName) => {
+  const adoptSource = async (blob, fileName, options = {}) => {
     const objectUrl = URL.createObjectURL(blob)
     let decoded
     try {
@@ -1728,6 +1789,11 @@
       throw error
     }
     revokeSource(state.source)
+    if (!options.keepIcon) clearIcon()
+    // 新素材进来前，把现在这份素材的生成结果收回它自己名下；图标换动作（keepIcon）不算换素材，结果留着
+    const fresh = !options.keepIcon && !options.resource
+    if (fresh) stashResults()
+    const kept = options.keepIcon ? state.candidates : []
     state.source = {
       blob,
       fileName: String(fileName || 'source.mp4'),
@@ -1747,9 +1813,10 @@
     state.lifecycleAuto = detected ? detected.lifecycleLabel : ''
     state.result = null
     state.resultFrames = []
-    state.candidates = []
-    state.selectedCandidate = 0
+    state.candidates = kept
+    state.selectedCandidate = kept.length ? -1 : 0
     state.playhead = 0
+    if (fresh) registerResource({ kind: 'clip', name: state.source.fileName, file: blob, frame: decoded.frames[Math.floor(decoded.frames.length * 0.35)] || decoded.frames[0], meta: decoded.width + '×' + decoded.height + ' · ' + decoded.frames.length + ' 帧' })
     syncPreviewMode()
     setStatusFromState()
     refreshUi()
@@ -2360,7 +2427,10 @@
   }
 
   const clearTemplate = () => {
+    state.resources = state.resources.filter((entry) => entry.id !== state.activeResource)
+    state.activeResource = ''
     revokeSource(state.source)
+    clearIcon()
     state.references.forEach(revokeSource)
     state.source = null
     state.sourceFrames = []
@@ -2433,6 +2503,8 @@
     const restyle = RESTYLE()
     const client = CLIENT()
     if (!restyle || !client) throw new Error('AI 特效：生成模块未加载')
+    // 素材是一张图：一句话变了，挑的动作可能跟着变，先把内部模板对齐
+    if (state.icon) await ensureIconTemplate()
     if (!state.source) throw new Error('AI 特效：请先上传素材')
     // Clearing the style and writing 提示词补充 instead is the prompt-only
     // case: the words become the material description. What is not allowed is
@@ -2631,6 +2703,7 @@
           // fast the result plays back, so a 0.7s effect stays a 0.7s effect.
           durationSec: state.source.duration,
           seed,
+          ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText }),
         })
         restyle.validateWorkflow(workflow)
         stageLabel = [label, total > 1 ? '\u5019\u9009 ' + (index + 1) + '/' + total : ''].filter(Boolean).join(' \u00b7 ')
@@ -2789,8 +2862,11 @@
   const renderCandidates = () => {
     const host = state.refs.candidates
     if (!host) return
-    host.hidden = state.candidates.length < 1
+    // 结果现在列在右侧资源列表里（见 renderResources），这条横排不再显示
+    host.hidden = true
     host.innerHTML = ''
+    renderResources()
+    if (host.hidden) return
     state.candidates.forEach((candidate, index) => {
       const button = document.createElement('button')
       button.type = 'button'
@@ -3753,6 +3829,293 @@
 
   // One entry point for the dropzone and the file picker: a clip goes straight
   // in, a pile of stills is composited first.
+  // --- 素材是一张图 -------------------------------------------------------------
+  // 2026-11-26 用户：特效版块的制作都建立在「先有模板」上；只有一张图（老虎机图标）想做一个击中特效时起不了头。
+  // 现在入口认三种素材，模板是面板内部的事：一张图 + 一句话 → 按这句话在效果库里挑动作、按图标的轮廓摆好，
+  // 库里没有合适的就让模型按这句话直接画；出来的仍然是只含特效的一层，和图标分开。
+  // 挑动作是一张对照表（一句话里说到的意思 → 效果库里的动作），挑中的名字写在上传区下面，可以手动换；
+  // 没对上任何一条 = 直接画。元素（火 / 冰 / 雷 / 水）只在「击中 / 爆炸」这类里换成对应的动作。
+  const ICON_INTENTS = [
+    { words: /击中|受击|命中|打中|被打|被砍|被击|伤害|挨打|hit|impact/i, pick: 'ragburst', fire: 'fibreburst', ice: 'iceburst', bolt: 'thunderburst', water: 'splash' },
+    { words: /爆炸|炸开|炸裂|爆裂|爆破|explo|blast/i, pick: 'firebomb', ice: 'iceburst', bolt: 'thunderburst', water: 'splash' },
+    { words: /升级|强化|进阶|升星|level|upgrade/i, pick: 'raysup' },
+    { words: /光柱|柱子/i, pick: 'softpillar' },
+    { words: /消散|消失|化掉|销毁|vanish|disappear/i, pick: 'disperse' },
+    { words: /冻|冰封|结冰|freeze|frozen/i, pick: 'freeze' },
+    { words: /烧|燃|着火|起火|burn/i, pick: 'shapefire' },
+    { words: /碎|破裂|裂开|shatter|break/i, pick: 'shatter' },
+    { words: /故障|干扰|glitch/i, pick: 'glitch' },
+    { words: /扭曲|波纹|warp|ripple/i, pick: 'warp' },
+    { words: /电|雷|lightning|thunder|electric/i, pick: 'arcs' },
+    { words: /流光|流动|shimmer/i, pick: 'innerflow' },
+    { words: /逆光|体积光|光芒|圣光|rays/i, pick: 'shine' },
+    { words: /闪耀|闪光|金光|耀眼|flare/i, pick: 'flare' },
+    { words: /中奖|选中|高亮|描边|边框|outline|select|win/i, pick: 'edge-meteor' },
+  ]
+  const ICON_ELEMENTS = [['fire', /火|焰|炎|燃|fire|flame/i], ['ice', /冰|霜|雪|寒|ice|frost/i], ['bolt', /雷|电|lightning|thunder/i], ['water', /水|浪|潮|water/i]]
+  const ICON_DRAW = 'draw'
+
+  // --- 资源列表 ---------------------------------------------------------------
+  // 素材（图 / 黑底特效动画）一条一条留在右侧；每条下面是用它生成出来的特效层。
+  // 点素材 = 换回这份素材，点特效层 = 看这一版。当前素材的结果在 state.candidates 里，其他的收在各自条目上。
+  let resourceSeq = 0
+  const resourceThumb = (frame, size) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const g = canvas.getContext('2d')
+    g.fillStyle = '#000'
+    g.fillRect(0, 0, size, size)
+    const w = frame && (frame.naturalWidth || frame.width), h = frame && (frame.naturalHeight || frame.height)
+    if (w && h) {
+      const k = Math.min(size / w, size / h)
+      g.drawImage(frame, (size - w * k) / 2, (size - h * k) / 2, w * k, h * k)
+    }
+    return canvas
+  }
+  const activeResourceEntry = () => state.resources.find((entry) => entry.id === state.activeResource) || null
+  const stashResults = () => {
+    const entry = activeResourceEntry()
+    if (!entry) return
+    entry.candidates = state.candidates
+    entry.selected = state.selectedCandidate
+  }
+  const registerResource = ({ kind, name, file, frame, meta }) => {
+    const entry = { id: 'res' + (++resourceSeq), kind, name: String(name || ''), file, meta: String(meta || ''), thumb: resourceThumb(frame, 96), candidates: [], selected: -1 }
+    state.resources.push(entry)
+    state.activeResource = entry.id
+    return entry
+  }
+  const resultsOf = (entry) => (entry.id === state.activeResource ? state.candidates : entry.candidates) || []
+  const activateResource = async (id, candidateIndex = null) => {
+    const entry = state.resources.find((item) => item.id === id)
+    if (!entry || state.isGenerating) return
+    if (state.activeResource !== id) {
+      stashResults()
+      stopPlayback()
+      state.candidates = []
+      state.activeResource = id
+      if (entry.kind === 'icon') await adoptIcon(entry.file, { resource: entry })
+      else await adoptSource(entry.file, entry.name, { resource: entry })
+      state.candidates = entry.candidates || []
+      state.selectedCandidate = -1
+    }
+    if (candidateIndex != null && state.candidates[candidateIndex]) return selectCandidate(candidateIndex)
+    // 点素材本身：回到素材（内部模板）那一层
+    state.selectedCandidate = -1
+    state.result = null
+    state.resultFrames = []
+    state.playhead = 0
+    syncPreviewMode()
+    setStatusFromState()
+    refreshUi()
+    drawPreview()
+    return undefined
+  }
+  const removeResource = (id) => {
+    if (state.isGenerating) return
+    if (id === state.activeResource) { stopPlayback(); clearTemplate(); return }
+    state.resources = state.resources.filter((entry) => entry.id !== id)
+    refreshUi()
+  }
+  let resourcesKey = ''
+  const renderResources = () => {
+    const refs = state.refs
+    const host = refs.resourcesList
+    if (!host) return
+    const key = state.resources.map((entry) => entry.id + ':' + resultsOf(entry).length).join('|')
+      + '#' + state.activeResource + '#' + state.selectedCandidate + '#' + (state.isGenerating ? 1 : 0)
+    if (key === resourcesKey) return
+    resourcesKey = key
+    put(refs.resourcesCount, 'textContent', String(state.resources.length))
+    put(refs.resourcesEmpty, 'hidden', state.resources.length > 0)
+    host.innerHTML = ''
+    for (const entry of state.resources) {
+      const active = entry.id === state.activeResource
+      const results = resultsOf(entry)
+      const card = document.createElement('div')
+      card.className = 'aifx-res-card'
+      card.setAttribute('data-res-id', entry.id)
+      card.setAttribute('data-res-kind', entry.kind)
+      card.setAttribute('data-active', active && state.selectedCandidate < 0 ? '1' : '0')
+      card.setAttribute('data-current', active ? '1' : '0')
+      const thumb = document.createElement('div')
+      thumb.className = 'aifx-res-thumb'
+      thumb.appendChild(entry.thumb)
+      const text = document.createElement('div')
+      text.className = 'aifx-res-text'
+      const name = document.createElement('div')
+      name.className = 'aifx-res-name'
+      name.textContent = entry.name
+      name.title = entry.name
+      const meta = document.createElement('div')
+      meta.className = 'aifx-res-meta'
+      meta.textContent = entry.meta
+      text.append(name, meta)
+      const close = document.createElement('button')
+      close.type = 'button'
+      close.className = 'aifx-res-x'
+      close.textContent = '×'
+      close.title = '移出资源列表'
+      close.setAttribute('aria-label', '移出资源列表')
+      close.addEventListener('click', (event) => { event.stopPropagation(); removeResource(entry.id) })
+      card.append(thumb, text, close)
+      card.addEventListener('click', guard(() => activateResource(entry.id)))
+      host.appendChild(card)
+      if (!results.length) continue
+      const row = document.createElement('div')
+      row.className = 'aifx-res-layers'
+      results.forEach((candidate, index) => {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'aifx-res-layer'
+        button.setAttribute('data-active', active && index === state.selectedCandidate ? '1' : '0')
+        button.title = '特效层 ' + (index + 1) + ' · seed ' + candidate.seed
+        if (!candidate.thumb) candidate.thumb = resourceThumb(candidate.frames[Math.floor(candidate.frames.length * 0.35)] || candidate.frames[0], 88)
+        button.appendChild(candidate.thumb)
+        const badge = document.createElement('span')
+        badge.textContent = String(index + 1)
+        button.appendChild(badge)
+        button.addEventListener('click', guard(() => activateResource(entry.id, index)))
+        row.appendChild(button)
+      })
+      host.appendChild(row)
+    }
+  }
+
+  const clearIcon = () => {
+    if (state.icon && state.icon.objectUrl) { try { URL.revokeObjectURL(state.icon.objectUrl) } catch (_) {} }
+    state.icon = null
+  }
+
+  /** 一句话 → { route: 'lib', id } 或 { route: 'draw' }。choice：'' 自动 / 'draw' 直接画 / 效果 id。 */
+  const pickIconMotion = (sentence, choice = '') => {
+    const FX = window.NovaFlowFxMaker
+    const has = (id) => { try { return !!(FX && id && FX.effectOf(id) && FX.effectOf(id).id === id && !FX.effectOf(id).needsBase) } catch (_) { return false } }
+    if (choice === ICON_DRAW) return { route: 'draw', id: 'free-draw-cloud' }
+    if (choice && has(choice)) return { route: 'lib', id: choice }
+    const text = String(sentence || '')
+    const element = (ICON_ELEMENTS.find(([, rx]) => rx.test(text)) || [''])[0]
+    for (const intent of ICON_INTENTS) {
+      if (!intent.words.test(text)) continue
+      const id = (element && intent[element]) || intent.pick
+      if (has(id)) return { route: 'lib', id }
+    }
+    return { route: 'draw', id: 'free-draw-cloud' }
+  }
+
+  const iconPickLabel = () => {
+    const icon = state.icon
+    if (!icon || !icon.pick) return ''
+    if (icon.pick.route === 'draw' && !icon.choice && !String(state.supplement || '').trim()) return '写一句话，软件按它挑动作；效果库里没有就直接画'
+    if (icon.pick.route === 'draw') return '动作：按这句话直接画（效果库里没有对上的）'
+    const FX = window.NovaFlowFxMaker
+    let label = icon.pick.id
+    try { label = FX.effectOf(icon.pick.id).label } catch (_) {}
+    return '动作：' + label + '（效果库）'
+  }
+
+  /** 图标在 640×640 画板里的位置（和模板制作里「底图大小 0.6」一样），预览里把图标垫在特效下面用。 */
+  const ICON_BASE_SCALE = 0.6
+  const iconPlacement = () => {
+    const icon = state.icon
+    if (!icon) return null
+    const fit = Math.min(640 / icon.w, 640 / icon.h) * ICON_BASE_SCALE
+    const w = icon.w * fit, h = icon.h * fit
+    return { x: (640 - w) / 2 / 640, y: (640 - h) / 2 / 640, w: w / 640, h: h / 640 }
+  }
+
+  /** 按现在的一句话（和手动选的动作）把内部模板做出来；一句话没变就不重做。 */
+  const ensureIconTemplate = async () => {
+    const icon = state.icon
+    if (!icon) return
+    await loadTemplateMaker()
+    const FX = window.NovaFlowFxMaker, UI = window.NovaFlowFxMakerUI
+    const pick = pickIconMotion(state.supplement, icon.choice)
+    const key = pick.route + ':' + pick.id
+    if (icon.builtKey === key && state.source) return
+    // 同一张图同一个动作做过一次就留着：在资源列表里切回来不用再等
+    const made = icon.cache[key] || (icon.cache[key] = await buildIconTemplate(icon, pick))
+    await adoptSource(made.blob, made.name, { keepIcon: true })
+    const ai = made.ai
+    const shapes = SHAPES()
+    if (ai.archetype && shapes && shapes.ARCHETYPES[ai.archetype]) { state.shapeArchetype = ai.archetype; state.shapeAuto = shapes.ARCHETYPES[ai.archetype].label }
+    if (ai.lifecycle && shapes && shapes.LIFECYCLES[ai.lifecycle]) { state.lifecycle = ai.lifecycle; state.lifecycleAuto = shapes.LIFECYCLES[ai.lifecycle].label }
+    if (pick.route === 'lib' && ai.shape) state.customShape = { archetype: state.shapeArchetype, shape: ai.shape, plainShape: ai.plainShape || ai.shape }
+    icon.pick = pick
+    icon.builtKey = key
+    refreshUi()
+  }
+
+  const buildIconTemplate = async (icon, pick) => {
+    const FX = window.NovaFlowFxMaker, UI = window.NovaFlowFxMakerUI
+    setStatus('准备图标的特效动作', pick.route === 'draw' ? '效果库里没有对上的，按这句话直接画。' : '按图标轮廓摆好：' + FX.effectOf(pick.id).label)
+    const project = FX.defaultProject()
+    const fx = FX.effectOf(pick.id)
+    Object.assign(project, { effect: pick.id, params: FX.effectDefaults(pick.id), lifecycle: fx.lifecycle })
+    project.base = { w: icon.w, h: icon.h, scale: ICON_BASE_SCALE, opacity: 1 }
+    project.shape = { ...project.shape, kind: 'trace' }
+    project.corner = 0
+    // 出来的要是只含特效的一层：把底图打碎 / 化开的那几种在这里只按形状发光，不把图标本身画进去
+    project.useImage = false
+    const size = FX.canvasSize(project)
+    const outlines = FX.traceImage(icon.rgba, icon.w, icon.h, FX.basePlacement(project, size), size.w, size.h, 0.5, true)
+    if (outlines && outlines.length) project.outlines = outlines
+    const blob = await UI.renderProject({ project, base: { w: icon.w, h: icon.h, data: icon.rgba } })
+    const stem = asciiPart(String(icon.fileName || '').replace(/\.[a-z0-9]+$/i, '')) || 'icon'
+    return { blob, name: stem + '_' + asciiPart(pick.id) + '.mp4', ai: FX.aiDescriptor(project) || {} }
+  }
+
+  const adoptIcon = async (file, options = {}) => {
+    const objectUrl = URL.createObjectURL(file)
+    const image = new Image()
+    try {
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('AI 特效：这张图读不出来')); image.src = objectUrl })
+    } catch (error) { URL.revokeObjectURL(objectUrl); throw error }
+    // 轮廓和采样用不着原图那么大：最长边收到 1024
+    const k = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight))
+    const w = Math.max(1, Math.round(image.naturalWidth * k)), h = Math.max(1, Math.round(image.naturalHeight * k))
+    const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h
+    const g = canvas.getContext('2d', { willReadFrequently: true })
+    g.drawImage(image, 0, 0, w, h)
+    const rgba = g.getImageData(0, 0, w, h).data
+    clearIcon()
+    const before = { candidates: state.candidates, selected: state.selectedCandidate, active: state.activeResource }
+    if (!options.resource) {
+      stashResults()
+      state.candidates = []
+      registerResource({ kind: 'icon', name: String(file.name || 'icon.png'), file, frame: image, meta: '图片 ' + image.naturalWidth + '×' + image.naturalHeight })
+    }
+    const owner = options.resource || activeResourceEntry()
+    state.icon = { blob: file, fileName: String(file.name || 'icon.png'), objectUrl, image, w, h, rgba, choice: owner && owner.choice || '', pick: null, builtKey: '', cache: owner ? (owner.templates || (owner.templates = {})) : {} }
+    try {
+      await ensureIconTemplate()
+    } catch (error) {
+      clearIcon()
+      if (!options.resource) {
+        state.resources = state.resources.filter((entry) => entry.id !== state.activeResource)
+        state.activeResource = before.active
+        state.candidates = before.candidates
+        state.selectedCandidate = before.selected
+      }
+      throw error
+    }
+    setStatus('就绪', '图标已放好。写一句话说要什么特效（比如「被火属性技能击中」），再点生成特效。')
+  }
+
+  /** 生成时给工作流的额外设置：直接画 = 垫底只定位置和时间，画成什么听那句话，所以重画得很彻底。 */
+  const iconWorkflowOverrides = ({ promptOnly, english }) => {
+    const icon = state.icon
+    if (!icon || !icon.pick || icon.pick.route !== 'draw') return {}
+    if (!promptOnly) return { denoise: 0.85 }
+    const say = String(english || '').trim().replace(/[.。]+$/, '')
+    return {
+      denoise: 0.9,
+      prompt: 'Game VFX element isolated on a pure solid black background. ' + say + '. '
+        + (state.lifecycle === 'loop' ? 'It keeps going as a seamless loop.' : 'It appears, peaks, then breaks up and clears, leaving pure black.')
+        + ' Static locked-off camera. No character, no weapon, no hands, no environment, no text, no logo. Only the effect on solid black. 2D cel-shaded game VFX element, high contrast, flat pure black background.',
+    }
+  }
+
   const adoptTemplateFiles = async (list) => {
     const files = Array.from(list || [])
     if (!files.length) throw new Error('AI 特效：请拖入一段视频素材，或一组序列帧')
@@ -3764,7 +4127,8 @@
     if (clip) return adoptSource(clip, clip.name)
     const stills = files.filter(file => SEQUENCE_TYPES.test(file.type) || SEQUENCE_TYPES.test(file.name))
     if (!stills.length) throw new Error('AI 特效：请拖入一段视频素材，或一组序列帧')
-    if (stills.length < 2) throw new Error('AI 特效：序列帧至少要两张，单张图请放到参考图那里')
+    // 只有一张图：它就是要加特效的图标，模板由面板自己做（见上面「素材是一张图」）
+    if (stills.length < 2) return adoptIcon(stills[0])
     const ordered = sortSequence(stills)
     const blob = await sequenceToBlackClip(ordered)
     const stem = String(ordered[0].name || 'sequence').replace(/[._-]?\d+\.[a-z0-9]+$/i, '') || 'sequence'
@@ -3793,7 +4157,37 @@
     refs.materialItems = root.querySelector('[data-material-items]')
     refs.materialStatus = root.querySelector('[data-material-status]')
     refs.openStyle = root.querySelector('[data-action="open-style-library"]')
-    refs.openTemplate = root.querySelector('[data-action="open-template-library"]')
+    refs.openTemplate = root.querySelector('[data-action="tool-template-library"]')
+    refs.resources = root.querySelector('[data-resources]')
+    refs.resourcesList = root.querySelector('[data-resources-list]')
+    refs.resourcesEmpty = root.querySelector('[data-resources-empty]')
+    refs.resourcesCount = root.querySelector('[data-resources-count]')
+    refs.boardView = root.querySelector('[data-board-view]')
+    for (const button of Array.from(root.querySelectorAll('[data-board-view-pick]'))) {
+      button.addEventListener('click', () => {
+        state.boardView = button.getAttribute('data-board-view-pick') === 'effect' ? 'effect' : 'overlay'
+        refreshUi()
+        drawPreview()
+      })
+    }
+    // 素材拖到画板或资源列表上都算上传
+    for (const zone of [refs.resources, refs.previewWrap]) {
+      if (!zone) continue
+      zone.addEventListener('dragover', (event) => {
+        if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+        refs.resources?.classList.add('is-dragover')
+      })
+      zone.addEventListener('dragleave', () => refs.resources?.classList.remove('is-dragover'))
+      zone.addEventListener('drop', guard(async (event) => {
+        refs.resources?.classList.remove('is-dragover')
+        if (!event.dataTransfer?.files?.length) return
+        event.preventDefault()
+        if (state.isGenerating) return
+        await adoptTemplateFiles(event.dataTransfer.files)
+      }))
+    }
     refs.library = root.querySelector('[data-library]')
     refs.libraryBody = root.querySelector('[data-library-body]')
     refs.libraryTitle = root.querySelector('[data-library-title]')
@@ -3823,6 +4217,16 @@
     ensureMaterialPicker()
     refs.templateEmpty = root.querySelector('[data-template-empty]')
     refs.templateDetected = root.querySelector('[data-template-detected]')
+    refs.iconRow = root.querySelector('[data-icon-row]')
+    refs.iconMotion = root.querySelector('[data-icon-motion]')
+    refs.iconMotion?.addEventListener('change', guard(async () => {
+      if (!state.icon || state.isGenerating) return
+      state.icon.choice = refs.iconMotion.value
+      const owner = activeResourceEntry()
+      if (owner) owner.choice = state.icon.choice
+      await ensureIconTemplate()
+      setStatusFromState()
+    }))
     refs.playButton = root.querySelector('[data-action="play"]')
     refs.candidates = root.querySelector('[data-candidates]')
     refs.seedLock = root.querySelector('[data-action="lock-seed"]')
@@ -4076,15 +4480,26 @@
           notes.push(`生成 ${size.width}×${size.height}`)
         }
       }
-      put(refs.templateMeta, 'textContent', state.source
-        ? [`${shown} · ${state.source.width}×${state.source.height} · ${state.sourceFrames.length} 帧`]
-          .concat(notes).join(' · ')
-        : '')
+      // 素材是一张图时，上传区写的是那张图；内部模板的文件名不用给人看
+      put(refs.templateMeta, 'textContent', state.icon
+        ? `${state.icon.fileName} · 图标 ${state.icon.w}×${state.icon.h}`
+        : state.source
+          ? [`${shown} · ${state.source.width}×${state.source.height} · ${state.sourceFrames.length} 帧`]
+            .concat(notes).join(' · ')
+          : '')
     }
     put(refs.templateEmpty, 'textContent', state.source ? '✓' : '+')
     // Rebuilt only when the file changes: refreshUi runs on every playhead
     // tick and a recreated <video> would restart on each one.
-    syncDropzonePreview(refs.templateZone, refs.templatePreview, state.source, (entry) => {
+    // 上传区已经不显示（素材在右侧资源列表里），不在看不见的地方放一段循环播放的视频
+    syncDropzonePreview(refs.templateZone, refs.templatePreview, null, (entry) => {
+      if (state.icon) {
+        const picture = document.createElement('img')
+        picture.alt = ''
+        picture.src = state.icon.objectUrl
+        picture.style.objectFit = 'contain'
+        return picture
+      }
       const video = document.createElement('video')
       video.muted = true
       video.loop = true
@@ -4096,6 +4511,17 @@
     // The preview is rebuilt on a new file, which drops the ×; put it back.
     if (refs.templateClearX && refs.templatePreview && refs.templateClearX.parentElement !== refs.templatePreview) {
       refs.templatePreview.appendChild(refs.templateClearX)
+    }
+    renderResources()
+    if (refs.boardView) {
+      // 图：特效叠在图上 / 只看特效那一层；黑底特效动画：和原素材并排 / 只看结果
+      const canSwitch = state.icon ? Boolean(state.source) : state.resultFrames.length > 0
+      put(refs.boardView, 'hidden', !canSwitch)
+      for (const button of Array.from(refs.boardView.children)) {
+        const view = button.getAttribute('data-board-view-pick')
+        if (view === 'overlay') put(button, 'textContent', state.icon ? '叠在素材上' : '对比原素材')
+        putAttr(button, 'data-active', view === state.boardView ? '1' : '0')
+      }
     }
     // 风格库's pick and the uploaded pictures sit together and are blended; neither gives way.
     renderMaterialBoard()
@@ -4110,9 +4536,37 @@
     // reads the clip - but what it read is still shown, so an odd result has
     // an explanation.
     if (refs.templateDetected) {
-      put(refs.templateDetected, 'textContent', state.source && state.shapeAuto
-        ? '已识别：' + state.shapeAuto + (state.lifecycleAuto ? ' · ' + state.lifecycleAuto : '')
-        : '')
+      put(refs.templateDetected, 'textContent', state.icon
+        ? iconPickLabel()
+        : state.source && state.shapeAuto
+          ? '已识别：' + state.shapeAuto + (state.lifecycleAuto ? ' · ' + state.lifecycleAuto : '')
+          : '')
+    }
+    if (refs.iconRow && refs.iconMotion) {
+      put(refs.iconRow, 'hidden', !state.icon)
+      put(refs.iconMotion, 'disabled', state.isGenerating)
+      const FX = window.NovaFlowFxMaker
+      // 列表只在效果库加载好以后填一次；每次刷新只对当前值
+      if (state.icon && FX && refs.iconMotion.getAttribute('data-filled') !== '1') {
+        const groups = new Map()
+        for (const effect of FX.effects()) {
+          if (effect.retired || effect.needsBase) continue
+          if (!groups.has(effect.group)) groups.set(effect.group, [])
+          groups.get(effect.group).push(effect)
+        }
+        const option = (value, text) => { const node = document.createElement('option'); node.value = value; node.textContent = text; return node }
+        refs.iconMotion.textContent = ''
+        refs.iconMotion.appendChild(option('', '自动（按一句话挑）'))
+        refs.iconMotion.appendChild(option(ICON_DRAW, '直接画（不用效果库）'))
+        for (const [group, list] of groups) {
+          const box = document.createElement('optgroup')
+          box.label = group
+          for (const effect of list) box.appendChild(option(effect.id, effect.label))
+          refs.iconMotion.appendChild(box)
+        }
+        refs.iconMotion.setAttribute('data-filled', '1')
+      }
+      if (state.icon && refs.iconMotion.value !== state.icon.choice) refs.iconMotion.value = state.icon.choice
     }
     if (refs.seedLock) {
       const locked = state.lockedSeed != null
@@ -4237,7 +4691,8 @@
     const boxWidth = width - inset * 2
     const boxHeight = height - inset * 2
 
-    if (state.previewMode === 'compare' && state.sourceFrames.length && state.resultFrames.length) {
+    // 素材是一张图时不并排对比内部模板：直接看特效叠在图标上的样子
+    if (state.previewMode === 'compare' && !state.icon && state.boardView !== 'effect' && state.sourceFrames.length && state.resultFrames.length) {
       const half = (boxWidth - inset) / 2
       blit(pickFrame(state.sourceFrames), inset, inset, half, boxHeight)
       blit(pickFrame(state.resultFrames), inset + half + inset, inset, half, boxHeight)
@@ -4249,7 +4704,24 @@
     const frames = state.previewMode === 'template'
       ? state.sourceFrames
       : (state.resultFrames.length ? state.resultFrames : state.sourceFrames)
-    blit(pickFrame(frames), inset, inset, boxWidth, boxHeight)
+    // 素材是一张图：把图标垫在下面、特效按相加叠上去，看得出特效落在图标的哪里（导出的仍然只有特效那一层）
+    const place = iconPlacement()
+    const sample = pickFrame(frames)
+    if (place && state.icon && state.icon.image && sample && state.boardView !== 'effect') {
+      const frameWidth = sample.naturalWidth || sample.width, frameHeight = sample.naturalHeight || sample.height
+      if (frameWidth && frameHeight) {
+        const scale = Math.min(boxWidth / frameWidth, boxHeight / frameHeight)
+        const drawWidth = frameWidth * scale, drawHeight = frameHeight * scale
+        const left = inset + (boxWidth - drawWidth) / 2, top = inset + (boxHeight - drawHeight) / 2
+        ctx.drawImage(state.icon.image, left + place.x * drawWidth, top + place.y * drawHeight, place.w * drawWidth, place.h * drawHeight)
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        blit(sample, inset, inset, boxWidth, boxHeight)
+        ctx.restore()
+        return
+      }
+    }
+    blit(sample, inset, inset, boxWidth, boxHeight)
   }
 
   // --- export ------------------------------------------------------------------
@@ -4432,7 +4904,7 @@
     const root = mount()
     if (!root.classList.contains('is-open')) {
       // 进入时「特效模板」默认打开，其他组收起（2026-10-16 用户）
-      for (const key of Object.keys(state.sectionOpen)) state.sectionOpen[key] = key === 'template'
+      for (const key of Object.keys(state.sectionOpen)) state.sectionOpen[key] = key === 'mode'
       syncSectionOpen(root)
     }
     updateShellInset(trigger)

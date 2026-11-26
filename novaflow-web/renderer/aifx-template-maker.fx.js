@@ -2829,6 +2829,24 @@
     },
   )
 
+  // ------------------------------------------------------------------ 2026-11-26 「直接画」用的垫底
+  // 特效入口现在认一张图 + 一句话：效果库里没有合适的动作时，不用库、让模型按那句话直接画。模型仍然要一段素材起头，
+  // 这里给它一团没有形状倾向的柔光（出现 → 稍微胀大 → 散掉），只定「在哪、多大、什么时候亮」，画成什么全听那句话。
+  // retired：两边的列表里都不出现，只由特效面板内部使用。
+  LIST.push(
+    {
+      id: 'free-draw-cloud', retired: true, label: '直接画', group: '扩散', hint: '一团没有形状倾向的柔光：给模型按一句话直接画特效时垫底用', palette: 'white', lifecycle: 'once', ownEnvelope: true,
+      params: [P('reach', '范围', 0.3, 1, 0.05, 0.62), PP.bright],
+      render(ctx, t, D) {
+        const { geo, params: p, pal } = ctx, { cx, cy } = geo
+        const q = ctx.loop ? frac(t) : t, k = Math.pow(Math.sin(Math.PI * clamp01(q * 1.12)), 0.8) * p.bright
+        const R = geo.Rfit * p.reach * (0.4 + 0.5 * q)
+        if (k > 0.004) { dot(D, cx, cy, R * 0.5, 0.75 * k, ramp(pal, 0.6, C)); dot(D, cx, cy, R * 0.22, 0.5 * k, ramp(pal, 0.9, C)) }
+      },
+      ai: () => ['burst', 'a soft cloud of light that appears, swells a little and clears'],
+    },
+  )
+
   for (const e of LIST) {
     if (HOLY_RAYS.includes(e) || ['godrays', 'aura'].includes(e.id)) e.group = '光晕放射'
     if (e.id === 'holy-twin') e.group = '轮廓流光'
@@ -2840,7 +2858,7 @@
   const OVERLAY = ['fireworks', 'charge', 'sparkspread']
   const DIRS = ['vortex', 'orb', 'swirl', 'slash', 'charge', 'runeA', 'runeB']
   // 不跟轮廓走、只看形状中心和大小的（2026-10-15 用户：「很多效果不需要轮廓，没必要显示轮廓」）——编辑器里只给一个位置框
-  const CENTERED = ['orb', 'swirl', 'slash', 'charge', 'fireball', 'runeA', 'runeB', 'runeC', 'vortex', 'fireworks', 'wave', 'sparkspread', 'rburst', 'firebomb', 'strike', 'plasma', 'thunderburst', 'thundercharge', 'smokerise', 'ripple', 'splash', 'iceburst', 'ragburst', 'firering', 'fibreburst', 'softpillar', 'groundfire', 'raysup', 'glowring', 'flare']
+  const CENTERED = ['orb', 'swirl', 'slash', 'charge', 'fireball', 'runeA', 'runeB', 'runeC', 'vortex', 'fireworks', 'wave', 'sparkspread', 'rburst', 'firebomb', 'strike', 'plasma', 'thunderburst', 'thundercharge', 'smokerise', 'ripple', 'splash', 'iceburst', 'ragburst', 'firering', 'fibreburst', 'softpillar', 'groundfire', 'raysup', 'glowring', 'flare', 'free-draw-cloud']
   for (const e of ALL) {
     e.kind = 'lib'
     // 事件类（自己管出场 / 收场的一次性效果）：切成循环 = 重复播放，从空画面直接开始
