@@ -12500,6 +12500,9 @@
     if (move.shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0 }
     move.dx = Math.round(dx); move.dy = Math.round(dy)
     move.canvas.style.display = 'block'
+    // The composite under the preview still has the layer at its old spot: hide it, or the
+    // dragged layer shows twice (old place + pointer) until the mouse comes up.
+    if (!move.hidden) { move.hidden = Array.from(move.canvas.parentElement ? move.canvas.parentElement.children : []).filter(node => node.tagName === 'IMG'); move.hidden.forEach(node => { node.style.visibility = 'hidden' }) }
     if (!move.frame) move.frame = requestAnimationFrame(() => drawUiLayerCanvasMove(move))
   }
   async function endUiLayerCanvasMove(event, cancelled) {
@@ -12524,6 +12527,7 @@
       setMessage(String(error && error.message || error || '图层移动失败'), true)
     } finally {
       move.canvas.remove()
+      if (move.hidden) move.hidden.forEach(node => { node.style.visibility = '' })
       emitUiLayerState()
     }
   }
