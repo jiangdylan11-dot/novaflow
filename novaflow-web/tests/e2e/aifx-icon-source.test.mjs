@@ -190,7 +190,9 @@ test('图片加特效 takes an optional 模板; a template handed over there doe
   assert.ok(runtime.includes("const wantTemplate = info.id === 'picture' && Boolean(entry) && Boolean(state.icon)"))
   assert.ok(runtime.includes('<span class="aifx-slot-name">视频</span>'))
   assert.ok(!runtime.includes('<span class="aifx-slot-name">模板</span>'))
-  assert.ok(runtime.includes("input.accept = 'video/mp4,video/webm'"))
+  // a PNG sequence or an animated picture works there too, as it does for 上传资源
+  assert.ok(runtime.includes("input.accept = 'video/mp4,video/webm,image/gif,image/apng,image/png'"))
+  assert.ok(runtime.includes("return setIconUserTemplate(await sequenceToBlackClip(ordered), stem + '.webm')"))
   // the plus is drawn (a 12px cross, 视频's size), never the character: the page swaps a "+" for a larger glyph
   assert.ok(runtime.includes('<span class="aifx-slot-plus"></span><span class="aifx-slot-name">风格</span>'))
   assert.ok(!runtime.includes('<span class="aifx-slot-plus">+</span>'))

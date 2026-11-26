@@ -3900,7 +3900,7 @@
           templateSlot.setAttribute('role', 'button')
           templateSlot.className = 'nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add aifx-slot-add'
           templateSlot.setAttribute('data-nf-upload-dropzone', '1')
-          templateSlot.title = '可以不放：软件按描述自己挑动作。想指定动作就点这里传一段黑底特效视频（也可以用左侧的模板库选、模板制作做）'
+          templateSlot.title = '可以不放：软件按描述自己挑动作。想指定动作就点这里传一段黑底特效视频，或一组 PNG 序列帧（也可以用左侧的模板库选、模板制作做）'
           templateSlot.innerHTML = '<span class="aifx-slot-plus"></span><span class="aifx-slot-name">视频</span>'
           templateSlot.addEventListener('click', guard(() => { if (!state.isGenerating) pickIconTemplateFile() }))
         }
@@ -4399,10 +4399,22 @@
   const pickIconTemplateFile = () => {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = 'video/mp4,video/webm'
+    // 和「上传资源」认的一样：一段视频、一张动图，或一组 PNG 序列帧（会先拼成一段黑底视频）
+    input.multiple = true
+    input.accept = 'video/mp4,video/webm,image/gif,image/apng,image/png'
     input.addEventListener('change', guard(async () => {
-      const file = input.files && input.files[0]
-      if (file && state.icon && !state.isGenerating) await setIconUserTemplate(file, file.name)
+      const files = Array.from(input.files || [])
+      if (!files.length || !state.icon || state.isGenerating) return
+      const clip = firstFileOf(files, CLIP_TYPES) || firstFileOf(files, ANIMATED_IMAGE_TYPES)
+      if (clip && (ANIMATED_IMAGE_TYPES.test(clip.type) || ANIMATED_IMAGE_TYPES.test(clip.name))) {
+        return setIconUserTemplate(await animatedImageToBlackClip(clip), String(clip.name || 'clip').replace(/\.[a-z0-9]+$/i, '') + '.webm')
+      }
+      if (clip) return setIconUserTemplate(clip, clip.name)
+      const stills = files.filter((file) => SEQUENCE_TYPES.test(file.type) || SEQUENCE_TYPES.test(file.name))
+      if (stills.length < 2) throw new Error('AI 特效：这里要一段特效视频，或一组序列帧（至少两张）')
+      const ordered = sortSequence(stills)
+      const stem = String(ordered[0].name || 'sequence').replace(/[._-]?\d+\.[a-z0-9]+$/i, '') || 'sequence'
+      return setIconUserTemplate(await sequenceToBlackClip(ordered), stem + '.webm')
     }))
     input.click()
   }
@@ -4548,7 +4560,7 @@
   const MODES = [
     { id: 'picture', label: '图片加特效', slot: '图片', need: '放一张图进来：点下面的「图片」格子，或在右侧上传资源' },
     { id: 'video', label: '视频加特效', slot: '视频', need: '放一段视频进来：点下面的「视频」格子，或在右侧上传资源' },
-    { id: 'restyle', label: '特效换风格', slot: '视频', need: '放一段黑底特效视频进来：点下面的「视频」格子上传，或用左侧的模板制作 / 模板库' },
+    { id: 'restyle', label: '特效换风格', slot: '视频', need: '放一段黑底特效视频或一组序列帧进来：点下面的「视频」格子上传，或用左侧的模板制作 / 模板库' },
   ]
   const modeInfo = () => MODES.find((item) => item.id === state.mode) || MODES[0]
   /** 现在这份素材是不是这个模式要的那种。 */
