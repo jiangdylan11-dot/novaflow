@@ -36278,7 +36278,7 @@
       return {phase:'applied',operation,layerId,name:actual.name || actual.id,visible:actual.visible !== false}
     },
     async agentAction(action, options={}) {
-      const allowed=['split','canvasResize','imageUpscale','imageOutpaint','imageAngleAdjust','objectTransfer','cutout','generativeSplit','inpaintCompletion','inpaintEdit','inpaintRepair','penCutout','penFill','merge','mask','export','poseReference']
+      const allowed=['split','canvasResize','imageUpscale','imageOutpaint','imageAngleAdjust','objectTransfer','cutout','generativeSplit','inpaintCompletion','inpaintEdit','inpaintRepair','penCutout','penFill','merge','mask','export','poseReference','uiSplitCoarse','uiSplitFine']
       if (!allowed.includes(action)) throw new Error('不支持的美工工具')
       if (state.busy || window.__NovaFlowArtGenerate?.state.running) throw new Error('已有制作任务运行中，未重复提交')
       if(state.maskEditor?.active&&action!=='mask')throw new Error('请先应用或退出当前蒙版编辑，再运行其他美工操作')

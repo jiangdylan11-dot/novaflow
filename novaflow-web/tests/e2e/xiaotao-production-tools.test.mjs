@@ -243,6 +243,7 @@ test('effects report the three modes; effect_generate switches the mode or refus
  const ctx={schema:FOART_TOOL_SCHEMA,controls:[],effects:{active:true,busy:false,source:{name:'source.mp4'}}};
  for(const mode of ['picture','video','restyle'])assert.equal(validateFoartPlan(plan({action:'effect_generate',mode}),ctx).status,'act');
  assert.throws(()=>validateFoartPlan(plan({action:'effect_generate',mode:'material'}),ctx),/特效模式无效/);
+ for(const name of ['uiSplitCoarse','uiSplitFine'])assert.equal(validateFoartPlan(plan({action:'art_action',name}),ctx).status,'act','界面拆分 / 对象拆分 are art actions');
 });
 
 test('effects expose the native preset and supplement strength difference without replacing its original rules',()=>{
