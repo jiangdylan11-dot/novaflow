@@ -1479,7 +1479,8 @@
          页签高 28、11 号字 500、圆角 5，选中是 rgb(28,65,54) 底 + rgb(164,233,212) 字，没选中 #a0a0a0。
          模式页签的位置也和视频版块那排一样（离画板左边 244）；看法切换在它左边。 */
       #${APP_ID} .aifx-modes, #${APP_ID} .aifx-board-view { top: 7px; height: 38px; box-sizing: border-box; align-items: center; gap: 3px; padding: 4px; border: 1px solid #333333; border-radius: 9px; background: #161616; }
-      #${APP_ID} .aifx-modes { left: 244px; }
+      /* 模式页签在画板正中（画板 = 去掉右侧资源列表那一列），窗口多宽都居中 */
+      #${APP_ID} .aifx-modes { left: calc((100% - var(--aifx-res-w)) / 2); transform: translateX(-50%); }
       #${APP_ID} .aifx-board-view { left: auto; right: calc(var(--aifx-res-w) + 7px); }
       #${APP_ID} .aifx-board-view button:disabled { color: #5e5e5e; cursor: default; background: transparent; }
       /* 视频加特效的「提前 / 延后」放在生成区状态行右边，不挤画板上方 */
