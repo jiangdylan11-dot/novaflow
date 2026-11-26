@@ -137,6 +137,11 @@
     resources: [],
     activeResource: '',
     boardView: 'overlay',
+    // 画板缩放：zoom 1 = 自动适配（整幅放进画板）；panX / panY 是放大后拖开的距离（CSS 像素）
+    boardZoom: 1,
+    boardPanX: 0,
+    boardPanY: 0,
+    boardFit: 0,
     // 素材是一段动作视频（不是黑底特效）时：{ offset } = 特效层相对原视频挪了几帧（正数 = 延后）
     motion: null,
   }
@@ -1387,6 +1392,12 @@
       #${APP_ID} .aifx-res-x:hover { background: #3a3a3a; }
       .aifx-board-view { position: absolute; left: 12px; top: 12px; z-index: 5; display: flex; gap: 2px; padding: 4px; border-radius: 8px; background: #161616; }
       .aifx-board-view[hidden] { display: none; }
+      /* 在画板（preview-wrap）里面靠右上；外观由品牌运行时按视频版块那条缩放栏统一 */
+      .aifx-board-zoom { position: absolute; top: 12px; right: 12px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 8px; background: #161616; }
+      .aifx-board-zoom span { min-width: 46px; text-align: center; font-size: 11px; color: #c5c5c5; }
+      #${APP_ID} .aifx-board-zoom button { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: #b4b4b4; font-size: 11px; cursor: pointer; }
+      #${APP_ID} .aifx-board-zoom button:hover { color: #fff; background: #242424; }
+      #${APP_ID} .aifx-board-zoom button[data-active="1"] { color: #6f7479; }
       .aifx-board-nudge { display: flex; align-items: center; gap: 2px; margin-left: 8px; padding-left: 8px; box-shadow: inset 1px 0 0 #2c2c2c; }
       .aifx-board-nudge[hidden] { display: none; }
       .aifx-board-nudge span { min-width: 56px; text-align: center; font-size: 11px; color: #c5c5c5; }
@@ -1459,6 +1470,10 @@
           <section class="aifx-preview-wrap">
             <canvas class="aifx-preview-grid" data-preview-grid></canvas>
             <canvas class="aifx-preview-canvas" data-preview></canvas>
+            <div class="aifx-board-zoom" data-board-zoom>
+                <span data-board-zoom-value>100%</span>
+                <button type="button" data-action="board-fit" title="把画面整幅放回画板">自动适配</button>
+            </div>
             <div class="aifx-preview-status" data-preview-status data-tone="idle" role="status" aria-live="polite" aria-atomic="true">
               <span class="aifx-preview-status-title" data-preview-status-title>等待素材</span>
               <span class="aifx-preview-status-detail" data-preview-status-detail>上传一段黑底特效动画，或载入内置模板。</span>
@@ -4323,6 +4338,39 @@
     refs.sourceKindRow = root.querySelector('[data-source-kind-row]')
     refs.sourceKind = root.querySelector('[data-source-kind]')
     refs.sourceKind?.addEventListener('change', () => setSourceKind(refs.sourceKind.value))
+    refs.boardZoomValue = root.querySelector('[data-board-zoom-value]')
+    refs.boardFit = root.querySelector('[data-action="board-fit"]')
+    refs.boardFit?.addEventListener('click', () => { state.boardZoom = 1; state.boardPanX = 0; state.boardPanY = 0; refreshUi(); drawPreview() })
+    // 滚轮缩放（以鼠标所在处为中心），放大后按住拖动
+    refs.previewWrap?.addEventListener('wheel', (event) => {
+      if (!frameCount()) return
+      event.preventDefault()
+      const rect = refs.previewWrap.getBoundingClientRect()
+      const px = event.clientX - rect.left - rect.width / 2, py = event.clientY - rect.top - rect.height / 2
+      const next = clamp(state.boardZoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15), 0.25, 8)
+      const k = next / state.boardZoom
+      state.boardPanX = px - (px - state.boardPanX) * k
+      state.boardPanY = py - (py - state.boardPanY) * k
+      state.boardZoom = Math.abs(next - 1) < 0.04 ? 1 : next
+      if (state.boardZoom === 1) { state.boardPanX = 0; state.boardPanY = 0 }
+      refreshUi()
+      drawPreview()
+    }, { passive: false })
+    let boardDrag = null
+    refs.previewWrap?.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || state.boardZoom === 1 || !frameCount()) return
+      boardDrag = { x: event.clientX, y: event.clientY, panX: state.boardPanX, panY: state.boardPanY }
+      try { refs.previewWrap.setPointerCapture(event.pointerId) } catch (_) {}
+    })
+    refs.previewWrap?.addEventListener('pointermove', (event) => {
+      if (!boardDrag) return
+      state.boardPanX = boardDrag.panX + event.clientX - boardDrag.x
+      state.boardPanY = boardDrag.panY + event.clientY - boardDrag.y
+      drawPreview()
+    })
+    const endBoardDrag = () => { boardDrag = null }
+    refs.previewWrap?.addEventListener('pointerup', endBoardDrag)
+    refs.previewWrap?.addEventListener('pointercancel', endBoardDrag)
     refs.boardNudge = root.querySelector('[data-board-nudge]')
     refs.boardNudgeValue = root.querySelector('[data-board-nudge-value]')
     for (const button of Array.from(root.querySelectorAll('[data-board-nudge-step]'))) {
@@ -4678,6 +4726,9 @@
       refs.templatePreview.appendChild(refs.templateClearX)
     }
     renderResources()
+    // 百分比是相对素材自己的像素说的（和视频版块一样）：自动适配时就是「整幅放进画板」的那个比例
+    put(refs.boardZoomValue, 'textContent', Math.round((state.boardFit || 1) * state.boardZoom * 100) + '%')
+    putAttr(refs.boardFit, 'data-active', state.boardZoom === 1 ? '1' : '0')
     if (refs.sourceKindRow && refs.sourceKind) {
       put(refs.sourceKindRow, 'hidden', !state.source || Boolean(state.icon))
       put(refs.sourceKind, 'value', state.motion ? 'motion' : 'clip')
@@ -4831,8 +4882,25 @@
     }
     const ctx = canvas.getContext('2d', { alpha: true })
     if (!ctx) return
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, width, height)
     drawParticlePreviewBackground(ctx, width, height)
+    {
+      // 自动适配下一个素材像素占多少屏幕像素（并排对比时每边只有一半宽）
+      const probe = state.sourceFrames[0] || state.resultFrames[0]
+      const pw = probe && (probe.naturalWidth || probe.width), ph = probe && (probe.naturalHeight || probe.height)
+      const side = state.previewMode === 'compare' && !state.icon && !state.motion && state.boardView !== 'effect' && state.sourceFrames.length && state.resultFrames.length
+      const fit = pw && ph ? Math.min((rect.width - 32 - (side ? 16 : 0)) / (side ? 2 : 1) / pw, (rect.height - 32) / ph) : 0
+      if (fit !== state.boardFit) {
+        state.boardFit = fit
+        put(state.refs.boardZoomValue, 'textContent', Math.round((fit || 1) * state.boardZoom * 100) + '%')
+      }
+    }
+    if (state.boardZoom !== 1) {
+      ctx.translate(width / 2 + state.boardPanX * ratio, height / 2 + state.boardPanY * ratio)
+      ctx.scale(state.boardZoom, state.boardZoom)
+      ctx.translate(-width / 2, -height / 2)
+    }
 
     const pickFrame = (frames) => {
       if (!frames.length) return null

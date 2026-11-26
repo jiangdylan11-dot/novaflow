@@ -83,7 +83,7 @@ test('the panel is laid out like 视频: tools on the left, 资源列表 on the 
   assert.match(runtime, /host\.hidden = true\s+host\.innerHTML = ''\s+renderResources\(\)/)
   // board: 叠在素材上 / 只看特效, and all three drawing paths (clip, picture, motion video) honour it
   assert.match(runtime, /data-board-view-pick="effect">只看特效</)
-  assert.equal(runtime.split("state.boardView !== 'effect'").length - 1, 3)
+  assert.ok(runtime.split("state.boardView !== 'effect'").length - 1 >= 3)
 })
 
 // 第二步：素材是一段动作视频。生成的是只含特效的一层，原视频只当动作参考。
@@ -105,4 +105,13 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(runtime, /<option value="motion">动作视频（出跟随特效层）<\/option>/)
   // the nudge moves the exported sequence too
   assert.match(runtime, /const from = frames\[index - shift\]/)
+})
+
+test('the board zooms like 视频: percentage of the material\'s own pixels, 自动适配 puts it back', () => {
+  const wrap = runtime.slice(runtime.indexOf('<section class="aifx-preview-wrap">'), runtime.indexOf('<section class="aifx-dock"'))
+  assert.match(wrap, /data-board-zoom-value>100%<\/span>\s*<button type="button" data-action="board-fit"[^>]*>自动适配</)
+  assert.match(runtime, /state\.boardZoom = 1; state\.boardPanX = 0; state\.boardPanY = 0; refreshUi\(\); drawPreview\(\)/)
+  assert.match(runtime, /Math\.round\(\(state\.boardFit \|\| 1\) \* state\.boardZoom \* 100\) \+ '%'/)
+  // every draw starts from a clean transform, so a zoom never leaks into the next frame
+  assert.match(runtime, /ctx\.setTransform\(1, 0, 0, 1, 0, 0\)\s+ctx\.clearRect\(0, 0, width, height\)/)
 })
