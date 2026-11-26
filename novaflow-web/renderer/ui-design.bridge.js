@@ -124,16 +124,14 @@
     return String(graph.nodes.find((node) => node.type === 'generator')?.id || '')
   }
 
+  // A refresh starts the UI page clean: last page's project is dropped, not restored.
+  // Results the user keeps live in 仓库.
   function readPersistedState() {
     try {
-      if (root?.localStorage?.getItem?.(INITIALIZED_STORAGE_KEY) !== '1') return {}
-      const raw = root?.localStorage?.getItem?.(STORAGE_KEY)
-      if (!raw) return {}
-      const parsed = JSON.parse(raw)
-      return parsed && typeof parsed === 'object' ? parsed : {}
-    } catch {
-      return {}
-    }
+      root?.localStorage?.removeItem?.(STORAGE_KEY)
+      root?.localStorage?.removeItem?.(INITIALIZED_STORAGE_KEY)
+    } catch {}
+    return {}
   }
 
   function drawingResourceBridge() {
