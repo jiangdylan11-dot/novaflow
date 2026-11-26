@@ -1450,11 +1450,20 @@
       /* 参考图只在「图片加特效」「特效换风格」里用；提醒文字并进上面那行状态，不另占一行把输入框挤小 */
       #${APP_ID} .aifx-dock .aifx-material-status { display: none !important; }
       /* 左侧不折叠：模型选择在上，下面一行一个工具（同工具版块的列表：不带图标，行间一道细线） */
-      .aifx-flat { display: flex; flex-direction: column; padding: 4px 8px 0; }
+      /* 左侧三行和工具版块的列表一模一样（数值是在工具版块量的，2026-11-27）：行 172×40、上下各留 7、字 13/500 #eaeaea、
+         圆角 7；悬停是行内的圆角浅块 #222，不贴分隔线；分隔线在两行正中间，1 像素 #272727，和行一样宽；没有过渡动画。
+         工具版块那套样式是按它自己的页面限定的，这里用不上同一个类，只能照数值写。 */
+      .aifx-flat { display: flex; flex-direction: column; padding: 0; }
       .aifx-tool-rows { display: flex; flex-direction: column; }
-      #${APP_ID} .aifx-tool-row { position: relative; width: 100%; height: 48px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: #ececec; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; display: flex; align-items: center; justify-content: flex-start; }
-      /* 行间细线画在伪元素上（站里的规则会去掉按钮自己的描边和阴影） */
-      #${APP_ID} .aifx-tool-row::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #262626; pointer-events: none; }
+      #${APP_ID} .aifx-tool-row {
+        position: relative; display: flex; align-items: center; justify-content: flex-start; flex: none;
+        width: 100%; height: 40px; min-height: 40px; max-height: 40px; margin: 7px 0; padding: 0 12px; box-sizing: border-box;
+        border: 0; border-radius: 7px; background: transparent; color: #eaeaea; font-size: 13px; font-weight: 500; line-height: 1.2; text-align: left;
+        cursor: pointer; transition: none; overflow: visible;
+      }
+      #${APP_ID} .aifx-tool-row::after { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 1px; background: #272727; pointer-events: none; }
+      #${APP_ID} .aifx-tool-row:hover:not(:disabled), #${APP_ID} .aifx-tool-row:active:not(:disabled) { background: #222222; }
+      #${APP_ID} .aifx-tool-row:disabled { color: #7a7a7a; cursor: default; }
       /* 模型选择排进参数行，在数量前面 */
       #${APP_ID} .aifx-dock .aifx-dock-model { flex: 0 1 auto; min-width: 0; margin: 0 !important; height: 28px; }
       /* 外壳和里面的框一样高（28），不留上下各 1 像素，和「数量」那个框的上下边对齐 */
@@ -1468,7 +1477,6 @@
       #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-model { flex: 0 1 150px; width: 150px; min-width: 96px; margin: 0; }
       #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-brains .nf-xiaotao-model-trigger { height: 28px; min-height: 28px; border-radius: 6px; }
       #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-model-trigger .nf-xiaotao-model-name { font-size: 11px; line-height: 26px; }
-      #${APP_ID} .aifx-tool-row:hover:not(:disabled) { background: #1f1f1f; }
       #${APP_ID} .aifx-tool-row:disabled { color: #7a7a7a; cursor: default; }
       /* 类型小标：一种资源一种颜色，资源列表和输入格子里是同一套 */
       .aifx-kind { display: inline-block; flex: none; margin-right: 5px; padding: 0 4px; border-radius: 3px; font-size: 10px; line-height: 14px; font-weight: 500; vertical-align: 1px; color: #111; background: #9a9a9a; }
@@ -1500,6 +1508,9 @@
       #${APP_ID} .aifx-modes button[data-active="1"], #${APP_ID} .aifx-board-view button[data-active="1"] { background: rgb(28, 65, 54); color: rgb(164, 233, 212); }
       /* 画板背景同视频版块：一整块 #242424，不要点阵 */
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-main::before { background: #242424 !important; }
+      /* 拖到格子上时亮一圈绿边（上传框和已经放了东西的格子都一样） */
+      #${APP_ID} .aifx-dock .aifx-slots .is-drop-target { box-shadow: 0 0 0 1px ${AIFX_ACCENT}, 0 0 0 3px rgba(30, 166, 114, 0.25) !important; }
+      .aifx-res-card[draggable="true"] { -webkit-user-drag: element; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
         width: calc(var(--aifx-res-w) - 10px);
@@ -4305,6 +4316,11 @@
       close.setAttribute('aria-label', '移出资源列表')
       close.addEventListener('click', (event) => { event.stopPropagation(); removeResource(entry.id) })
       card.append(thumb, text, close)
+      card.draggable = true
+      card.addEventListener('dragstart', (event) => {
+        event.dataTransfer.setData(RESOURCE_DRAG, JSON.stringify({ id: entry.id }))
+        event.dataTransfer.effectAllowed = 'copy'
+      })
       card.addEventListener('click', guard(() => activateResource(entry.id)))
       host.appendChild(card)
       results.forEach((candidate, index) => {
@@ -4337,6 +4353,11 @@
         drop.setAttribute('aria-label', '移出资源列表')
         drop.addEventListener('click', (event) => { event.stopPropagation(); removeResult(entry.id, index) })
         row.append(picture, words, drop)
+        row.draggable = true
+        row.addEventListener('dragstart', (event) => {
+          event.dataTransfer.setData(RESOURCE_DRAG, JSON.stringify({ id: entry.id, index }))
+          event.dataTransfer.effectAllowed = 'copy'
+        })
         row.addEventListener('click', guard(() => activateResource(entry.id, index)))
         host.appendChild(row)
       })
@@ -4455,20 +4476,125 @@
     input.accept = 'video/mp4,video/webm,image/gif,image/apng,image/png'
     input.addEventListener('change', guard(async () => {
       const files = Array.from(input.files || [])
-      if (!files.length || !state.icon || state.isGenerating) return
-      const clip = firstFileOf(files, CLIP_TYPES) || firstFileOf(files, ANIMATED_IMAGE_TYPES)
-      if (clip && (ANIMATED_IMAGE_TYPES.test(clip.type) || ANIMATED_IMAGE_TYPES.test(clip.name))) {
-        return setIconUserTemplate(await animatedImageToBlackClip(clip), String(clip.name || 'clip').replace(/\.[a-z0-9]+$/i, '') + '.webm')
-      }
-      if (clip) return setIconUserTemplate(clip, clip.name)
-      const stills = files.filter((file) => SEQUENCE_TYPES.test(file.type) || SEQUENCE_TYPES.test(file.name))
-      if (stills.length < 2) throw new Error('AI 特效：这里要一段特效视频，或一组序列帧（至少两张）')
-      const ordered = sortSequence(stills)
-      const stem = String(ordered[0].name || 'sequence').replace(/[._-]?\d+\.[a-z0-9]+$/i, '') || 'sequence'
-      return setIconUserTemplate(await sequenceToBlackClip(ordered), stem + '.webm')
+      if (files.length) await adoptIconTemplateFiles(files)
     }))
     input.click()
   }
+  const adoptIconTemplateFiles = async (list) => {
+    const files = Array.from(list || [])
+    if (!files.length || !state.icon || state.isGenerating) return undefined
+    const clip = firstFileOf(files, CLIP_TYPES) || firstFileOf(files, ANIMATED_IMAGE_TYPES)
+    if (clip && (ANIMATED_IMAGE_TYPES.test(clip.type) || ANIMATED_IMAGE_TYPES.test(clip.name))) {
+      return setIconUserTemplate(await animatedImageToBlackClip(clip), String(clip.name || 'clip').replace(/\.[a-z0-9]+$/i, '') + '.webm')
+    }
+    if (clip) return setIconUserTemplate(clip, clip.name)
+    const stills = files.filter((file) => SEQUENCE_TYPES.test(file.type) || SEQUENCE_TYPES.test(file.name))
+    if (stills.length < 2) throw new Error('AI 特效：「视频」格要一段特效视频，或一组序列帧（至少两张）')
+    const ordered = sortSequence(stills)
+    const stem = String(ordered[0].name || 'sequence').replace(/[._-]?\d+\.[a-z0-9]+$/i, '') || 'sequence'
+    return setIconUserTemplate(await sequenceToBlackClip(ordered), stem + '.webm')
+  }
+
+  // --- 拖进格子 -----------------------------------------------------------------
+  // 底图 / 视频 / 风格三种格子都接两样东西：电脑里拖来的文件，和右侧资源列表里拖来的一条。放错类型说清楚该放哪。
+  const RESOURCE_DRAG = 'application/x-foart-aifx-resource'
+  const slotAt = (target) => {
+    const el = target instanceof Element ? target.closest('[data-source-slot], [data-template-slot], [data-style-zone], [data-material-tile]') : null
+    if (!el) return null
+    return { el, kind: el.hasAttribute('data-source-slot') ? 'source' : el.hasAttribute('data-template-slot') ? 'template' : 'style' }
+  }
+  const isVideoLike = (files) => {
+    if (firstFileOf(files, CLIP_TYPES) || firstFileOf(files, ANIMATED_IMAGE_TYPES)) return true
+    return files.filter((file) => SEQUENCE_TYPES.test(file.type) || SEQUENCE_TYPES.test(file.name)).length >= 2
+  }
+  const dropFilesOnSlot = async (kind, list) => {
+    const files = Array.from(list || [])
+    if (!files.length) return undefined
+    if (kind === 'style') {
+      if (isVideoLike(files) && !firstFileOf(files, /^image\/(png|jpeg|webp|bmp)$/)) throw new Error('AI 特效：「风格」格要图片；视频请放到「视频」格')
+      return adoptReferences(files)
+    }
+    if (kind === 'template') return adoptIconTemplateFiles(files)
+    const wanted = state.mode
+    if (wanted === 'picture') {
+      if (isVideoLike(files)) throw new Error('AI 特效：「底图」格要一张图片；视频请先点上面的「视频加特效」或「特效换风格」再放')
+      return adoptTemplateFiles(files.slice(0, 1))
+    }
+    if (!isVideoLike(files)) throw new Error('AI 特效：「视频」格要一段视频或一组序列帧；图片请先点上面的「图片加特效」再放到底图')
+    await adoptTemplateFiles(files)
+    // 放进哪个模式的格子就按哪个模式用，不再靠画面去猜
+    if (state.mode !== wanted) setMode(wanted)
+    return undefined
+  }
+  const layerBlob = async (candidate) => {
+    const videos = candidate && candidate.result && Array.isArray(candidate.result.videos) ? candidate.result.videos : []
+    if (!videos.length) throw new Error('AI 特效：这个结果没有视频文件，拖不了')
+    const response = await fetch(String(videos[0]))
+    if (!response.ok) throw new Error('AI 特效：读取结果视频失败 (' + response.status + ')')
+    return new Blob([await response.arrayBuffer()], { type: 'video/mp4' })
+  }
+  const dropResourceOnSlot = async (kind, payload) => {
+    const entry = state.resources.find((item) => item.id === String(payload && payload.id || ''))
+    if (!entry) return undefined
+    const layer = payload.index == null ? null : resultsOf(entry)[Number(payload.index)]
+    const layerName = () => (asciiPart(String(entry.name || '').replace(/\.[a-z0-9]+$/i, '')) || 'effect') + '_fx' + (Number(payload.index) + 1) + '.mp4'
+    if (kind === 'style') {
+      if (layer || entry.kind !== 'icon') throw new Error('AI 特效：「风格」格要图片')
+      return adoptReferences([entry.file])
+    }
+    if (kind === 'template') {
+      if (layer) return setIconUserTemplate(await layerBlob(layer), layerName())
+      if (entry.kind === 'icon') throw new Error('AI 特效：「视频」格要一段特效视频，不是图片')
+      return setIconUserTemplate(entry.file, entry.name)
+    }
+    const wanted = state.mode
+    if (wanted === 'picture') {
+      if (layer || entry.kind !== 'icon') throw new Error('AI 特效：「底图」格要一张图片；视频请先点上面的「视频加特效」或「特效换风格」再放')
+      return activateResource(entry.id)
+    }
+    if (layer) {
+      if (wanted === 'video') throw new Error('AI 特效：生成出来的特效层是黑底特效，请放到「特效换风格」里')
+      return adoptSource(await layerBlob(layer), layerName(), { kind: 'clip' })
+    }
+    if (entry.kind === 'icon') throw new Error('AI 特效：「视频」格要一段视频；图片请先点上面的「图片加特效」再放到底图')
+    await activateResource(entry.id)
+    if (state.mode !== wanted) setMode(wanted)
+    return undefined
+  }
+  const wireSlotDrops = (board) => {
+    if (!board) return
+    let lit = null
+    const light = (el) => { if (lit !== el) { if (lit) lit.classList.remove('is-drop-target'); lit = el; if (el) el.classList.add('is-drop-target') } }
+    const carries = (event) => { const types = Array.from(event.dataTransfer?.types || []); return types.includes('Files') || types.includes(RESOURCE_DRAG) }
+    board.addEventListener('dragover', (event) => {
+      const slot = slotAt(event.target)
+      if (!slot || !carries(event) || state.isGenerating) { light(null); return }
+      event.preventDefault()
+      event.stopPropagation()
+      event.dataTransfer.dropEffect = 'copy'
+      light(slot.el)
+    })
+    board.addEventListener('dragleave', (event) => { if (!board.contains(event.relatedTarget)) light(null) })
+    board.addEventListener('drop', async (event) => {
+      const slot = slotAt(event.target)
+      light(null)
+      if (!slot || !carries(event) || state.isGenerating) return
+      const raw = event.dataTransfer.getData(RESOURCE_DRAG)
+      const files = Array.from(event.dataTransfer.files || [])
+      // 风格上传框自己已经接了文件；这里只补它不认的「资源列表里拖来的一条」
+      if (!raw && slot.el.hasAttribute('data-style-zone')) return
+      event.preventDefault()
+      event.stopPropagation()
+      try {
+        if (raw) await dropResourceOnSlot(slot.kind, JSON.parse(raw))
+        else await dropFilesOnSlot(slot.kind, files)
+      } catch (error) {
+        console.error('[Foart aifx]', error)
+        setStatus('出错了', String(error && error.message || error).replace(/^AI 特效：/, ''))
+      }
+    })
+  }
+
   const clearIconUserTemplate = async () => {
     const icon = state.icon
     if (!icon || state.isGenerating) return
@@ -4779,6 +4905,7 @@
     const endBoardDrag = () => { boardDrag = null }
     refs.previewWrap?.addEventListener('pointerup', endBoardDrag)
     refs.previewWrap?.addEventListener('pointercancel', endBoardDrag)
+    wireSlotDrops(root.querySelector('[data-material-board]'))
     refs.modes = root.querySelector('[data-modes]')
     refs.dock = root.querySelector('[data-dock]')
     for (const button of Array.from(root.querySelectorAll('[data-modes] [data-mode]'))) button.addEventListener('click', () => setMode(button.getAttribute('data-mode')))
@@ -4957,7 +5084,8 @@
       .addEventListener('click', guard(() => runGenerate()))
     refs.playButton?.addEventListener('click', guard(() => togglePlayback()))
 
-    for (const dropzone of Array.from(root.querySelectorAll('[data-nf-upload-dropzone]'))) {
+    // 只绑风格上传框：底图 / 视频那两种上传框是后来画出来的同一种框，它们的拖入由 wireSlotDrops 统一接（绑在这里会把底图也当成风格加一遍）
+    for (const dropzone of Array.from(root.querySelectorAll('[data-style-zone]'))) {
       const wantsClip = dropzone.getAttribute('data-action') === 'pick-template'
       dropzone.removeAttribute('aria-disabled')
       dropzone.addEventListener('dragover', (event) => {
@@ -4972,7 +5100,8 @@
           await adoptTemplateFiles(event.dataTransfer?.files)
           return
         }
-        if (!firstFileOf(event.dataTransfer?.files, IMAGE_TYPES)) throw new Error('AI 特效：请拖入图片')
+        if (Array.from(event.dataTransfer?.types || []).includes(RESOURCE_DRAG)) return
+        if (!firstFileOf(event.dataTransfer?.files, IMAGE_TYPES)) throw new Error('AI 特效：「风格」格要图片')
         await adoptReferences(event.dataTransfer?.files)
       }))
     }

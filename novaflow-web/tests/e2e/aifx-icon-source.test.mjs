@@ -112,7 +112,8 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   // a dark scene behind a character is not a black plate; the guess can be corrected by hand
   assert.match(runtime, /\* \(data\[i \+ 3\] \/ 255\) < 24\) dark \+= 1/)
   // what 模板制作 and 模板库 hand over is a black plate by definition, never guessed
-  assert.equal(runtime.split("{ kind: 'clip' })").length - 1, 2)
+  assert.ok(runtime.includes("await adoptSource(base64ToBlob(item.data, item.mime), item.fileName, { kind: 'clip' })"))
+  assert.ok(runtime.includes("await adoptSource(blob, (asciiPart(info.name) || 'template') + '.mp4', { kind: 'clip' })"))
   // the material in use leads the dock's reference row
   assert.match(runtime, /slot\.className = 'aifx-material-tile aifx-source-tile'/)
   // the nudge moves the exported sequence too
@@ -242,4 +243,20 @@ test('the material slot has a × that takes it off this run and keeps it in the 
   assert.ok(runtime.includes("clearTemplate({ keepResource: true, keepReferences: true })"))
   assert.ok(runtime.includes('if (keepResource) stashResults()'))
   assert.ok(runtime.includes('if (!keepReferences) state.references = []'))
+})
+
+// Dylan, 2026-11-27: a picture could not be dragged into 底图, nor a video into 视频. Every slot takes files from the
+// computer and rows from the resource list, lights up while dragged over, and says where a wrong kind belongs.
+test('the input slots take drops: files and resource rows, with a highlight and a notice for the wrong kind', () => {
+  assert.ok(runtime.includes("const RESOURCE_DRAG = 'application/x-foart-aifx-resource'"))
+  assert.ok(runtime.includes("wireSlotDrops(root.querySelector('[data-material-board]'))"))
+  assert.ok(runtime.includes("event.dataTransfer.setData(RESOURCE_DRAG, JSON.stringify({ id: entry.id }))"))
+  assert.ok(runtime.includes("event.dataTransfer.setData(RESOURCE_DRAG, JSON.stringify({ id: entry.id, index }))"))
+  assert.ok(runtime.includes("light(slot.el)"))
+  // only the 风格 box keeps its own file handler: bound to every dropzone, a picture dropped on 底图 was added as a 风格 as well
+  assert.ok(runtime.includes("for (const dropzone of Array.from(root.querySelectorAll('[data-style-zone]'))) {"))
+  assert.ok(runtime.includes('.is-drop-target { box-shadow: 0 0 0 1px ${AIFX_ACCENT}'))
+  // the mode whose slot took the drop decides how a video is used
+  assert.ok(runtime.includes('if (state.mode !== wanted) setMode(wanted)'))
+  for (const notice of ['「底图」格要一张图片', '「视频」格要一段视频或一组序列帧', '「风格」格要图片', '生成出来的特效层是黑底特效，请放到「特效换风格」里']) assert.ok(runtime.includes(notice), notice)
 })
