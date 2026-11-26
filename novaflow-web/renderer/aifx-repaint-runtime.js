@@ -1403,6 +1403,8 @@
         height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 400;
       }
       #${APP_ID} .aifx-dock .aifx-primary { height: 32px; min-height: 32px; min-width: 104px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 600; }
+      /* 生成按钮左边的两个结果按钮和它一样高、一样的字号 */
+      #${APP_ID} .aifx-dock .aifx-dock-row > .aifx-dock-button { height: 32px; min-height: 32px; padding: 0 12px; border-radius: 7px; font-size: 12px; font-weight: 500; }
       #${APP_ID} .aifx-dock .aifx-dock-row2 { min-height: 28px; }
       #${APP_ID} .aifx-dock .aifx-dock-note { color: #7a7a7a; font-size: 11px; }
       #${APP_ID} .aifx-dock .aifx-material-board { gap: 10px; padding-top: 10px; border-top: 1px solid #2c2c2c; }
