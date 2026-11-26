@@ -168,9 +168,8 @@
 
     }
 
-    const actions = element(doc, 'div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' } }, [button('+ 布局块', () => editor.addBlock())])
 
-    const body = element(doc, 'div', { class: 'nf-panel-body', style: accordion.bodyStyle(false) }, [actions, inspectorHost, message, button('生成布局图', () => {
+    const body = element(doc, 'div', { class: 'nf-panel-body', style: accordion.bodyStyle(false) }, [inspectorHost, message, button('生成布局图', () => {
 
       editor.useLayout()
 

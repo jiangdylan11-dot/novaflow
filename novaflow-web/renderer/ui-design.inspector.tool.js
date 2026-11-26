@@ -280,22 +280,8 @@
       if (!active) return false
       const selection = currentSelection(options)
       shell.replaceChildren()
-      if (!selection) {
-        heading('布局设计')
-        shell.appendChild(createElement(documentRef, 'div', {
-          text: '点击画板上的模块编辑属性，或添加一个新模块。',
-          'data-novaflow-ui-design-inspector-empty': '1',
-          style: {
-            padding: '12px',
-            border: '1px dashed rgba(255,255,255,0.14)',
-            borderRadius: '8px',
-            color: 'rgba(208,208,208,0.62)',
-            fontSize: '11px',
-            lineHeight: '1.65',
-          },
-        }))
-        return true
-      }
+      // Nothing picked: no heading or hint; blocks are drawn straight on the board.
+      if (!selection) return true
       if (selection.kind === 'block' && selection.block) renderBlock(selection)
       else if (selection.kind === 'node' && selection.node && selection.node.type === 'reference') renderReference(selection)
       else if (selection.kind === 'node' && selection.node && selection.node.type === 'layout') renderLayout(selection)

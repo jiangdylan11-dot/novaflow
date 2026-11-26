@@ -43,7 +43,8 @@
       [data-ui-workbench] [aria-pressed=true]{background:#1c4136;border-color:#17a582}
       [data-ui-workbench-toolbar]{display:flex;gap:8px;padding:8px 12px;align-items:center}
       [data-ui-workbench-stage]{position:relative;display:flex;align-items:center;justify-content:center;min-height:0;overflow:hidden;padding:16px}
-      [data-ui-workbench-board]{position:relative;background:#181818;border:1px solid #555;box-shadow:0 8px 28px #0003;touch-action:none;flex-shrink:0}
+      [data-ui-workbench-board]{position:relative;background:#181818;border:1px solid #555;box-shadow:0 8px 28px #0003;touch-action:none;flex-shrink:0;cursor:crosshair}
+      [data-ui-workbench-draft]{position:absolute;box-sizing:border-box;border:1px dashed #69e5b9;background:#1c413666;pointer-events:none}
       [data-ui-workbench-block]{position:absolute;box-sizing:border-box;border:1px solid #17a582;background:#1c4136aa;color:#eee;padding:8px;overflow:hidden;cursor:move;user-select:none}
       [data-ui-workbench-block][aria-selected=true]{border:2px solid #69e5b9}
       [data-ui-workbench-block] small{display:block;opacity:.6;margin-top:5px}
@@ -129,12 +130,14 @@
       return block ? { kind: 'block', node, nodeId: node.id, block, blockId: block.id, id: block.id } : null
     }
     function showLayout() { ensureLayout(); view = 'layout'; render(); return true }
-    function addBlock() {
+    // rect (layout pixels) comes from a drag on the empty board; without it the block takes the old default spot.
+    function addBlock(rect) {
       const node = ensureLayout()
       if (!node) return
       const size = node.data.canvasSize || profile().output
       const count = node.data.blocks.length
-      const block = { id: `block_${Date.now()}_${count}`, name: `模块 ${count + 1}`, purpose: '', requirements: '', x: Math.round(size.width * .05), y: Math.round(size.height * .05), width: Math.round(size.width * .3), height: Math.round(size.height * .3), participates: true }
+      const place = rect || { x: Math.round(size.width * .05), y: Math.round(size.height * .05), width: Math.round(size.width * .3), height: Math.round(size.height * .3) }
+      const block = { id: `block_${Date.now()}_${count}`, name: `模块 ${count + 1}`, purpose: '', requirements: '', ...place, participates: true }
       mutate('updateGraphNode', node.id, { data: { blocks: [...node.data.blocks, block] } })
       selected = block.id; view = 'layout'; save(); selectBlock(block.id)
     }
@@ -300,13 +303,34 @@
         const resize = button('', () => {}, { 'data-ui-resize': '', 'aria-label': '调整模块大小' }); resize.addEventListener('pointerdown', e => start(e, true)); part.append(resize)
         board.append(part)
       }
-      board.addEventListener('pointerdown', e => { if (e.target === board) { stage.focus({ preventScroll: true }); selectBlock(null); renderStage() } })
+      // Pressing on the empty board and dragging draws a new block; a plain click only clears the selection.
+      board.addEventListener('pointerdown', e => {
+        if (e.target !== board || e.button !== 0) return
+        e.preventDefault(); stage.focus({ preventScroll: true })
+        if (selected) { selectBlock(null); board.querySelectorAll('[data-ui-workbench-block]').forEach(n => n.setAttribute('aria-selected', 'false')) }
+        const bounds = board.getBoundingClientRect(), draft = el('div', { 'data-ui-workbench-draft': '', style: { display: 'none' } })
+        board.append(draft)
+        drag = { pointer: e.pointerId, startX: e.clientX, startY: e.clientY, size, bounds, part: draft, create: true, patch: null }
+        stage.setPointerCapture?.(e.pointerId)
+      })
       board.append(el('span', { 'data-ui-workbench-size': '', text: `${output.width} × ${output.height}`, style: { position: 'absolute', right: '8px', bottom: '6px', color: '#999', fontSize: '11px', pointerEvents: 'none' } }))
       stage.append(board)
     }
     stage.addEventListener('pointermove', event => {
       if (!drag || event.pointerId !== drag.pointer) return
       const { block, size, bounds, part } = drag
+      if (drag.create) {
+        const clamp = (n, max) => Math.max(0, Math.min(max, n))
+        const ax = clamp(drag.startX - bounds.left, bounds.width), ay = clamp(drag.startY - bounds.top, bounds.height)
+        const bx = clamp(event.clientX - bounds.left, bounds.width), by = clamp(event.clientY - bounds.top, bounds.height)
+        if (!drag.patch && Math.abs(bx - ax) < 4 && Math.abs(by - ay) < 4) return
+        const left = Math.min(ax, bx), top = Math.min(ay, by), w = Math.abs(bx - ax), h = Math.abs(by - ay)
+        const x = Math.round(left / bounds.width * size.width), y = Math.round(top / bounds.height * size.height)
+        const width = Math.min(size.width - x, Math.max(32, Math.round(w / bounds.width * size.width))), height = Math.min(size.height - y, Math.max(24, Math.round(h / bounds.height * size.height)))
+        drag.patch = { x: Math.min(x, size.width - width), y: Math.min(y, size.height - height), width, height }
+        Object.assign(part.style, { display: 'block', left: drag.patch.x / size.width * 100 + '%', top: drag.patch.y / size.height * 100 + '%', width: drag.patch.width / size.width * 100 + '%', height: drag.patch.height / size.height * 100 + '%' })
+        return
+      }
       const dx = (event.clientX - drag.startX) / bounds.width * size.width, dy = (event.clientY - drag.startY) / bounds.height * size.height
       const clamp = (n, min, max) => Math.round(Math.max(min, Math.min(max, n)))
       drag.patch = drag.resizing ? { width: clamp(block.width + dx, 24, size.width - block.x), height: clamp(block.height + dy, 24, size.height - block.y) } : { x: clamp(block.x + dx, 0, size.width - block.width), y: clamp(block.y + dy, 0, size.height - block.height) }
@@ -316,7 +340,8 @@
       if (!drag || event.pointerId !== drag.pointer) return
       const previous = drag; drag = null
       if (stage.hasPointerCapture?.(event.pointerId)) stage.releasePointerCapture(event.pointerId)
-      if (event.type === 'pointerup' && previous.patch) patchSelection(previous.selection, previous.patch)
+      if (previous.create) { if (event.type === 'pointerup' && previous.patch) addBlock(previous.patch); else renderStage() }
+      else if (event.type === 'pointerup' && previous.patch) patchSelection(previous.selection, previous.patch)
       else renderStage()
     }
     stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag); stage.addEventListener('lostpointercapture', endDrag)
