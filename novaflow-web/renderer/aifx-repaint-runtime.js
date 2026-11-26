@@ -1468,7 +1468,9 @@
       .aifx-kind[data-kind="layer"] { background: #c9a0ff; }
       .aifx-kind[data-kind="preset"] { background: #ff9bb3; }
       .aifx-kind[data-kind="upload"] { background: #cfd3d8; }
-      #${APP_ID} .aifx-dock .aifx-material-tile-index .aifx-kind { margin-right: 4px; vertical-align: 0; line-height: 13px; }
+      /* 格子里：类型小标盖在左上角，尺寸 / 名字那条留在底部 */
+      #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile-label { top: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+      #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile-index .aifx-kind { position: absolute; left: 3px; top: 3px; margin: 0; line-height: 14px; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
         width: calc(var(--aifx-res-w) - 10px);
