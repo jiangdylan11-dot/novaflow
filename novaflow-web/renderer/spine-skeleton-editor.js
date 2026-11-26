@@ -1722,33 +1722,86 @@
       }
       spine.PathConstraint.prototype.nfGuard = true
     }
+    startStageGl()
+  }
+
+  /**
+   * The stage's WebGL context. Chrome can refuse one (GPU busy or reset, WebGL blocked after a driver
+   * crash) or take it away: a lost WebGL canvas paints WHITE with a broken-picture mark until the
+   * context comes back, and a refused one used to stop the whole editor at start-up (user 2026-11-26:
+   * empty 动画 stage all white, panels empty; another browser was fine). Without a context the canvas
+   * is hidden so the stage's own dark checkerboard shows, the editor keeps working, and a fresh
+   * canvas asks again every few seconds until the pictures can show.
+   */
+  const STAGE_GL_OPTS = { alpha: true, premultipliedAlpha: true, antialias: true }
+  function stageGlShown(on) {
+    const stage = $('#stage')
+    if (on) delete stage.dataset.gl
+    else stage.dataset.gl = 'off'
+  }
+  function startStageGl() {
     const canvas = $('#gl')
-    const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true })
+    let gl = null
+    try { gl = canvas.getContext('webgl', STAGE_GL_OPTS) } catch { gl = null }
+    if (!gl || gl.isContextLost()) {
+      rt.gl = null; rt.renderer = null
+      stageGlUnavailable()
+      return false
+    }
+    const first = !rt.glCanvas
+    rt.glCanvas = canvas
     rt.gl = gl
     rt.renderer = new spine.webgl.SceneRenderer(canvas, gl, true)
     keepAlphaUnderAdditive(rt.renderer, gl)
-    // The browser can take the stage's WebGL context away (graphics driver reset, too many contexts
-    // on the page). Unhandled, every picture vanished for good and only the bone lines were left
-    // (user 2026-11-23). Ask for it back and rebuild everything that lived in it.
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault()
       rt.glLost = true
-      clearTimeout(rt.glLostTimer)
-      rt.glLostTimer = setTimeout(() => { rt.glLostTimer = 0; if (rt.glLost) status('画面显示中断，图片暂时不显示；工程数据没有丢，可先 Ctrl+S 保存再刷新页面', 'error') }, 3000)
+      stageGlShown(false)
+      stageGlRetryLater()
     })
     canvas.addEventListener('webglcontextrestored', restoreStageContext)
+    stageGlShown(true)
+    if (!first) rebuildStage()
+    return true
+  }
+  function stageGlUnavailable() {
+    rt.glLost = true
+    stageGlShown(false)
+    stageGlRetryLater()
+  }
+  // no context back after a few seconds: a new canvas element asks for a new one (a canvas whose
+  // context was refused or blocked keeps refusing); the projects stay in memory the whole time
+  function stageGlRetryLater() {
+    clearTimeout(rt.glLostTimer)
+    rt.glLostTimer = setTimeout(() => {
+      rt.glLostTimer = 0
+      if (!rt.glLost) return
+      rt.glTries = (rt.glTries || 0) + 1
+      if (rt.glTries === 2) status('显卡绘图暂时不可用，图片先不显示；工程数据没有丢，恢复后会自动显示', 'error')
+      const old = $('#gl'), fresh = document.createElement('canvas')
+      fresh.id = 'gl'
+      old.replaceWith(fresh)
+      rt.w = 0   // resize() sizes the new canvas
+      startStageGl()
+    }, 3000)
   }
 
   function restoreStageContext() {
     const canvas = $('#gl'), gl = rt.gl
-    const wasWarned = rt.glLost && !rt.glLostTimer
-    rt.glLost = false
+    if (!gl || canvas !== rt.glCanvas) return
     clearTimeout(rt.glLostTimer); rt.glLostTimer = 0
-    checkerPrograms.delete(gl)
-    pfxGl = null
     rt.renderer = new spine.webgl.SceneRenderer(canvas, gl, true)
     keepAlphaUnderAdditive(rt.renderer, gl)
-    // the old textures died with the old context: nothing to dispose
+    stageGlShown(true)
+    rebuildStage()
+  }
+
+  // everything that lived in the old context is gone: rebuild it in the new one
+  function rebuildStage() {
+    const wasWarned = (rt.glTries || 0) >= 2
+    rt.glLost = false; rt.glTries = 0
+    checkerPrograms.delete(rt.gl)
+    pfxGl = null
     otherRt.clear()
     rt.atlas = null; rt.atlasKey = null
     if (state.json) try { applyJson(state.json); pose() } catch (e) { console.error('[skeleton] stage restore failed', e) }
@@ -1890,14 +1943,17 @@
   function pvBuild() {
     const c = $('#pvGl')
     if (!pv.gl) {
-      pv.gl = c.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true })
+      try { pv.gl = c.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true }) } catch { pv.gl = null }
+      if (!pv.gl) { c.style.visibility = 'hidden'; return [] }   // refused: the view's own checkerboard, asked again next time
+      c.style.visibility = ''
       pv.renderer = new spine.webgl.SceneRenderer(c, pv.gl, true)
       keepAlphaUnderAdditive(pv.renderer, pv.gl)
       // A lost context left the window white with Chrome's broken-picture mark for good (user
       // 2026-11-24): ask for it back, and rebuild the renderer and every project's textures in it.
-      c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); pv.lost = true })
+      c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); pv.lost = true; c.style.visibility = 'hidden' })
       c.addEventListener('webglcontextrestored', () => {
         pv.lost = false
+        c.style.visibility = ''
         checkerPrograms.delete(pv.gl)
         pv.renderer = new spine.webgl.SceneRenderer(c, pv.gl, true)
         keepAlphaUnderAdditive(pv.renderer, pv.gl)
@@ -1966,7 +2022,7 @@
     if (c.width !== w || c.height !== hh) { c.width = w; c.height = hh }
     let list
     try { list = pvBuild() } catch (e) { return }
-    if (pv.lost) return
+    if (pv.lost || !pv.renderer) return
     const gl = pv.gl, r = pv.renderer
     gl.viewport(0, 0, w, hh)
     paintChecker(gl, hh, 12 * dpr, ...PREVIEW_CHECKER)
@@ -2183,6 +2239,7 @@
   }
 
   function readData(json) {
+    if (!rt.renderer) throw new Error('显卡绘图暂时不可用，图片无法显示；恢复后再导入，或换个浏览器试试')
     ensureAtlas()
     // the editor shows every image, also the ones left out of the export
     const copy = Ops.editorData(json)
@@ -4824,10 +4881,17 @@
 
   function draw() {
     resize()
+    const activeShown = !projects[activeProject] || projects[activeProject].visible !== false
+    // no WebGL right now (refused or lost): the canvas is hidden over the dark stage, bones still draw
+    if (rt.glLost || !rt.renderer) {
+      if (activeShown) drawOverlay()
+      else { const o = $('#overlay'), ctx = o.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, o.width, o.height) }
+      $('#zoomText').textContent = rt.skeleton ? Math.round(100 / rt.cam.zoom) + '%' : ''
+      return
+    }
     const gl = rt.gl
     gl.viewport(0, 0, $('#gl').width, $('#gl').height)
     paintChecker(gl, $('#gl').height, 12 * (rt.dpr || 1), ...STAGE_CHECKER)
-    const activeShown = !projects[activeProject] || projects[activeProject].visible !== false
     // 粒子特效面板开着：先把这一帧的粒子算好画进离屏画布（下面画骨骼时按层级贴进去），手柄 / 虚线框画在上层
     let composited = false
     if (pfx) drawParticles()

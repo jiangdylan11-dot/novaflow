@@ -30,6 +30,7 @@ const SUITES = [
   { name: 'spine-head-layer', file: 'e2e/spine-head-layer.test.mjs', needs: [], timeoutMs: 60000 },
   { name: 'spine-bounds-audio', file: 'e2e/spine-bounds-audio.test.cjs', needs: [], timeoutMs: 60000 },
   { name: 'spine-skeleton-editor', file: 'e2e/spine-skeleton-editor.test.cjs', needs: [], timeoutMs: 120000 },
+  { name: 'skeleton-stage-webgl-loss', file: 'e2e/skeleton-stage-webgl-loss.test.mjs', needs: [], timeoutMs: 90000 },
   { name: 'auto-pose-figure', file: 'e2e/auto-pose-figure.test.cjs', needs: [], timeoutMs: 60000 },
   { name: 'spine-version-convert', file: 'e2e/spine-version-convert.test.cjs', needs: [], timeoutMs: 120000 },
   { name: 'ribbon-uniform-wave', file: 'e2e/ribbon-uniform-wave.test.mjs', needs: [], timeoutMs: 60000 },
