@@ -1544,7 +1544,75 @@ async function buildRawDataURIs(skeletonFile, atlasFile) {
   };
 }
 
+// A browser keeps about 16 WebGL contexts per page and silently drops the
+// oldest past that, which left a white block on the canvas once 17+ animations
+// were loaded. Every player of one runtime version now draws into one shared
+// hidden WebGL canvas, and each frame is copied onto that player's own canvas.
+const sharedGlContexts = new Map();
+let sharedGlKey = "";
+const nativeGetContext = HTMLCanvasElement.prototype.getContext;
+HTMLCanvasElement.prototype.getContext = function getContextShared(type, attributes) {
+  if (!sharedGlKey || !/webgl/.test(String(type)) || !this.classList || !this.classList.contains("spine-player-canvas")) {
+    return nativeGetContext.call(this, type, attributes);
+  }
+  const key = `${sharedGlKey}:${type}`;
+  let entry = sharedGlContexts.get(key);
+  if (!entry) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const gl = nativeGetContext.call(canvas, type, attributes);
+    if (!gl) return null;
+    entry = { canvas, gl, members: new Set() };
+    const forward = (name) => (event) => {
+      if (name === "webglcontextlost") event.preventDefault();
+      entry.members.forEach((member) => member.dispatchEvent(new Event(name)));
+    };
+    canvas.addEventListener("webglcontextlost", forward("webglcontextlost"));
+    canvas.addEventListener("webglcontextrestored", forward("webglcontextrestored"));
+    sharedGlContexts.set(key, entry);
+  }
+  this.__sharedGl = entry;
+  entry.members.add(this);
+  return entry.gl;
+};
+
+function createPlayerOnSharedGl(runtimeApi, runtimeVersion, mount, config) {
+  sharedGlKey = runtimeVersion;
+  let player;
+  try { player = new runtimeApi.SpinePlayer(mount, config); }
+  finally { sharedGlKey = ""; }
+  const canvas = player && player.canvas;
+  const entry = canvas && canvas.__sharedGl;
+  if (!entry) return player;
+  const draw = player.drawFrame;
+  player.drawFrame = function drawFrameShared(...args) {
+    // Grow the shared buffer to this canvas before the player sizes its viewport.
+    const ratio = window.devicePixelRatio || 1;
+    const needWidth = Math.ceil((canvas.clientWidth || 0) * ratio) + 2;
+    const needHeight = Math.ceil((canvas.clientHeight || 0) * ratio) + 2;
+    if (entry.canvas.width < needWidth) entry.canvas.width = needWidth;
+    if (entry.canvas.height < needHeight) entry.canvas.height = needHeight;
+    entry.gl.__opaqueFxCanvas = Boolean(this.__opaqueFxCanvas);
+    const result = draw.apply(this, args);
+    const width = canvas.width, height = canvas.height;
+    if (width && height && !this.disposedShared) {
+      const ctx = canvas.__ctx2d || (canvas.__ctx2d = nativeGetContext.call(canvas, "2d"));
+      if (ctx) {
+        ctx.globalCompositeOperation = "copy";
+        ctx.drawImage(entry.canvas, 0, entry.canvas.height - height, width, height, 0, 0, width, height);
+        ctx.globalCompositeOperation = "source-over";
+      }
+    }
+    return result;
+  };
+  return player;
+}
+
 function disposeRuntimePlayer(player) {
+  if (player && player.canvas && player.canvas.__sharedGl) {
+    player.canvas.__sharedGl.members.delete(player.canvas);
+    player.disposedShared = true;
+  }
   if (!player) return;
   try {
     if (typeof player.dispose === "function") {
@@ -2119,8 +2187,9 @@ function applySkin(item = getActiveSceneItem(), skinName = elements.skinSelect.v
 function initializeSceneItem(item) {
   const summary = item.blendSummary;
   const gl = item.player.context && item.player.context.gl;
-  if (gl) gl.__opaqueFxCanvas = summary.totalSlots > 0 &&
+  item.player.__opaqueFxCanvas = summary.totalSlots > 0 &&
     (summary.screenSlots === summary.totalSlots || summary.additiveSlots === summary.totalSlots);
+  if (gl) gl.__opaqueFxCanvas = item.player.__opaqueFxCanvas;
   applySceneCompositeMode(item);
   item.animationNames = getAnimationNames(item.player);
   item.skinNames = getSkinNames(item.player);
@@ -2342,7 +2411,7 @@ async function tryLoadProjectWithRuntime(project, resources, order) {
     };
 
     try {
-      item.player = new runtimeApi.SpinePlayer(item.mount, config);
+      item.player = createPlayerOnSharedGl(runtimeApi, runtimeVersion, item.mount, config);
       if (item.player) item.player.__spineViewerRuntimeApi = runtimeApi;
       if (/^3\./.test(runtimeVersion)) syncLegacyRuntimeResizeHandler();
     } catch (error) {
@@ -2526,13 +2595,25 @@ function getFixedArtworkBounds(item) {
         player.animationState.apply(player.skeleton);
         updateWorldTransformForPlayer(player);
         drawSceneFrame(item);
-        const gl = player.context.gl, width = gl.drawingBufferWidth, height = gl.drawingBufferHeight;
+        const gl = player.context.gl;
+        const flat = player.canvas.__ctx2d;
+        const width = flat ? player.canvas.width : gl.drawingBufferWidth, height = flat ? player.canvas.height : gl.drawingBufferHeight;
         if (!width || !height || width * height > 1024 * 1024 || gl.isContextLost()) continue;
-        const pixels = new Uint8Array(width * height * 4);
-        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        let pixels;
+        if (flat) {
+          // The 2D copy is top-down; flip rows so the reading below stays bottom-up like GL.
+          const data = flat.getImageData(0, 0, width, height).data;
+          pixels = new Uint8Array(data.length);
+          const row = width * 4;
+          for (let y = 0; y < height; y++) pixels.set(data.subarray((height - 1 - y) * row, (height - y) * row), y * row);
+        } else {
+          pixels = new Uint8Array(width * height * 4);
+          gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        }
+        const opaque = { __opaqueFxCanvas: Boolean(player.__opaqueFxCanvas) };
         const canvas = player.canvas.getBoundingClientRect(), r = element.getBoundingClientRect();
         for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-          if (!pixelHasArtwork(gl, pixels, (y * width + x) * 4)) continue;
+          if (!pixelHasArtwork(opaque, pixels, (y * width + x) * 4)) continue;
           minX = Math.min(minX, (canvas.left - r.left + x / width * canvas.width) / r.width);
           maxX = Math.max(maxX, (canvas.left - r.left + (x + 1) / width * canvas.width) / r.width);
           minY = Math.min(minY, (canvas.top - r.top + (height - y - 1) / height * canvas.height) / r.height);

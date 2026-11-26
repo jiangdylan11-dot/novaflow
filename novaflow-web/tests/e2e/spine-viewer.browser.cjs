@@ -502,6 +502,12 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
     await frame.waitForFunction(() => state.sceneItems.length === 9);
     assert.equal(await frame.evaluate(() => state.selectedSceneIds.size), 2, 'duplicating two selects both copies');
     await page.screenshot({ path: path.join(output, 'copy-after.png') });
+    // Past the browser's ~16 WebGL contexts every instance keeps drawing (one shared context per runtime).
+    await frame.evaluate(() => pasteSceneSnapshots(state.sceneItems.slice(0, 9).map(snapshotSceneItem)));
+    await frame.waitForFunction(() => state.sceneItems.length === 18);
+    await page.waitForTimeout(500);
+    assert(await frame.evaluate(() => state.sceneItems.every((item) => !item.player.context.gl.isContextLost() && item.player.canvas.__sharedGl)), 'no instance loses its drawing context');
+    assert(await frame.evaluate(() => new Set(state.sceneItems.filter((item) => item.runtimeVersion === state.sceneItems[0].runtimeVersion).map((item) => item.player.context.gl)).size === 1), 'one context per runtime version');
     const copyIds = await frame.evaluate(() => state.sceneItems.slice(5).map((item) => item.id));
     for (const id of copyIds) await frame.locator(`.layer-item[data-scene-id="${id}"] [data-action="remove"]`).click();
     assert.equal(await frame.locator('.layer-item').count(), 5);
