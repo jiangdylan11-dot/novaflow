@@ -38,18 +38,18 @@
   const IMPORT_PANEL_SELECTOR = '[data-novaflow-spine-inline-import-panel="1"]'
   const RIBBON_PANEL_SELECTOR = '[data-novaflow-ribbon-panel="1"]'
   const MARK = 'data-novaflow-auto-mesh-panel'
-  const TITLE = '蒙皮'
+  const TITLE = '智能蒙皮'
   const STORAGE_DENSITY = 'novaflow.autoMesh.density'
   // 自动权重 is a panel of its own (user decision 2026-09-21): meshing and binding
   // are different jobs with different things to restore
   const WEIGHTS_PANEL_ID = 'bone-auto-weights'
   const WMARK = 'data-novaflow-auto-weights-panel'
-  const WTITLE = '权重'
+  const WTITLE = '智能权重'
   // 骨骼架设 is a panel of its own as well (user decision 2026-09-21): rigging comes
   // before meshing and binding, and its switch turns the preview into a bone editor
   const BONES_PANEL_ID = 'bone-rigging'
   const BMARK = 'data-novaflow-bones-panel'
-  const BTITLE = '骨骼架设'
+  const BTITLE = '骨架生成'
 
   const state = {
     density: 22,
@@ -4304,6 +4304,41 @@
     if (panel && panel.__nfSetOpen) panel.__nfSetOpen(false)
   }
 
+  /**
+   * 骨架生成: the click runs 自动架设 straight away, in 设置 with the bones shown. A project whose
+   * animations use its rig takes a second click within 8 s (the rig is replaced, the curves die).
+   */
+  let rigArmedUntil = 0
+  async function generateRig(row) {
+    if (row.getAttribute('aria-busy') === 'true') return
+    const H = window.NovaFlowSkeletonEditor
+    if (!H || !H.ready) return
+    const a = await H.ready()
+    const say = (text, kind) => { try { if (a.toast) a.toast(text, kind) } catch { /* the editor went away */ } }
+    if (!a.loaded()) { say('先在「工程管理」里新建或导入工程', 'error'); return }
+    closeOtherPanels('bones')
+    if (a.rigUsed() && Date.now() > rigArmedUntil) {
+      rigArmedUntil = Date.now() + 8000
+      row.textContent = '再点一次：替换现有骨架'
+      window.setTimeout(() => { if (Date.now() >= rigArmedUntil && row.getAttribute('aria-busy') !== 'true') row.textContent = BTITLE }, 8200)
+      say('这个工程已经有骨架和动画：骨架生成会整套换掉骨骼，原动画曲线会失效。确定就再点一次。', 'error')
+      return
+    }
+    rigArmedUntil = 0
+    row.setAttribute('aria-busy', 'true')
+    row.textContent = '骨架生成中…'
+    try {
+      a.setPanel('bones', true)
+      const r = await a.autoRig((t) => say(t))
+      say(`骨架生成完成 · ${r.bones} 根骨 · ${r.ik} 个 IK · ${r.layers} 层`)
+    } catch (error) {
+      say(error && error.message ? error.message : String(error), 'error')
+    } finally {
+      row.removeAttribute('aria-busy')
+      row.textContent = BTITLE
+    }
+  }
+
   function buildSetupPanel() {
     const panel = el('div')
     panel.className = 'nf-panel'
@@ -4323,6 +4358,7 @@
       ${P} [data-setup-tool]{width:100%;min-width:0;height:32px;padding:0 10px;text-align:left;line-height:1.2;background:transparent;border:0;border-radius:7px;color:#b4b4b4;font:inherit;font-size:12px;font-weight:500;cursor:pointer;box-shadow:none}
       ${P} [data-setup-tool]:not([disabled]):hover,${P} [data-setup-tool][aria-pressed="true"]{background:#262626;color:#dedede}
       ${P} [data-setup-tool][disabled]{color:#5a5a5a;cursor:default}
+      ${P} [data-setup-tool][aria-busy="true"]{background:#262626;color:#dedede;cursor:progress}
     </style><button type="button" class="nf-panel-header" aria-expanded="false"><span style="display:flex;align-items:center"><i class="fas fa-bone" style="width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;margin-right:8px;background:#292929;border-radius:7px;font-size:14px;color:#bdbdbd" aria-hidden="true"></i>架设工具</span><i class="fas fa-chevron-right nf-setup-chevron" aria-hidden="true"></i></button><div class="nf-setup-tools" role="group" aria-label="架设工具" hidden>${SETUP_TOOLS.map(([k, label]) => `<button type="button" data-setup-tool="${k}" aria-pressed="false">${label}</button>`).join('')}</div>`
     const header = panel.querySelector('.nf-panel-header')
     const list = panel.querySelector('.nf-setup-tools')
@@ -4345,6 +4381,8 @@
       b.addEventListener('click', () => {
         if (b.disabled) return
         const k = b.getAttribute('data-setup-tool')
+        // 骨架生成 is an action, not a tool with a card: the click builds the rig (Dylan 2026-11-26)
+        if (k === 'bones') { generateRig(b); return }
         const spec = specsOf()[k]
         // the open tool's row closes it; another row switches to that tool (one open at a time)
         if (spec.isOpen()) { spec.setOpen(false); syncSetupPanel(); return }
