@@ -206,5 +206,21 @@ try {
   check(pickerOpened, true);
   handle.requestPermission = realRequest;
 
+  // 2026-11-26: a 视频编辑 save with no folder connected must say why (page notice), and hand
+  // the page the real 仓库 name once connecting writes it, so the 资源列表 card can take it.
+  granted = true;
+  const later = boot(); await later.ready; await later.disconnect();
+  const waiting = await later.save({ name: 'foart_video_edit.mp4', blob: new Blob(['edit-bytes'], { type: 'video/mp4' }) });
+  check([waiting.ok, waiting.pending, waiting.reason, waiting.name], [false, true, 'disconnected', 'foart_video_edit.mp4']);
+  check(later.pendingNotice(waiting.reason), '仓库未连接，连接后会自动保存');
+  let renamed = null; later.whenSaved(waiting.id, (name) => { renamed = name; });
+  await later.connect();
+  check(/^Video_\d{8}_\d{3}\.mp4$/.test(String(renamed)), true);
+  check((await readdir(dir)).includes(renamed), true);
+  let late = null; later.whenSaved(waiting.id, (name) => { late = name; });
+  check(late, renamed); // asking after the write answers at once
+  const direct = await later.save({ name: 'foart_video_edit.mp4', blob: new Blob(['edit-2'], { type: 'video/mp4' }) });
+  check([direct.ok, direct.pending, /^Video_\d{8}_\d{3}\.mp4$/.test(direct.name)], [true, false, true]);
+
 } finally { await rm(dir, { recursive: true, force: true }); }
 console.log(checks + ' passed, 0 failed: local warehouse persistence and permissions');

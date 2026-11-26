@@ -241,11 +241,11 @@
       for (const record of records.values()) {
         if (!record.blob) continue;
         const latest = db && await transaction('outputs', 'readonly', store => store.get(record.id));
-        if (latest?.discarded || latest?.savedName) { records.set(record.id, latest); continue; }
+        if (latest?.discarded || latest?.savedName) { records.set(record.id, latest); announce(latest); continue; }
         const name = await write(record);
         const saved = { ...record, savedName: name, blob: null };
         // Keep the retryable blob until the disk write and local index commit.
-        await persist(saved); records.set(record.id, saved);
+        await persist(saved); records.set(record.id, saved); announce(saved);
       }
     };
     try {
@@ -257,6 +257,29 @@
     } catch (error) { lastError = '未写入本地文件夹，结果仅在当前页面临时保留，请及时重试或下载：' + error.message; }
     tell();
     if (panel && !panel.hidden) await refreshList();
+  }
+  // A result saved while no folder was connected is written later (connect / 恢复授权 / 重试);
+  // whenSaved(id, cb) hands the caller the real file name then, so its 资源列表 card can
+  // take the name the 仓库 shows (2026-11-26).
+  const savedWaiters = new Map();
+  function announce(record) {
+    const waiters = record && record.savedName ? savedWaiters.get(record.id) : null;
+    if (!waiters) return;
+    savedWaiters.delete(record.id);
+    for (const cb of waiters) { try { cb(record.savedName); } catch (error) { console.warn('[Foart warehouse] saved callback failed', error); } }
+  }
+  function whenSaved(id, cb) {
+    if (typeof cb !== 'function' || !id) return;
+    const record = records.get(id);
+    if (record && record.savedName) { cb(record.savedName); return; }
+    if (!savedWaiters.has(id)) savedWaiters.set(id, []);
+    savedWaiters.get(id).push(cb);
+  }
+  // The page notice for a result the 仓库 holds until a folder is ready.
+  function pendingNotice(reason) {
+    return reason === 'disconnected' ? '仓库未连接，连接后会自动保存'
+      : reason === 'permission' ? '仓库需要恢复授权，授权后会自动保存'
+      : '仓库暂未写入，可在仓库中重试保存';
   }
   async function save({ blob, name }) {
     await ready;
@@ -273,7 +296,10 @@
         // name = the file name in the folder (Video_20261125_034.mp4), so a caller can show
         // the same name in the 资源列表 that the 仓库 lists.
         const kept = records.get(id);
-        return { ok: !kept.blob, pending: !!kept.blob, name: kept.savedName || kept.name };
+        if (!kept.blob) return { ok: true, pending: false, id, name: kept.savedName || kept.name };
+        // Still waiting for a folder: say why, so the page can tell the user it is not lost.
+        const reason = !directory ? 'disconnected' : permission !== 'granted' ? 'permission' : 'error';
+        return { ok: false, pending: true, id, reason, name: kept.name };
       });
     } catch (error) { lastError = '结果入库失败：' + error.message; tell(); return { ok: false, error: lastError }; }
   }
@@ -734,5 +760,5 @@
     await ready; await enqueue(async () => { await flushNow(); await refreshList(); }); tell();
     return { ok: true, result: { opened: true, mapped: !!directory } };
   }
-  root.NovaFlowWebWarehouse = { open, save, connect, authorize, disconnect, openFolder, removeAsset, clearTemporary, ready };
+  root.NovaFlowWebWarehouse = { open, save, whenSaved, pendingNotice, connect, authorize, disconnect, openFolder, removeAsset, clearTemporary, ready };
 })(typeof window !== 'undefined' ? window : globalThis);

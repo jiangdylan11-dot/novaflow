@@ -57,3 +57,15 @@ test('video volume/repetition cannot create silent unused properties; native aud
  const schemas=foartPlanResponseFormat().schema.properties.operations.items.anyOf.find(s=>s.properties.action.const==='media').properties.operation.anyOf;
  for(const action of ['volume','loops','track_gain','track_solo','save_mix'])assert.equal(schemas.find(s=>s.properties.action.const===action).properties.target.const,'audio');
 });
+
+test('a card saved while the 仓库 had no folder takes the real 仓库 file name once it is written',()=>{
+ const marker='renameResource:(id,name)=>',start=entry.indexOf(marker),end=entry.indexOf('listResources:()=>',start);
+ assert.ok(start>0&&end>start);let items=[{id:'edit',filename:'foart_video_edit.mp4'},{id:'other',filename:'clip.mp4'}];
+ const sandbox={et:{get current(){return items}},$e:next=>{items=next(items)}};vm.createContext(sandbox);vm.runInContext('globalThis.api={'+entry.slice(start,end)+'};',sandbox);
+ assert.equal(sandbox.api.renameResource('edit','Video_20261126_007.mp4'),true);
+ assert.deepEqual(items.map(r=>r.filename),['Video_20261126_007.mp4','clip.mp4']);
+ assert.equal(sandbox.api.renameResource('gone','x.mp4'),false);assert.equal(sandbox.api.renameResource('edit',''),false);
+ assert.match(workspace,/warehouse\.whenSaved\(pending\.id[\s\S]{0,160}renameResource\?\.\(published\.resourceId, savedName\)/);
+ assert.match(workspace,/pendingNotice\(pending\.reason\)/);
+ assert.match(studio,/warehouse\.whenSaved\(pending\.id[\s\S]{0,160}renameResource\?\.\(published\.resourceId, savedName\)/);
+});

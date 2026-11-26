@@ -885,7 +885,16 @@
         const seconds = ((performance.now() - t0) / 1000).toFixed(1)
         if (publish) {
           const published = await dropAdapter.publishExportedVideo({ filePath: text(result.filePath || result.path, reserved), fileName: text(result.fileName, ''), mimeType: format === 'webm' ? 'video/webm' : 'video/mp4' })
-          const note = '已存入资源列表和仓库：' + text(published?.fileName, result.fileName || '') + '（' + (finite(result.bytes, 0) / 1024 / 1024).toFixed(2) + ' MB）'
+          const size = '（' + (finite(result.bytes, 0) / 1024 / 1024).toFixed(2) + ' MB）'
+          const pending = result.warehouse && result.warehouse.pending ? result.warehouse : null
+          const warehouse = root.NovaFlowWebWarehouse
+          if (pending && warehouse && typeof warehouse.whenSaved === 'function' && published?.resourceId) {
+            // written once the folder is connected: the card takes the 仓库 file name then
+            warehouse.whenSaved(pending.id, (savedName) => { root.NovaFlowAiSequenceAssetBridge?.renameResource?.(published.resourceId, savedName); setStatus('已存入仓库：' + savedName, false, true) })
+          }
+          const note = pending
+            ? '已存入资源列表：' + text(published?.fileName, result.fileName || '') + size + '。' + (warehouse?.pendingNotice ? warehouse.pendingNotice(pending.reason) : '仓库未连接，连接后会自动保存')
+            : '已存入资源列表和仓库：' + text(published?.fileName, result.fileName || '') + size
           setStatus(note, false, true); busy('done', '已保存', note, null)
         } else {
           const url = result.url || (result.blob ? URL.createObjectURL(result.blob) : '')

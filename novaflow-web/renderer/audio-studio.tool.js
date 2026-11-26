@@ -2115,8 +2115,15 @@
         const result = await mux({ video: { blob: ref.blob, url: ref.url, fileName: ref.fileName, durationSec: state.refPreview.durationSec }, audio: blob, format: 'mp4', filePath: token });
         if (!result || result.ok === false) throw new Error(result?.error || '混合视频失败');
         const bridge = window.NovaFlowAiSequenceAssetBridge;
-        if (bridge && typeof bridge.publishVideoResource === 'function') await bridge.publishVideoResource({ filePath: String(result.filePath || result.path || token), fileName: result.fileName, mimeType: 'video/mp4' }, { sourceKind: 'audio_mix_output' });
+        const published = bridge && typeof bridge.publishVideoResource === 'function' ? await bridge.publishVideoResource({ filePath: String(result.filePath || result.path || token), fileName: result.fileName, mimeType: 'video/mp4' }, { sourceKind: 'audio_mix_output' }) : null;
         note += '；带混音的视频：' + String(result.fileName || '') + '（' + ((Number(result.bytes) || 0) / 1024 / 1024).toFixed(2) + ' MB）';
+        const pending = result.warehouse && result.warehouse.pending ? result.warehouse : null;
+        const warehouse = window.NovaFlowWebWarehouse;
+        if (pending && warehouse) {
+          // the card takes the 仓库 file name once a folder is connected and the file written
+          if (published && published.resourceId && typeof warehouse.whenSaved === 'function') warehouse.whenSaved(pending.id, (savedName) => { bridge.renameResource?.(published.resourceId, savedName); });
+          if (typeof warehouse.pendingNotice === 'function') note += '。' + warehouse.pendingNotice(pending.reason);
+        }
       }
       ui.saveNote.textContent = note;
       busy('done', '已保存', note, null);
