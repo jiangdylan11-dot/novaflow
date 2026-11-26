@@ -261,8 +261,9 @@ test('the old radio, fixed price and fixed cloud model are gone; the picker is �
   assert.doesNotMatch(runtimeSource, /data-aifx-material-engine-value|type="radio" name="aifx-material-engine"/);
   assert.doesNotMatch(runtimeSource, /smartAiImageReverse|本次将扣|CLOUD_MATERIAL_MODEL|deepseek|'grok'|云端/);
   assert.doesNotMatch(runtimeSource, /localStorage\.setItem\([^)]*material/);
-  // Panel order (Dylan, Nov 4): 生成特效, 数量, model picker, 提示词补充, 风格库, then a small upload box.
-  const order = ['data-action="generate"', 'data-action="candidates"', 'data-aifx-material-model', 'data-action="prompt-supplement"', 'data-action="open-style-library"', 'data-action="pick-style"']
+  // Panel order (Dylan, 2026-11-26, like 视频): the left column keeps the model picker, 风格库 and the small upload box;
+  // 数量, 生成特效 and the sentence sit in the dock under the board.
+  const order = ['data-aifx-material-model', 'data-action="open-style-library"', 'data-action="pick-style"', 'class="aifx-dock"', 'data-action="candidates"', 'data-action="generate"', 'data-action="prompt-supplement"']
     .map((marker) => runtimeSource.indexOf(marker));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), String(order));
   assert.match(runtimeSource, /nf-upload-dropzone--small aifx-reference-zone/);

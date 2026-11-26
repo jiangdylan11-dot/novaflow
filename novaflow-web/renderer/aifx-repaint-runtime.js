@@ -137,6 +137,8 @@
     resources: [],
     activeResource: '',
     boardView: 'overlay',
+    // 素材是一段动作视频（不是黑底特效）时：{ offset } = 特效层相对原视频挪了几帧（正数 = 延后）
+    motion: null,
   }
 
   window.__NOVA_AIFX_RUNTIME_SCOPE = {
@@ -1331,7 +1333,31 @@
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-main::before,
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-preview-wrap,
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-timeline { right: var(--aifx-res-w) !important; }
-      #${APP_ID} .aifx-seed-lock[data-action="lock-seed"] { bottom: 76px; }
+      /* 画板下面一块生成区（数量 / 生成 / 一句话），再下面才是播放条：52 高的播放条 + 两道 9 的缝 */
+      #${APP_ID} { --aifx-dock-h: 168px; }
+      body.novaflow-aifx-open #${APP_ID}.is-open .aifx-main::before,
+      body.novaflow-aifx-open #${APP_ID}.is-open .aifx-preview-wrap { bottom: calc(var(--aifx-dock-h) + 70px) !important; }
+      .aifx-dock {
+        position: absolute; left: 0; right: var(--aifx-res-w); bottom: 61px; height: var(--aifx-dock-h); z-index: 5;
+        display: flex; flex-direction: column; gap: 8px; padding: 12px 14px;
+        background: #161616; border-radius: 10px;
+      }
+      .aifx-dock-row { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .aifx-dock-row .aifx-slider { flex: none; width: 96px; }
+      .aifx-dock-label { flex: none; font-size: 12px; color: rgba(230, 230, 230, 0.72); }
+      .aifx-dock-pair { flex: none; display: flex; align-items: center; gap: 8px; }
+      .aifx-dock-pair[hidden] { display: none; }
+      .aifx-dock-pair .aifx-select { width: 190px; }
+      .aifx-dock-spacer { flex: 1; }
+      #${APP_ID} .aifx-dock .aifx-primary { flex: none; width: auto; min-width: 116px; padding: 0 18px; }
+      #${APP_ID} .aifx-dock .aifx-seed-lock[data-action="lock-seed"] { position: static; flex: none; }
+      .aifx-dock-note { flex: none; display: flex; gap: 12px; min-height: 16px; font-size: 11px; line-height: 16px; color: #6f7479; white-space: nowrap; overflow: hidden; }
+      .aifx-dock-note > span:empty { display: none; }
+      #${APP_ID} .aifx-dock textarea.aifx-prompt-input {
+        flex: 1; min-height: 0; width: 100%; padding: 9px 10px; box-sizing: border-box; resize: none; outline: none;
+        border: 1px solid #2c2c2c; border-radius: 8px; background: #1f1f1f; color: #e8e8e8; font: inherit; font-size: 12px; line-height: 1.5;
+      }
+      #${APP_ID} .aifx-dock textarea.aifx-prompt-input:focus { border-color: ${AIFX_ACCENT}; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
         width: calc(var(--aifx-res-w) - 10px);
@@ -1352,20 +1378,18 @@
       .aifx-res-card[data-current="1"] { background: #232323; }
       .aifx-res-card[data-active="1"] { box-shadow: inset 2px 0 0 ${AIFX_ACCENT}; }
       .aifx-res-thumb { flex: none; width: 48px; height: 48px; border-radius: 4px; overflow: hidden; background: #000; }
-      .aifx-res-thumb canvas, .aifx-res-layer canvas { display: block; width: 100%; height: 100%; }
+      .aifx-res-thumb canvas { display: block; width: 100%; height: 100%; }
       .aifx-res-text { flex: 1; min-width: 0; }
       .aifx-res-name { font-size: 11px; font-weight: 500; color: #e5ebf2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
       .aifx-res-meta { margin-top: 3px; font-size: 11px; color: #8d8d8d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
       #${APP_ID} .aifx-res-x { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: rgba(0,0,0,0.62); color: #fff; font-size: 12px; line-height: 18px; cursor: pointer; opacity: 0; transition: opacity .12s; }
       .aifx-res-card:hover .aifx-res-x { opacity: 1; }
       #${APP_ID} .aifx-res-x:hover { background: #3a3a3a; }
-      .aifx-res-layers { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 0 0 2px 14px; }
-      #${APP_ID} .aifx-res-layer { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: #000; cursor: pointer; box-shadow: inset 0 0 0 1px #2c2c2c; }
-      #${APP_ID} .aifx-res-layer:hover { box-shadow: inset 0 0 0 1px #5a5a5a; }
-      #${APP_ID} .aifx-res-layer[data-active="1"] { box-shadow: inset 0 0 0 2px ${AIFX_ACCENT}; }
-      .aifx-res-layer span { position: absolute; left: 3px; top: 1px; font-size: 10px; color: rgba(255,255,255,0.75); text-shadow: 0 1px 2px #000; pointer-events: none; }
       .aifx-board-view { position: absolute; left: 12px; top: 12px; z-index: 5; display: flex; gap: 2px; padding: 4px; border-radius: 8px; background: #161616; }
       .aifx-board-view[hidden] { display: none; }
+      .aifx-board-nudge { display: flex; align-items: center; gap: 2px; margin-left: 8px; padding-left: 8px; box-shadow: inset 1px 0 0 #2c2c2c; }
+      .aifx-board-nudge[hidden] { display: none; }
+      .aifx-board-nudge span { min-width: 56px; text-align: center; font-size: 11px; color: #c5c5c5; }
       #${APP_ID} .aifx-board-view button { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: #b4b4b4; font-size: 11px; cursor: pointer; }
       #${APP_ID} .aifx-board-view button:hover { color: #fff; background: #242424; }
       #${APP_ID} .aifx-board-view button[data-active="1"] { background: rgba(30, 166, 114, 0.26); color: #fff; }
@@ -1389,27 +1413,11 @@
                 <i class="fas fa-chevron-down aifx-section-chevron" data-section-chevron aria-hidden="true"></i>
               </button>
               <div class="aifx-section-body nf-panel-body" data-section-body="mode">
-                <button class="aifx-primary" data-action="generate" type="button" style="width:100%">生成特效</button>
-                <div class="aifx-row" style="margin-top:12px">
-                  <label>数量</label>
-                  <input class="aifx-slider" data-action="candidates" type="range" min="1" max="4" value="2">
-                  <div class="aifx-value" data-candidates-value>2</div>
-                </div>
-                <div class="aifx-help" data-effect-type></div>
                 <div class="aifx-material-engine" data-aifx-material-engine>
                   <div class="aifx-material-engine-label">模型选择</div>
                   <div id="aifx-material-model" class="aifx-material-model nf-xiaotao-model-host" data-aifx-material-model><div class="nf-xiaotao-brains" data-aifx-material-model-slot></div></div>
                   <div class="aifx-material-engine-note" data-aifx-material-credit></div>
                   <div class="aifx-material-engine-settlement" data-aifx-material-settlement></div>
-                </div>
-                <div class="aifx-prompt-field">
-                  <label for="novaflow-aifx-prompt-supplement">一句话描述</label>
-                  <textarea id="novaflow-aifx-prompt-supplement" class="aifx-prompt-input" data-action="prompt-supplement" rows="6" maxlength="400" placeholder="说要什么特效。例：被火属性技能击中"></textarea>
-                </div>
-                <div class="aifx-help aifx-detected" data-template-detected style="color:#6f7479; margin-top:6px"></div>
-                <div class="aifx-row" data-icon-row hidden style="margin-top:6px; align-items:center; gap:8px">
-                  <span class="aifx-help" style="flex:none; color:#9aa0a6">动作</span>
-                  <select class="aifx-select" data-icon-motion style="flex:1; min-width:0" title="软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"></select>
                 </div>
                 <button class="aifx-button" data-action="open-style-library" type="button" style="width:100%; margin-top:12px">风格库</button>
                 <div class="aifx-material-board" data-material-board>
@@ -1463,9 +1471,36 @@
           <div class="aifx-board-view" data-board-view hidden>
             <button type="button" data-board-view-pick="overlay"></button>
             <button type="button" data-board-view-pick="effect">只看特效</button>
+            <span class="aifx-board-nudge" data-board-nudge hidden>
+              <button type="button" data-board-nudge-step="-1" title="特效整体提前 1 帧">提前</button>
+              <span data-board-nudge-value>0 帧</span>
+              <button type="button" data-board-nudge-step="1" title="特效整体延后 1 帧">延后</button>
+            </span>
           </div>
           <section class="aifx-candidates" data-candidates hidden></section>
-          <button class="aifx-seed-lock" data-action="lock-seed" type="button" hidden></button>
+          <section class="aifx-dock" data-dock>
+            <div class="aifx-dock-row">
+              <span class="aifx-dock-label">数量</span>
+              <input class="aifx-slider" data-action="candidates" type="range" min="1" max="4" value="2">
+              <div class="aifx-value" data-candidates-value>2</div>
+              <span class="aifx-dock-pair" data-source-kind-row hidden>
+                <span class="aifx-dock-label">素材</span>
+                <select class="aifx-select" data-source-kind title="动作视频：生成一层跟着动作走的特效，原视频不会被画进去。黑底特效：把这段特效换成别的材质。">
+                  <option value="motion">动作视频（出跟随特效层）</option>
+                  <option value="clip">黑底特效（换材质）</option>
+                </select>
+              </span>
+              <span class="aifx-dock-pair" data-icon-row hidden>
+                <span class="aifx-dock-label">动作</span>
+                <select class="aifx-select" data-icon-motion title="软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"></select>
+              </span>
+              <button class="aifx-seed-lock" data-action="lock-seed" type="button" hidden></button>
+              <span class="aifx-dock-spacer"></span>
+              <button class="aifx-primary" data-action="generate" type="button">生成特效</button>
+            </div>
+            <div class="aifx-dock-note"><span data-template-detected></span><span data-effect-type></span></div>
+            <textarea id="novaflow-aifx-prompt-supplement" class="aifx-prompt-input" data-action="prompt-supplement" maxlength="400" placeholder="一句话说要什么特效。例：被火属性技能击中"></textarea>
+          </section>
           <section class="aifx-timeline">
             <button class="aifx-button aifx-icon-button" data-action="play" type="button" title="播放" aria-label="播放"><i class="fas fa-play" aria-hidden="true"></i></button>
             <input data-action="timeline" type="range" min="0" max="0" value="0">
@@ -1775,6 +1810,7 @@
     if (state.isGenerating) return
     if (state.result) return setStatus('完成', '已生成 ' + state.resultFrames.length + ' 帧，可直接导出带透明通道的序列。')
     if (state.source && state.icon) return setStatus('就绪', '图标已放好。写一句话说要什么特效，再点生成特效。')
+    if (state.source && state.motion) return setStatus('就绪', '动作视频已放好。写一句话说动作上要什么特效，生成出来的是只含特效的一层。')
     if (state.source) return setStatus('就绪', '选好属性后点生成特效。')
     return setStatus(IDLE_STATUS, IDLE_DETAIL)
   }
@@ -1793,6 +1829,8 @@
     // 新素材进来前，把现在这份素材的生成结果收回它自己名下；图标换动作（keepIcon）不算换素材，结果留着
     const fresh = !options.keepIcon && !options.resource
     if (fresh) stashResults()
+    const moving = !options.keepIcon && (options.resource ? options.resource.kind === 'motion' : !isBlackPlate(decoded.frames))
+    state.motion = moving ? { offset: options.resource ? Number(options.resource.offset) || 0 : 0 } : null
     const kept = options.keepIcon ? state.candidates : []
     state.source = {
       blob,
@@ -1816,7 +1854,7 @@
     state.candidates = kept
     state.selectedCandidate = kept.length ? -1 : 0
     state.playhead = 0
-    if (fresh) registerResource({ kind: 'clip', name: state.source.fileName, file: blob, frame: decoded.frames[Math.floor(decoded.frames.length * 0.35)] || decoded.frames[0], meta: decoded.width + '×' + decoded.height + ' · ' + decoded.frames.length + ' 帧' })
+    if (fresh) registerResource({ kind: moving ? 'motion' : 'clip', name: state.source.fileName, file: blob, frame: decoded.frames[Math.floor(decoded.frames.length * 0.35)] || decoded.frames[0], meta: (moving ? '动作 ' : '') + decoded.width + '×' + decoded.height + ' · ' + decoded.frames.length + ' 帧' })
     syncPreviewMode()
     setStatusFromState()
     refreshUi()
@@ -2429,6 +2467,7 @@
   const clearTemplate = () => {
     state.resources = state.resources.filter((entry) => entry.id !== state.activeResource)
     state.activeResource = ''
+    state.motion = null
     revokeSource(state.source)
     clearIcon()
     state.references.forEach(revokeSource)
@@ -2512,6 +2551,7 @@
     if (!materialCount() && !String(state.supplement || '').trim()) {
       throw new Error('AI 特效：选个风格，或放参考图，或在提示词补充里写材质')
     }
+    if (state.motion && !String(state.supplement || '').trim()) throw new Error('AI 特效：写一句话，说动作上要什么特效')
     state.isGenerating = true
     state.abort = new AbortController()
     const stop = document.querySelector(`#${APP_ID} [data-action="cancel-generate"]`)
@@ -2704,6 +2744,7 @@
           durationSec: state.source.duration,
           seed,
           ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText }),
+          ...motionWorkflowOverrides({ english: supplementEnglish || supplementText }),
         })
         restyle.validateWorkflow(workflow)
         stageLabel = [label, total > 1 ? '\u5019\u9009 ' + (index + 1) + '/' + total : ''].filter(Boolean).join(' \u00b7 ')
@@ -3917,6 +3958,28 @@
     state.resources = state.resources.filter((entry) => entry.id !== id)
     refreshUi()
   }
+  const removeResult = (id, index) => {
+    const entry = state.resources.find((item) => item.id === id)
+    if (!entry || state.isGenerating) return
+    const list = resultsOf(entry)
+    if (!list[index]) return
+    list.splice(index, 1)
+    if (id === state.activeResource) {
+      if (index === state.selectedCandidate) {
+        // 正在看的这一版拿掉了：回到素材
+        stopPlayback()
+        state.selectedCandidate = -1
+        state.result = null
+        state.resultFrames = []
+        state.playhead = 0
+        syncPreviewMode()
+        setStatusFromState()
+      } else if (index < state.selectedCandidate) state.selectedCandidate -= 1
+    } else if (index < entry.selected) entry.selected -= 1
+    resourcesKey = ''
+    refreshUi()
+    drawPreview()
+  }
   let resourcesKey = ''
   const renderResources = () => {
     const refs = state.refs
@@ -3926,7 +3989,7 @@
       + '#' + state.activeResource + '#' + state.selectedCandidate + '#' + (state.isGenerating ? 1 : 0)
     if (key === resourcesKey) return
     resourcesKey = key
-    put(refs.resourcesCount, 'textContent', String(state.resources.length))
+    put(refs.resourcesCount, 'textContent', String(state.resources.reduce((sum, entry) => sum + 1 + resultsOf(entry).length, 0)))
     put(refs.resourcesEmpty, 'hidden', state.resources.length > 0)
     host.innerHTML = ''
     for (const entry of state.resources) {
@@ -3961,24 +4024,39 @@
       card.append(thumb, text, close)
       card.addEventListener('click', guard(() => activateResource(entry.id)))
       host.appendChild(card)
-      if (!results.length) continue
-      const row = document.createElement('div')
-      row.className = 'aifx-res-layers'
       results.forEach((candidate, index) => {
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.className = 'aifx-res-layer'
-        button.setAttribute('data-active', active && index === state.selectedCandidate ? '1' : '0')
-        button.title = '特效层 ' + (index + 1) + ' · seed ' + candidate.seed
-        if (!candidate.thumb) candidate.thumb = resourceThumb(candidate.frames[Math.floor(candidate.frames.length * 0.35)] || candidate.frames[0], 88)
-        button.appendChild(candidate.thumb)
-        const badge = document.createElement('span')
-        badge.textContent = String(index + 1)
-        button.appendChild(badge)
-        button.addEventListener('click', guard(() => activateResource(entry.id, index)))
-        row.appendChild(button)
+        const row = document.createElement('div')
+        row.className = 'aifx-res-card'
+        row.setAttribute('data-res-kind', 'layer')
+        row.setAttribute('data-active', active && index === state.selectedCandidate ? '1' : '0')
+        row.setAttribute('data-current', active && index === state.selectedCandidate ? '1' : '0')
+        const first = candidate.frames[0]
+        if (!candidate.thumb) candidate.thumb = resourceThumb(candidate.frames[Math.floor(candidate.frames.length * 0.35)] || first, 96)
+        const picture = document.createElement('div')
+        picture.className = 'aifx-res-thumb'
+        picture.appendChild(candidate.thumb)
+        const words = document.createElement('div')
+        words.className = 'aifx-res-text'
+        const title = document.createElement('div')
+        title.className = 'aifx-res-name'
+        title.textContent = String(entry.name || '').replace(/\.[a-z0-9]+$/i, '') + '_特效' + (index + 1)
+        title.title = title.textContent + ' · seed ' + candidate.seed
+        const facts = document.createElement('div')
+        facts.className = 'aifx-res-meta'
+        const fw = first && (first.naturalWidth || first.width), fh = first && (first.naturalHeight || first.height)
+        facts.textContent = '特效层 ' + (fw && fh ? fw + '×' + fh + ' · ' : '') + candidate.frames.length + ' 帧'
+        words.append(title, facts)
+        const drop = document.createElement('button')
+        drop.type = 'button'
+        drop.className = 'aifx-res-x'
+        drop.textContent = '×'
+        drop.title = '移出资源列表'
+        drop.setAttribute('aria-label', '移出资源列表')
+        drop.addEventListener('click', (event) => { event.stopPropagation(); removeResult(entry.id, index) })
+        row.append(picture, words, drop)
+        row.addEventListener('click', guard(() => activateResource(entry.id, index)))
+        host.appendChild(row)
       })
-      host.appendChild(row)
     }
   }
 
@@ -4102,6 +4180,85 @@
     setStatus('就绪', '图标已放好。写一句话说要什么特效（比如「被火属性技能击中」），再点生成特效。')
   }
 
+  // --- 素材是一段动作视频 -------------------------------------------------------
+  // 黑底特效动画四边基本是黑的；人物 / 场景视频不是。认成动作视频后，生成走「视频编辑」：
+  // 原视频只当动作参考，画面换成纯黑，只留跟着动作走的特效，所以出来的是能单独用的一层。
+  const isBlackPlate = (frames) => {
+    const list = Array.from(frames || [])
+    if (!list.length) return true
+    const size = 24
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const g = canvas.getContext('2d', { willReadFrequently: true })
+    let dark = 0, total = 0
+    for (let k = 0; k < Math.min(5, list.length); k += 1) {
+      const frame = list[Math.round(k * (list.length - 1) / Math.max(1, Math.min(5, list.length) - 1))]
+      g.fillStyle = '#000'
+      g.fillRect(0, 0, size, size)
+      try { g.drawImage(frame, 0, 0, size, size) } catch (_) { continue }
+      const data = g.getImageData(0, 0, size, size).data
+      for (let y = 0; y < size; y += 1) {
+        for (let x = 0; x < size; x += 1) {
+          if (x > 1 && x < size - 2 && y > 1 && y < size - 2) continue
+          const i = (y * size + x) * 4
+          total += 1
+          if (Math.max(data[i], data[i + 1], data[i + 2]) * (data[i + 3] / 255) < 16) dark += 1
+        }
+      }
+    }
+    return !total || dark / total >= 0.8
+  }
+
+  const motionPrompt = (english) => {
+    const say = String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing energy trail'
+    return [
+      'subject_definitions: (<Subject 1> is the main moving character or object in <Video 1>, together with whatever it holds.)',
+      '',
+      'summary: [video editing] The target video is an edited version of <Video 1>. <Subject 1> and the background are removed and replaced with a pure flat black screen; only a visual effect remains: ' + say + '. The effect follows the path, speed and timing of the motion of <Subject 1> frame by frame.',
+      '',
+      'retention_analysis: <Video 1>: partially_preserved - the trajectory, speed and timing of the motion, the framing and the fixed camera are kept; the character, anything it holds and the background are replaced by pure black.',
+      '',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '. It peaks with the move, then breaks up and clears, leaving the screen pure black.',
+      '',
+      'overall_soundscape: Silent.',
+      '',
+      'non_diegetic_music: N/A',
+    ].join('\n')
+  }
+
+  /** 动作视频：原视频既是底也是动作参考，整段重画（denoise 1），不上色不去色。 */
+  const motionWorkflowOverrides = ({ english }) => {
+    if (!state.motion || !state.source) return {}
+    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceImages: [], referenceParts: [], prompt: motionPrompt(english) }
+  }
+
+  /** 认错了可以手动改：这段视频是动作视频，还是已经做好的黑底特效。 */
+  const setSourceKind = (kind) => {
+    if (!state.source || state.icon || state.isGenerating) return
+    const moving = kind === 'motion'
+    if (moving === Boolean(state.motion)) return
+    state.motion = moving ? { offset: 0 } : null
+    const entry = activeResourceEntry()
+    if (entry) {
+      entry.kind = moving ? 'motion' : 'clip'
+      entry.offset = 0
+      entry.meta = (moving ? '动作 ' : '') + entry.meta.replace(/^动作 /, '')
+      resourcesKey = ''
+    }
+    setStatusFromState()
+    refreshUi()
+    drawPreview()
+  }
+
+  const nudgeMotion = (step) => {
+    if (!state.motion) return
+    state.motion.offset = clamp((Number(state.motion.offset) || 0) + step, -30, 30)
+    const entry = activeResourceEntry()
+    if (entry) entry.offset = state.motion.offset
+    refreshUi()
+    drawPreview()
+  }
+
   /** 生成时给工作流的额外设置：直接画 = 垫底只定位置和时间，画成什么听那句话，所以重画得很彻底。 */
   const iconWorkflowOverrides = ({ promptOnly, english }) => {
     const icon = state.icon
@@ -4163,6 +4320,14 @@
     refs.resourcesEmpty = root.querySelector('[data-resources-empty]')
     refs.resourcesCount = root.querySelector('[data-resources-count]')
     refs.boardView = root.querySelector('[data-board-view]')
+    refs.sourceKindRow = root.querySelector('[data-source-kind-row]')
+    refs.sourceKind = root.querySelector('[data-source-kind]')
+    refs.sourceKind?.addEventListener('change', () => setSourceKind(refs.sourceKind.value))
+    refs.boardNudge = root.querySelector('[data-board-nudge]')
+    refs.boardNudgeValue = root.querySelector('[data-board-nudge-value]')
+    for (const button of Array.from(root.querySelectorAll('[data-board-nudge-step]'))) {
+      button.addEventListener('click', () => nudgeMotion(Number(button.getAttribute('data-board-nudge-step')) || 0))
+    }
     for (const button of Array.from(root.querySelectorAll('[data-board-view-pick]'))) {
       button.addEventListener('click', () => {
         state.boardView = button.getAttribute('data-board-view-pick') === 'effect' ? 'effect' : 'overlay'
@@ -4513,15 +4678,24 @@
       refs.templatePreview.appendChild(refs.templateClearX)
     }
     renderResources()
+    if (refs.sourceKindRow && refs.sourceKind) {
+      put(refs.sourceKindRow, 'hidden', !state.source || Boolean(state.icon))
+      put(refs.sourceKind, 'value', state.motion ? 'motion' : 'clip')
+      put(refs.sourceKind, 'disabled', state.isGenerating)
+    }
     if (refs.boardView) {
       // 图：特效叠在图上 / 只看特效那一层；黑底特效动画：和原素材并排 / 只看结果
       const canSwitch = state.icon ? Boolean(state.source) : state.resultFrames.length > 0
       put(refs.boardView, 'hidden', !canSwitch)
-      for (const button of Array.from(refs.boardView.children)) {
+      for (const button of Array.from(refs.boardView.querySelectorAll('[data-board-view-pick]'))) {
         const view = button.getAttribute('data-board-view-pick')
-        if (view === 'overlay') put(button, 'textContent', state.icon ? '叠在素材上' : '对比原素材')
+        if (view === 'overlay') put(button, 'textContent', state.icon || state.motion ? '叠在素材上' : '对比原素材')
         putAttr(button, 'data-active', view === state.boardView ? '1' : '0')
       }
+      // 动作视频：特效层整体前后挪几帧，对上动作；导出的序列帧跟着挪
+      const offset = state.motion ? Number(state.motion.offset) || 0 : 0
+      put(refs.boardNudge, 'hidden', !(state.motion && state.resultFrames.length))
+      put(refs.boardNudgeValue, 'textContent', (offset > 0 ? '延后 ' : offset < 0 ? '提前 ' : '') + Math.abs(offset) + ' 帧')
     }
     // 风格库's pick and the uploaded pictures sit together and are blended; neither gives way.
     renderMaterialBoard()
@@ -4538,6 +4712,8 @@
     if (refs.templateDetected) {
       put(refs.templateDetected, 'textContent', state.icon
         ? iconPickLabel()
+        : state.motion
+          ? '已认成动作视频：生成的是只含特效的一层'
         : state.source && state.shapeAuto
           ? '已识别：' + state.shapeAuto + (state.lifecycleAuto ? ' · ' + state.lifecycleAuto : '')
           : '')
@@ -4692,6 +4868,19 @@
     const boxHeight = height - inset * 2
 
     // 素材是一张图时不并排对比内部模板：直接看特效叠在图标上的样子
+    // 动作视频：结果是只含特效的一层，叠回原视频看对不对得上（挪过的帧数在这里生效）
+    if (state.motion && state.resultFrames.length) {
+      const total = Math.max(1, frameCount())
+      const along = total > 1 ? state.playhead / (total - 1) : 0
+      const at = Math.round(along * (state.resultFrames.length - 1)) - (Number(state.motion.offset) || 0)
+      const layer = at >= 0 && at < state.resultFrames.length ? state.resultFrames[at] : null
+      if (state.boardView !== 'effect') blit(pickFrame(state.sourceFrames), inset, inset, boxWidth, boxHeight)
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      blit(layer, inset, inset, boxWidth, boxHeight)
+      ctx.restore()
+      return
+    }
     if (state.previewMode === 'compare' && !state.icon && state.boardView !== 'effect' && state.sourceFrames.length && state.resultFrames.length) {
       const half = (boxWidth - inset) / 2
       blit(pickFrame(state.sourceFrames), inset, inset, half, boxHeight)
@@ -4840,14 +5029,28 @@
     const frames = shownFrames || state.result.frames
     const total = frames.length
     const digits = Math.max(4, String(total).length)
+    // 动作视频的特效层在画板上挪过几帧，导出的序列跟着挪：空出来的帧是全透明（或全黑）的
+    const shift = state.motion && state.result && frames === state.result.frames ? Number(state.motion.offset) || 0 : 0
+    let blankSize = null
     // 透明背景 is the point of the panel, so it is the default; the dialog can
     // still ask for the frames as rendered, on black.
     const transparent = options.transparent !== false
     for (let index = 0; index < total; index += 1) {
       setStatus('导出中', '正在写入序列帧 ' + (index + 1) + '/' + total)
-      const image = typeof frames[index] === 'string' ? await client.loadImage(frames[index]) : frames[index]
+      const from = frames[index - shift]
+      const image = from == null ? null : typeof from === 'string' ? await client.loadImage(from) : from
+      if (image && !blankSize) blankSize = { w: image.naturalWidth || image.width, h: image.naturalHeight || image.height }
       let canvas
-      if (transparent) {
+      if (!image) {
+        if (!blankSize) {
+          const first = typeof frames[0] === 'string' ? await client.loadImage(frames[0]) : frames[0]
+          blankSize = { w: first.naturalWidth || first.width, h: first.naturalHeight || first.height }
+        }
+        canvas = document.createElement('canvas')
+        canvas.width = blankSize.w
+        canvas.height = blankSize.h
+        if (!transparent) { const g = canvas.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, blankSize.w, blankSize.h) }
+      } else if (transparent) {
         canvas = client.keyFrameToRgba(image, {})
       } else {
         canvas = document.createElement('canvas')

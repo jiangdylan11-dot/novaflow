@@ -71,9 +71,38 @@ test('the panel is laid out like 视频: tools on the left, 资源列表 on the 
   assert.match(runtime, /sectionOpen: \{ mode: true \}/)
   // right: the list takes uploads and holds the generated layers; the old strip under the board stays hidden
   assert.match(runtime, /class="aifx-resources" data-resources/)
+  // each generated layer is a row of its own in the list (2026-11-26: no thumbnails hung under the material)
+  assert.match(runtime, /row\.setAttribute\('data-res-kind', 'layer'\)/)
+  assert.doesNotMatch(runtime, /aifx-res-layers/)
+  // the left column has no generate button, 数量 or sentence box: those are in the dock under the board
+  const side = runtime.slice(runtime.indexOf('<aside class="aifx-side">'), runtime.indexOf('</aside>'))
+  assert.doesNotMatch(side, /data-action="generate"|data-action="candidates"|data-action="prompt-supplement"/)
+  const dock = runtime.slice(runtime.indexOf('<section class="aifx-dock"'), runtime.indexOf('<section class="aifx-timeline">'))
+  for (const mark of ['data-action="generate"', 'data-action="candidates"', 'data-action="prompt-supplement"', 'data-icon-motion', 'data-source-kind']) assert.ok(dock.includes(mark), mark)
   assert.match(runtime, /data-action="pick-template" type="button"[^>]*>上传资源</)
   assert.match(runtime, /host\.hidden = true\s+host\.innerHTML = ''\s+renderResources\(\)/)
-  // board: 叠在素材上 / 只看特效, and both drawing paths honour it
+  // board: 叠在素材上 / 只看特效, and all three drawing paths (clip, picture, motion video) honour it
   assert.match(runtime, /data-board-view-pick="effect">只看特效</)
-  assert.equal(runtime.split("state.boardView !== 'effect'").length - 1, 2)
+  assert.equal(runtime.split("state.boardView !== 'effect'").length - 1, 3)
+})
+
+// 第二步：素材是一段动作视频。生成的是只含特效的一层，原视频只当动作参考。
+test('a motion video asks for an effect-only layer that follows the motion', () => {
+  const from = runtime.indexOf('  const motionPrompt = ')
+  const to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
+  assert.ok(from > 0 && to > from, 'the panel still writes the motion prompt')
+  const motionPrompt = new Function(runtime.slice(from, to) + '; return motionPrompt')()
+  const text = motionPrompt('a blazing fire slash trail.')
+  assert.match(text, /summary: \[video editing\] The target video is an edited version of <Video 1>/)
+  assert.match(text, /replaced with a pure flat black screen; only a visual effect remains: a blazing fire slash trail\. The effect follows the path, speed and timing/)
+  assert.match(text, /no character, no weapon, no hands and no scenery/)
+  assert.match(text, /leaving the screen pure black\./)
+  for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
+  // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
+  assert.match(runtime, /return \{ motionReference: state\.source\.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceImages: \[\], referenceParts: \[\], prompt: motionPrompt\(english\) \}/)
+  // a dark scene behind a character is not a black plate; the guess can be corrected by hand
+  assert.match(runtime, /\* \(data\[i \+ 3\] \/ 255\) < 16\) dark \+= 1/)
+  assert.match(runtime, /<option value="motion">动作视频（出跟随特效层）<\/option>/)
+  // the nudge moves the exported sequence too
+  assert.match(runtime, /const from = frames\[index - shift\]/)
 })
