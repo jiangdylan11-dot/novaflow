@@ -210,3 +210,10 @@ test('the dock shows no 以这版为准再生成 and no 提前 / 延后', () => 
   assert.ok(runtime.includes('<span class="aifx-board-nudge aifx-hidden" data-board-nudge hidden>'))
   assert.ok(runtime.includes('.aifx-hidden { display: none !important; }'))
 })
+
+// Dylan, 2026-11-26: 存入模板库 is out in the dock, so the library dialog no longer carries its own 点击存储 card.
+test('the template library has no save card of its own; the dock button stores a result or the effect clip in hand', () => {
+  assert.ok(!runtime.includes('grid.appendChild(add)'))
+  assert.ok(runtime.includes("if (!(candidate && state.result) && state.source && !state.icon && !state.motion) {"))
+  assert.ok(runtime.includes("put(refs.saveResultTemplate, 'hidden', !(viewingResult || (state.source && !state.icon && !state.motion)))"))
+})

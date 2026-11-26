@@ -3678,7 +3678,8 @@
         + '<div class="aifx-library-add-hint">' + (state.source ? '把上传的素材存成模板' : '先上传素材') + '</div>'
         + '</div><div class="aifx-library-name">点击存储</div>'
       add.addEventListener('click', guard(() => { openLibrarySaveDialog() }))
-      grid.appendChild(add)
+      // 2026-11-26 用户：「存入模板库」已经在生成区外面了，弹框里不再放这张「点击存储」卡片
+      void add
       for (const item of state.userTemplates) {
         grid.appendChild(libraryCard({
           id: item.id, label: item.label, url: userTemplateUrl(item),
@@ -4223,6 +4224,13 @@
   const saveResultAsTemplate = async () => {
     const entry = activeResourceEntry()
     const candidate = state.candidates[state.selectedCandidate]
+    // 没点开结果、手上是一段特效视频：存的就是这段素材本身（原来弹框里「点击存储」做的事）
+    if (!(candidate && state.result) && state.source && !state.icon && !state.motion) {
+      const name = defaultTemplateName()
+      await saveCurrentAsTemplate(name)
+      setStatus('已存入模板库', name)
+      return
+    }
     if (!entry || !candidate || !state.result) throw new Error('AI 特效：先点开一个生成结果')
     const bytes = await resultVideoBytes()
     const first = candidate.frames[0]
@@ -5107,7 +5115,9 @@
     putAttr(refs.dock, 'data-mode', state.mode)
     putAttr(refs.dock, 'data-fits', modeFits() ? '1' : '0')
     put(refs.promptCount, 'textContent', String(state.supplement || '').length + ' / 400')
-    put(refs.saveResultTemplate, 'hidden', !(state.result && state.resultFrames.length && state.selectedCandidate >= 0))
+    const viewingResult = Boolean(state.result && state.resultFrames.length && state.selectedCandidate >= 0)
+    put(refs.saveResultTemplate, 'hidden', !(viewingResult || (state.source && !state.icon && !state.motion)))
+    putAttr(refs.saveResultTemplate, 'title', viewingResult ? '把正在看的这一版特效存进模板库，以后当素材直接取用' : '把这段特效视频存进模板库，以后直接取用')
     put(refs.saveResultTemplate, 'disabled', state.isGenerating)
     put(refs.sendResultSkeleton, 'hidden', !(state.result && state.resultFrames.length && state.selectedCandidate >= 0))
     put(refs.sendResultSkeleton, 'disabled', state.isGenerating)
