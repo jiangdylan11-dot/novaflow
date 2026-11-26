@@ -540,13 +540,18 @@
       if (peaks && peaks.length) {
         // waveform over the source window
         const mid = top + 2 + (LANE_H - 4) / 2, amp = (LANE_H - 4) / 2 - 3;
+        // one filled path for the whole visible waveform (a fillRect per pixel column was the
+        // timeline's main paint cost while zooming / resizing)
         g.fillStyle = pal[1];
+        g.beginPath();
+        const rate = rateOf(clip), binsPerSec = peaks.length / clip.source.durationSec;
         for (let px = pxFrom; px < pxTo; px += 1) {
-          const srcT = clip.offset + xToTime(px) * rateOf(clip);
-          const bin = Math.min(peaks.length - 1, Math.max(0, Math.floor(srcT / clip.source.durationSec * peaks.length)));
+          const srcT = clip.offset + xToTime(px) * rate;
+          const bin = Math.min(peaks.length - 1, Math.max(0, Math.floor(srcT * binsPerSec)));
           const v = peaks[bin] * amp;
-          g.fillRect(x + px, mid - v, 1, Math.max(1, v * 2));
+          g.rect(x + px, mid - v, 1, Math.max(1, v * 2));
         }
+        g.fill();
       }
       // filmstrip: a frame per tile, picked by the source time under the tile
       const strip = isAudio ? null : stripOf(clip.source, draw);

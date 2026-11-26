@@ -427,6 +427,12 @@
     function saveTimelineHeight() { try { windowRef.localStorage?.setItem(TIMELINE_HEIGHT_KEY, String(Math.round(timelinePreferred))) } catch (_) {} }
     function finishTimelineResize() {
       if (!timelineDrag) return
+      if (timelineDrag.frame) {
+        // the last move still waiting for its frame lands now
+        windowRef.cancelAnimationFrame(timelineDrag.frame)
+        timelinePreferred = timelineDrag.height + timelineDrag.y - timelineDrag.pendingY
+        timelinePreferred = applyTimelineHeight().height
+      }
       const id = timelineDrag.id
       timelineDrag = null
       delete splitGrip.dataset.dragging
@@ -444,8 +450,15 @@
     })
     splitGrip.addEventListener('pointermove', (e) => {
       if (!timelineDrag || e.pointerId !== timelineDrag.id) return
-      timelinePreferred = timelineDrag.height + timelineDrag.y - e.clientY
-      timelinePreferred = applyTimelineHeight().height
+      // one relayout per frame: pointer moves can come faster than the page can lay out
+      timelineDrag.pendingY = e.clientY
+      if (timelineDrag.frame) return
+      timelineDrag.frame = windowRef.requestAnimationFrame(() => {
+        if (!timelineDrag) return
+        timelineDrag.frame = 0
+        timelinePreferred = timelineDrag.height + timelineDrag.y - timelineDrag.pendingY
+        timelinePreferred = applyTimelineHeight().height
+      })
     })
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) splitGrip.addEventListener(type, (e) => { if (timelineDrag && e.pointerId === timelineDrag.id) finishTimelineResize() })
     splitGrip.addEventListener('dblclick', () => { timelinePreferred = TIMELINE_DEFAULT_H; applyTimelineHeight(); saveTimelineHeight() })

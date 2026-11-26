@@ -20604,6 +20604,9 @@
 
   function handleAiSequencePreviewMediaSwitchMutations(mutations) {
     if (!document.body || !document.body.classList.contains("novaflow-primary-target-animation")) return;
+    // changes inside a surface the runtime leaves alone (视频编辑 resizing its timeline every
+    // frame) are no preview switch; skip them before the visibility probe below forces a layout
+    if (mutations.every((mutation) => isInsideNovaflowRuntimeIgnore(mutation.target))) return;
     if (isSkeletonAnimationRuntimeSurfaceActive()) return;
     let hasPreviewMediaChange = false;
     mutations.forEach((mutation) => {
@@ -63064,6 +63067,9 @@
         .map((node) => ({ node, rect: node.getBoundingClientRect(), style: window.getComputedStyle(node) }))
         .filter(({ node, rect, style }) => (
           node !== heading &&
+          // Only the heading's own page: an overlay that asks to be left alone (AI 特效's dock sits right
+          // over this spot) was being taken for the prompt frame and restyled after a section switch.
+          !node.closest('[data-novaflow-runtime-ignore="1"]') &&
           rect.width >= Math.max(180, headingRect.width - 24) &&
           rect.width <= headingRect.width + 90 &&
           rect.height >= 70 &&
@@ -78391,6 +78397,10 @@
       if (isInsideNovaflowPersistentRuntimeSurface(event.target)) {
         return;
       }
+      // a scroll inside a surface the runtime leaves alone (视频编辑's timeline, the full-screen
+      // editors) moves nothing the runtime lays out; a full layout pass per scrolled frame made
+      // the 视频编辑 timeline crawl while zooming or scrolling
+      if (isInsideNovaflowRuntimeIgnore(event.target)) return;
       schedule();
     }, { capture: true, passive: true });
   }
