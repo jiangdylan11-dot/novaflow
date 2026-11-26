@@ -137,6 +137,8 @@
     resources: [],
     activeResource: '',
     boardView: 'overlay',
+    // 三种做法：picture 图片加特效 / video 视频加特效 / restyle 特效换风格。放进素材会自动跳到对应的那种
+    mode: 'picture',
     // 画板缩放：zoom 1 = 自动适配（整幅放进画板）；panX / panY 是放大后拖开的距离（CSS 像素）
     boardZoom: 1,
     boardPanX: 0,
@@ -1413,6 +1415,20 @@
       #${APP_ID} .aifx-dock .aifx-dock-prompt { border: 1px solid #353535; border-radius: 8px; background: #202020; }
       #${APP_ID} .aifx-dock .aifx-dock-prompt-head { height: 34px; padding: 0 14px; border-bottom: 1px solid #353535; font-size: 11px; font-weight: 500; color: #9f9f9f; }
       #${APP_ID} .aifx-dock textarea.aifx-prompt-input { padding: 12px 14px; font-size: 12px; color: #c9c9c9; }
+      /* 输入格子：横排、左对齐，谁也改不了它的排法（传了参考图以后这里被排成竖的，2026-11-26） */
+      #${APP_ID} .aifx-dock .aifx-slots { display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: flex-start !important; flex-wrap: nowrap !important; height: 70px; min-height: 70px; box-sizing: border-box; border: 0 !important; border-top: 1px solid #2c2c2c !important; border-radius: 0 !important; background: transparent !important; }
+      #${APP_ID} .aifx-dock .aifx-slots > [data-novaflow-ai-prompt-assistant-actions] { display: none !important; }
+      #${APP_ID} .aifx-dock .aifx-slot-add { order: -2; flex: none; width: 87px; height: 59px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; position: relative; border-radius: 8px; background: #202020; color: #adadad; cursor: pointer; box-sizing: border-box; }
+      /* 虚线框画在伪元素上：站里的规则会把这类可点元素自己的描边去掉 */
+      #${APP_ID} .aifx-dock .aifx-slot-add::before { content: ""; position: absolute; inset: 0; border: 1px dashed #4f4f4f; border-radius: 8px; pointer-events: none; }
+      #${APP_ID} .aifx-dock .aifx-slot-add:hover::before { border-color: #6a6a6a; }
+      #${APP_ID} .aifx-dock .aifx-slot-add:hover { border-color: #6a6a6a; color: #fff; }
+      .aifx-slot-plus { font-size: 20px; line-height: 20px; font-weight: 300; }
+      .aifx-slot-name { font-size: 11px; line-height: 14px; }
+      #${APP_ID} .aifx-dock .aifx-source-tile { width: 87px; }
+      /* 参考图只在「图片加特效」「特效换风格」里用；提醒文字并进上面那行状态，不另占一行把输入框挤小 */
+      #${APP_ID} .aifx-dock[data-mode="video"] [data-material-items], #${APP_ID} .aifx-dock[data-mode="video"] [data-style-zone] { display: none !important; }
+      #${APP_ID} .aifx-dock .aifx-material-status { display: none !important; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
         width: calc(var(--aifx-res-w) - 10px);
@@ -1440,7 +1456,12 @@
       #${APP_ID} .aifx-res-x { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: rgba(0,0,0,0.62); color: #fff; font-size: 12px; line-height: 18px; cursor: pointer; opacity: 0; transition: opacity .12s; }
       .aifx-res-card:hover .aifx-res-x { opacity: 1; }
       #${APP_ID} .aifx-res-x:hover { background: #3a3a3a; }
-      .aifx-board-view { position: absolute; left: 12px; top: 12px; z-index: 5; display: flex; gap: 2px; padding: 4px; border-radius: 8px; background: #161616; }
+      /* 三个模式，同视频版块画板上方那排（文生 / 图生…）；看法切换排在它右边 */
+      .aifx-modes { position: absolute; left: 12px; top: 12px; z-index: 5; display: flex; gap: 2px; padding: 4px; border-radius: 8px; background: #161616; }
+      #${APP_ID} .aifx-modes button { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: #b4b4b4; font-size: 11px; cursor: pointer; white-space: nowrap; }
+      #${APP_ID} .aifx-modes button:hover:not(:disabled) { color: #fff; background: #242424; }
+      #${APP_ID} .aifx-modes button[data-active="1"] { background: rgba(30, 166, 114, 0.26); color: #fff; }
+      .aifx-board-view { position: absolute; left: 286px; top: 12px; z-index: 5; display: flex; gap: 2px; padding: 4px; border-radius: 8px; background: #161616; }
       .aifx-board-view[hidden] { display: none; }
       /* 在画板（preview-wrap）里面靠右上；外观由品牌运行时按视频版块那条缩放栏统一 */
       .aifx-board-zoom { position: absolute; top: 12px; right: 12px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 8px; background: #161616; }
@@ -1525,6 +1546,11 @@
               </div>
             </div>
           </section>
+          <div class="aifx-modes" data-modes>
+            <button type="button" data-mode="picture" title="有一张图：写一句话，让图上出现你要的特效（出来的是单独一层）">图片加特效</button>
+            <button type="button" data-mode="video" title="有一段视频：写一句话，给视频里的动作加特效（出来的是单独一层，原视频不变）">视频加特效</button>
+            <button type="button" data-mode="restyle" title="有一段黑底特效：配合描述、参考图或风格库，换成另一种风格">特效换风格</button>
+          </div>
           <div class="aifx-board-view" data-board-view hidden>
             <button type="button" data-board-view-pick="overlay"></button>
             <button type="button" data-board-view-pick="effect">只看特效</button>
@@ -1537,7 +1563,7 @@
           <section class="aifx-candidates" data-candidates hidden></section>
           <section class="aifx-dock" data-dock>
             <div class="aifx-dock-row">
-              <span class="aifx-dock-pair" data-source-kind-row>
+              <span class="aifx-dock-pair aifx-hidden" data-source-kind-row>
                 <span class="aifx-dock-label">素材</span>
                 <select class="aifx-select" data-source-kind title="软件按放进来的素材自己认：一张图 = 在图上做特效；动作视频 = 生成一层跟着动作走的特效，原视频不会被画进去；黑底特效 = 把这段特效换成别的材质。视频认错了可以在这里改。">
                   <option value="" disabled>未放素材</option>
@@ -1552,7 +1578,7 @@
                   <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
                 </select>
               </span>
-              <span class="aifx-dock-pair" data-icon-row>
+              <span class="aifx-dock-pair aifx-hidden" data-icon-row>
                 <span class="aifx-dock-label">动作</span>
                 <select class="aifx-select" data-icon-motion title="素材是一张图时用：软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"><option value="">自动（按一句话挑）</option></select>
                 <button class="aifx-button aifx-dock-button" data-action="tune-icon-motion" type="button" title="在模板制作里打开这个动作，拉滑块、改轮廓细调，再回来生成">精调</button>
@@ -1566,7 +1592,7 @@
               <button class="aifx-button aifx-dock-button" data-action="send-result-skeleton" type="button" hidden title="把正在看的这一版特效（透明序列帧，空边已裁）送进骨骼动画的图片文件夹，在那边写入动画">送到骨骼动画</button>
               <button class="aifx-button aifx-dock-button" data-action="save-result-template" type="button" hidden title="把正在看的这一版特效存进模板库，以后当素材直接取用">存入模板库</button>
             </div>
-            <div class="aifx-material-board" data-material-board>
+            <div class="aifx-material-board aifx-slots" data-material-board data-novaflow-runtime-ignore="1">
               <div class="aifx-material-items" data-material-items></div>
               <div class="nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add" data-nf-upload-dropzone="1" data-action="pick-style" data-style-zone title="上传参考图" aria-label="上传参考图">
                 <span class="nf-upload-dropzone__icon">+</span>
@@ -1574,7 +1600,7 @@
               </div>
             </div>
             <div class="aifx-material-status" data-material-status></div>
-            <div class="aifx-dock-prompt">
+            <div class="aifx-dock-prompt" data-novaflow-runtime-ignore="1">
               <div class="aifx-dock-prompt-head"><span><i class="fas fa-pen" aria-hidden="true"></i>特效描述</span><span data-prompt-count>0 / 400</span></div>
               <textarea id="novaflow-aifx-prompt-supplement" class="aifx-prompt-input" data-action="prompt-supplement" maxlength="400" placeholder="一句话说要什么特效。例：被火属性技能击中"></textarea>
             </div>
@@ -1932,6 +1958,7 @@
     state.candidates = kept
     state.selectedCandidate = kept.length ? -1 : 0
     state.playhead = 0
+    if (!options.keepIcon) state.mode = moving ? 'video' : 'restyle'
     if (fresh) registerResource({ kind: moving ? 'motion' : 'clip', name: state.source.fileName, file: blob, frame: decoded.frames[Math.floor(decoded.frames.length * 0.35)] || decoded.frames[0], meta: (moving ? '动作 ' : '') + decoded.width + '×' + decoded.height + ' · ' + decoded.frames.length + ' 帧' })
     syncPreviewMode()
     setStatusFromState()
@@ -2630,6 +2657,8 @@
       throw new Error('AI 特效：选个风格，或放参考图，或在提示词补充里写材质')
     }
     if (state.motion && !String(state.supplement || '').trim()) throw new Error('AI 特效：写一句话，说动作上要什么特效')
+    // 不经面板直接跑的（小桃、脚本）：模式跟着素材走
+    if (!modeFits()) state.mode = state.icon ? 'picture' : state.motion ? 'video' : 'restyle'
     state.isGenerating = true
     state.abort = new AbortController()
     const stop = document.querySelector(`#${APP_ID} [data-action="cancel-generate"]`)
@@ -3779,29 +3808,38 @@
         host.appendChild(tile)
       })
     }
-    // 正在用的素材（上传的、模板制作做的、模板库里选的）排在参考区最前面：这次生成就是拿它做
+    // 第一格是这个模式要的素材（图片 / 视频 / 特效）：有就显示它，没有就是一个可以点的上传格子
     const board = host.parentElement
     if (board) {
-      const entry = activeResourceEntry()
-      const sourceKey = state.source && entry ? entry.id + ':' + entry.kind + ':' + entry.name : ''
-      let tile = board.querySelector('[data-source-tile]')
-      if (!sourceKey) { if (tile) tile.remove() } else if (!tile || tile.getAttribute('data-source-tile') !== sourceKey) {
-        if (tile) tile.remove()
-        tile = document.createElement('div')
-        tile.className = 'aifx-material-tile aifx-source-tile'
-        tile.setAttribute('data-source-tile', sourceKey)
-        tile.title = entry.name + '：这次生成用的素材（' + (entry.kind === 'icon' ? '一张图' : entry.kind === 'motion' ? '动作视频' : '黑底特效') + '）；在右侧资源列表里点别的可以换'
-        const picture = resourceThumb(state.icon ? state.icon.image : state.sourceFrames[Math.floor(state.sourceFrames.length * 0.35)] || state.sourceFrames[0], 84)
-        tile.appendChild(picture)
-        const label = document.createElement('div')
-        label.className = 'aifx-material-tile-label'
-        const kind = document.createElement('span')
-        kind.className = 'aifx-material-tile-index'
-        kind.textContent = '素材'
-        label.appendChild(kind)
-        label.appendChild(document.createTextNode(entry.name))
-        tile.appendChild(label)
-        board.insertBefore(tile, board.firstChild)
+      const info = modeInfo()
+      const entry = modeFits() ? activeResourceEntry() : null
+      const slotKey = info.id + '|' + (entry ? entry.id + ':' + entry.kind + ':' + entry.name : '')
+      let slot = board.querySelector('[data-source-slot]')
+      if (!slot || slot.getAttribute('data-source-slot') !== slotKey) {
+        if (slot) slot.remove()
+        // 上传格子用 div：站里所有 button 都被去掉了描边，虚线框画不出来
+        slot = document.createElement('div')
+        slot.setAttribute('data-source-slot', slotKey)
+        if (entry) {
+          slot.className = 'aifx-material-tile aifx-source-tile'
+          slot.title = entry.name + '（' + entry.meta + '）；在右侧资源列表里点别的可以换'
+          slot.appendChild(resourceThumb(state.icon ? state.icon.image : state.sourceFrames[Math.floor(state.sourceFrames.length * 0.35)] || state.sourceFrames[0], 118))
+          const label = document.createElement('div')
+          label.className = 'aifx-material-tile-label'
+          const kind = document.createElement('span')
+          kind.className = 'aifx-material-tile-index'
+          kind.textContent = info.slot + ' ' + entry.meta.replace(/^(图片|动作) /, '').split(' · ')[0]
+          label.appendChild(kind)
+          slot.appendChild(label)
+        } else {
+          slot.setAttribute('role', 'button')
+          slot.className = 'aifx-slot-add'
+          slot.title = info.need
+          slot.innerHTML = '<span class="aifx-slot-plus">+</span><span class="aifx-slot-name"></span>'
+          slot.querySelector('.aifx-slot-name').textContent = info.slot
+          slot.addEventListener('click', () => { if (!state.isGenerating) state.refs.templateInput?.click() })
+        }
+        board.insertBefore(slot, board.firstChild)
       }
     }
     put(state.refs.materialStatus, 'textContent', materialStatusText() || assignmentText(materialAssignment()))
@@ -4320,6 +4358,7 @@
       state.candidates = []
       registerResource({ kind: 'icon', name: String(file.name || 'icon.png'), file, frame: image, meta: '图片 ' + image.naturalWidth + '×' + image.naturalHeight })
     }
+    state.mode = 'picture'
     const owner = options.resource || activeResourceEntry()
     state.icon = { blob: file, fileName: String(file.name || 'icon.png'), objectUrl, image, w, h, rgba, choice: owner && owner.choice || '', pick: null, builtKey: '', cache: owner ? (owner.templates || (owner.templates = {})) : {} }
     try {
@@ -4387,6 +4426,38 @@
   const motionWorkflowOverrides = ({ english }) => {
     if (!state.motion || !state.source) return {}
     return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceImages: [], referenceParts: [], prompt: motionPrompt(english) }
+  }
+
+  const MODES = [
+    { id: 'picture', label: '图片加特效', slot: '图片', need: '放一张图进来：点下面的「图片」格子，或在右侧上传资源' },
+    { id: 'video', label: '视频加特效', slot: '视频', need: '放一段视频进来：点下面的「视频」格子，或在右侧上传资源' },
+    { id: 'restyle', label: '特效换风格', slot: '特效', need: '放一段黑底特效动画进来：点下面的「特效」格子，或用左侧的模板制作 / 模板库' },
+  ]
+  const modeInfo = () => MODES.find((item) => item.id === state.mode) || MODES[0]
+  /** 现在这份素材是不是这个模式要的那种。 */
+  const modeFits = () => {
+    if (!state.source) return false
+    if (state.mode === 'picture') return Boolean(state.icon)
+    if (state.mode === 'video') return Boolean(state.motion)
+    return !state.icon && !state.motion
+  }
+  /** 点模式：手上是一段视频时，「视频加特效 / 特效换风格」就是在说这段视频按哪种来用。 */
+  const setMode = (mode) => {
+    if (state.isGenerating || !MODES.some((item) => item.id === mode)) return
+    state.mode = mode
+    if (state.source && !state.icon && mode !== 'picture') setSourceKind(mode === 'video' ? 'motion' : 'clip')
+    // 手上的素材不是这个模式要的：资源列表里有合适的就换成最近的那份
+    if (!modeFits()) {
+      const want = mode === 'picture' ? 'icon' : mode === 'video' ? 'motion' : 'clip'
+      const other = state.resources.slice().reverse().find((entry) => entry.kind === want && entry.id !== state.activeResource)
+      if (other) {
+        activateResource(other.id).then(() => { state.mode = mode; refreshUi() }, (error) => setStatus('出错了', String(error && error.message || error)))
+        return
+      }
+    }
+    setStatusFromState()
+    refreshUi()
+    drawPreview()
   }
 
   /** 认错了可以手动改：这段视频是动作视频，还是已经做好的黑底特效。 */
@@ -4520,6 +4591,9 @@
     const endBoardDrag = () => { boardDrag = null }
     refs.previewWrap?.addEventListener('pointerup', endBoardDrag)
     refs.previewWrap?.addEventListener('pointercancel', endBoardDrag)
+    refs.modes = root.querySelector('[data-modes]')
+    refs.dock = root.querySelector('[data-dock]')
+    for (const button of Array.from(root.querySelectorAll('[data-modes] [data-mode]'))) button.addEventListener('click', () => setMode(button.getAttribute('data-mode')))
     refs.boardNudge = root.querySelector('[data-board-nudge]')
     refs.boardNudgeValue = root.querySelector('[data-board-nudge-value]')
     for (const button of Array.from(root.querySelectorAll('[data-board-nudge-step]'))) {
@@ -4819,7 +4893,7 @@
     if (refs.generate) {
       const chosen = materialCount() > 0
         || Boolean(String(state.supplement || '').trim())
-      put(refs.generate, 'disabled', state.isGenerating || !state.source || !restyle || !chosen)
+      put(refs.generate, 'disabled', state.isGenerating || !state.source || !restyle || !chosen || !modeFits())
       put(refs.generate, 'textContent', state.isGenerating ? '生成中…' : '生成特效')
     }
     if (refs.templateMeta) {
@@ -4875,6 +4949,12 @@
       refs.templatePreview.appendChild(refs.templateClearX)
     }
     renderResources()
+    if (refs.modes) for (const button of Array.from(refs.modes.children)) {
+      putAttr(button, 'data-active', button.getAttribute('data-mode') === state.mode ? '1' : '0')
+      put(button, 'disabled', state.isGenerating)
+    }
+    putAttr(refs.dock, 'data-mode', state.mode)
+    putAttr(refs.dock, 'data-fits', modeFits() ? '1' : '0')
     put(refs.promptCount, 'textContent', String(state.supplement || '').length + ' / 400')
     put(refs.saveResultTemplate, 'hidden', !(state.result && state.resultFrames.length && state.selectedCandidate >= 0))
     put(refs.saveResultTemplate, 'disabled', state.isGenerating)
@@ -4919,15 +4999,15 @@
     // reads the clip - but what it read is still shown, so an odd result has
     // an explanation.
     if (refs.templateDetected) {
-      put(refs.templateDetected, 'textContent', state.icon
-        ? iconPickLabel()
-        : !state.source
-          ? '等待素材'
-        : state.motion
-          ? '已认成动作视频：生成的是只含特效的一层'
-        : state.source && state.shapeAuto
-          ? '已识别：' + state.shapeAuto + (state.lifecycleAuto ? ' · ' + state.lifecycleAuto : '')
-          : '')
+      // 一行话说清楚：现在缺什么，或者这次会怎么做；参考图读不出来之类的提醒也并到这一行
+      const fits = modeFits()
+      const plan = !fits ? modeInfo().need
+        : state.mode === 'picture' ? '按描述在图上做特效，出来的是单独一层' + (iconPickLabel() && state.icon.pick && state.icon.pick.route === 'lib' ? '（' + iconPickLabel().replace(/^动作：/, '') + '）' : '')
+        : state.mode === 'video' ? '按描述给视频里的动作加特效，出来的是单独一层，原视频不变'
+        : '把这段特效换成描述、参考图或风格库指定的风格' + (state.shapeAuto ? '（已识别：' + state.shapeAuto + (state.lifecycleAuto ? ' · ' + state.lifecycleAuto : '') + '）' : '')
+      const extra = state.mode === 'video' ? '' : String(refs.materialStatus && refs.materialStatus.textContent || '').trim()
+      put(refs.templateDetected, 'textContent', plan + (extra ? '　' + extra : ''))
+      putAttr(refs.templateDetected, 'title', plan + (extra ? ' ' + extra : ''))
     }
     if (refs.iconRow && refs.iconMotion) {
       put(refs.iconRow, 'hidden', false)

@@ -104,10 +104,8 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(runtime, /\* \(data\[i \+ 3\] \/ 255\) < 24\) dark \+= 1/)
   // what 模板制作 and 模板库 hand over is a black plate by definition, never guessed
   assert.equal(runtime.split("{ kind: 'clip' })").length - 1, 2)
-  assert.match(runtime, /<option value="icon">一张图（按描述做特效）<\/option>/)
   // the material in use leads the dock's reference row
-  assert.match(runtime, /tile\.className = 'aifx-material-tile aifx-source-tile'/)
-  assert.match(runtime, /<option value="motion">动作视频（出跟随特效层）<\/option>/)
+  assert.match(runtime, /slot\.className = 'aifx-material-tile aifx-source-tile'/)
   // the nudge moves the exported sequence too
   assert.match(runtime, /const from = frames\[index - shift\]/)
 })
@@ -139,15 +137,31 @@ test('a generated layer can be trimmed out, stored and sent on; a picture\'s mot
   assert.match(runtime, /const tuned = icon\.choice === ICON_TUNED \? icon\.cache\[ICON_TUNED\] : null/)
 })
 
-// Dylan, 2026-11-26: with no material the dock showed only 数量, and nothing matched 视频's sizes.
-test('the dock keeps every parameter in place with no material and follows the sizes measured off 视频', () => {
+// Dylan, 2026-11-26: "就这么 3 种情况…现在的逻辑混乱又复杂" - one picture + words, one video + words, one black-plate
+// effect + words + references. Three modes above the board; no 素材 / 动作 / 精调 to understand in the dock.
+test('three modes above the board; the dock is 数量, 生成, labelled input slots and the sentence', () => {
+  const modes = runtime.slice(runtime.indexOf('<div class="aifx-modes" data-modes>'), runtime.indexOf('<div class="aifx-board-view"'))
+  assert.deepEqual([...modes.matchAll(/data-mode="(\w+)"[^>]*>([^<]+)</g)].map((m) => m[1] + ':' + m[2]), ['picture:图片加特效', 'video:视频加特效', 'restyle:特效换风格'])
   const dock = runtime.slice(runtime.indexOf('<section class="aifx-dock"'), runtime.indexOf('<section class="aifx-timeline">'))
-  assert.doesNotMatch(dock, /data-source-kind-row hidden|data-icon-row hidden/)
-  assert.match(dock, /<option value="" disabled>未放素材<\/option>/)
+  // the two dropdowns and 精调 stay in the page for the code that reads them, never shown
+  assert.match(dock, /class="aifx-dock-pair aifx-hidden" data-source-kind-row/)
+  assert.match(dock, /class="aifx-dock-pair aifx-hidden" data-icon-row/)
   assert.match(dock, /<select class="aifx-select aifx-dock-count" data-action="candidates"/)
-  assert.match(runtime, /put\(refs\.sourceKindRow, 'hidden', false\)/)
-  assert.match(runtime, /put\(refs\.iconMotion, 'disabled', state\.isGenerating \|\| !state\.icon\)/)
+  // a material coming in picks the mode; a tab decides how a video is used
+  assert.match(runtime, /if \(!options\.keepIcon\) state\.mode = moving \? 'video' : 'restyle'/)
+  assert.match(runtime, /state\.mode = 'picture'\s+const owner = options\.resource \|\| activeResourceEntry\(\)/)
+  assert.match(runtime, /if \(state\.source && !state\.icon && mode !== 'picture'\) setSourceKind\(mode === 'video' \? 'motion' : 'clip'\)/)
+  // the first slot is the mode's own material or a box to put one in; references are not offered for a video
+  assert.match(runtime, /\{ id: 'picture', label: '图片加特效', slot: '图片'/)
+  assert.match(runtime, /\{ id: 'video', label: '视频加特效', slot: '视频'/)
+  assert.match(runtime, /\{ id: 'restyle', label: '特效换风格', slot: '特效'/)
+  assert.match(runtime, /\.aifx-dock\[data-mode="video"\] \[data-material-items\]/)
+  // 生成 waits for a material that fits the mode; a run started without the panel follows its material
+  assert.match(runtime, /\|\| !chosen \|\| !modeFits\(\)\)/)
+  assert.match(runtime, /if \(!modeFits\(\)\) state\.mode = state\.icon \? 'picture' : state\.motion \? 'video' : 'restyle'/)
+  // the reminder about references no longer takes a line of its own (it squeezed the prompt box)
+  assert.match(runtime, /\.aifx-dock \.aifx-material-status \{ display: none !important; \}/)
+  // sizes measured off 视频
   assert.match(runtime, /height: 28px; min-height: 28px; padding: 0 26px 0 8px;/)
   assert.match(runtime, /min-width: 104px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 600;/)
-  assert.match(runtime, /width: 87px !important; min-width: 87px !important; height: 59px !important;/)
 })
