@@ -15693,6 +15693,32 @@
     agentPrepareIdleAnimation, agentValidateIdleAnimation, agentDiscardIdleAnimation, agentCancelIdleAnimation, agentCommitIdleAnimation, agentUndoIdleAnimation,
     agentPreview: agentPreviewImage, agentAction,
     on(fn) { hostListeners.add(fn); return () => hostListeners.delete(fn) },
+    /**
+     * AI 特效送来一组透明序列帧（2026-11-26：特效层要能直接进骨骼动画）：进图片文件夹的 fx/<名字>/，
+     * 「序列帧添加」的卡片换成它们并全部勾好，剩下点「写入动画」。文件名由对方起好（ASCII）。
+     */
+    receiveEffectFrames: async (files, options = {}) => {
+      if (!state.json) throw new Error('骨骼动画里还没有打开工程')
+      const list = [...(files || [])]
+      if (!list.length) throw new Error('没有收到序列帧')
+      const ascii = String(options.name || '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'effect'
+      const folder = 'fx/' + ascii
+      const before = snapshot()
+      let names
+      try {
+        names = await importIntoFolder(list, folder, { preserveNames: true })
+        ensureAtlas()
+        applyJson(state.json)
+        state.history.push(before)
+        state.future = []
+      } catch (e) { restore(before); throw new Error('序列帧进图片文件夹失败：' + e.message) }
+      state.frameSet = names.map((n) => ({ name: n }))
+      frameCardsReset('sequence')
+      state.leftOpen = 'sequence'
+      refresh()
+      status(`AI 特效送来 ${names.length} 张序列帧，已放进「${folder}」并勾好：在「序列帧添加」里点「写入动画」`, 'ok')
+      return { folder, count: names.length, names }
+    },
     /** 外壳点 iframe 外面的遮罩：编辑器里开着的下拉框关掉 */
     closeDropdown: () => ddClose(),
     loadSource: (src, opts) => loadSource(src, opts),

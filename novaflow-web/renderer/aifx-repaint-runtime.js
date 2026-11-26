@@ -1354,6 +1354,8 @@
       .aifx-dock-pair[hidden] { display: none; }
       .aifx-dock-pair .aifx-select { width: 190px; }
       .aifx-dock-spacer { flex: 1; }
+      #${APP_ID} .aifx-dock .aifx-dock-button { flex: none; width: auto; height: 32px; padding: 0 12px; font-size: 12px; }
+      #${APP_ID} .aifx-dock .aifx-dock-button[hidden] { display: none; }
       #${APP_ID} .aifx-dock .aifx-primary { flex: none; width: auto; min-width: 116px; padding: 0 18px; }
       #${APP_ID} .aifx-dock .aifx-seed-lock[data-action="lock-seed"] { position: static; flex: none; }
       .aifx-dock-note { flex: none; display: flex; gap: 12px; min-height: 16px; font-size: 11px; line-height: 16px; color: #6f7479; white-space: nowrap; overflow: hidden; }
@@ -1508,8 +1510,11 @@
               <span class="aifx-dock-pair" data-icon-row hidden>
                 <span class="aifx-dock-label">动作</span>
                 <select class="aifx-select" data-icon-motion title="软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"></select>
+                <button class="aifx-button aifx-dock-button" data-action="tune-icon-motion" type="button" title="在模板制作里打开这个动作，拉滑块、改轮廓细调，再回来生成">精调</button>
               </span>
               <button class="aifx-seed-lock" data-action="lock-seed" type="button" hidden></button>
+              <button class="aifx-button aifx-dock-button" data-action="send-result-skeleton" type="button" hidden title="把正在看的这一版特效（透明序列帧，空边已裁）送进骨骼动画的图片文件夹，在那边写入动画">送到骨骼动画</button>
+              <button class="aifx-button aifx-dock-button" data-action="save-result-template" type="button" hidden title="把正在看的这一版特效存进模板库，以后当素材直接取用">存入模板库</button>
               <span class="aifx-dock-spacer"></span>
               <button class="aifx-primary" data-action="generate" type="button">生成特效</button>
             </div>
@@ -3995,6 +4000,21 @@
     refreshUi()
     drawPreview()
   }
+  /** 正在看的这一版特效存进模板库：以后当黑底特效素材直接取用。 */
+  const saveResultAsTemplate = async () => {
+    const entry = activeResourceEntry()
+    const candidate = state.candidates[state.selectedCandidate]
+    if (!entry || !candidate || !state.result) throw new Error('AI 特效：先点开一个生成结果')
+    const bytes = await resultVideoBytes()
+    const first = candidate.frames[0]
+    const label = String(entry.name || '').replace(/\.[a-z0-9]+$/i, '') + '_特效' + (state.selectedCandidate + 1)
+    await addTemplate({
+      blob: new Blob([bytes], { type: 'video/mp4' }), label,
+      width: first && (first.naturalWidth || first.width), height: first && (first.naturalHeight || first.height),
+      ai: { archetype: state.shapeArchetype, lifecycle: state.lifecycle },
+    })
+    setStatus('已存入模板库', label)
+  }
   let resourcesKey = ''
   const renderResources = () => {
     const refs = state.refs
@@ -4099,6 +4119,7 @@
   const iconPickLabel = () => {
     const icon = state.icon
     if (!icon || !icon.pick) return ''
+    if (icon.pick.tuned) { let name = icon.pick.id; try { name = window.NovaFlowFxMaker.effectOf(icon.pick.id).label } catch (_) {} return '动作：' + name + '（精调过）' }
     if (icon.pick.route === 'draw' && !icon.choice && !String(state.supplement || '').trim()) return '写一句话，软件按它挑动作；效果库里没有就直接画'
     if (icon.pick.route === 'draw') return '动作：按这句话直接画（效果库里没有对上的）'
     const FX = window.NovaFlowFxMaker
@@ -4123,8 +4144,10 @@
     if (!icon) return
     await loadTemplateMaker()
     const FX = window.NovaFlowFxMaker, UI = window.NovaFlowFxMakerUI
-    const pick = pickIconMotion(state.supplement, icon.choice)
-    const key = pick.route + ':' + pick.id
+    // 在模板制作里精调过的动作排在前面：选它就用精调的那份，不再按一句话重挑
+    const tuned = icon.choice === ICON_TUNED ? icon.cache[ICON_TUNED] : null
+    const pick = tuned ? { route: 'lib', id: tuned.id, tuned: true } : pickIconMotion(state.supplement, icon.choice === ICON_TUNED ? '' : icon.choice)
+    const key = tuned ? ICON_TUNED : pick.route + ':' + pick.id
     if (icon.builtKey === key && state.source) return
     // 同一张图同一个动作做过一次就留着：在资源列表里切回来不用再等
     const made = icon.cache[key] || (icon.cache[key] = await buildIconTemplate(icon, pick))
@@ -4155,7 +4178,42 @@
     if (outlines && outlines.length) project.outlines = outlines
     const blob = await UI.renderProject({ project, base: { w: icon.w, h: icon.h, data: icon.rgba } })
     const stem = asciiPart(String(icon.fileName || '').replace(/\.[a-z0-9]+$/i, '')) || 'icon'
-    return { blob, name: stem + '_' + asciiPart(pick.id) + '.mp4', ai: FX.aiDescriptor(project) || {} }
+    return { blob, name: stem + '_' + asciiPart(pick.id) + '.mp4', ai: FX.aiDescriptor(project) || {}, project }
+  }
+
+  /** 把现在这个动作放进模板制作细调（滑块、轮廓都能改），点「用作素材」回来就用精调后的那份。 */
+  const ICON_TUNED = 'tuned'
+  const tuneIconMotion = async () => {
+    const icon = state.icon
+    if (!icon || state.isGenerating) return
+    await ensureIconTemplate()
+    if (!icon.pick || icon.pick.route !== 'lib') throw new Error('AI 特效：直接画没有可调的动作，先在「动作」里选一个效果')
+    const made = icon.cache[icon.builtKey]
+    if (!made || !made.project) return
+    await loadTemplateMaker()
+    const canvas = document.createElement('canvas')
+    canvas.width = icon.w
+    canvas.height = icon.h
+    canvas.getContext('2d').drawImage(icon.image, 0, 0, icon.w, icon.h)
+    const project = JSON.parse(JSON.stringify(made.project))
+    project.base = { ...project.base, name: icon.fileName, w: icon.w, h: icon.h, data: canvas.toDataURL('image/png') }
+    const stem = asciiPart(String(icon.fileName || '').replace(/\.[a-z0-9]+$/i, '')) || 'icon'
+    window.NovaFlowFxMakerUI.open({
+      project,
+      name: stem,
+      title: '精调动作',
+      onUse: async (blob, info) => {
+        if (state.icon !== icon) return
+        const tunedProject = info.project || project
+        icon.cache[ICON_TUNED] = { blob, name: stem + '_tuned.mp4', ai: info.ai || {}, project: tunedProject, id: String(tunedProject.effect || icon.pick.id) }
+        icon.choice = ICON_TUNED
+        const owner = activeResourceEntry()
+        if (owner) owner.choice = ICON_TUNED
+        icon.builtKey = ''
+        await ensureIconTemplate()
+        setStatusFromState()
+      },
+    })
   }
 
   const adoptIcon = async (file, options = {}) => {
@@ -4338,6 +4396,12 @@
     refs.sourceKindRow = root.querySelector('[data-source-kind-row]')
     refs.sourceKind = root.querySelector('[data-source-kind]')
     refs.sourceKind?.addEventListener('change', () => setSourceKind(refs.sourceKind.value))
+    refs.saveResultTemplate = root.querySelector('[data-action="save-result-template"]')
+    refs.saveResultTemplate?.addEventListener('click', guard(() => saveResultAsTemplate()))
+    refs.sendResultSkeleton = root.querySelector('[data-action="send-result-skeleton"]')
+    refs.sendResultSkeleton?.addEventListener('click', guard(() => sendResultToSkeleton()))
+    refs.tuneIconMotion = root.querySelector('[data-action="tune-icon-motion"]')
+    refs.tuneIconMotion?.addEventListener('click', guard(() => tuneIconMotion()))
     refs.boardZoomValue = root.querySelector('[data-board-zoom-value]')
     refs.boardFit = root.querySelector('[data-action="board-fit"]')
     refs.boardFit?.addEventListener('click', () => { state.boardZoom = 1; state.boardPanX = 0; state.boardPanY = 0; refreshUi(); drawPreview() })
@@ -4726,6 +4790,11 @@
       refs.templatePreview.appendChild(refs.templateClearX)
     }
     renderResources()
+    put(refs.saveResultTemplate, 'hidden', !(state.result && state.resultFrames.length && state.selectedCandidate >= 0))
+    put(refs.saveResultTemplate, 'disabled', state.isGenerating)
+    put(refs.sendResultSkeleton, 'hidden', !(state.result && state.resultFrames.length && state.selectedCandidate >= 0))
+    put(refs.sendResultSkeleton, 'disabled', state.isGenerating)
+    put(refs.tuneIconMotion, 'disabled', state.isGenerating || !(state.icon && state.icon.pick && state.icon.pick.route === 'lib'))
     // 百分比是相对素材自己的像素说的（和视频版块一样）：自动适配时就是「整幅放进画板」的那个比例
     put(refs.boardZoomValue, 'textContent', Math.round((state.boardFit || 1) * state.boardZoom * 100) + '%')
     putAttr(refs.boardFit, 'data-active', state.boardZoom === 1 ? '1' : '0')
@@ -4793,6 +4862,15 @@
         }
         refs.iconMotion.setAttribute('data-filled', '1')
       }
+      // 精调过才有这一项，放在「自动」后面
+      const tunedOption = refs.iconMotion.querySelector('option[value="tuned"]')
+      const hasTuned = Boolean(state.icon && state.icon.cache && state.icon.cache.tuned)
+      if (hasTuned && !tunedOption && refs.iconMotion.options.length) {
+        const node = document.createElement('option')
+        node.value = 'tuned'
+        node.textContent = '精调过的动作'
+        refs.iconMotion.insertBefore(node, refs.iconMotion.options[1] || null)
+      } else if (!hasTuned && tunedOption) tunedOption.remove()
       if (state.icon && refs.iconMotion.value !== state.icon.choice) refs.iconMotion.value = state.icon.choice
     }
     if (refs.seedLock) {
@@ -5084,27 +5162,49 @@
     return { canceled: false, filePath: String(pick.filePath), format }
   }
 
-  const exportResultSequence = async (options = {}, shownFrames = null) => {
-    const api = exportApi()
-    if (typeof api.pickDirectory !== 'function') throw new Error('AI 特效：导出仅支持桌面版')
-    const client = CLIENT()
-    if (!client) throw new Error('AI 特效：导出模块未加载')
-    const pick = await api.pickDirectory()
-    if (pick && pick.canceled) return { canceled: true }
-    if (!pick || !pick.dir) throw new Error('AI 特效：没有选择文件夹')
-    const dir = String(pick.dir)
-    const baseName = exportBaseName(options)
-    const frames = shownFrames || state.result.frames
+  /** 一组同尺寸的透明帧：所有帧共用的内容框（留 2 像素边）+ 去掉结尾的空帧。全空或已经贴边就原样返回 null。 */
+  const trimSequence = (canvases) => {
+    if (!canvases.length) return null
+    const W = canvases[0].width, H = canvases[0].height
+    let x0 = W, y0 = H, x1 = -1, y1 = -1, last = -1
+    canvases.forEach((canvas, index) => {
+      if (canvas.width !== W || canvas.height !== H) return
+      const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data
+      let any = false
+      for (let y = 0; y < H; y += 1) {
+        const row = y * W * 4
+        for (let x = 0; x < W; x += 1) {
+          if (data[row + x * 4 + 3] <= 8) continue
+          any = true
+          if (x < x0) x0 = x
+          if (x > x1) x1 = x
+          if (y < y0) y0 = y
+          if (y > y1) y1 = y
+        }
+      }
+      if (any) last = index
+    })
+    if (last < 0) return null
+    x0 = Math.max(0, x0 - 2); y0 = Math.max(0, y0 - 2); x1 = Math.min(W - 1, x1 + 2); y1 = Math.min(H - 1, y1 + 2)
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, dropped = canvases.length - 1 - last
+    if (w === W && h === H && !dropped) return null
+    const frames = canvases.slice(0, last + 1).map((canvas) => {
+      const cut = document.createElement('canvas')
+      cut.width = w
+      cut.height = h
+      cut.getContext('2d').drawImage(canvas, x0, y0, w, h, 0, 0, w, h)
+      return cut
+    })
+    return { frames, x: x0, y: y0, w, h, dropped }
+  }
+
+  /** 结果帧 → 一张张画好的画布：透明（黑底抠成透明）或原样；shift = 整体挪几帧，空出来的补空白帧。 */
+  const sequenceSheets = async (frames, { transparent, shift = 0, client, say }) => {
     const total = frames.length
-    const digits = Math.max(4, String(total).length)
-    // 动作视频的特效层在画板上挪过几帧，导出的序列跟着挪：空出来的帧是全透明（或全黑）的
-    const shift = state.motion && state.result && frames === state.result.frames ? Number(state.motion.offset) || 0 : 0
     let blankSize = null
-    // 透明背景 is the point of the panel, so it is the default; the dialog can
-    // still ask for the frames as rendered, on black.
-    const transparent = options.transparent !== false
+    const sheets = []
     for (let index = 0; index < total; index += 1) {
-      setStatus('导出中', '正在写入序列帧 ' + (index + 1) + '/' + total)
+      if (say) say(index)
       const from = frames[index - shift]
       const image = from == null ? null : typeof from === 'string' ? await client.loadImage(from) : from
       if (image && !blankSize) blankSize = { w: image.naturalWidth || image.width, h: image.naturalHeight || image.height }
@@ -5126,9 +5226,74 @@
         canvas.height = image.naturalHeight || image.height
         canvas.getContext('2d').drawImage(image, 0, 0)
       }
+      sheets.push(canvas)
+    }
+    return sheets
+  }
+
+  /** 正在看的这一版特效送进骨骼动画：裁好空边的透明序列帧进它的图片文件夹，那边「序列帧添加」里已勾好。 */
+  const sendResultToSkeleton = async () => {
+    const candidate = state.candidates[state.selectedCandidate]
+    const entry = activeResourceEntry()
+    const client = CLIENT()
+    if (!candidate || !entry || !state.result || !client) throw new Error('AI 特效：先点开一个生成结果')
+    const host = window.NovaFlowSkeletonEditor
+    const editor = host && typeof host.api === 'function' ? host.api() : null
+    if (!editor || typeof editor.receiveEffectFrames !== 'function' || !editor.loaded()) {
+      throw new Error('AI 特效：先在「动画」里打开一个骨骼工程，再把特效送过去')
+    }
+    const frames = state.result.frames
+    const shift = state.motion ? Number(state.motion.offset) || 0 : 0
+    const sheets = await sequenceSheets(frames, { transparent: true, shift, client, say: (index) => setStatus('送到骨骼动画', '正在准备序列帧 ' + (index + 1) + '/' + frames.length) })
+    const trim = trimSequence(sheets)
+    const out = trim ? trim.frames : sheets
+    // 进工程的名字只用英文数字，也不用 novaflow / nf 开头
+    const stem = (asciiPart(String(entry.name || '').replace(/\.[a-z0-9]+$/i, '')) || 'effect').replace(/^(novaflow|nf)[_-]*/i, '') || 'effect'
+    const name = stem + '_fx' + (state.selectedCandidate + 1)
+    const digits = Math.max(2, String(out.length).length)
+    const files = []
+    for (let index = 0; index < out.length; index += 1) {
+      files.push(new File([await pngBytes(out[index])], name + '_' + String(index + 1).padStart(digits, '0') + '.png', { type: 'image/png' }))
+    }
+    const done = await editor.receiveEffectFrames(files, { name })
+    setStatus('已送到骨骼动画', done.count + ' 张透明序列帧在「' + done.folder + '」，到「动画 → 序列帧添加」点写入动画。'
+      + (trim ? '画面裁到 ' + trim.w + '×' + trim.h + '，左上角在原画面的 (' + trim.x + ', ' + trim.y + ')。' : ''))
+    return done
+  }
+
+  const exportResultSequence = async (options = {}, shownFrames = null) => {
+    const api = exportApi()
+    if (typeof api.pickDirectory !== 'function') throw new Error('AI 特效：导出仅支持桌面版')
+    const client = CLIENT()
+    if (!client) throw new Error('AI 特效：导出模块未加载')
+    const pick = await api.pickDirectory()
+    if (pick && pick.canceled) return { canceled: true }
+    if (!pick || !pick.dir) throw new Error('AI 特效：没有选择文件夹')
+    const dir = String(pick.dir)
+    const baseName = exportBaseName(options)
+    const frames = shownFrames || state.result.frames
+    const total = frames.length
+    const digits = Math.max(4, String(total).length)
+    // 动作视频的特效层在画板上挪过几帧，导出的序列跟着挪：空出来的帧是全透明（或全黑）的
+    const shift = state.motion && state.result && frames === state.result.frames ? Number(state.motion.offset) || 0 : 0
+    // 透明背景 is the point of the panel, so it is the default; the dialog can
+    // still ask for the frames as rendered, on black.
+    const transparent = options.transparent !== false
+    const sheets = await sequenceSheets(frames, { transparent, shift, client, say: (index) => setStatus('导出中', '正在准备序列帧 ' + (index + 1) + '/' + total) })
+    // 游戏里直接能用：透明序列裁掉四周没有东西的边（所有帧共用一个框，位置不乱），收尾的空帧不要。
+    // 开头的空帧留着——特效是按原素材的时间对齐的，去掉就对不上了。
+    const trim = transparent && options.trim !== false ? trimSequence(sheets) : null
+    const out = trim ? trim.frames : sheets
+    for (let index = 0; index < out.length; index += 1) {
+      setStatus('导出中', '正在写入序列帧 ' + (index + 1) + '/' + out.length)
       const fileName = baseName + '_' + String(index + 1).padStart(digits, '0') + '.png'
-      const written = await api.writeBinaryFile({ dir, fileName, bytes: await pngBytes(canvas) })
+      const written = await api.writeBinaryFile({ dir, fileName, bytes: await pngBytes(out[index]) })
       if (written && written.ok === false) throw new Error(String(written.error || ('AI 特效：写入 ' + fileName + ' 失败')))
+    }
+    if (trim) {
+      setStatus('完成', '已导出 ' + out.length + ' 张透明序列帧到 ' + dir + '。画面裁到 ' + trim.w + '×' + trim.h + '，左上角在原画面的 (' + trim.x + ', ' + trim.y + ')'
+        + (trim.dropped ? '，去掉结尾 ' + trim.dropped + ' 张空帧' : '') + '。')
+      return { canceled: false, dir, count: out.length, transparent, trim: { x: trim.x, y: trim.y, w: trim.w, h: trim.h, dropped: trim.dropped } }
     }
     setStatus('完成', '已导出 ' + total + ' 张' + (transparent ? '透明' : '') + '序列帧到 ' + dir)
     return { canceled: false, dir, count: total, transparent }

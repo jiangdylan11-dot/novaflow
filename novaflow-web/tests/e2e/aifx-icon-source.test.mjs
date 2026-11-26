@@ -115,3 +115,21 @@ test('the board zooms like 视频: percentage of the material\'s own pixels, 自
   // every draw starts from a clean transform, so a zoom never leaks into the next frame
   assert.match(runtime, /ctx\.setTransform\(1, 0, 0, 1, 0, 0\)\s+ctx\.clearRect\(0, 0, width, height\)/)
 })
+
+// 游戏里直接能用：结果可以裁好送出去、存起来、细调
+test('a generated layer can be trimmed out, stored and sent on; a picture\'s motion can be fine-tuned', () => {
+  // export and 送到骨骼动画 share the same frames: nudged, keyed, cropped to one box, trailing empties dropped, leading kept
+  assert.match(runtime, /const trim = transparent && options\.trim !== false \? trimSequence\(sheets\) : null/)
+  assert.match(runtime, /const frames = canvases\.slice\(0, last \+ 1\)\.map\(/)
+  assert.match(runtime, /const trim = trimSequence\(sheets\)\s+const out = trim \? trim\.frames : sheets/)
+  // names that go into a project are ASCII and never start with novaflow / nf
+  assert.match(runtime, /\.replace\(\/\^\(novaflow\|nf\)\[_-\]\*\/i, ''\) \|\| 'effect'/)
+  assert.match(runtime, /editor\.receiveEffectFrames\(files, \{ name \}\)/)
+  const editor = readFileSync(path.join(renderer, 'spine-skeleton-editor.js'), 'utf8')
+  assert.match(editor, /receiveEffectFrames: async \(files, options = \{\}\) => \{/)
+  assert.match(editor, /frameCardsReset\('sequence'\)\s+state\.leftOpen = 'sequence'/)
+  // 存入模板库 / 精调 sit in the dock; a tuned motion wins over the sentence until another is chosen
+  const dock = runtime.slice(runtime.indexOf('<section class="aifx-dock"'), runtime.indexOf('<section class="aifx-timeline">'))
+  for (const mark of ['data-action="save-result-template"', 'data-action="send-result-skeleton"', 'data-action="tune-icon-motion"']) assert.ok(dock.includes(mark), mark)
+  assert.match(runtime, /const tuned = icon\.choice === ICON_TUNED \? icon\.cache\[ICON_TUNED\] : null/)
+})
