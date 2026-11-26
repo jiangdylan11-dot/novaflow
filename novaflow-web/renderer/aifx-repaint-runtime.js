@@ -1444,6 +1444,15 @@
       #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-model-trigger .nf-xiaotao-model-name { font-size: 11px; line-height: 26px; }
       #${APP_ID} .aifx-tool-row:hover:not(:disabled) { background: #1f1f1f; }
       #${APP_ID} .aifx-tool-row:disabled { color: #7a7a7a; cursor: default; }
+      /* 类型小标：一种资源一种颜色，资源列表和输入格子里是同一套 */
+      .aifx-kind { display: inline-block; flex: none; margin-right: 5px; padding: 0 4px; border-radius: 3px; font-size: 10px; line-height: 14px; font-weight: 500; vertical-align: 1px; color: #111; background: #9a9a9a; }
+      .aifx-kind[data-kind="icon"] { background: #7fb2ff; }
+      .aifx-kind[data-kind="motion"] { background: #f0b35a; }
+      .aifx-kind[data-kind="clip"] { background: #4fd3a0; }
+      .aifx-kind[data-kind="layer"] { background: #c9a0ff; }
+      .aifx-kind[data-kind="preset"] { background: #ff9bb3; }
+      .aifx-kind[data-kind="upload"] { background: #cfd3d8; }
+      #${APP_ID} .aifx-dock .aifx-material-tile-index .aifx-kind { margin-right: 4px; vertical-align: 0; line-height: 13px; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
         width: calc(var(--aifx-res-w) - 10px);
@@ -3785,7 +3794,7 @@
         label.className = 'aifx-material-tile-label'
         const number = document.createElement('span')
         number.className = 'aifx-material-tile-index'
-        number.textContent = '@参考图' + (index + 1)
+        number.append(kindChip(item.kind === 'preset' ? 'preset' : 'upload'), document.createTextNode('@参考图' + (index + 1)))
         label.appendChild(number)
         label.appendChild(document.createTextNode(item.kind === 'preset' ? item.preset.label : item.entry.fileName))
         label.title = item.kind === 'preset' ? item.preset.label : item.entry.fileName
@@ -3827,7 +3836,7 @@
           label.className = 'aifx-material-tile-label'
           const kind = document.createElement('span')
           kind.className = 'aifx-material-tile-index'
-          kind.textContent = info.slot + ' ' + entry.meta.replace(/^(图片|动作) /, '').split(' · ')[0]
+          kind.append(kindChip(entry.kind), document.createTextNode(plainMeta(entry.meta).split(' · ')[0]))
           label.appendChild(kind)
           slot.appendChild(label)
         } else {
@@ -4041,6 +4050,16 @@
   // 素材（图 / 黑底特效动画）一条一条留在右侧；每条下面是用它生成出来的特效层。
   // 点素材 = 换回这份素材，点特效层 = 看这一版。当前素材的结果在 state.candidates 里，其他的收在各自条目上。
   let resourceSeq = 0
+  /** 类型小标：图片 / 视频 / 特效（黑底特效动画）/ 结果（生成出来的特效层）/ 风格（风格库）/ 参考（自己传的参考图）。 */
+  const KIND_CHIPS = { icon: '图片', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '参考' }
+  const kindChip = (kind) => {
+    const chip = document.createElement('span')
+    chip.className = 'aifx-kind'
+    chip.setAttribute('data-kind', kind)
+    chip.textContent = KIND_CHIPS[kind] || ''
+    return chip
+  }
+  const plainMeta = (text) => String(text || '').replace(/^(图片|动作|特效层) /, '')
   const resourceThumb = (frame, size) => {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = size
@@ -4141,7 +4160,7 @@
     const refs = state.refs
     const host = refs.resourcesList
     if (!host) return
-    const key = state.resources.map((entry) => entry.id + ':' + resultsOf(entry).length).join('|')
+    const key = state.resources.map((entry) => entry.id + ':' + entry.kind + ':' + resultsOf(entry).length).join('|')
       + '#' + state.activeResource + '#' + state.selectedCandidate + '#' + (state.isGenerating ? 1 : 0)
     if (key === resourcesKey) return
     resourcesKey = key
@@ -4168,7 +4187,7 @@
       name.title = entry.name
       const meta = document.createElement('div')
       meta.className = 'aifx-res-meta'
-      meta.textContent = entry.meta
+      meta.append(kindChip(entry.kind), document.createTextNode(plainMeta(entry.meta)))
       text.append(name, meta)
       const close = document.createElement('button')
       close.type = 'button'
@@ -4200,7 +4219,7 @@
         const facts = document.createElement('div')
         facts.className = 'aifx-res-meta'
         const fw = first && (first.naturalWidth || first.width), fh = first && (first.naturalHeight || first.height)
-        facts.textContent = '特效层 ' + (fw && fh ? fw + '×' + fh + ' · ' : '') + candidate.frames.length + ' 帧'
+        facts.append(kindChip('layer'), document.createTextNode((fw && fh ? fw + '×' + fh + ' · ' : '') + candidate.frames.length + ' 帧'))
         words.append(title, facts)
         const drop = document.createElement('button')
         drop.type = 'button'

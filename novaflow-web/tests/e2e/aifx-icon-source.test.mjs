@@ -168,3 +168,14 @@ test('three modes above the board; the dock is 数量, 生成, labelled input sl
   assert.match(runtime, /height: 28px; min-height: 28px; padding: 0 26px 0 8px;/)
   assert.match(runtime, /min-width: 104px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 600;/)
 })
+
+// Dylan, 2026-11-26: 模板库 is a video-like resource, 风格库 an image-like reference - different kinds must look different.
+test('every resource carries a coloured kind chip, the same set in the list and in the input slots', () => {
+  assert.match(runtime, /const KIND_CHIPS = \{ icon: '图片', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '参考' \}/)
+  for (const kind of ['icon', 'motion', 'clip', 'layer', 'preset', 'upload']) assert.match(runtime, new RegExp('\.aifx-kind\[data-kind="' + kind + '"\] \{ background: #[0-9a-f]{6}; \}'))
+  assert.match(runtime, /meta\.append\(kindChip\(entry\.kind\), /)
+  assert.match(runtime, /facts\.append\(kindChip\('layer'\), /)
+  assert.match(runtime, /number\.append\(kindChip\(item\.kind === 'preset' \? 'preset' : 'upload'\), /)
+  // a video switched between 视频 and 特效 redraws its row
+  assert.match(runtime, /entry\.id \+ ':' \+ entry\.kind \+ ':' \+ resultsOf\(entry\)\.length/)
+})
