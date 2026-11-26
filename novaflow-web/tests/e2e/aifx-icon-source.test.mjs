@@ -137,7 +137,7 @@ test('a generated layer can be trimmed out, stored and sent on; a picture\'s mot
   // 存入模板库 / 精调 sit in the dock; a tuned motion wins over the sentence until another is chosen
   const dock = runtime.slice(runtime.indexOf('<section class="aifx-dock"'), runtime.indexOf('<section class="aifx-timeline">'))
   for (const mark of ['data-action="save-result-template"', 'data-action="send-result-skeleton"', 'data-action="tune-icon-motion"']) assert.ok(dock.includes(mark), mark)
-  assert.match(runtime, /const tuned = icon\.choice === ICON_TUNED \? icon\.cache\[ICON_TUNED\] : null/)
+  assert.ok(runtime.includes('const tuned = own ? icon.cache[icon.choice] : null'))
 })
 
 // Dylan, 2026-11-26: "就这么 3 种情况…现在的逻辑混乱又复杂" - one picture + words, one video + words, one black-plate
@@ -157,7 +157,8 @@ test('three modes above the board; the dock is 数量, 生成, labelled input sl
   // the first slot is the mode's own material or a box to put one in; references are not offered for a video
   assert.match(runtime, /\{ id: 'picture', label: '图片加特效', slot: '图片'/)
   assert.match(runtime, /\{ id: 'video', label: '视频加特效', slot: '视频'/)
-  assert.match(runtime, /\{ id: 'restyle', label: '特效换风格', slot: '特效'/)
+  // a black-plate effect is a video: its box is called 视频 (the user asked where a video would be uploaded otherwise)
+  assert.match(runtime, /\{ id: 'restyle', label: '特效换风格', slot: '视频'/)
   assert.match(runtime, /\.aifx-dock\[data-mode="video"\] \[data-material-items\]/)
   // 生成 waits for a material that fits the mode; a run started without the panel follows its material
   assert.match(runtime, /\|\| !chosen \|\| !modeFits\(\)\)/)
@@ -171,11 +172,28 @@ test('three modes above the board; the dock is 数量, 生成, labelled input sl
 
 // Dylan, 2026-11-26: 模板库 is a video-like resource, 风格库 an image-like reference - different kinds must look different.
 test('every resource carries a coloured kind chip, the same set in the list and in the input slots', () => {
-  assert.match(runtime, /const KIND_CHIPS = \{ icon: '图片', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '参考' \}/)
-  for (const kind of ['icon', 'motion', 'clip', 'layer', 'preset', 'upload']) assert.match(runtime, new RegExp('\.aifx-kind\[data-kind="' + kind + '"\] \{ background: #[0-9a-f]{6}; \}'))
+  assert.match(runtime, /const KIND_CHIPS = \{ icon: '图片', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格' \}/)
+  for (const kind of ['icon', 'motion', 'clip', 'layer', 'preset', 'upload']) assert.ok(runtime.includes('.aifx-kind[data-kind="' + kind + '"] { background: #'), kind)
   assert.match(runtime, /meta\.append\(kindChip\(entry\.kind\), /)
   assert.match(runtime, /facts\.append\(kindChip\('layer'\), /)
   assert.match(runtime, /number\.append\(kindChip\(item\.kind === 'preset' \? 'preset' : 'upload'\), /)
   // a video switched between 视频 and 特效 redraws its row
   assert.match(runtime, /entry\.id \+ ':' \+ entry\.kind \+ ':' \+ resultsOf\(entry\)\.length/)
+})
+
+// Dylan, 2026-11-26: three kinds of input box - 图片, 模板, 风格. In 图片加特效 the 模板 is optional: none = the motion
+// is picked from the sentence; one handed over by 模板库 / 模板制作 is used as this picture's motion.
+test('图片加特效 takes an optional 模板; a template handed over there does not replace the picture', () => {
+  assert.ok(runtime.includes("if (options.kind === 'clip' && !options.keepIcon && !options.resource && state.mode === 'picture' && state.icon) {"))
+  assert.ok(runtime.includes('return setIconUserTemplate(blob, fileName)'))
+  assert.ok(runtime.includes('const own = icon.choice === ICON_TUNED || icon.choice === ICON_USER'))
+  assert.ok(runtime.includes("const wantTemplate = info.id === 'picture' && Boolean(entry) && Boolean(state.icon)"))
+  assert.ok(runtime.includes('<span class="aifx-slot-name">视频</span>'))
+  assert.ok(!runtime.includes('<span class="aifx-slot-name">模板</span>'))
+  assert.ok(runtime.includes("input.accept = 'video/mp4,video/webm'"))
+  // the plus is drawn (a 12px cross, 视频's size), never the character: the page swaps a "+" for a larger glyph
+  assert.ok(runtime.includes('<span class="aifx-slot-plus"></span><span class="aifx-slot-name">风格</span>'))
+  assert.ok(!runtime.includes('<span class="aifx-slot-plus">+</span>'))
+  // both upload boxes draw the same plus and label; the shared dropzone's own icon and title are hidden in the dock
+  assert.ok(runtime.includes('.aifx-material-add > .nf-upload-dropzone__title { display: none !important; }'))
 })

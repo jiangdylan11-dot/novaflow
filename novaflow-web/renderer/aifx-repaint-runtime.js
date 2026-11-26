@@ -1418,13 +1418,29 @@
       /* 输入格子：横排、左对齐，谁也改不了它的排法（传了参考图以后这里被排成竖的，2026-11-26） */
       #${APP_ID} .aifx-dock .aifx-slots { display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: flex-start !important; flex-wrap: nowrap !important; height: 70px; min-height: 70px; box-sizing: border-box; border: 0 !important; border-top: 1px solid #2c2c2c !important; border-radius: 0 !important; background: transparent !important; }
       #${APP_ID} .aifx-dock .aifx-slots > [data-novaflow-ai-prompt-assistant-actions] { display: none !important; }
+      #${APP_ID} .aifx-dock .aifx-slot-add[data-source-slot] { order: -2 !important; }
+      #${APP_ID} .aifx-dock .aifx-slot-add[data-template-slot], #${APP_ID} .aifx-dock .aifx-template-tile { order: -1 !important; }
       #${APP_ID} .aifx-dock .aifx-slot-add { order: -2; flex: none; width: 87px; height: 59px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; position: relative; border-radius: 8px; background: #202020; color: #adadad; cursor: pointer; box-sizing: border-box; }
       /* 虚线框画在伪元素上：站里的规则会把这类可点元素自己的描边去掉 */
-      #${APP_ID} .aifx-dock .aifx-slot-add::before { content: ""; position: absolute; inset: 0; border: 1px dashed #4f4f4f; border-radius: 8px; pointer-events: none; }
+      #${APP_ID} .aifx-dock .aifx-slot-add:not(.aifx-material-add)::before { content: ""; position: absolute; inset: 0; border: 1px dashed #4f4f4f; border-radius: 8px; pointer-events: none; }
       #${APP_ID} .aifx-dock .aifx-slot-add:hover::before { border-color: #6a6a6a; }
       #${APP_ID} .aifx-dock .aifx-slot-add:hover { border-color: #6a6a6a; color: #fff; }
-      .aifx-slot-plus { font-size: 20px; line-height: 20px; font-weight: 300; }
-      .aifx-slot-name { font-size: 11px; line-height: 14px; }
+      /* 两种上传框（素材、参考图）是同一个样子：细加号 + 11 号灰字，同视频版块；共用上传框自带的图标和标题在这里不显示 */
+      /* 加号照视频版块量的：12×12 的细十字，下面 2 像素是 11 号字（行高 18）。自己用两根线画，不放「+」字——
+         放了字站里会把它换成更大的加号图标，就和视频版块不一样了。 */
+      #${APP_ID} .aifx-dock .aifx-slot-plus {
+        display: block !important; flex: none !important; width: 12px !important; min-width: 12px !important; max-width: 12px !important; height: 12px !important; min-height: 12px !important; max-height: 12px !important;
+        /* 站里给这类框固定了 5 像素行距；视频版块是加号在 14、字在 28，这里各挪一点对上 */
+        transform: translateY(2px);
+        margin: 0 !important; padding: 0 !important; font-size: 0 !important; line-height: 0 !important;
+        background: linear-gradient(#adadad, #adadad) center / 100% 1px no-repeat, linear-gradient(#adadad, #adadad) center / 1px 100% no-repeat !important;
+      }
+      #${APP_ID} .aifx-dock .aifx-slot-name { display: block; position: relative; top: -1px; font-size: 11px !important; line-height: 18px !important; font-weight: 400 !important; color: #adadad !important; opacity: 1 !important; }
+      #${APP_ID} .aifx-dock .aifx-material-add > .nf-upload-dropzone__icon, #${APP_ID} .aifx-dock .aifx-material-add > .nf-upload-dropzone__title { display: none !important; }
+      #${APP_ID} .aifx-dock .aifx-material-add { display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; gap: 2px !important; }
+      #${APP_ID} .aifx-dock .aifx-material-add[hidden] { display: none !important; }
+      #${APP_ID} .aifx-dock .aifx-material-add:hover .aifx-slot-name { color: #fff; }
+      #${APP_ID} .aifx-dock .aifx-material-add:hover .aifx-slot-plus { background: linear-gradient(#fff, #fff) center / 100% 1px no-repeat, linear-gradient(#fff, #fff) center / 1px 100% no-repeat !important; }
       /* 格子统一一个尺寸 87×59（同视频版块的首帧格子）：素材、参考图、上传框都一样大 */
       #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile { width: 87px; height: 59px; }
       /* 参考图只在「图片加特效」「特效换风格」里用；提醒文字并进上面那行状态，不另占一行把输入框挤小 */
@@ -1602,9 +1618,8 @@
             </div>
             <div class="aifx-material-board aifx-slots" data-material-board data-novaflow-runtime-ignore="1">
               <div class="aifx-material-items" data-material-items></div>
-              <div class="nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add" data-nf-upload-dropzone="1" data-action="pick-style" data-style-zone title="上传参考图" aria-label="上传参考图">
-                <span class="nf-upload-dropzone__icon">+</span>
-                <div class="nf-upload-dropzone__title">参考图</div>
+              <div class="nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add" data-nf-upload-dropzone="1" data-action="pick-style" data-style-zone title="上传一张风格 / 纹理参考图；也可以在左侧风格库里选" aria-label="上传风格参考图">
+                <span class="aifx-slot-plus"></span><span class="aifx-slot-name">风格</span>
               </div>
             </div>
             <div class="aifx-material-status" data-material-status></div>
@@ -1928,6 +1943,10 @@
   }
 
   const adoptSource = async (blob, fileName, options = {}) => {
+    // 图片加特效里手上已经有图：模板制作 / 模板库给过来的模板是放在这张图上的动作，不是换掉这张图
+    if (options.kind === 'clip' && !options.keepIcon && !options.resource && state.mode === 'picture' && state.icon) {
+      return setIconUserTemplate(blob, fileName)
+    }
     const objectUrl = URL.createObjectURL(blob)
     let decoded
     try {
@@ -3841,13 +3860,51 @@
           slot.appendChild(label)
         } else {
           slot.setAttribute('role', 'button')
-          slot.className = 'aifx-slot-add'
+          slot.className = 'nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add aifx-slot-add'
+          slot.setAttribute('data-nf-upload-dropzone', '1')
           slot.title = info.need
-          slot.innerHTML = '<span class="aifx-slot-plus">+</span><span class="aifx-slot-name"></span>'
+          slot.innerHTML = '<span class="aifx-slot-plus"></span><span class="aifx-slot-name"></span>'
           slot.querySelector('.aifx-slot-name').textContent = info.slot
           slot.addEventListener('click', () => { if (!state.isGenerating) state.refs.templateInput?.click() })
         }
         board.insertBefore(slot, board.firstChild)
+      }
+      // 图片加特效的第二格「模板」：可以不放（软件按描述挑动作）；放了就用这个模板当动作
+      const wantTemplate = info.id === 'picture' && Boolean(entry) && Boolean(state.icon)
+      const user = wantTemplate && state.icon.choice === ICON_USER ? state.icon.cache[ICON_USER] : null
+      const templateKey = !wantTemplate ? '' : user ? 'user:' + user.name + ':' + state.sourceFrames.length : 'auto'
+      let templateSlot = board.querySelector('[data-template-slot]')
+      if (!templateKey) { if (templateSlot) templateSlot.remove() } else if (!templateSlot || templateSlot.getAttribute('data-template-slot') !== templateKey) {
+        if (templateSlot) templateSlot.remove()
+        templateSlot = document.createElement('div')
+        templateSlot.setAttribute('data-template-slot', templateKey)
+        if (user) {
+          templateSlot.className = 'aifx-material-tile aifx-template-tile'
+          templateSlot.title = user.name + '：这张图用这段特效视频当动作；点 × 拿掉，回到按描述自动挑'
+          templateSlot.appendChild(resourceThumb(state.sourceFrames[Math.floor(state.sourceFrames.length * 0.35)] || state.sourceFrames[0], 118))
+          const label = document.createElement('div')
+          label.className = 'aifx-material-tile-label'
+          const kind = document.createElement('span')
+          kind.className = 'aifx-material-tile-index'
+          kind.append(kindChip('clip'), document.createTextNode(String(user.name).replace(/\.[a-z0-9]+$/i, '')))
+          label.appendChild(kind)
+          const remove = document.createElement('button')
+          remove.type = 'button'
+          remove.className = 'aifx-material-remove'
+          remove.textContent = '×'
+          remove.title = '拿掉这段视频，回到按描述自动挑动作'
+          remove.setAttribute('aria-label', remove.title)
+          remove.addEventListener('click', guard(async (event) => { if (event) event.stopPropagation(); await clearIconUserTemplate() }))
+          templateSlot.append(label, remove)
+        } else {
+          templateSlot.setAttribute('role', 'button')
+          templateSlot.className = 'nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add aifx-slot-add'
+          templateSlot.setAttribute('data-nf-upload-dropzone', '1')
+          templateSlot.title = '可以不放：软件按描述自己挑动作。想指定动作就点这里传一段黑底特效视频（也可以用左侧的模板库选、模板制作做）'
+          templateSlot.innerHTML = '<span class="aifx-slot-plus"></span><span class="aifx-slot-name">视频</span>'
+          templateSlot.addEventListener('click', guard(() => { if (!state.isGenerating) pickIconTemplateFile() }))
+        }
+        slot.after(templateSlot)
       }
     }
     put(state.refs.materialStatus, 'textContent', materialStatusText() || assignmentText(materialAssignment()))
@@ -4051,7 +4108,7 @@
   // 点素材 = 换回这份素材，点特效层 = 看这一版。当前素材的结果在 state.candidates 里，其他的收在各自条目上。
   let resourceSeq = 0
   /** 类型小标：图片 / 视频 / 特效（黑底特效动画）/ 结果（生成出来的特效层）/ 风格（风格库）/ 参考（自己传的参考图）。 */
-  const KIND_CHIPS = { icon: '图片', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '参考' }
+  const KIND_CHIPS = { icon: '图片', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格' }
   const kindChip = (kind) => {
     const chip = document.createElement('span')
     chip.className = 'aifx-kind'
@@ -4259,6 +4316,7 @@
   const iconPickLabel = () => {
     const icon = state.icon
     if (!icon || !icon.pick) return ''
+    if (icon.pick.user) return '动作：用你放的特效视频'
     if (icon.pick.tuned) { let name = icon.pick.id; try { name = window.NovaFlowFxMaker.effectOf(icon.pick.id).label } catch (_) {} return '动作：' + name + '（精调过）' }
     if (icon.pick.route === 'draw' && !icon.choice && !String(state.supplement || '').trim()) return '写一句话，软件按它挑动作；效果库里没有就直接画'
     if (icon.pick.route === 'draw') return '动作：按这句话直接画（效果库里没有对上的）'
@@ -4285,9 +4343,10 @@
     await loadTemplateMaker()
     const FX = window.NovaFlowFxMaker, UI = window.NovaFlowFxMakerUI
     // 在模板制作里精调过的动作排在前面：选它就用精调的那份，不再按一句话重挑
-    const tuned = icon.choice === ICON_TUNED ? icon.cache[ICON_TUNED] : null
-    const pick = tuned ? { route: 'lib', id: tuned.id, tuned: true } : pickIconMotion(state.supplement, icon.choice === ICON_TUNED ? '' : icon.choice)
-    const key = tuned ? ICON_TUNED : pick.route + ':' + pick.id
+    const own = icon.choice === ICON_TUNED || icon.choice === ICON_USER
+    const tuned = own ? icon.cache[icon.choice] : null
+    const pick = tuned ? { route: 'lib', id: tuned.id, tuned: true, user: icon.choice === ICON_USER } : pickIconMotion(state.supplement, own ? '' : icon.choice)
+    const key = tuned ? icon.choice : pick.route + ':' + pick.id
     if (icon.builtKey === key && state.source) return
     // 同一张图同一个动作做过一次就留着：在资源列表里切回来不用再等
     const made = icon.cache[key] || (icon.cache[key] = await buildIconTemplate(icon, pick))
@@ -4319,6 +4378,46 @@
     const blob = await UI.renderProject({ project, base: { w: icon.w, h: icon.h, data: icon.rgba } })
     const stem = asciiPart(String(icon.fileName || '').replace(/\.[a-z0-9]+$/i, '')) || 'icon'
     return { blob, name: stem + '_' + asciiPart(pick.id) + '.mp4', ai: FX.aiDescriptor(project) || {}, project }
+  }
+
+  /** 图片加特效里自己放的模板：这张图就用它当动作，不再按描述自动挑；拿掉就回到自动。 */
+  const ICON_USER = 'user'
+  const setIconUserTemplate = async (blob, fileName) => {
+    const icon = state.icon
+    if (!icon) return
+    icon.cache[ICON_USER] = { blob, name: String(fileName || 'template.mp4'), ai: {}, id: ICON_USER }
+    icon.choice = ICON_USER
+    const owner = activeResourceEntry()
+    if (owner) owner.choice = ICON_USER
+    icon.builtKey = ''
+    await ensureIconTemplate()
+    setStatusFromState()
+    refreshUi()
+    drawPreview()
+  }
+  /** 图片加特效的「视频」格子：选一段黑底特效视频（MP4 / WebM），放在这张图上当动作。 */
+  const pickIconTemplateFile = () => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'video/mp4,video/webm'
+    input.addEventListener('change', guard(async () => {
+      const file = input.files && input.files[0]
+      if (file && state.icon && !state.isGenerating) await setIconUserTemplate(file, file.name)
+    }))
+    input.click()
+  }
+  const clearIconUserTemplate = async () => {
+    const icon = state.icon
+    if (!icon || state.isGenerating) return
+    delete icon.cache[ICON_USER]
+    icon.choice = ''
+    const owner = activeResourceEntry()
+    if (owner) owner.choice = ''
+    icon.builtKey = ''
+    await ensureIconTemplate()
+    setStatusFromState()
+    refreshUi()
+    drawPreview()
   }
 
   /** 把现在这个动作放进模板制作细调（滑块、轮廓都能改），点「用作素材」回来就用精调后的那份。 */
@@ -4449,7 +4548,7 @@
   const MODES = [
     { id: 'picture', label: '图片加特效', slot: '图片', need: '放一张图进来：点下面的「图片」格子，或在右侧上传资源' },
     { id: 'video', label: '视频加特效', slot: '视频', need: '放一段视频进来：点下面的「视频」格子，或在右侧上传资源' },
-    { id: 'restyle', label: '特效换风格', slot: '特效', need: '放一段黑底特效动画进来：点下面的「特效」格子，或用左侧的模板制作 / 模板库' },
+    { id: 'restyle', label: '特效换风格', slot: '视频', need: '放一段黑底特效视频进来：点下面的「视频」格子上传，或用左侧的模板制作 / 模板库' },
   ]
   const modeInfo = () => MODES.find((item) => item.id === state.mode) || MODES[0]
   /** 现在这份素材是不是这个模式要的那种。 */
