@@ -46,8 +46,13 @@
       [data-ui-workbench-board]{position:relative;background:#181818;border:1px solid #555;box-shadow:0 8px 28px #0003;touch-action:none;flex-shrink:0;cursor:crosshair}
       [data-ui-workbench-draft]{position:absolute;box-sizing:border-box;border:1px dashed #69e5b9;background:#1c413666;pointer-events:none}
       [data-ui-workbench-block]{position:absolute;box-sizing:border-box;border:1px solid #17a582;background:#1c4136aa;color:#eee;padding:8px;overflow:hidden;cursor:move;user-select:none}
-      [data-ui-workbench-block][aria-selected=true]{border:2px solid #69e5b9}
+      [data-ui-workbench-block]::after{content:'';position:absolute;inset:0;border:1px solid #17a582;pointer-events:none}
+      [data-ui-workbench-block][aria-selected=true]{background:#1f5a47cc}
+      [data-ui-workbench-block][aria-selected=true]::after{border:2px solid #69e5b9}
       [data-ui-workbench-block] small{display:block;opacity:.6;margin-top:5px}
+      [data-ui-workbench] [data-ui-block-delete]{visibility:hidden;pointer-events:none;position:absolute;right:3px;top:3px;width:18px;height:18px;padding:0;border:0;border-radius:4px;background:#1f1f1f;color:#e8e8e8;font-size:13px;line-height:18px;text-align:center;cursor:pointer}
+      [data-ui-workbench] [data-ui-workbench-block][aria-selected=true] [data-ui-block-delete]{visibility:visible;pointer-events:auto}
+      [data-ui-workbench] [data-ui-block-delete]:hover{border:0;background:#1f1f1f;color:#ff8a8a}
       [data-ui-workbench] [data-ui-resize]{position:absolute;right:0;bottom:0;width:14px;height:14px;padding:0;background:#17a582;border:0;border-radius:0;cursor:nwse-resize}
       [data-ui-workbench-bottom]{background:#1d1d1d;border-top:1px solid #383838;padding:8px 12px;max-height:49vh;overflow:auto}
       [data-ui-workbench-refs]{display:flex;gap:8px;overflow-x:auto;align-items:center;min-height:64px;padding:6px 0}
@@ -300,6 +305,9 @@
         }
         part.addEventListener('pointerdown', event => start(event, false))
         part.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); selectBlock(block.id); renderStage(); stage.focus({ preventScroll: true }) } })
+        // The picked block carries an × in its top-right corner that deletes it.
+        const remove = button('×', e => { e.stopPropagation(); selected = block.id; removeSelection() }, { 'data-ui-block-delete': '', 'aria-label': '删除' + block.name, title: '删除' })
+        remove.addEventListener('pointerdown', e => e.stopPropagation()); part.append(remove)
         const resize = button('', () => {}, { 'data-ui-resize': '', 'aria-label': '调整模块大小' }); resize.addEventListener('pointerdown', e => start(e, true)); part.append(resize)
         board.append(part)
       }

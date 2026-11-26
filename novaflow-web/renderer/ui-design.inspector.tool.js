@@ -222,10 +222,7 @@
       }
       shell.appendChild(geometry)
       // 模块说明 is gone from the panel (2026-11-26); text a block already carries is kept as it is.
-      shell.appendChild(action('删除布局块', 'data-novaflow-ui-design-inspector-remove', function () {
-        if (typeof options.onRemoveSelection === 'function') options.onRemoveSelection(selection)
-        else if (typeof options.onRemove === 'function') options.onRemove(block.id)
-      }, 'danger'))
+      // 删除布局块 lives on the board now: the picked block's × in its top-right corner.
     }
 
     function renderReference(selection) {

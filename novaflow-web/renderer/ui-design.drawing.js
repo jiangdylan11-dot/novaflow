@@ -153,7 +153,7 @@
 
     const message = element(doc, 'div', { 'aria-live': 'polite', style: { color: '#a9a9a9', fontSize: '11px', lineHeight: '1.5' } })
 
-    const header = element(doc, 'button', { type: 'button', class: 'nf-panel-header', 'data-novaflow-ui-design-attribute-toggle': '1', style: accordion.headerStyle(false) }, [element(doc, 'span', { style: accordion.titleStyle() }, [element(doc, 'i', { class: 'fas fa-sliders-h', style: accordion.iconStyle() }), element(doc, 'span', { text: '布局编辑', style: accordion.labelStyle() })])])
+    const header = element(doc, 'button', { type: 'button', class: 'nf-panel-header', 'data-novaflow-ui-design-attribute-toggle': '1', style: accordion.headerStyle(false) }, [element(doc, 'span', { style: accordion.titleStyle() }, [element(doc, 'i', { class: 'fas fa-sliders-h', style: accordion.iconStyle() }), element(doc, 'span', { text: '布局', style: accordion.labelStyle() })])])
 
     const chevron = element(doc, 'i', { class: accordion.chevronClass(false), style: accordion.chevronStyle() })
 
@@ -194,7 +194,15 @@
 
     }
 
-    header.addEventListener('click', () => show(!opened))
+    // 布局 is one of 美工's sections: opening it closes the open one (生图, 编辑 ...), as they close each other.
+    let closingOthers = false
+    header.addEventListener('click', () => {
+      if (!opened) {
+        closingOthers = true
+        try { for (const other of leftHost.querySelectorAll?.('[data-novaflow-spine-split-control-category-toggle][aria-expanded="true"]') || []) other.click() } finally { closingOthers = false }
+      }
+      show(!opened)
+    })
 
     function layoutContext() {
 
@@ -209,6 +217,8 @@
       const api = drawing(), { node, structure } = layoutContext()
 
       if (!node || !api) return
+      // A block drawn after an empty 生成布局图 clears that old ask.
+      if (structure.regions.length && message.textContent === '请先添加一个布局块') message.textContent = ''
 
       const refs = api.references(), index = refs.findIndex(ref => ref?.uiLayoutId === node.id)
 
@@ -383,7 +393,7 @@
 
     root.addEventListener('novaflow:stage-box', queuePosition)
 
-    const onOtherPanel = event => { if (event.target.closest?.('.nf-panel-header') && !section.contains(event.target)) show(false) }
+    const onOtherPanel = event => { if (!closingOthers && event.target.closest?.('.nf-panel-header') && !section.contains(event.target)) show(false) }
 
     leftHost.addEventListener('click', onOtherPanel, true)
 
@@ -745,7 +755,7 @@
 
         const partial = !!input.editRegion && (compiled.plan.visualMode === 'partial' || compiled.plan.layoutMode === 'partial' || input.generationIntent === 'iteration')
 
-        if (partial && !input.editRegion) throw new Error('请先在布局编辑中选中要修改的区域')
+        if (partial && !input.editRegion) throw new Error('请先在布局中选中要修改的区域')
 
         if (partial && (!selectedBase || compiled.references[0]?.id !== selectedBase.id || compiled.references[0]?.dataUrl !== selectedBase.dataUrl)) throw new Error('编译后的修改底图与选区绑定不匹配，请重新选区；任务未提交')
 

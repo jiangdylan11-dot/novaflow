@@ -1288,7 +1288,7 @@
     getStore: () => store,
     getState: () => store?.getState?.() || null,
     getAgentLayout: () => mounted?.workspaceHandle?.getLayout?.() || null,
-    applyAgentLayout(spec) { if(!isUiDesignRoute()||!mounted?.handle?.applyAgentLayout)throw Error('请先打开UI布局编辑');return mounted.handle.applyAgentLayout(spec) },
+    applyAgentLayout(spec) { if(!isUiDesignRoute()||!mounted?.handle?.applyAgentLayout)throw Error('请先打开UI布局');return mounted.handle.applyAgentLayout(spec) },
     getCurrentExportSource,
     resolveGenerationContext: generationContext,
     getGeneratorReferenceDescriptors: generatorReferenceDescriptors,
