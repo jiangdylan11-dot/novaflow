@@ -9,8 +9,8 @@
  * Index rules that keep weighted meshes valid:
  * - new bones are always APPENDED (weighted vertices store bone indices, so
  *   inserting would silently rebind every mesh after the insertion point);
- * - a bone delete remaps every remaining weighted vertex and refuses when a mesh
- *   that survives still holds weight on a deleted bone.
+ * - a bone delete remaps every remaining weighted vertex; weight on a deleted bone
+ *   goes to the vertex's other bones (or the deleted bone's parent), as in Spine.
  *
  * Ops that move an attachment between bones (re-hang a slot, move an attachment
  * to another slot) need the setup-pose world matrices of the bones involved; the
@@ -444,8 +444,102 @@
     return { json: tidy(json), bone: to }
   }
 
-  /** Delete a bone with its branch, the slots on it and every constraint touching it. */
-  function deleteBone(input, name) {
+  /**
+   * Spine's bone delete on weighted meshes: each vertex drops its influences on the deleted
+   * bones and the rest are renormalised (in the setup pose every influence points at the same
+   * spot, so the vertex stays put). A vertex left with no bone goes to `fallback` (the nearest
+   * kept ancestor) at its setup-pose spot. Deform keys follow the new influence layout.
+   * Returns how many attachments changed.
+   */
+  function dropWeights(json, goneIdx, fallback, matrices) {
+    let worlds = null
+    const W = (bi) => {
+      const b = json.bones[bi]
+      if (matrices && b && matrices[b.name]) return matrices[b.name]
+      worlds = worlds || setupWorlds(json)
+      return (b && worlds.get(b.name)) || { a: 1, b: 0, c: 0, d: 1, worldX: 0, worldY: 0 }
+    }
+    const fIdx = boneIndex(json, fallback)
+    const F = W(fIdx)
+    const det = F.a * F.d - F.b * F.c || 1
+    const linLocal = (x, y) => [(F.d * x - F.b * y) / det, (F.a * y - F.c * x) / det]
+    const r3 = (v) => Math.round(v * 1000) / 1000
+    let changed = 0
+    forEachAttachment(json, (att, at) => {
+      if (!isWeighted(att)) return
+      let hit = false
+      for (const b of weightBones(att)) if (goneIdx.has(b)) { hit = true; break }
+      if (!hit) return
+      changed++
+      const v = att.vertices, n = vertexCount(att)
+      const out = [], plan = [] // plan[vertex] = list of { from: old influence index } or { move: [{ inf, w }] }
+      let i = 0, inf = 0
+      for (let k = 0; k < n; k++) {
+        const cnt = v[i++]
+        const keep = [], drop = []
+        for (let j = 0; j < cnt; j++, i += 4, inf++) {
+          const e = { inf, bi: v[i], x: v[i + 1], y: v[i + 2], w: num(v[i + 3], 0) }
+          ;(goneIdx.has(e.bi) ? drop : keep).push(e)
+        }
+        const kw = keep.reduce((t, e) => t + e.w, 0)
+        if (keep.length && kw > 1e-6) {
+          out.push(keep.length)
+          for (const e of keep) out.push(e.bi, e.x, e.y, r3(e.w / kw))
+          plan.push({ keep: keep.map((e) => e.inf) })
+        } else {
+          let dw = drop.reduce((t, e) => t + e.w, 0) || 1, px = 0, py = 0
+          for (const e of drop) { const p = toWorld(W(e.bi), e.x, e.y); px += p[0] * e.w / dw; py += p[1] * e.w / dw }
+          const l = toLocal(F, px, py)
+          out.push(1, fIdx, r3(l[0]), r3(l[1]), 1)
+          plan.push({ move: drop.map((e) => ({ inf: e.inf, w: e.w / dw, M: W(e.bi) })) })
+        }
+      }
+      const oldLen = inf * 2
+      att.vertices = out
+      const names = new Set([at.name])
+      const map = at.skin.attachments[at.slot] || {}
+      for (const [nm, a2] of Object.entries(map)) if (a2 && a2.type === 'linkedmesh' && a2.parent === at.name) names.add(nm)
+      for (const anim of Object.values(json.animations)) {
+        const bySlot = anim.deform && anim.deform[at.skin.name] && anim.deform[at.skin.name][at.slot]
+        if (!bySlot) continue
+        for (const nm of names) {
+          const list = bySlot[nm]
+          if (!Array.isArray(list)) continue
+          for (const key of list) {
+            const full = new Array(oldLen).fill(0)
+            if (Array.isArray(key.vertices)) key.vertices.forEach((x, j) => { full[num(key.offset, 0) + j] = num(x, 0) })
+            const nv = []
+            for (const p of plan) {
+              if (p.keep) for (const q of p.keep) nv.push(full[q * 2], full[q * 2 + 1])
+              else {
+                let dx = 0, dy = 0
+                for (const m of p.move) { const ox = full[m.inf * 2], oy = full[m.inf * 2 + 1]; dx += (m.M.a * ox + m.M.b * oy) * m.w; dy += (m.M.c * ox + m.M.d * oy) * m.w }
+                const l = linLocal(dx, dy)
+                nv.push(r3(l[0]), r3(l[1]))
+              }
+            }
+            const first = nv.findIndex((x) => Math.abs(x) > 1e-4)
+            delete key.offset
+            delete key.vertices
+            if (first >= 0) {
+              let last = nv.length - 1
+              while (last > first && Math.abs(nv[last]) <= 1e-4) last--
+              if (first) key.offset = first
+              key.vertices = nv.slice(first, last + 1)
+            }
+          }
+        }
+      }
+    })
+    return changed
+  }
+
+  /**
+   * Delete a bone with its branch, the slots on it and every constraint touching it. Meshes
+   * weighted to the deleted bones keep their shape (see `dropWeights`); `matrices` are the
+   * setup world matrices from the runtime (optional, computed from the bones otherwise).
+   */
+  function deleteBone(input, name, matrices) {
     const json = prepare(input)
     const bone = requireBone(json, name)
     if (!bone.parent) fail('根骨骼不能删除')
@@ -453,12 +547,7 @@
     const goneSlots = new Set(json.slots.filter((s) => gone.has(s.bone)).map((s) => s.name))
     const goneIdx = new Set([...gone].map((n) => boneIndex(json, n)))
 
-    forEachAttachment(json, (att, at) => {
-      if (goneSlots.has(at.slot)) return
-      for (const b of weightBones(att)) {
-        if (goneIdx.has(b)) fail(`插槽「${at.slot}」的网格「${at.name}」有权重在要删除的骨骼上，先改权重`)
-      }
-    })
+    const reweighted = dropWeights(json, goneIdx, bone.parent, matrices)
 
     const remap = new Map()
     let n = 0
@@ -493,7 +582,7 @@
         for (const key of anim.drawOrder) if (key.offsets) key.offsets = key.offsets.filter((o) => !goneSlots.has(o.slot))
       }
     }
-    return { json: tidy(json), bones: [...gone], slots: [...goneSlots], constraints: goneConstraints.map((c) => c.name) }
+    return { json: tidy(json), bones: [...gone], slots: [...goneSlots], constraints: goneConstraints.map((c) => c.name), reweighted }
   }
 
   /** Local transform (normal inheritance) that gives world matrix `W` under parent world matrix `P`. */

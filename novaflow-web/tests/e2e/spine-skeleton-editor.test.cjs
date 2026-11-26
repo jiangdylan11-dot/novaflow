@@ -166,8 +166,68 @@ test('deleteBone remaps weighted meshes and refuses when weights would dangle', 
       for (let i = 0; i < n; i++) assert(near(v1[i], v2[i], 0.05), `${slot.data.name} vertex ${i}`)
     }
   }
+  // a bone that holds weights deletes like Spine: its weight goes to the other bones / its parent
+  // and every surviving vertex stays where it was in the setup pose
   const usedBone = j.bones[[...used].find((i) => i > 0)]
-  if (usedBone) assert.throws(() => Ops.deleteBone(wild, usedBone.name), /权重/)
+  if (usedBone) {
+    const before = load(wild)
+    const mats = {}
+    for (const b of before.bones) mats[b.data.name] = { a: b.a, b: b.b, c: b.c, d: b.d, worldX: b.worldX, worldY: b.worldY }
+    const r = Ops.deleteBone(wild, usedBone.name, mats)
+    assert(r.reweighted > 0, 'weighted meshes reported')
+    const after = load(r.json)
+    const left = new Set()
+    for (const s of r.json.skins) for (const slot of Object.keys(s.attachments)) for (const a of Object.values(s.attachments[slot])) for (const b of Ops.weightBones(a)) left.add(b)
+    for (const b of left) assert(b < r.json.bones.length, 'weights point at kept bones')
+    let checked = 0
+    for (const slot of after.slots) {
+      const att = slot.getAttachment()
+      if (!att || !(att instanceof spine.MeshAttachment)) continue
+      const os = before.findSlot(slot.data.name)
+      const oa = os && os.getAttachment()
+      if (!oa || oa.worldVerticesLength !== att.worldVerticesLength) continue
+      const n = att.worldVerticesLength
+      const v1 = new Float32Array(n), v2 = new Float32Array(n)
+      oa.computeWorldVertices(os, 0, n, v1, 0, 2)
+      att.computeWorldVertices(slot, 0, n, v2, 0, 2)
+      for (let i = 0; i < n; i++) assert(near(v1[i], v2[i], 0.05), `${slot.data.name} vertex ${i}`)
+      checked++
+    }
+    assert(checked > 0)
+  }
+})
+
+test('deleteBone moves a vertex weighted only to the deleted bone onto the parent, deform keys follow', () => {
+  const rig = {
+    skeleton: { spine: '3.8.99' },
+    bones: [{ name: 'root' }, { name: 'arm', parent: 'root', x: 50, rotation: 90 }, { name: 'hand', parent: 'arm', x: 30, rotation: -45 }],
+    slots: [{ name: 's', bone: 'root', attachment: 'm' }],
+    skins: [{ name: 'default', attachments: { s: { m: {
+      type: 'mesh', uvs: [0, 0, 1, 0, 1, 1], triangles: [0, 1, 2], hull: 3, width: 10, height: 10,
+      // v0: arm 0.5 + hand 0.5 (bound at the same spot), v1: hand only, v2: root only
+      vertices: [2, 1, 0, 0, 0.5, 2, -21.2132, -21.2132, 0.5, 1, 2, 3, 4, 1, 1, 0, 7, 8, 1],
+    } } } }],
+    animations: { a: { deform: { default: { s: { m: [{ time: 0, vertices: [1, 0, 0, 1, 2, 2, 0, 0] }] } } } } },
+  }
+  const before = load(rig)
+  const mats = {}
+  for (const b of before.bones) mats[b.data.name] = { a: b.a, b: b.b, c: b.c, d: b.d, worldX: b.worldX, worldY: b.worldY }
+  const r = Ops.deleteBone(rig, 'hand', mats)
+  const after = load(r.json)
+  const oa = before.slots[0].getAttachment(), na = after.slots[0].getAttachment()
+  const v1 = new Float32Array(6), v2 = new Float32Array(6)
+  oa.computeWorldVertices(before.slots[0], 0, 6, v1, 0, 2)
+  na.computeWorldVertices(after.slots[0], 0, 6, v2, 0, 2)
+  for (let i = 0; i < 6; i++) assert(near(v1[i], v2[i], 0.05), `vertex ${i}`)
+  const v = r.json.skins[0].attachments.s.m.vertices
+  assert.deepStrictEqual([v[0], v[1], v[4]], [1, 1, 1])
+  assert.strictEqual(v[5], 1)
+  const key = r.json.animations.a.deform.default.s.m[0]
+  // influences now: v0 arm, v1 arm (moved from hand), v2 root -> 3 x/y pairs
+  const full = new Array(6).fill(0); (key.vertices || []).forEach((x, i) => { full[(key.offset || 0) + i] = x })
+  assert(near(full[0], 1, 1e-3) && near(full[1], 0, 1e-3), 'kept influence keeps its offset')
+  assert(near(Math.hypot(full[2], full[3]), Math.hypot(2, 2), 1e-2), 'moved influence keeps its length')
+  assert(near(full[4], 0, 1e-3))
 })
 
 test('slot props: color, blend, setup attachment, re-hang keeps world placement', () => {

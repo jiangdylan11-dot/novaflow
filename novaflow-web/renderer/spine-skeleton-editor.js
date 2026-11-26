@@ -3070,7 +3070,7 @@
     if (!s) return
     if (s.kind === 'project') { deleteProject(activeProject); return }
     if (s.kind !== 'skin' && selectionCount() > 1 && selectedAttachments().length < selectionCount()) { deletePicked(); return }
-    if (s.kind === 'bone') edit(`已删除骨骼 ${s.name}`, (j) => Ops.deleteBone(j, s.name), () => { state.sel = null })
+    if (s.kind === 'bone') edit((r) => `已删除骨骼 ${s.name}${r.reweighted ? `（${r.reweighted} 个网格的权重已转给其余骨骼）` : ''}`, (j) => Ops.deleteBone(j, s.name, setupMatrices()), () => { state.sel = null })
     else if (s.kind === 'slot' && state.multiSlots.length > 1) {
       const names = state.multiSlots.slice()
       edit(`已删除 ${names.length} 个插槽`, (j) => names.reduce((r, n) => Ops.deleteSlot(r.json, n), { json: j }), () => { state.sel = null; state.multiSlots = [] })
@@ -3097,9 +3097,11 @@
     const atts = selectedAttachments().filter((a) => !slots.includes(a.slot))
     const n = bones.length + slots.length + cons.length + atts.length
     if (!n) { status('根骨骼不能删除'); return }
-    edit(`已删除 ${n} 项`, (j) => {
+    const mats = bones.length ? setupMatrices() : null
+    let reweighted = 0
+    edit(() => `已删除 ${n} 项${reweighted ? `（${reweighted} 个网格的权重已转给其余骨骼）` : ''}`, (j) => {
       let r = atts.length ? deleteAttachments(j, atts) : { json: j }
-      for (const b of bones) if (r.json.bones.some((x) => x.name === b)) r = Ops.deleteBone(r.json, b)
+      for (const b of bones) if (r.json.bones.some((x) => x.name === b)) { r = Ops.deleteBone(r.json, b, mats); reweighted += r.reweighted || 0 }
       for (const sl of slots) if (r.json.slots.some((x) => x.name === sl)) r = Ops.deleteSlot(r.json, sl)
       for (const c of cons) if ((r.json[c.kind] || []).some((x) => x.name === c.name)) r = Ops.deleteConstraint(r.json, c.kind, c.name)
       return r
