@@ -138,3 +138,16 @@ test('a generated layer can be trimmed out, stored and sent on; a picture\'s mot
   for (const mark of ['data-action="save-result-template"', 'data-action="send-result-skeleton"', 'data-action="tune-icon-motion"']) assert.ok(dock.includes(mark), mark)
   assert.match(runtime, /const tuned = icon\.choice === ICON_TUNED \? icon\.cache\[ICON_TUNED\] : null/)
 })
+
+// Dylan, 2026-11-26: with no material the dock showed only 数量, and nothing matched 视频's sizes.
+test('the dock keeps every parameter in place with no material and follows the sizes measured off 视频', () => {
+  const dock = runtime.slice(runtime.indexOf('<section class="aifx-dock"'), runtime.indexOf('<section class="aifx-timeline">'))
+  assert.doesNotMatch(dock, /data-source-kind-row hidden|data-icon-row hidden/)
+  assert.match(dock, /<option value="" disabled>未放素材<\/option>/)
+  assert.match(dock, /<select class="aifx-select aifx-dock-count" data-action="candidates"/)
+  assert.match(runtime, /put\(refs\.sourceKindRow, 'hidden', false\)/)
+  assert.match(runtime, /put\(refs\.iconMotion, 'disabled', state\.isGenerating \|\| !state\.icon\)/)
+  assert.match(runtime, /height: 28px; min-height: 28px; padding: 0 26px 0 8px;/)
+  assert.match(runtime, /min-width: 104px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 600;/)
+  assert.match(runtime, /width: 87px !important; min-width: 87px !important; height: 59px !important;/)
+})

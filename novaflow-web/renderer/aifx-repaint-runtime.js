@@ -1383,6 +1383,36 @@
         flex: 1; min-height: 0; width: 100%; padding: 9px 12px; box-sizing: border-box; resize: none; outline: none;
         border: 0; border-radius: 0; background: transparent; color: #e8e8e8; font: inherit; font-size: 12px; line-height: 1.5;
       }
+      /* 以下数值是照视频版块生成区量的：面板内边距 14/15、行距 10、参数行控件高 28、字 11、
+         下拉 #262626 + 1px #343434 圆角 6、生成按钮 104×32 圆角 7、状态字 #7a7a7a、
+         上传框 87×59 虚线 #4f4f4f、输入框 #202020 + 1px #353535，标题栏 34 高。 */
+      #${APP_ID} { --aifx-dock-h: 300px; }
+      #${APP_ID} .aifx-dock { gap: 10px; padding: 14px 15px; }
+      #${APP_ID} .aifx-dock .aifx-dock-row { gap: 11px; }
+      #${APP_ID} .aifx-dock .aifx-dock-pair { gap: 6px; }
+      #${APP_ID} .aifx-dock .aifx-dock-label { font-size: 11px; color: #a9a9a9; }
+      #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select {
+        flex: 0 1 134px; width: 134px; min-width: 72px; height: 28px; min-height: 28px; padding: 0 26px 0 8px; box-sizing: border-box;
+        border: 1px solid #343434; border-radius: 6px; background-color: #262626; color: #e9e9e9; font-size: 11px; font-weight: 400;
+      }
+      #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select.aifx-dock-count { flex: none; width: 56px; min-width: 56px; }
+      #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select:disabled { color: #7a7a7a; }
+      #${APP_ID} .aifx-dock .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-seed-lock[data-action="lock-seed"] {
+        height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 400;
+      }
+      #${APP_ID} .aifx-dock .aifx-primary { height: 32px; min-height: 32px; min-width: 104px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 600; }
+      #${APP_ID} .aifx-dock .aifx-dock-row2 { min-height: 28px; }
+      #${APP_ID} .aifx-dock .aifx-dock-note { color: #7a7a7a; font-size: 11px; }
+      #${APP_ID} .aifx-dock .aifx-material-board { gap: 10px; padding-top: 10px; border-top: 1px solid #2c2c2c; }
+      #${APP_ID} .aifx-dock .nf-upload-dropzone.aifx-reference-zone.aifx-material-add {
+        width: 87px !important; min-width: 87px !important; height: 59px !important; min-height: 59px !important;
+        border: 1px dashed #4f4f4f !important; border-radius: 8px !important; background: #202020 !important;
+      }
+      #${APP_ID} .aifx-dock .aifx-material-add .nf-upload-dropzone__title { font-size: 11px !important; font-weight: 400 !important; color: #adadad !important; }
+      #${APP_ID} .aifx-dock .aifx-material-tile { width: 59px; height: 59px; }
+      #${APP_ID} .aifx-dock .aifx-dock-prompt { border: 1px solid #353535; border-radius: 8px; background: #202020; }
+      #${APP_ID} .aifx-dock .aifx-dock-prompt-head { height: 34px; padding: 0 14px; border-bottom: 1px solid #353535; font-size: 11px; font-weight: 500; color: #9f9f9f; }
+      #${APP_ID} .aifx-dock textarea.aifx-prompt-input { padding: 12px 14px; font-size: 12px; color: #c9c9c9; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
         width: calc(var(--aifx-res-w) - 10px);
@@ -1507,20 +1537,24 @@
           <section class="aifx-candidates" data-candidates hidden></section>
           <section class="aifx-dock" data-dock>
             <div class="aifx-dock-row">
-              <span class="aifx-dock-pair" data-source-kind-row hidden>
+              <span class="aifx-dock-pair" data-source-kind-row>
                 <span class="aifx-dock-label">素材</span>
                 <select class="aifx-select" data-source-kind title="软件按放进来的素材自己认：一张图 = 在图上做特效；动作视频 = 生成一层跟着动作走的特效，原视频不会被画进去；黑底特效 = 把这段特效换成别的材质。视频认错了可以在这里改。">
+                  <option value="" disabled>未放素材</option>
                   <option value="icon">一张图（按描述做特效）</option>
                   <option value="motion">动作视频（出跟随特效层）</option>
                   <option value="clip">黑底特效（换材质）</option>
                 </select>
               </span>
-              <span class="aifx-dock-label">数量</span>
-              <input class="aifx-slider" data-action="candidates" type="range" min="1" max="4" value="2">
-              <div class="aifx-value" data-candidates-value>2</div>
-              <span class="aifx-dock-pair" data-icon-row hidden>
+              <span class="aifx-dock-pair">
+                <span class="aifx-dock-label">数量</span>
+                <select class="aifx-select aifx-dock-count" data-action="candidates" title="一次生成几个，各自成为资源列表里的一条">
+                  <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
+                </select>
+              </span>
+              <span class="aifx-dock-pair" data-icon-row>
                 <span class="aifx-dock-label">动作</span>
-                <select class="aifx-select" data-icon-motion title="软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"></select>
+                <select class="aifx-select" data-icon-motion title="素材是一张图时用：软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"><option value="">自动（按一句话挑）</option></select>
                 <button class="aifx-button aifx-dock-button" data-action="tune-icon-motion" type="button" title="在模板制作里打开这个动作，拉滑块、改轮廓细调，再回来生成">精调</button>
               </span>
               <span class="aifx-dock-spacer"></span>
@@ -4689,7 +4723,7 @@
       refreshUi()
     })
     refs.seedLock?.addEventListener('click', toggleSeedLock)
-    refs.candidateCount?.addEventListener('input', () => {
+    refs.candidateCount?.addEventListener('change', () => {
       state.candidateCount = Number(refs.candidateCount.value) || 1
       refreshUi()
     })
@@ -4847,15 +4881,16 @@
     put(refs.sendResultSkeleton, 'hidden', !(state.result && state.resultFrames.length && state.selectedCandidate >= 0))
     put(refs.sendResultSkeleton, 'disabled', state.isGenerating)
     put(refs.tuneIconMotion, 'disabled', state.isGenerating || !(state.icon && state.icon.pick && state.icon.pick.route === 'lib'))
+    if (refs.candidateCount && refs.candidateCount.value !== String(state.candidateCount || 2)) refs.candidateCount.value = String(state.candidateCount || 2)
     // 百分比是相对素材自己的像素说的（和视频版块一样）：自动适配时就是「整幅放进画板」的那个比例
     put(refs.boardZoomValue, 'textContent', Math.round((state.boardFit || 1) * state.boardZoom * 100) + '%')
     putAttr(refs.boardFit, 'data-active', state.boardZoom === 1 ? '1' : '0')
     if (refs.sourceKindRow && refs.sourceKind) {
-      put(refs.sourceKindRow, 'hidden', !state.source)
+      put(refs.sourceKindRow, 'hidden', false)
       // 图只能是图，视频只能在「动作视频 / 黑底特效」里改
       for (const option of Array.from(refs.sourceKind.options)) put(option, 'disabled', state.icon ? option.value !== 'icon' : option.value === 'icon')
-      put(refs.sourceKind, 'value', state.icon ? 'icon' : state.motion ? 'motion' : 'clip')
-      put(refs.sourceKind, 'disabled', state.isGenerating || Boolean(state.icon))
+      put(refs.sourceKind, 'value', !state.source ? '' : state.icon ? 'icon' : state.motion ? 'motion' : 'clip')
+      put(refs.sourceKind, 'disabled', state.isGenerating || Boolean(state.icon) || !state.source)
     }
     if (refs.boardView) {
       // 图：特效叠在图上 / 只看特效那一层；黑底特效动画：和原素材并排 / 只看结果
@@ -4886,6 +4921,8 @@
     if (refs.templateDetected) {
       put(refs.templateDetected, 'textContent', state.icon
         ? iconPickLabel()
+        : !state.source
+          ? '等待素材'
         : state.motion
           ? '已认成动作视频：生成的是只含特效的一层'
         : state.source && state.shapeAuto
@@ -4893,8 +4930,8 @@
           : '')
     }
     if (refs.iconRow && refs.iconMotion) {
-      put(refs.iconRow, 'hidden', !state.icon)
-      put(refs.iconMotion, 'disabled', state.isGenerating)
+      put(refs.iconRow, 'hidden', false)
+      put(refs.iconMotion, 'disabled', state.isGenerating || !state.icon)
       const FX = window.NovaFlowFxMaker
       // 列表只在效果库加载好以后填一次；每次刷新只对当前值
       if (state.icon && FX && refs.iconMotion.getAttribute('data-filled') !== '1') {
