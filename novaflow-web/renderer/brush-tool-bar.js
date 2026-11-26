@@ -156,6 +156,7 @@
   }
 
   function sync() {
+    if (!doc.body) return // 这个脚本在 <head> 里加载：页面主体还没出来时什么都不做
     const next = hosts.find((h) => { try { return h.active() } catch { return false } }) || null
     if (!next) {
       if (bar && !bar.hidden) bar.hidden = true
@@ -207,7 +208,7 @@
   let queued = false
   try {
     new root.MutationObserver(() => {
-      if (queued) return
+      if (queued || !doc.body) return
       const need = (!host && (cutout.panel() || doc.body.getAttribute('data-nf-ve-masking') === '1')) || (host && !host.active())
       if (!need) return
       queued = true
