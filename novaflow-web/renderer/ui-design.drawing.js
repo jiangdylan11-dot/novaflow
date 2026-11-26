@@ -28,7 +28,8 @@
 
   const drawing = () => root.__NovaFlowArtGenerate
 
-  const isActive = () => Boolean(root.document?.body?.classList.contains('novaflow-primary-target-art') && root.document.querySelector('[data-novaflow-art-ui-host="1"]'))
+  // true while 生图 is in UI 设计 mode (the unseen 绘图 | UI pair is on UI); the page itself is one
+  const isActive = () => Boolean(root.document?.body?.classList?.contains('novaflow-primary-target-art') && root.document.querySelector('[data-novaflow-art-ui-host="1"]'))
 
   function shouldPrepare({ state, references } = {}) {
 
@@ -247,7 +248,15 @@
 
       message.textContent = '已加入参考图，编辑布局会同步更新'
 
-      if (explicit) show(false)
+      if (explicit) {
+
+        show(false)
+
+        // a layout picture is a UI 设计 reference: 生成布局图 turns that mode on
+
+        if (!isActive()) root.NovaFlowArtUiDesignMode?.set?.(true)
+
+      }
 
     }
 
@@ -346,13 +355,17 @@
 
       if (!generate || leftHost.getAttribute('data-psd-fusion-ui') !== '1' ||
 
-          [...leftHost.querySelectorAll('[data-novaflow-spine-split-control-category]')].some(node => !['generate', 'split'].includes(node.getAttribute('data-novaflow-spine-split-control-category'))) ||
-
           !doc.getElementById('novaflow-spine-split-workspace-content')) return
 
       if (!section.isConnected || section.previousElementSibling !== generate) generate.after(section)
 
-      if (!started && drawing()) { started = true; drawing().activate(drawing().state.running ? undefined : 'img2img') }
+      // UI 设计 is a 生图 mode now: its dock opens when the mode is switched on, not on entering the page.
+
+      const uiMode = isActive()
+
+      if (uiMode && !started && drawing()) drawing().activate(drawing().state.running ? undefined : 'img2img')
+
+      started = uiMode
 
       layers?.sync()
 
@@ -543,6 +556,8 @@
 
     const selected = selection === undefined ? mounted?.editor?.getSelection?.() : selection
 
+    // No block picked in 布局编辑: "只修改… / 其余不变" edits the whole reference and keeps the rest
+    // (it used to be refused). A picked block still bounds the edit to that block.
     const editRegion = (state.provider || 'local') === 'local' && intent === 'iteration' ? selectedEditRegion(selected) : null
 
     if (editRegion) {
@@ -705,9 +720,7 @@
 
       if (!input.prompt.trim() && !input.references.length) throw new Error('请输入设计需求或添加参考图')
 
-      if (input.generationIntent === 'iteration' && input.targetEngine !== 'qwen-2.1') throw new Error('当前生成方式不支持原生局部选区；任务未提交，不会退为全图编辑')
 
-      if (input.targetEngine === 'qwen-2.1' && input.generationIntent === 'iteration' && !input.editRegion) throw new Error('请先在布局编辑中选中要修改的区域；局部修改不会改成全图生成')
 
       const keys = ['mode', 'provider', 'cloudImageModel', 'width', 'height', 'count', 'nsfw', 'randomSeed', 'seed', 'loras', 'samplingOverrides', 'localTextQuality', 'localEditStrength', 'localQwen21Variant', 'negativePrompt', 'gptQualityImg2img', 'gptQualityTxt2img', 'gptSize', 'gptCustomWidth', 'gptCustomHeight', 'googleAspectRatioImg2img', 'googleAspectRatioTxt2img', 'googleResolution']
 
@@ -729,7 +742,7 @@
 
         const compiled = root.NovaFlowUiDesignPromptPipeline.compileQwenPlan(result, input)
 
-        const partial = compiled.plan.visualMode === 'partial' || compiled.plan.layoutMode === 'partial' || input.generationIntent === 'iteration'
+        const partial = !!input.editRegion && (compiled.plan.visualMode === 'partial' || compiled.plan.layoutMode === 'partial' || input.generationIntent === 'iteration')
 
         if (partial && !input.editRegion) throw new Error('请先在布局编辑中选中要修改的区域')
 
@@ -750,6 +763,11 @@
         state.uiRunIntent = partial ? 'iteration' : compiled.plan.visualMode === 'theme-redesign' ? 'redesign' : compiled.plan.visualMode === 'create' ? 'redesign' : 'style-transfer'
 
         if (nativeEdit) { state.uiPreserveLayout = true; state.uiLayoutMode = 'partial' }
+        else {
+          // "只修改… / 其余不变" with no block picked: a whole-picture edit that keeps the rest
+          if (state.uiLayoutMode === 'partial') state.uiLayoutMode = 'preserve'
+          if (input.generationIntent === 'iteration') { state.uiRunIntent = 'style-transfer'; state.uiPreserveLayout = true }
+        }
 
         const styleSamples = root.NovaFlowUiDesignStyleReference;
 

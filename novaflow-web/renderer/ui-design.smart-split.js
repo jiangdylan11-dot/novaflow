@@ -15,7 +15,8 @@
     return dataUrl ? { ...context, originalDataUrl: dataUrl } : null
   }
   function mount({ leftHost, store, onOpen }) {
-    if (root.NovaFlowUiSplitV2?.mount) return root.NovaFlowUiSplitV2.mount({ leftHost, store, onOpen })      // 粗拆 / 细拆
+    // 界面拆分 / 对象拆分 are rows of the drawing column's 拆图 group now; no card of its own
+    if (root.NovaFlowUiSplitV2?.run) return { sync() {}, destroy() {} }
     const doc = leftHost.ownerDocument, accordion = root.NovaFlowLeftPanelAccordion
     let sessions = sessionsByDocument.get(doc)
     if (!sessions) { sessions = { candidates: new Map(), hashes: new Map() }; sessionsByDocument.set(doc, sessions) }

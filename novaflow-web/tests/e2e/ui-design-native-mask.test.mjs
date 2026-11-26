@@ -69,10 +69,10 @@ test('selected block geometry is validated and normalized from the actual layout
  assert.throws(()=>e.adapter.selectedEditRegion({...selected(),node:{data:{canvasSize:{width:Infinity,height:1280}}}}),/区域/);
  for(const block of [{x:-1,y:0,width:10,height:10},{x:0,y:0,width:721,height:10},{x:0,y:0,width:720,height:1280},{x:0,y:0,width:0,height:10}])assert.throws(()=>e.adapter.selectedEditRegion({...selected(),block}),/区域/);
 });
-test('explicit partial request with no selected block fails before optimizer, uploads or GPU dispatch',async()=>{
+test('explicit partial request with no selected block runs as a whole-picture edit with no native mask',async()=>{
  const e=environment({qwen:true});e.state.prompt='只替换剑图标，其他不变';
- await e.run();assert.equal(e.failures.length,1);assert.match(e.failures[0],/选中/);
- assert.equal(e.calls.includes('optimize'),false);assert.equal(e.uploads.length,0);assert.equal(e.builds.length,0);
+ await e.run();assert.deepEqual(e.failures,[]);assert.ok(e.builds.length>0);
+ const args=e.builds[0];assert.equal(args[8].uiLayoutMode,'preserve');assert.equal(args[8].uiRunIntent,'style-transfer');assert.equal(args[10].uiNativeEdit,undefined);
 });
 test('drawing batch reads mounted selection, excludes guide bitmap and carries native region and stable base role',async()=>{
  const refs=[{id:'guide',uiLayoutId:'guide-id',role:'layout',dataUrl:'data:image/png;base64,guide'},{id:'actual-screen',role:'layout',dataUrl:'data:image/png;base64,screen'},{id:'art-language',role:'style',dataUrl:'data:image/png;base64,style'}];
@@ -114,9 +114,9 @@ test('mounted selection is bound to image bytes and output canvas until explicit
  e.workbenchOptions.onSelectionChange();await e.run();assert.equal(e.builds.length,2);
  e.state.width=1440;e.state.height=2560;assert.throws(()=>e.adapter.inputFor({state:e.state,references:refs,referenceLimit:10}),/尺寸|重新选/);
 });
-test('local wording and layout iterations without a selection cannot silently use a whole-image fallback',async()=>{
+test('local wording and layout iterations without a selection keep the layout and never carry a native mask',async()=>{
  for(const prompt of ['局部替换按钮','局部修改光影','edit selected button','人物缩小20%，其他不变']){
-  const e=environment({qwen:true});e.state.prompt=prompt;await e.run();assert.match(e.failures.at(-1),/选中/);assert.equal(e.calls.includes('optimize'),false);assert.equal(e.uploads.length,0);assert.equal(e.builds.length,0);
+  const e=environment({qwen:true});e.state.prompt=prompt;await e.run();assert.deepEqual(e.failures,[]);assert.ok(e.builds.length>0);assert.equal(e.builds[0][8].uiLayoutMode,'preserve');assert.equal(e.builds[0][8].uiPreserveLayout,true);assert.equal(e.builds[0][10].uiNativeEdit,undefined);
  }
  const e=environment({qwen:true});e.state.prompt='局部调整按钮';e.state.width=721;e.state.height=1280;assert.throws(()=>e.adapter.inputFor({state:e.state,references:e.references,referenceLimit:10,selection:selected()}),/尺寸/);
 });
@@ -192,7 +192,7 @@ test('affirmative whole-theme changes preserve functional layout without being m
  for(const prompt of ['整屏重做为珊瑚贝壳世界，其他功能布局保持不变','将整个界面重新设计成海底游戏，其余位置和数值不变','换成珊瑚主题，其他功能保持不变']){
   const e=environment({qwen:true});e.state.prompt=prompt;const p=await e.adapter.prepare({state:e.state,references:e.references,referenceLimit:10});assert.equal(p.uiPlan.visualMode,'theme-redesign');assert.equal(p.nativeEdit,null);assert.equal(p.state.uiRunIntent,'redesign');
  }
- const e=environment({qwen:true});e.state.prompt='只替换按钮为珊瑚主题，其他不变';await e.run();assert.match(e.failures.at(-1),/选中/);assert.equal(e.builds.length,0);
+ const e=environment({qwen:true});e.state.prompt='只替换按钮为珊瑚主题，其他不变';await e.run();assert.deepEqual(e.failures,[]);assert.equal(e.builds[0][8].uiRunIntent,'style-transfer');assert.equal(e.builds[0][10].uiNativeEdit,undefined);
 });
 
 test('all reference declaration aliases reject changing the selected base until the user reselects',async()=>{

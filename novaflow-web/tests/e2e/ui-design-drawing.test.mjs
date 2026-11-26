@@ -83,9 +83,10 @@ test('single UI reference follows its layout role despite a wrong AI plan',async
   assert.throws(()=>e.sandbox.NovaFlowUiDesignPromptPipeline.normalizeQwenPlan(null,{references:refs,prompt:'参考图1，人物缩小20%，其余布局一样。'}),/规划不完整/);
 });
 
-test('Qwen layout iteration without selected native bounds is rejected before optimization',async()=>{
+test('Qwen layout iteration without a picked block edits the whole reference and keeps the rest',async()=>{
   const e=environment({qwen:true});e.state.prompt='人物缩小20%，符号区上移，其他不变';await e.run();
-  assert.match(e.failures.at(-1),/选中/);assert.equal(e.calls.includes('optimize'),false);assert.equal(e.uploads.length,0);assert.equal(e.builds.length,0);
+  assert.deepEqual(e.failures,[]);assert.ok(e.builds.length>0);
+  const args=e.builds[0];assert.equal(args[8].uiLayoutMode,'preserve');assert.equal(args[8].uiRunIntent,'style-transfer');assert.equal(args[8].uiPreserveLayout,true);assert.equal(args[10].uiNativeEdit,undefined);
 });
 
 test('Qwen sends the second layout image first and retains the style image in native inputs',async()=>{
@@ -425,12 +426,12 @@ test('full UI redesign keeps the original instruction even when optimization car
   assert.match(e.builds[0][4],/全部视觉元素都要重新设计/);
 });
 
-test('unsupported local editing is rejected without a whole-image fallback',async()=>{
+test('local wording on an engine without native regions runs as a whole-picture edit that keeps the rest',async()=>{
   const e=environment({references:[{dataUrl:'data:image/png;base64,ref'}]});
   e.state.prompt='只修改旋转按钮颜色，其他保持不变';
   await e.run();
-  assert.match(e.failures.at(-1),/不支持原生局部|不会退为全图/);
-  assert.equal(e.builds.length,0);assert.equal(e.uploads.length,0);assert.equal(e.calls.includes('optimize'),false);
+  assert.deepEqual(e.failures,[]);
+  assert.ok(e.builds.length>0);assert.match(String(e.builds[0][4]),/局部修改|只修改/);
 });
 test('style changes preserve the layout and content instead of becoming a theme redesign',async()=>{
   const e=environment({references:[{dataUrl:'data:image/png;base64,ref'}],optimize:async()=>({prompt:'[布局与功能]错误的3列4行\n[区域设计]不应引入的新人物\n[视觉规范]手绘水彩纸纹'})});

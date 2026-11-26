@@ -393,7 +393,9 @@
   function locateHosts(documentRef = root?.document) {
     if (!documentRef) return { active: false, leftHost: null, workspaceHost: null }
     const body = documentRef.body
-    const leftHost = documentRef.querySelector?.('[data-novaflow-art-ui-host="1"]') || null
+    // 绘图 and UI are one page: 布局编辑 and the UI layer bar live in the left column in
+    // either generation mode. The same node carries one attribute or the other.
+    const leftHost = documentRef.querySelector?.('[data-novaflow-art-ui-host="1"], [data-novaflow-art-drawing-host="1"]') || null
     const leftColumn = documentRef.querySelector?.('[data-novaflow-left-column="1"]') || null
     const workspaceHost = leftColumn ? findMainWorkspace(leftColumn, documentRef) : null
     const active = Boolean(
@@ -1191,11 +1193,14 @@
 
   function mountUi(hosts = locateHosts()) {
     if (!hosts.active || !root.NovaFlowUiDesignDrawing) return false
-    if (mounted && mounted.leftHost === hosts.leftHost) { mounted.handle.sync(); return true }
+    // the body flag means "UI 设计 mode is on" (export and the dock read it), not "mounted"
+    const uiMode = hosts.leftHost.getAttribute?.('data-novaflow-art-ui-host') === '1'
+    const flag = () => { if (uiMode) root.document.body.setAttribute(ACTIVE_ATTRIBUTE, '1'); else root.document.body.removeAttribute(ACTIVE_ATTRIBUTE) }
+    if (mounted && mounted.leftHost === hosts.leftHost) { flag(); mounted.handle.sync(); return true }
     unmountUi()
     const activeStore = ensureStore()
     if (!activeStore) return false
-    root.document.body.setAttribute(ACTIVE_ATTRIBUTE, '1')
+    flag()
     const handle = root.NovaFlowUiDesignDrawing.mount({ leftHost: hosts.leftHost, store: activeStore, getSessionToken: readClientSessionToken })
     mounted = { leftHost: hosts.leftHost, workspaceHandle: handle.workspaceHandle, inspectorHandle: handle.inspectorHandle, handle }
     return true

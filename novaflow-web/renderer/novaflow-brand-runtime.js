@@ -58655,13 +58655,15 @@
     const pairLabels = buttons.map((button) => normalizeText(button?.textContent || ""));
     const animationPair = isAiSequenceSecondaryGroup(pairLabels);
     // 特效 has no 粒子特效 / AI特效 switch either (2026-10-16): same invisible group
-    const hiddenPair = animationPair || pairLabels.join("|") === "\u7c92\u5b50\u7279\u6548|AI\u7279\u6548";
+    // 美工 has no 绘图 | UI switch either (2026-11-26): one page, UI 设计 is a 生图 mode
+    const artPair = pairLabels.join("|") === ART_DRAWING_SECONDARY_GROUP_KEY;
+    const hiddenPair = animationPair || artPair || pairLabels.join("|") === "\u7c92\u5b50\u7279\u6548|AI\u7279\u6548";
     nfSetStyleIfChanged(group, "opacity", hiddenPair ? "0" : "", hiddenPair ? "important" : "");
     nfSetStyleIfChanged(group, "pointer-events", hiddenPair ? "none" : "", hiddenPair ? "important" : "");
     nfSetStyleIfChanged(group, "clip-path", hiddenPair ? "inset(100%)" : "", hiddenPair ? "important" : "");
     // the AI rows keep their place while React still shows them (音视 -> 动画 renders the
     // 骨骼 page asynchronously); the mount observer re-runs this pass when the 骨骼 rows land
-    const secondaryCollapsed = animationPair && animationWantedSecondaryLabel() !== "AI序列动画" && !areAiAnimationRowsShown();
+    const secondaryCollapsed = artPair || (animationPair && animationWantedSecondaryLabel() !== "AI序列动画" && !areAiAnimationRowsShown());
     const desiredContentTop = Math.round(secondaryCollapsed ? top : top + shellHeight + SECONDARY_TO_CONTENT_GAP);
     // Inline, because the group's padding and the pills' radius are each set
     // by more than one stylesheet rule and the last one kept winning. This is
@@ -80187,10 +80189,6 @@
       #${ART_GENERATE_WORKSPACE_ID} button {
         -webkit-app-region: no-drag;
       }
-      body[data-novaflow-ui-design-active="1"] .novaflow-art-generate-top {
-        visibility: hidden !important;
-        pointer-events: none !important;
-      }
       .novaflow-art-generate-top {
         grid-row: 1;
         grid-column: 1;
@@ -83143,15 +83141,37 @@
   }
 
   function renderArtGenerateTopBar() {
-    // UI design chooses the generation path from its references automatically.
-    if (window.NovaFlowUiDesignDrawing?.isActive?.()) {
-      return createArtEl("div", { className: "novaflow-art-generate-top" });
-    }
+    // 绘图 and UI are one page: UI 设计 is the third generation mode (it reads its
+    // route from the references, so 文生图 / 图生图 are both off while it is on).
     return createArtEl("div", { className: "novaflow-art-generate-top" }, [
       renderArtGenerateModeButton("txt2img"),
-      renderArtGenerateModeButton("img2img")
+      renderArtGenerateModeButton("img2img"),
+      renderArtGenerateModeButton("ui")
     ]);
   }
+
+  // The React 绘图 | UI pair stays in the document, unseen: it holds which mode is on,
+  // and 桃子 and the bridges keep switching through it.
+  function setArtGenerateUiDesignMode(on) {
+    const want = on ? "UI" : normalizeText(ART_DRAWING_SECONDARY_LABEL);
+    const entry = Array.from(document.querySelectorAll('[data-novaflow-secondary-entry="1"]'))
+      .find((node) => node instanceof HTMLElement && normalizeText(node.textContent || "") === want);
+    if (!(entry instanceof HTMLElement)) return false;
+    if (Boolean(window.NovaFlowUiDesignDrawing?.isActive?.()) === Boolean(on)) return true;
+    const rect = entry.getBoundingClientRect();
+    const init = { bubbles: true, cancelable: true, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2, button: 0, pointerId: 1, pointerType: "mouse", isPrimary: true };
+    ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach((type) => {
+      entry.dispatchEvent(type.startsWith("pointer") ? new PointerEvent(type, init) : new MouseEvent(type, init));
+    });
+    // React commits the switch after this call: draw the dock again once the mode has really changed
+    const redraw = (left) => {
+      if (Boolean(window.NovaFlowUiDesignDrawing?.isActive?.()) === Boolean(on)) { renderArtGenerateSurfaces({ forceBottom: true }); return; }
+      if (left > 0) window.requestAnimationFrame(() => redraw(left - 1));
+    };
+    window.requestAnimationFrame(() => redraw(30));
+    return true;
+  }
+  window.NovaFlowArtUiDesignMode = Object.freeze({ set: setArtGenerateUiDesignMode });
 
   function renderArtGenerateProviderButton(provider, label) {
     return createArtEl("button", {
@@ -83188,7 +83208,14 @@
   }
 
   function setArtGenerateMode(mode) {
+    if (mode === "ui") {
+      if (window.NovaFlowUiDesignDrawing?.isActive?.()) return;
+      ART_GENERATE_STATE.error = "";
+      setArtGenerateUiDesignMode(true);
+      return;
+    }
     if (mode !== "img2img" && mode !== "txt2img") return;
+    if (window.NovaFlowUiDesignDrawing?.isActive?.()) setArtGenerateUiDesignMode(false);
     ART_GENERATE_STATE.mode = mode;
     ART_GENERATE_STATE.error = "";
     renderArtGenerateSurfaces({ forceBottom: true });
@@ -83200,7 +83227,7 @@
     return createArtEl("button", {
       type: "button",
       className: "novaflow-art-generate-mode-chip",
-      "data-active": ART_GENERATE_STATE.mode === mode ? "1" : "0",
+      "data-active": (window.NovaFlowUiDesignDrawing?.isActive?.() ? mode === "ui" : ART_GENERATE_STATE.mode === mode) ? "1" : "0",
       "data-novaflow-art-generate-mode": mode,
       onpointerdown: (event) => {
         if (event.button && event.button !== 0) return;
@@ -83213,7 +83240,7 @@
         event.stopPropagation();
         setArtGenerateMode(mode);
       }
-    }, artGenerateModeTitle(mode));
+    }, mode === "ui" ? "UI 设计" : artGenerateModeTitle(mode));
   }
 
   function formatArtGenerateNumberValue(value, options = {}) {

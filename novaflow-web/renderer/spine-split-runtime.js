@@ -965,8 +965,9 @@
         ? rawTarget.parentElement
         : null
     if (!(target instanceof Element)) return null
+    // the 绘图 | UI pair is unseen now (UI 设计 is a 生图 mode); it is still switched through
     const button = target.closest('button,[role="button"]')
-    if (!(button instanceof HTMLElement) || !isVisibleElement(button)) return null
+    if (!(button instanceof HTMLElement)) return null
     const label = textOf(button)
     if (label !== CN_UI_TAB && label !== CN_DRAWING_TAB) return null
     const rect = button.getBoundingClientRect()
@@ -982,7 +983,6 @@
     const alreadyActive = button.getAttribute('data-novaflow-secondary-active') === '1' || button.getAttribute('aria-pressed') === 'true'
     if (alreadyActive && isMountedCardVisible()) return true
     const token = ++artSecondarySwitchToken
-    if (label === CN_DRAWING_TAB) resetSplitDrawingCategoriesForEntry()
     // Both tabs use the same canvas and resource column. Handoff the sidebar after
     // React commits, before paint; tearing down the shared surfaces exposes fallback
     // geometry and a frame of the previous tab's controls.
@@ -992,6 +992,7 @@
       if (!visibleArtHostBySelector(selector)) return
       mount()
       window.NovaFlowUiDesignBridge?.sync?.()
+      // back from UI 设计 with 生图 folded: the dock stays shut
       if (label === CN_DRAWING_TAB && !splitDrawingCategoryExpanded.generate) window.__NovaFlowArtGenerate?.deactivate?.()
       syncSplitWorkspace()
     })
@@ -12353,13 +12354,14 @@
     return { sourceResourceId: resource.id, setId: set.id, layerCount: set.parts.length }
   }
   function isUiLayerProjectImportFile(file) {
-    return !!(file && /\.json$/i.test(file.name || '') && window.NovaFlowUiDesignLayers && document.body?.classList.contains('novaflow-primary-target-art') && document.querySelector('[data-novaflow-art-ui-host="1"]'))
+    return !!(file && /\.json$/i.test(file.name || '') && window.NovaFlowUiDesignLayers && isUiLayerMode())
   }
 
   const uiLayerStateListeners = new Set()
   let uiLayerMutation = null, uiLayerGeneration = null
   function isUiLayerMode() {
-    return !!(document.body?.classList.contains('novaflow-primary-target-art') && document.querySelector('[data-novaflow-art-ui-host="1"]'))
+    // one 美工 page: UI layers are edited the same in either generation mode
+    return !!(document.body?.classList.contains('novaflow-primary-target-art') && document.querySelector(`${ART_DRAWING_HOST_SELECTOR}, ${ART_UI_HOST_SELECTOR}`))
   }
   function uiLayerProjectForSet(set, parts) {
     const size = sourceCanvasSizeSync(null)
@@ -12389,7 +12391,9 @@
     const fit = Array.from(overlay.querySelectorAll('button')).find(node => node.textContent.trim() === '自动适配'), fitBox = fit?.parentElement?.getBoundingClientRect()
     const left = tabs ? tabs.right - frame.left + 12 : 112, right = fitBox && fitBox.width < frame.width / 2 ? fitBox.left - frame.left - 12 : frame.width - 136
     const center = frame.width / 2, available = Math.max(0, 2 * Math.min(center - left, right - center))
-    Object.assign(host.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', top: '7px', width: available + 'px', height: '38px', zIndex: '7', pointerEvents: 'none', minWidth: '0', display: state.activePartId && available > 48 ? 'flex' : 'none', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' })
+    // 生图 open: 文生图 | 图生图 | UI 设计 sit in the middle of this row, so the layer bar takes the row under them
+    const modes = document.querySelector('#novaflow-art-generate-workspace .novaflow-art-generate-top'), modesBox = modes instanceof HTMLElement && isVisibleElement(modes) ? modes.getBoundingClientRect() : null
+    Object.assign(host.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', top: (modesBox ? Math.round(modesBox.bottom - frame.top + 6) : 7) + 'px', width: available + 'px', height: '38px', zIndex: '7', pointerEvents: 'none', minWidth: '0', display: state.activePartId && available > 48 ? 'flex' : 'none', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' })
     return host
   }
   function assertUiLayerMutation(part, allowUnlock) {
@@ -13888,6 +13892,8 @@
       icon: 'layer-group',
       items: [
         { action: 'split', label: '一键拆图（骨骼动画）', style: { gridColumn: '1 / -1', height: '34px' } },
+        { action: 'uiSplitCoarse', label: '界面拆分', title: '把画板上的 UI 原图拆成图层：背景、面板、按钮、图标、角色各一层' },
+        { action: 'uiSplitFine', label: '对象拆分', title: '把图层列表里选中的图层再拆细：边框、主体、文字各一层' },
         { action: 'penCutout', label: '钢笔抠图', title: '使用可调曲线的钢笔闭合路径精准分割图层；右键拖动画布，滚轮缩放，Esc 退出' },
         { action: 'cutout', label: '智能抠图', title: '绘制遮罩区域后执行对象提取；工具条上打开「补全」会补全被遮挡的部分并修复底图；右键拖动画布，滚轮缩放，Esc 退出' }
       ]
@@ -14280,10 +14286,8 @@
   }
 
   function splitDrawingSectionsForHost(host) {
-    // UI design shares the generation controls, not Drawing's editing tools.
-    return host?.matches?.(ART_UI_HOST_SELECTOR)
-      ? splitDrawingControlSections.filter((section) => section.id === 'generate')
-      : splitDrawingControlSections
+    // 绘图 and UI 设计 are one page: the same groups whichever generation mode is on.
+    return splitDrawingControlSections
   }
 
   function splitDrawingCategoryDomMatchesState(root) {
@@ -14546,9 +14550,6 @@
 
   function splitEditorContentMounted(root) {
     if (!root || !root.querySelector) return false
-    if (root.matches?.(ART_UI_HOST_SELECTOR)) {
-      return !!root.querySelector(`[${CONTROL_CATEGORY_ATTR}="generate"]`)
-    }
     const text = textOf(root)
     const hasCategoryLayout = !!root.querySelector(`[${CONTROL_CATEGORY_ATTR}="edit"]`) && !!root.querySelector(`[${CONTROL_CATEGORY_ATTR}="split"]`)
     const hasSplitControl = text.includes(CN_ONE_CLICK_SPLIT) || !!root.querySelector(`button[${CONTROL_ACTION_ATTR}="split"]`)
@@ -31615,6 +31616,7 @@
 
   function runSplitControlAction(action, options = {}) {
     if (action === 'poseReference') return window.NovaFlowPoseReferenceTool?.open?.()
+    if (action === 'uiSplitCoarse' || action === 'uiSplitFine') return window.NovaFlowUiSplitV2?.run?.(action === 'uiSplitCoarse' ? 'coarse' : 'fine', setMessage)
     if (isMaskStencilActive()) resetMaskStencil({ silent: true, render: false })
     
     if (guardPendingSourceDataUrl(action)) return null

@@ -50,6 +50,10 @@ const shortRequest='参考 @参考图1 的布局，换一个中国风主题的�
 const refs=[{id:'screen',role:'reference',dataUrl:'data:image/png;base64,original-screen'}];
 const becomeDrawing=e=>{e.sandbox.document.body.classList.contains=label=>label==='novaflow-primary-target-art';e.sandbox.document.querySelector=()=>null;};
 const themePlan={version:1,layoutMode:'preserve',layoutReference:1,visualMode:'theme-redesign',references:[{index:1,role:'layout'}],layoutChanges:[],preserve:['符号区5列3行，共15格','保留3个奖池的信息层级','底部操作控件功能不变']};
+function planFor(refs, patch={}) {
+  return {version:1,layoutMode:refs.length ? 'preserve' : 'create',layoutReference:refs.length ? 1 : 0,
+    visualMode:'theme-redesign',references:refs.map((r,i)=>({index:i+1,role:r.role === 'style' ? 'style' : r.role === 'layout' ? 'layout' : 'combined'})),layoutChanges:[],preserve:[],...patch};
+}
 test('the real short layout/theme request in Drawing dispatches the existing UI compiler before upload',async()=>{
  const e=environment({ui:false,qwen:true,references:refs,optimize:async()=>({prompt:shortRequest,uiPlan:themePlan})});becomeDrawing(e);e.state.prompt=shortRequest;e.state.count=1;
  await e.run();assert.deepEqual(e.failures,[]);assert.equal(e.calls.filter(x=>x==='optimize').length,1);assert.equal(e.calls.includes('drawing-quality'),false);
@@ -77,6 +81,6 @@ test('page switches during preparation reject the stale request before uploading
  assert.match(e.failures.at(-1),/页面已切换/);assert.equal(e.uploads.length,0);assert.equal(e.builds.length,0);assert.equal(e.calls.includes('/prompt'),false);
  }
 });
-test('UI local editing still requires a selected native region even when the prompt mentions a new theme',async()=>{
- const e=environment({qwen:true,references:refs});e.state.prompt='局部修改老虎机按钮，换成中国风主题，其他布局不变';await e.run();assert.match(e.failures.at(-1),/选中/);assert.equal(e.calls.includes('optimize'),false);assert.equal(e.uploads.length,0);assert.equal(e.builds.length,0);
+test('UI local wording with no picked block edits the whole reference instead of being refused, even when the prompt mentions a new theme',async()=>{
+ const e=environment({qwen:true,references:refs});e.state.prompt='局部修改老虎机按钮，换成中国风主题，其他布局不变';await e.run();assert.deepEqual(e.failures,[]);assert.ok(e.builds.length>0);assert.equal(e.builds[0][8].uiLayoutMode,'preserve');assert.equal(e.builds[0][10].uiNativeEdit,undefined);
 });

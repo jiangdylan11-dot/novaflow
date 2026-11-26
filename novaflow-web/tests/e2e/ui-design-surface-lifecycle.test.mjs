@@ -89,21 +89,19 @@ test('UI uses the ordinary model capacity and sampling while preserving drawing 
   assert.equal(api.localSamplingFor(e.artGenerateModelState(),'img2img').route,'rapid');
 });
 
-test('UI remains mounted with only its generation category, open or collapsed', () => {
+test('the UI 设计 host counts as mounted by the same full category set as 绘图', () => {
   const e = functionsBetween(split, 'splitEditorContentMounted', 'findAiCard', {
     ART_UI_HOST_SELECTOR: '[data-novaflow-art-ui-host="1"]',
     CONTROL_CATEGORY_ATTR: 'category', CONTROL_ACTION_ATTR: 'action',
     CN_ONE_CLICK_SPLIT: '一键拆图', CN_EDIT_MASK: '蒙版编辑', CN_EXPORT_PSD: 'PSD导出', textOf: () => '',
   });
-  for (const open of [false, true]) {
-    const panel = { open };
-    const ui = { matches: () => true, querySelector: selector => selector === '[category="generate"]' ? panel : null };
-    assert.equal(e.splitEditorContentMounted(ui), true);
-    assert.equal(e.splitEditorContentMounted({ ...ui, querySelector: () => null }), false);
+  // one 美工 page: 生图 alone is no longer a whole panel on the UI host
+  assert.equal(e.splitEditorContentMounted({ matches: () => true, querySelector: selector => selector === '[category="generate"]' ? {} : null }), false);
+  for (const ui of [true, false]) {
+    const host = { matches: () => ui, querySelector: selector => ['[category="edit"]','[category="split"]','button[action="export"]'].includes(selector) ? {} : null };
+    assert.equal(e.splitEditorContentMounted(host), true);
+    assert.equal(e.splitEditorContentMounted({ ...host, querySelector: () => null }), false);
   }
-  const drawing = { matches: () => false, querySelector: selector => ['[category="edit"]','[category="split"]','button[action="export"]'].includes(selector) ? {} : null };
-  assert.equal(e.splitEditorContentMounted(drawing), true);
-  assert.equal(e.splitEditorContentMounted({ ...drawing, querySelector: () => null }), false);
 });
 
 test('tab handoff commits the shared surfaces before paint and ignores obsolete switches', () => {
@@ -130,13 +128,19 @@ test('tab handoff commits the shared surfaces before paint and ignores obsolete 
   e.handleArtSecondarySwitchClick({ target: button('UI') });
   visible = 'drawing';
   e.handleArtSecondarySwitchClick({ target: button('绘图') });
+  // UI 设计 is a 生图 mode: going back to 绘图 keeps the open groups; the dock shuts only when 生图 is folded
   frames.shift()();
-  assert.deepEqual(calls, ['reset']);
+  assert.deepEqual(calls, []);
   frames.shift()();
-  assert.deepEqual(calls, ['reset','mount','ui','close-dock','canvas']);
+  assert.deepEqual(calls, ['mount','ui','close-dock','canvas']);
+  calls.length = 0;
+  e.splitDrawingCategoryExpanded.generate = true;
+  e.handleArtSecondarySwitchClick({ target: button('绘图') });
+  frames.shift()();
+  assert.deepEqual(calls, ['mount','ui','canvas']);
 });
 
-test('the UI accordion accepts its reduced category set and detects stale drawing panels', () => {
+test('the UI 设计 host carries the same four groups as 绘图 and detects a stale panel set', () => {
   class Panel {
     constructor(open = false) { this.open = open; }
     querySelector() { return null; }
@@ -148,14 +152,16 @@ test('the UI accordion accepts its reduced category set and detects stale drawin
     splitDrawingCategoryExpanded: { generate: false, edit: false, split: false, enhance: false },
     nfTopbarHelpSplitDebug() {}, nfTopbarHelpDebugNode() {}, splitDrawingAccordionDebugState() {},
   });
-  const panel = new Panel();
-  const ui = { matches: () => true, querySelector: () => panel, querySelectorAll: () => [panel] };
+  assert.deepEqual(e.splitDrawingSectionsForHost({ matches: () => true }).map(section => section.id), ['generate','edit','split','enhance']);
+  const panels = { generate: new Panel(), edit: new Panel(), split: new Panel(), enhance: new Panel() };
+  const ui = { matches: () => true, querySelector: selector => panels[selector.split('"')[1]] || null, querySelectorAll: () => Object.values(panels) };
   assert.equal(e.splitDrawingCategoryDomMatchesState(ui), true);
-  panel.open = true;
+  panels.generate.open = true;
   assert.equal(e.splitDrawingCategoryDomMatchesState(ui), false);
   e.splitDrawingCategoryExpanded.generate = true;
   assert.equal(e.splitDrawingCategoryDomMatchesState(ui), true);
-  assert.equal(e.splitDrawingCategoryDomMatchesState({ ...ui, querySelectorAll: () => [panel, new Panel()] }), false);
+  // the old UI tab's reduced set (生图 only) is stale now
+  assert.equal(e.splitDrawingCategoryDomMatchesState({ ...ui, querySelectorAll: () => [panels.generate] }), false);
 });
 
 test('reselecting either art tab suppresses teardown while real tab switches still proceed', () => {
