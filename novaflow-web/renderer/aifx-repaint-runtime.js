@@ -1455,7 +1455,11 @@
       /* 行间细线画在伪元素上（站里的规则会去掉按钮自己的描边和阴影） */
       #${APP_ID} .aifx-tool-row::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #262626; pointer-events: none; }
       /* 模型选择排进参数行，在数量前面 */
-      #${APP_ID} .aifx-dock .aifx-dock-model { flex: 0 1 auto; min-width: 0; }
+      #${APP_ID} .aifx-dock .aifx-dock-model { flex: 0 1 auto; min-width: 0; margin: 0 !important; height: 28px; }
+      /* 外壳和里面的框一样高（28），不留上下各 1 像素，和「数量」那个框的上下边对齐 */
+      #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-model, #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-model .nf-xiaotao-brains { height: 28px; min-height: 28px; max-height: 28px; margin: 0 !important; box-sizing: border-box; }
+      #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-brains .nf-xiaotao-model-trigger { height: 26px !important; min-height: 26px !important; }
+      #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-model-trigger .nf-xiaotao-model-name { line-height: 24px !important; }
       #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-engine-label { flex: none; margin: 0; font-size: 11px; color: #a9a9a9; }
       #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-model { flex: 0 1 150px; width: 150px; min-width: 96px; margin: 0; }
       #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-brains .nf-xiaotao-model-trigger { height: 28px; min-height: 28px; border-radius: 6px; }
