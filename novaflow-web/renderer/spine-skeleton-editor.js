@@ -3967,6 +3967,8 @@
    */
   const tickAnchors = new Map()
   function tickGrid(grid, key, { count, get, set, paint, done, only }) {
+    // the grid may sit in the app's page (the export dialog): its own document and window
+    const document = grid.ownerDocument, window = document.defaultView
     const cardAt = (t) => { const c = t && t.closest && t.closest('[data-tick]'); return c && grid.contains(c) ? c : null }
     grid.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return
@@ -4467,7 +4469,7 @@
   }
 
   function setProjectExport(index, value) { if (projects[index]) { projects[index].exported = !!value; renderTree(); renderProps() } }
-  const projectExportInfo = () => projects.map((p, i) => ({ id: p.id, name: projectName(i), exported: p.exported !== false, animations: Object.keys(((i === activeProject ? state : p.snap) || {}).json?.animations || {}).length }))
+  const projectExportInfo = () => projects.map((p, i) => { const names = Object.keys(((i === activeProject ? state : p.snap) || {}).json?.animations || {}); return { id: p.id, name: projectName(i), exported: p.exported !== false, animations: names.length, animationNames: names } })
   function exportProjectName(name) {
     if (!name || /[<>:"/\\|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) throw new Error('工程名不能用于文件名，请先在工程树改名：' + name)
     return name
@@ -4483,6 +4485,9 @@
       return { start, end }
     } catch { return null }
   }
+  // 串联成一个：导出窗口里排好的顺序和取消勾选的动画；没排过的动画按工程里的顺序接在后面
+  const storedChainPick = () => { try { const r = JSON.parse(localStorage.getItem('nf-skel-media-chain') || 'null'); return { order: Array.isArray(r?.order) ? r.order.map(String) : [], off: Array.isArray(r?.off) ? r.off.map(String) : [] } } catch { return { order: [], off: [] } } }
+  const chainOf = (names, pick) => { const p = pick || { order: [], off: [] }; return [...p.order.filter((n) => names.includes(n)), ...names.filter((n) => !p.order.includes(n))].filter((n) => !p.off.includes(n)) }
   const animFilePart = (name) => String(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'animation'
   function selectedProjectEntries() {
     return projects.flatMap((p, i) => {
@@ -4490,14 +4495,18 @@
       return p.exported === false || !s || !s.json ? [] : [{ id: p.id, name: projectName(i), src: { ...s, json: Ops.exportable(s.json), images: new Map(s.images) } }]
     })
   }
-  function mediaExportPlans(mode = 'independent', mergedName, animations = 'current') {
+  function mediaExportPlans(mode = 'independent', mergedName, animations = 'current', chainPick) {
     const entries = selectedProjectEntries()
     if (!entries.length) throw new Error('请先在工程树勾选需要导出的工程')
     const animsOf = (entry) => Object.keys(entry.src.json.animations || {})
     let plans
     if (mode === 'merged') {
       const base = exportProjectName(mergedName || entries[0].name + '_合并')
-      if (animations === 'chain') return [{ name: `${base}_串联`, entries: entries.map((e) => ({ ...e, src: { ...e.src, chain: animsOf(e) } })) }]
+      if (animations === 'chain') {
+        const chained = entries.map((e) => ({ ...e, src: { ...e.src, chain: chainOf(animsOf(e), chainPick) } })).filter((e) => e.src.chain.length)
+        if (!chained.length) throw new Error('请先勾选要串联的动画')
+        return [{ name: `${base}_串联`, entries: chained }]
+      }
       if (animations !== 'all') return [{ name: base, entries }]
       // 合并 + 全部动画：每个动画名一个结果，有这个动画的勾选工程一起出现
       const names = [...new Set(entries.flatMap(animsOf))]
@@ -4509,7 +4518,7 @@
         if (projectNames.has(name.toLowerCase())) throw new Error('勾选的工程同名，请先在工程树改名：' + name)
         projectNames.add(name.toLowerCase())
         const src = { ...entry.src, offset: { x: 0, y: 0 } }
-        if (animations === 'chain') return [{ name: `${name}_串联`, entries: [{ ...entry, src: { ...src, chain: animsOf(entry) } }] }]
+        if (animations === 'chain') { const chain = chainOf(animsOf(entry), chainPick); return chain.length ? [{ name: `${name}_串联`, entries: [{ ...entry, src: { ...src, chain } }] }] : [] }
         if (animations !== 'all') return [{ name, entries: [{ ...entry, src }] }]
         const anims = animsOf(entry)
         return (anims.length ? anims : [src.anim]).map((anim) => ({ name: anims.length ? `${name}_${animFilePart(anim)}` : name, entries: [{ ...entry, src: { ...src, anim } }] }))
@@ -4520,7 +4529,7 @@
       if (seen.has(plan.name.toLowerCase())) throw new Error('导出的文件同名，请先给工程或动画改名：' + plan.name)
       seen.add(plan.name.toLowerCase())
     }
-    if (!plans.length) throw new Error('勾选的工程没有动画')
+    if (!plans.length) throw new Error(animations === 'chain' ? '请先勾选要串联的动画' : '勾选的工程没有动画')
     return plans
   }
   async function exportSelectedProjects(options = {}) {
@@ -4607,7 +4616,7 @@
   async function exportMedia(options) {
     const animations = options.animations || (options.write ? 'current' : storedMediaAnims())
     const range = options.range !== undefined ? options.range : options.write || options.kind === 'video' ? null : storedMediaRange()
-    const plans = mediaExportPlans(options.mode, options.mode === 'merged' ? options.name : undefined, animations)
+    const plans = mediaExportPlans(options.mode, options.mode === 'merged' ? options.name : undefined, animations, options.chain || (options.write ? null : storedChainPick()))
     const directory = options.write ? null : options.directory || await pickDirectory()
     if (!options.write && !directory) return { canceled: true }
     const A = window.NovaFlowSequenceAtlas, write = options.write || A.createFileWriter({ handle: directory }), encoder = options.encoder
@@ -15803,6 +15812,8 @@
     exportSelectedProjects,
     exportMedia,
     mediaExportPlans,
+    /** the editor's shared tick behaviour (Shift range / Ctrl / drag paint) for a list in the app's export dialog */
+    tickGrid: (grid, key, opts) => tickGrid(grid, key, opts),
     /** the current animation's frame count (the 帧范围 fields' default end) */
     currentFrames: () => Math.max(1, Math.round(duration() * FPS)),
     useImageFolder: (files) => useImageFolder(files),

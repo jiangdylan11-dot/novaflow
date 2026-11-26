@@ -573,6 +573,71 @@
   let bypass = false
   let nativeProjectExporting = false
   const mediaRange = () => { try { const r = JSON.parse(localStorage.getItem('nf-skel-media-range') || 'null'); return r && typeof r === 'object' ? r : {} } catch { return {} } }
+  // 串联成一个：勾选的工程里的动画列成一列，勾选要串的、拖 ⋮⋮ 排顺序；存成 { order, off }，导出按这个顺序串
+  const CHAIN_KEY = 'nf-skel-media-chain'
+  const chainPick = () => { try { const r = JSON.parse(localStorage.getItem(CHAIN_KEY) || 'null'); return { order: Array.isArray(r?.order) ? r.order.map(String) : [], off: Array.isArray(r?.off) ? r.off.map(String) : [] } } catch { return { order: [], off: [] } } }
+  const saveChainPick = (pick) => { try { localStorage.setItem(CHAIN_KEY, JSON.stringify(pick)) } catch { /* storage blocked */ } }
+  function syncChainList(list, info) {
+    if (!list) return
+    if (!info) { list.style.display = 'none'; return }
+    list.style.display = ''
+    const all = [...new Set(info.flatMap((p) => p.animationNames || []))], pick = chainPick()
+    const names = [...pick.order.filter((n) => all.includes(n)), ...all.filter((n) => !pick.order.includes(n))]
+    const key = JSON.stringify([names, pick.off.filter((n) => all.includes(n))])
+    if (list.getAttribute('data-chain-key') === key) return
+    list.setAttribute('data-chain-key', key)
+    list.textContent = ''
+    names.forEach((name, i) => {
+      const item = document.createElement('div')
+      item.setAttribute('data-tick', String(i)); item.setAttribute('data-chain-name', name)
+      item.style.cssText = 'display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;font-size:12px;user-select:none'
+      const grip = document.createElement('span'); grip.setAttribute('data-chain-grip', '1'); grip.textContent = '⋮⋮'; grip.title = '拖动调整顺序'
+      grip.style.cssText = 'cursor:grab;color:#8a8a8a;letter-spacing:-2px;padding:0 2px'
+      const order = document.createElement('span'); order.setAttribute('data-chain-index', '1'); order.style.cssText = 'color:#8a8a8a;min-width:16px;text-align:right'
+      const box = document.createElement('input'); box.type = 'checkbox'; box.checked = !pick.off.includes(name); box.style.margin = '0'
+      box.title = '勾选 = 串进导出；Shift 点选一段，按住拖动连选'
+      box.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault() })
+      const label = document.createElement('span'); label.textContent = name; label.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'
+      item.append(grip, order, box, label)
+      list.append(item)
+    })
+    const items = () => Array.from(list.querySelectorAll('[data-tick]'))
+    const renumber = () => { let n = 0; items().forEach((el, i) => { el.setAttribute('data-tick', String(i)); el.querySelector('[data-chain-index]').textContent = el.querySelector('input').checked ? String(++n) : '' }) }
+    const store = () => { const els = items(); saveChainPick({ order: els.map((el) => el.getAttribute('data-chain-name')), off: els.filter((el) => !el.querySelector('input').checked).map((el) => el.getAttribute('data-chain-name')) }); renumber(); list.setAttribute('data-chain-key', '') }
+    renumber()
+    if (!list.hasAttribute('data-chain-bound')) {
+      list.setAttribute('data-chain-bound', '1')
+      // 勾选：和编辑器里其它勾选列表一样（Shift 一段、按住拖动连选）
+      if (api && api.tickGrid) api.tickGrid(list, 'media-chain', {
+        count: () => items().length,
+        get: (i) => !!items()[i]?.querySelector('input').checked,
+        set: (i, v) => { const b = items()[i]?.querySelector('input'); if (b) b.checked = v },
+        done: () => { store(); const root = list.closest('[data-novaflow-export-modal-root="1"]'); if (root) syncNativeProjectExport(root) },
+        only: 'input[type=checkbox]',
+      })
+      // 排序：按住 ⋮⋮ 上下拖
+      list.addEventListener('pointerdown', (e) => {
+        const grip = e.button === 0 && e.target.closest && e.target.closest('[data-chain-grip]'), item = grip && grip.closest('[data-tick]')
+        if (!item) return
+        e.preventDefault(); e.stopPropagation()
+        item.style.background = '#26302b'
+        const move = (ev) => {
+          const r = list.getBoundingClientRect()
+          if (ev.clientY > r.bottom - 8) list.scrollTop += 12; else if (ev.clientY < r.top + 8) list.scrollTop -= 12
+          // 拖出列表上沿 / 下沿：放到最前 / 最后
+          if (ev.clientY < r.top) { if (list.firstElementChild !== item) list.prepend(item); return }
+          if (ev.clientY > r.bottom) { if (list.lastElementChild !== item) list.append(item); return }
+          for (const other of items()) {
+            if (other === item) continue
+            const b = other.getBoundingClientRect()
+            if (ev.clientY >= b.top && ev.clientY < b.bottom) { if (ev.clientY < b.top + b.height / 2) other.before(item); else other.after(item); break }
+          }
+        }
+        const up = () => { window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', up, true); item.style.background = ''; store() }
+        window.addEventListener('pointermove', move, true); window.addEventListener('pointerup', up, true); window.addEventListener('pointercancel', up, true)
+      })
+    }
+  }
   const mediaAnims = () => { try { const v = localStorage.getItem('nf-skel-media-anims'); return v === 'all' || v === 'chain' ? v : 'current' } catch { return 'current' } }
   const mediaMode = () => { try { return localStorage.getItem('nf-skel-media-export') === 'merged' ? 'merged' : 'independent' } catch { return 'independent' } }
   function syncNativeProjectExport(root) {
@@ -596,7 +661,7 @@
       if (!row) {
         row = document.createElement('div'); row.setAttribute('data-nf-project-media', '1'); row.setAttribute('data-novaflow-runtime-ignore', '1'); row.className = 'nf-atlas-controls'
         row.style.cssText = 'margin:0 0 12px'
-        row.innerHTML = '<div class="nf-atlas-row" style="justify-content:flex-start;gap:6px"><span style="font-size:12px;margin-right:6px">工程输出</span><button type="button" class="nf-atlas-button" data-media-mode="independent">独立导出</button><button type="button" class="nf-atlas-button" data-media-mode="merged">合并导出</button></div><div class="nf-atlas-row" style="justify-content:flex-start;gap:6px;margin-top:6px"><span style="font-size:12px;margin-right:6px">导出动画</span><button type="button" class="nf-atlas-button" data-media-anims="current">当前动画</button><button type="button" class="nf-atlas-button" data-media-anims="all">全部动画</button><button type="button" class="nf-atlas-button" data-media-anims="chain">串联成一个</button></div><div class="nf-atlas-row" data-media-range-row style="justify-content:flex-start;gap:6px;margin-top:6px;align-items:center"><label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;margin-right:6px;cursor:pointer"><input type="checkbox" data-media-range-on style="margin:0">帧范围</label><span data-media-range-fields style="display:none;align-items:center;gap:4px;font-size:12px"><input type="number" min="0" step="1" data-media-range-start style="width:64px">至<input type="number" min="0" step="1" data-media-range-end style="width:64px">帧</span></div><p class="nf-atlas-hint" data-media-hint style="margin:6px 0 0"></p>'
+        row.innerHTML = '<div class="nf-atlas-row" style="justify-content:flex-start;gap:6px"><span style="font-size:12px;margin-right:6px">工程输出</span><button type="button" class="nf-atlas-button" data-media-mode="independent">独立导出</button><button type="button" class="nf-atlas-button" data-media-mode="merged">合并导出</button></div><div class="nf-atlas-row" style="justify-content:flex-start;gap:6px;margin-top:6px"><span style="font-size:12px;margin-right:6px">导出动画</span><button type="button" class="nf-atlas-button" data-media-anims="current">当前动画</button><button type="button" class="nf-atlas-button" data-media-anims="all">全部动画</button><button type="button" class="nf-atlas-button" data-media-anims="chain">串联成一个</button></div><div data-media-chain style="display:none;margin-top:6px;max-height:180px;overflow:auto;border:1px solid #2a2a2a;border-radius:4px"></div><div class="nf-atlas-row" data-media-range-row style="justify-content:flex-start;gap:6px;margin-top:6px;align-items:center"><label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;margin-right:6px;cursor:pointer"><input type="checkbox" data-media-range-on style="margin:0">帧范围</label><span data-media-range-fields style="display:none;align-items:center;gap:4px;font-size:12px"><input type="number" min="0" step="1" data-media-range-start style="width:64px">至<input type="number" min="0" step="1" data-media-range-end style="width:64px">帧</span></div><p class="nf-atlas-hint" data-media-hint style="margin:6px 0 0"></p>'
         row.querySelectorAll('[data-media-mode]').forEach((b) => b.addEventListener('click', () => { localStorage.setItem('nf-skel-media-export', b.getAttribute('data-media-mode')); syncNativeProjectExport(root) }))
         row.querySelectorAll('[data-media-anims]').forEach((b) => b.addEventListener('click', () => { localStorage.setItem('nf-skel-media-anims', b.getAttribute('data-media-anims')); syncNativeProjectExport(root) }))
         const saveRange = () => {
@@ -626,9 +691,10 @@
       startIn.placeholder = '0'; endIn.placeholder = '末帧'; endIn.title = `留空 = 到动画最后一帧（当前动画 0–${lastFrame}）`
       const anims = mediaAnims()
       row.querySelectorAll('[data-media-anims]').forEach((b) => b.classList.toggle('primary', b.getAttribute('data-media-anims') === anims))
+      syncChainList(row.querySelector('[data-media-chain]'), anims === 'chain' ? info : null)
       const total = info.reduce((n, p) => n + Math.max(1, p.animations || 0), 0)
       const text = `已勾选 ${info.length} 个工程，` + (anims === 'chain'
-        ? (mode === 'independent' ? '每个工程的动画按顺序首尾相接成一个结果，文件名为 工程名_串联。' : '各工程的动画首尾相接后合并为一个结果，文件名为 合并名_串联。')
+        ? (mode === 'independent' ? '每个工程把勾选的动画按上面的顺序首尾相接成一个结果（拖 ⋮⋮ 排序），文件名为 工程名_串联。' : '各工程把勾选的动画按上面的顺序首尾相接后合并为一个结果，文件名为 合并名_串联。')
         : anims === 'all'
         ? (mode === 'independent' ? `每个动画一个结果（共 ${total} 个），文件名为 工程名_动画名。` : '每个动画名合并为一个结果，文件名为 合并名_动画名。')
         : (mode === 'independent' ? '各自导出当前动画，文件名使用工程名。' : '合并为一个结果，只包含勾选的工程。'))

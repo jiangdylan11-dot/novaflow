@@ -61,8 +61,17 @@ test('全部动画: one media result per animation named project_animation, merg
 })
 
 test('串联成一个: each project chains all its animations into one result named project_串联',()=>{
-  const J=x=>JSON.parse(JSON.stringify(x)),f=fixture();vm.runInContext(source.match(/^  const animFilePart = .*$/m)[0],f.c)
+  const J=x=>JSON.parse(JSON.stringify(x)),f=fixture();for(const n of ['animFilePart','chainOf'])vm.runInContext(source.match(new RegExp('^  const '+n+' = .*$','m'))[0],f.c)
   f.state.json.animations={idle:{},win:{}};f.other.json.animations={fall:{}}
   assert.deepEqual(J(f.c.mediaExportPlans('independent',undefined,'chain').map(p=>[p.name,p.entries[0].src.chain])),[['one.v1_串联',['idle','win']],['two_串联',['fall']]])
   assert.deepEqual(J(f.c.mediaExportPlans('merged','combined','chain').map(p=>[p.name,p.entries.map(e=>e.src.chain)])),[['combined_串联',[['idle','win'],['fall']]]])
+})
+
+test('串联成一个 follows the dialog order and leaves unticked animations out; unlisted ones follow in project order',()=>{
+  const J=x=>JSON.parse(JSON.stringify(x)),f=fixture();for(const n of ['animFilePart','chainOf'])vm.runInContext(source.match(new RegExp('^  const '+n+' = .*$','m'))[0],f.c)
+  f.state.json.animations={a:{},b:{},c:{}};f.other.json.animations={b:{},d:{}}
+  const pick={order:['c','b','a'],off:['b']}
+  assert.deepEqual(J(f.c.mediaExportPlans('independent',undefined,'chain',pick).map(p=>[p.name,p.entries[0].src.chain])),[['one.v1_串联',['c','a']],['two_串联',['d']]])
+  assert.deepEqual(J(f.c.mediaExportPlans('merged','m','chain',{order:[],off:['d','b']}).map(p=>p.entries.map(e=>e.src.chain))),[[['a','c']]])
+  assert.throws(()=>f.c.mediaExportPlans('independent',undefined,'chain',{order:[],off:['a','b','c','d']}),/勾选要串联/)
 })
