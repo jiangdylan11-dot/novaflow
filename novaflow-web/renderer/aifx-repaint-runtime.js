@@ -1339,7 +1339,7 @@
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-preview-wrap,
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-timeline { right: var(--aifx-res-w) !important; }
       /* 画板下面一块生成区（数量 / 生成 / 一句话），再下面才是播放条：52 高的播放条 + 两道 9 的缝 */
-      #${APP_ID} { --aifx-dock-h: 184px; }
+      #${APP_ID} { --aifx-dock-h: 268px; }
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-main::before,
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-preview-wrap { bottom: calc(var(--aifx-dock-h) + 70px) !important; }
       .aifx-dock {
@@ -1362,11 +1362,21 @@
       #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-seed-lock[data-action="lock-seed"] { height: 28px; min-height: 28px; padding: 0 10px; font-size: 11px; }
       .aifx-dock-note { flex: 1; min-width: 0; display: flex; gap: 12px; min-height: 16px; font-size: 11px; line-height: 16px; color: #6f7479; white-space: nowrap; overflow: hidden; }
       .aifx-dock-note > span:empty { display: none; }
+      /* 状态行下面一道线，然后是参考图：上传框在最前，选的风格和传的图横着排在后面 */
+      #${APP_ID} .aifx-dock .aifx-material-board { flex: none; display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 10px; border-top: 1px solid #2a2a2a; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
+      #${APP_ID} .aifx-dock .nf-upload-dropzone.aifx-reference-zone.aifx-material-add { order: -1; flex: none; width: 80px !important; min-width: 80px !important; height: 56px !important; min-height: 56px !important; padding: 4px !important; gap: 2px !important; box-sizing: border-box; }
+      #${APP_ID} .aifx-dock .aifx-material-tile { flex: none; width: 172px; height: 56px; padding: 6px; gap: 8px; border-radius: 8px; }
+      #${APP_ID} .aifx-dock .aifx-material-tile video, #${APP_ID} .aifx-dock .aifx-material-tile img { width: 42px; height: 42px; border-radius: 6px; }
+      #${APP_ID} .aifx-dock .aifx-material-status { flex: none; margin: -2px 0 0; }
+      /* 输入框：一条标题栏 + 文字区，同视频版块的提示词框 */
+      .aifx-dock-prompt { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid #2c2c2c; border-radius: 8px; background: #1f1f1f; overflow: hidden; }
+      .aifx-dock-prompt:focus-within { border-color: #3d3d3d; }
+      .aifx-dock-prompt-head { flex: none; height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid #2c2c2c; font-size: 11px; color: #a8a8a8; }
+      .aifx-dock-prompt-head i { margin-right: 8px; font-size: 11px; color: #8d8d8d; }
       #${APP_ID} .aifx-dock textarea.aifx-prompt-input {
-        flex: 1; min-height: 0; width: 100%; padding: 9px 10px; box-sizing: border-box; resize: none; outline: none;
-        border: 1px solid #2c2c2c; border-radius: 8px; background: #1f1f1f; color: #e8e8e8; font: inherit; font-size: 12px; line-height: 1.5;
+        flex: 1; min-height: 0; width: 100%; padding: 9px 12px; box-sizing: border-box; resize: none; outline: none;
+        border: 0; border-radius: 0; background: transparent; color: #e8e8e8; font: inherit; font-size: 12px; line-height: 1.5;
       }
-      #${APP_ID} .aifx-dock textarea.aifx-prompt-input:focus { border-color: ${AIFX_ACCENT}; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
         width: calc(var(--aifx-res-w) - 10px);
@@ -1435,14 +1445,6 @@
                   <div class="aifx-material-engine-settlement" data-aifx-material-settlement></div>
                 </div>
                 <button class="aifx-button" data-action="open-style-library" type="button" style="width:100%; margin-top:12px">风格库</button>
-                <div class="aifx-material-board" data-material-board>
-                  <div class="aifx-material-items" data-material-items></div>
-                  <div class="nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add" data-nf-upload-dropzone="1" data-action="pick-style" data-style-zone title="上传参考图" aria-label="上传参考图">
-                    <span class="nf-upload-dropzone__icon">+</span>
-                    <div class="nf-upload-dropzone__title">参考图</div>
-                  </div>
-                </div>
-                <div class="aifx-material-status" data-material-status></div>
               </div>
             </div>
             <div class="aifx-section nf-panel" data-novaflow-editor-panel="1" data-aifx-section="maker" data-open="0">
@@ -1523,7 +1525,18 @@
               <button class="aifx-button aifx-dock-button" data-action="send-result-skeleton" type="button" hidden title="把正在看的这一版特效（透明序列帧，空边已裁）送进骨骼动画的图片文件夹，在那边写入动画">送到骨骼动画</button>
               <button class="aifx-button aifx-dock-button" data-action="save-result-template" type="button" hidden title="把正在看的这一版特效存进模板库，以后当素材直接取用">存入模板库</button>
             </div>
-            <textarea id="novaflow-aifx-prompt-supplement" class="aifx-prompt-input" data-action="prompt-supplement" maxlength="400" placeholder="一句话说要什么特效。例：被火属性技能击中"></textarea>
+            <div class="aifx-material-board" data-material-board>
+              <div class="aifx-material-items" data-material-items></div>
+              <div class="nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add" data-nf-upload-dropzone="1" data-action="pick-style" data-style-zone title="上传参考图" aria-label="上传参考图">
+                <span class="nf-upload-dropzone__icon">+</span>
+                <div class="nf-upload-dropzone__title">参考图</div>
+              </div>
+            </div>
+            <div class="aifx-material-status" data-material-status></div>
+            <div class="aifx-dock-prompt">
+              <div class="aifx-dock-prompt-head"><span><i class="fas fa-pen" aria-hidden="true"></i>特效描述</span><span data-prompt-count>0 / 400</span></div>
+              <textarea id="novaflow-aifx-prompt-supplement" class="aifx-prompt-input" data-action="prompt-supplement" maxlength="400" placeholder="一句话说要什么特效。例：被火属性技能击中"></textarea>
+            </div>
           </section>
           <section class="aifx-timeline">
             <button class="aifx-button aifx-icon-button" data-action="play" type="button" title="播放" aria-label="播放"><i class="fas fa-play" aria-hidden="true"></i></button>
@@ -4400,6 +4413,7 @@
     refs.sourceKindRow = root.querySelector('[data-source-kind-row]')
     refs.sourceKind = root.querySelector('[data-source-kind]')
     refs.sourceKind?.addEventListener('change', () => setSourceKind(refs.sourceKind.value))
+    refs.promptCount = root.querySelector('[data-prompt-count]')
     refs.saveResultTemplate = root.querySelector('[data-action="save-result-template"]')
     refs.saveResultTemplate?.addEventListener('click', guard(() => saveResultAsTemplate()))
     refs.sendResultSkeleton = root.querySelector('[data-action="send-result-skeleton"]')
@@ -4794,6 +4808,7 @@
       refs.templatePreview.appendChild(refs.templateClearX)
     }
     renderResources()
+    put(refs.promptCount, 'textContent', String(state.supplement || '').length + ' / 400')
     put(refs.saveResultTemplate, 'hidden', !(state.result && state.resultFrames.length && state.selectedCandidate >= 0))
     put(refs.saveResultTemplate, 'disabled', state.isGenerating)
     put(refs.sendResultSkeleton, 'hidden', !(state.result && state.resultFrames.length && state.selectedCandidate >= 0))
