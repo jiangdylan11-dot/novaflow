@@ -404,6 +404,7 @@
       const clip = clipOf(clipId); if (!clip || !clip.transform) return;
       Object.assign(clip.transform, patch);
       clip.transform.scale = clamp(Number(clip.transform.scale) || 1, 0.05, 10);
+      record();
       onChange('transform');
     }
     function setLength(clipId, seconds) {
@@ -898,7 +899,70 @@
       setZoom((vp.w - 24) / end);
       scroller.scrollLeft = 0;
     }
-    function changed() { syncHeaderIcons(); onChange('model'); }
+    function changed() { syncHeaderIcons(); record(); onChange('model'); }
+
+    // ---- undo / redo -------------------------------------------------------------------
+    // Every committed change (changed() / setTransform) is compared with the last recorded
+    // state; when it differs, that state goes on the undo stack. Changes that come in one burst
+    // (a slider drag, the steps of one paste or 分离音轨) make one step. A clip's source and its
+    // mask surface are kept by reference (the mask has its own undo while it is being painted).
+    const UNDO_LIMIT = 100, UNDO_BURST_MS = 400;
+    const undoStack = [], redoStack = [];
+    let recorded = null, burstTimer = 0, restoring = false;
+    function snapshot() {
+      return {
+        canvas: { ...state.canvas },
+        tracks: state.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, transform: c.transform ? { ...c.transform } : null })) })),
+        selected: state.selected, activeTrack: state.activeTrack
+      };
+    }
+    function snapshotKey(snap) {
+      return JSON.stringify([snap.canvas, snap.tracks.map((t) => [t.id, t.name, t.kind, t.visible, t.mute,
+        t.clips.map((c) => [c.id, c.name, c.source && c.source.url, c.start, c.offset, c.end, c.length, c.rate, c.transform, c.visible, c.fadeIn, c.fadeOut, c.audioDetached, c.maskRevision, Boolean(c.mask)])])]);
+    }
+    function record() {
+      if (restoring) return;
+      const snap = snapshot(), key = snapshotKey(snap);
+      if (!recorded) { recorded = { snap, key }; return; }
+      if (key === recorded.key) return;
+      if (!burstTimer) { undoStack.push(recorded); if (undoStack.length > UNDO_LIMIT) undoStack.shift(); redoStack.length = 0; }
+      recorded = { snap, key };
+      clearTimeout(burstTimer);
+      burstTimer = setTimeout(() => { burstTimer = 0; }, UNDO_BURST_MS);
+    }
+    function restore(entry) {
+      restoring = true;
+      try {
+        const snap = entry.snap;
+        state.canvas.width = snap.canvas.width; state.canvas.height = snap.canvas.height; state.canvas.fps = snap.canvas.fps;
+        // fresh copies, so later edits never reach the snapshot on the stack
+        state.tracks = snap.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, transform: c.transform ? { ...c.transform } : null })) }));
+        const live = new Set(allClips().map((c) => c.id));
+        state.picked = new Set(snap.selected && live.has(snap.selected) ? [snap.selected] : []);
+        state.selected = snap.selected && live.has(snap.selected) ? snap.selected : null;
+        state.activeTrack = trackOf(snap.activeTrack) ? snap.activeTrack : null;
+        recorded = { snap: snapshot(), key: entry.key };
+        renderHeaders(); layout(); syncHeaderIcons();
+        if (state.playing) restartIfPlaying(); else state.playhead = clamp(state.playhead, 0, Math.max(0, projectEnd()));
+        onSelect(selectedClip());
+        onChange('model'); onChange('restore');
+        positionPlayhead(); onTime(state.playhead);
+      } finally { restoring = false; }
+    }
+    function undo() {
+      clearTimeout(burstTimer); burstTimer = 0;
+      if (!undoStack.length) return false;
+      if (recorded) redoStack.push(recorded);
+      restore(undoStack.pop());
+      return true;
+    }
+    function redo() {
+      clearTimeout(burstTimer); burstTimer = 0;
+      if (!redoStack.length) return false;
+      if (recorded) undoStack.push(recorded);
+      restore(redoStack.pop());
+      return true;
+    }
     function setCanvas(width, height, fps, anchor) {
       const w = Math.max(2, Math.round(width / 2) * 2), h = Math.max(2, Math.round(height / 2) * 2);
       // Keep the chosen point of the old frame fixed inside the new frame. All visual
@@ -929,12 +993,18 @@
       setZoom, fitToWindow, zoom: () => state.zoom,
       projectEnd, playhead: () => state.playhead, formatTime, activeClips, allClips,
       layout, draw, syncHeaderIcons,
+      undo, redo, canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0,
+      undo, redo, canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0,
       commitEdit({tracksChanged=false}={}) { if(tracksChanged)renderHeaders();layout(); changed(); restartIfPlaying(); },
       clipCount: () => state.tracks.reduce((n, t) => n + t.clips.length, 0),
       destroy() { pause(); if (resizeObserver) resizeObserver.disconnect(); document.removeEventListener('drop', onLaneDrop, true); wrap.remove(); }
     };
     measureViewport();
     if (!state.tracks.length) { addTrack(null, 'video'); addTrack(null, 'video'); addTrack(null, 'audio'); select(null); }
+    // the starting tracks are the first state, not steps to undo
+    undoStack.length = 0; redoStack.length = 0; clearTimeout(burstTimer); burstTimer = 0; recorded = null; record();
+    // the starting tracks are the first state, not steps to undo
+    undoStack.length = 0; redoStack.length = 0; clearTimeout(burstTimer); burstTimer = 0; recorded = null; record();
     return api;
   }
 

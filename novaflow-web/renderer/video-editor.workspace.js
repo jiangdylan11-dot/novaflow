@@ -291,7 +291,7 @@
       <button class="nf-ve-btn" data-act="detach" title="把选中视频片段的声音拆到音频轨，视频片段变为无声" disabled>分离音轨</button>
       <label class="check"><input type="checkbox" data-act="snap" checked> 吸附</label>
       <div class="zoom">缩放 <input type="range" class="nf-ve-range" data-act="zoom" min="6" max="400" step="1" value="40"></div>`
-    timelineCard.title = '快捷键：Shift+画板拖动 锁定水平/垂直 · 方向键 移动 1 像素（Shift 加速至 10 像素） · 空格 播放/暂停 · S 分割 · Delete 删除 · Ctrl+C / Ctrl+V 复制粘贴 · Ctrl+A 全选 · Ctrl/Shift 点选多选 · 空白处拖动框选 · Ctrl+滚轮 缩放时间轴'
+    timelineCard.title = '快捷键：Shift+画板拖动 锁定水平/垂直 · 方向键 移动 1 像素（Shift 加速至 10 像素） · 空格 播放/暂停 · S 分割 · Delete 删除 · Ctrl+C / Ctrl+V 复制粘贴 · Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做 · Ctrl+A 全选 · Ctrl/Shift 点选多选 · 空白处拖动框选 · Ctrl+滚轮 缩放时间轴'
     const splitGrip = el(documentRef, 'div', 'nf-ve-split')
     splitGrip.setAttribute('role', 'separator'); splitGrip.setAttribute('aria-orientation', 'horizontal')
     splitGrip.title = '上下拖动调整时间轴高度；双击恢复默认'
@@ -383,7 +383,7 @@
       host: timelineCard,
       cloneMask,
       onDetachTrack: (track) => detachTrack(track),
-      onChange: (reason) => { if (!preview) return; if (reason === 'model' || reason === 'drag' || reason === 'transform') { preview.refresh(); syncClipBox() } if (reason === 'zoom') transport.querySelector('[data-act="zoom"]').value = String(editor.zoom()); syncTime() },
+      onChange: (reason) => { if (!preview) return; if (reason === 'model' || reason === 'drag' || reason === 'transform') { preview.refresh(); syncClipBox() } if (reason === 'zoom') transport.querySelector('[data-act="zoom"]').value = String(editor.zoom()); if (reason === 'restore') syncCanvasInputs(); syncTime() },
       onSelect: (clip) => { if (!preview) return; if (maskEdit && (!clip || clip.id !== maskEdit.clipId)) endMask(true); syncClipBox(); preview.draw() },
       onTime: (t) => { if (!preview) return; preview.tick(t); syncTime() },
       onTransport: (playing) => { if (!preview) return; preview.setPlaying(playing); transport.querySelector('[data-act="play"]').innerHTML = playing ? TRANSPORT_ICONS.pause : TRANSPORT_ICONS.play },
@@ -635,6 +635,14 @@
     }
     for (const b of leftPanel.querySelectorAll('[data-ve-canvas-anchor]')) b.addEventListener('click', () => selectCanvasAnchor(b.dataset.veCanvasAnchor))
     selectCanvasAnchor('center')
+    // the 画布 boxes follow the model (撤销 can change the canvas size)
+    function syncCanvasInputs() {
+      const w = editor.state.canvas.width, h = editor.state.canvas.height
+      $('ve-canvas-w').value = String(w); $('ve-canvas-h').value = String(h)
+      const preset = CANVAS_PRESETS.find(([v]) => v === w + 'x' + h)
+      $('ve-canvas-size').value = preset ? preset[0] : 'custom'; dropdowns.forEach((d) => d.sync())
+      preview.resize()
+    }
     function applyCanvas(w, h) {
       w = clamp(Math.round((finite(w, 1280)) / 2) * 2, 2, 8192); h = clamp(Math.round((finite(h, 720)) / 2) * 2, 2, 8192)
       $('ve-canvas-w').value = String(w); $('ve-canvas-h').value = String(h)
@@ -680,7 +688,7 @@
       $('ve-mask-edit').classList.toggle('primary', Boolean(maskEdit))
       $('ve-mask-edit').title = maskEdit ? '应用蒙版（Enter）；不要这次的改动点工具条上的「退出」' : ''
     }
-    $('ve-clip-name').addEventListener('change', () => { const c = editor.selectedClip(); if (c) { c.name = $('ve-clip-name').value.trim() || c.name; editor.draw() } })
+    $('ve-clip-name').addEventListener('change', () => { const c = editor.selectedClip(); if (c) { c.name = $('ve-clip-name').value.trim() || c.name; editor.commitEdit() } })
     const applyScale = (pct) => { const c = editor.selectedClip(); if (c) { editor.setTransform(c.id, { scale: Math.max(5, finite(pct, 100)) / 100 }); preview.draw(); syncClipBox() } }
     $('ve-clip-scale').addEventListener('input', () => applyScale($('ve-clip-scale').value))
     $('ve-clip-scale-range').addEventListener('input', () => applyScale($('ve-clip-scale-range').value))
@@ -775,7 +783,7 @@
       const pasted = editor.addClip({ source: src.source, name: src.name, trackId: src.trackId, start: editor.playhead(), transform: src.transform ? { ...src.transform } : undefined, fadeIn: src.fadeIn, fadeOut: src.fadeOut })
       pasted.offset = src.offset; pasted.end = src.end; pasted.rate = src.rate || 1; editor.syncLength(pasted); pasted.audioDetached = src.audioDetached
       if (src.mask && src.maskRevision > 0) editor.setMask(pasted.id, cloneMask(src.mask), src.maskRevision)
-      editor.select(pasted.id); editor.layout(); preview.refresh()
+      editor.select(pasted.id); editor.commitEdit(); preview.refresh()
       return true
     }
     transport.addEventListener('click', (e) => {
@@ -812,6 +820,13 @@
           else if (key === 'e' || key === 'E') { event.preventDefault(); setMaskMode('erase') }
           else if (key === 'r' || key === 'R') { event.preventDefault(); setMaskMode('restore') }
         }
+        return
+      }
+      // Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做 (the mask brush keeps its own Ctrl+Z above)
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'Z' || key === 'y' || key === 'Y')) {
+        event.preventDefault(); event.stopPropagation(); if (event.stopImmediatePropagation) event.stopImmediatePropagation()
+        const redo = key === 'y' || key === 'Y' || event.shiftKey
+        if (redo ? editor.redo() : editor.undo()) { preview.refresh(); syncClipBox() }
         return
       }
       if ((event.ctrlKey || event.metaKey) && (key === 'c' || key === 'C')) { if (copySelected()) event.preventDefault(); return }
