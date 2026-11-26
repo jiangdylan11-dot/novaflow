@@ -1339,7 +1339,7 @@
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-preview-wrap,
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-timeline { right: var(--aifx-res-w) !important; }
       /* 画板下面一块生成区（数量 / 生成 / 一句话），再下面才是播放条：52 高的播放条 + 两道 9 的缝 */
-      #${APP_ID} { --aifx-dock-h: 168px; }
+      #${APP_ID} { --aifx-dock-h: 184px; }
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-main::before,
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-preview-wrap { bottom: calc(var(--aifx-dock-h) + 70px) !important; }
       .aifx-dock {
@@ -1358,7 +1358,9 @@
       #${APP_ID} .aifx-dock .aifx-dock-button[hidden] { display: none; }
       #${APP_ID} .aifx-dock .aifx-primary { flex: none; width: auto; min-width: 116px; padding: 0 18px; }
       #${APP_ID} .aifx-dock .aifx-seed-lock[data-action="lock-seed"] { position: static; flex: none; }
-      .aifx-dock-note { flex: none; display: flex; gap: 12px; min-height: 16px; font-size: 11px; line-height: 16px; color: #6f7479; white-space: nowrap; overflow: hidden; }
+      .aifx-dock-row2 { min-height: 28px; gap: 8px; }
+      #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-seed-lock[data-action="lock-seed"] { height: 28px; min-height: 28px; padding: 0 10px; font-size: 11px; }
+      .aifx-dock-note { flex: 1; min-width: 0; display: flex; gap: 12px; min-height: 16px; font-size: 11px; line-height: 16px; color: #6f7479; white-space: nowrap; overflow: hidden; }
       .aifx-dock-note > span:empty { display: none; }
       #${APP_ID} .aifx-dock textarea.aifx-prompt-input {
         flex: 1; min-height: 0; width: 100%; padding: 9px 10px; box-sizing: border-box; resize: none; outline: none;
@@ -1512,13 +1514,15 @@
                 <select class="aifx-select" data-icon-motion title="软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"></select>
                 <button class="aifx-button aifx-dock-button" data-action="tune-icon-motion" type="button" title="在模板制作里打开这个动作，拉滑块、改轮廓细调，再回来生成">精调</button>
               </span>
-              <button class="aifx-seed-lock" data-action="lock-seed" type="button" hidden></button>
-              <button class="aifx-button aifx-dock-button" data-action="send-result-skeleton" type="button" hidden title="把正在看的这一版特效（透明序列帧，空边已裁）送进骨骼动画的图片文件夹，在那边写入动画">送到骨骼动画</button>
-              <button class="aifx-button aifx-dock-button" data-action="save-result-template" type="button" hidden title="把正在看的这一版特效存进模板库，以后当素材直接取用">存入模板库</button>
               <span class="aifx-dock-spacer"></span>
               <button class="aifx-primary" data-action="generate" type="button">生成特效</button>
             </div>
-            <div class="aifx-dock-note"><span data-template-detected></span><span data-effect-type></span></div>
+            <div class="aifx-dock-row aifx-dock-row2">
+              <div class="aifx-dock-note"><span data-template-detected></span><span data-effect-type></span></div>
+              <button class="aifx-seed-lock" data-action="lock-seed" type="button" hidden></button>
+              <button class="aifx-button aifx-dock-button" data-action="send-result-skeleton" type="button" hidden title="把正在看的这一版特效（透明序列帧，空边已裁）送进骨骼动画的图片文件夹，在那边写入动画">送到骨骼动画</button>
+              <button class="aifx-button aifx-dock-button" data-action="save-result-template" type="button" hidden title="把正在看的这一版特效存进模板库，以后当素材直接取用">存入模板库</button>
+            </div>
             <textarea id="novaflow-aifx-prompt-supplement" class="aifx-prompt-input" data-action="prompt-supplement" maxlength="400" placeholder="一句话说要什么特效。例：被火属性技能击中"></textarea>
           </section>
           <section class="aifx-timeline">
