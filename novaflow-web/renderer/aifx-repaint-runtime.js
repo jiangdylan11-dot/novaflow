@@ -1425,7 +1425,8 @@
       #${APP_ID} .aifx-dock .aifx-slot-add:hover { border-color: #6a6a6a; color: #fff; }
       .aifx-slot-plus { font-size: 20px; line-height: 20px; font-weight: 300; }
       .aifx-slot-name { font-size: 11px; line-height: 14px; }
-      #${APP_ID} .aifx-dock .aifx-source-tile { width: 87px; }
+      /* 格子统一一个尺寸 87×59（同视频版块的首帧格子）：素材、参考图、上传框都一样大 */
+      #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile { width: 87px; height: 59px; }
       /* 参考图只在「图片加特效」「特效换风格」里用；提醒文字并进上面那行状态，不另占一行把输入框挤小 */
       #${APP_ID} .aifx-dock[data-mode="video"] [data-material-items], #${APP_ID} .aifx-dock[data-mode="video"] [data-style-zone] { display: none !important; }
       #${APP_ID} .aifx-dock .aifx-material-status { display: none !important; }
