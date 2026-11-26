@@ -1471,6 +1471,8 @@
       /* 格子里：类型小标盖在左上角，尺寸 / 名字那条留在底部 */
       #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile-label { top: 0; display: flex; flex-direction: column; justify-content: flex-end; }
       #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile-index .aifx-kind { position: absolute; left: 3px; top: 3px; margin: 0; line-height: 14px; }
+      /* 底下那行尺寸 / 名字居中，长了省略 */
+      #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile-index { text-align: center; text-overflow: ellipsis; }
       /* 模式页签和看法切换照视频版块「文生 / 图生」那排量的：条高 38、离画板顶 7、底 #161616 描边 #333 圆角 9、内边距 4、间距 3；
          页签高 28、11 号字 500、圆角 5，选中是 rgb(28,65,54) 底 + rgb(164,233,212) 字，没选中 #a0a0a0。
          模式页签的位置也和视频版块那排一样（离画板左边 244）；看法切换在它左边。 */
