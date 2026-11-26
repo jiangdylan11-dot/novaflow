@@ -1364,9 +1364,14 @@
       .aifx-dock-note > span:empty { display: none; }
       /* 状态行下面一道线，然后是参考图：上传框在最前，选的风格和传的图横着排在后面 */
       #${APP_ID} .aifx-dock .aifx-material-board { flex: none; display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 10px; border-top: 1px solid #2a2a2a; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
-      #${APP_ID} .aifx-dock .nf-upload-dropzone.aifx-reference-zone.aifx-material-add { order: -1; flex: none; width: 80px !important; min-width: 80px !important; height: 56px !important; min-height: 56px !important; padding: 4px !important; gap: 2px !important; box-sizing: border-box; }
-      #${APP_ID} .aifx-dock .aifx-material-tile { flex: none; width: 172px; height: 56px; padding: 6px; gap: 8px; border-radius: 8px; }
-      #${APP_ID} .aifx-dock .aifx-material-tile video, #${APP_ID} .aifx-dock .aifx-material-tile img, #${APP_ID} .aifx-dock .aifx-material-tile canvas { display: block; flex: none; width: 42px; height: 42px; border-radius: 6px; background: #000; }
+      #${APP_ID} .aifx-dock .nf-upload-dropzone.aifx-reference-zone.aifx-material-add { order: 99; flex: none; width: 56px !important; min-width: 56px !important; height: 56px !important; min-height: 56px !important; padding: 4px !important; gap: 2px !important; box-sizing: border-box; }
+      /* 参考区里每样东西都是一个方形缩略图（同视频版块）：角上一个小标签，名字在悬停提示里，× 悬停才出 */
+      #${APP_ID} .aifx-dock .aifx-material-tile { position: relative; flex: none; width: 56px; height: 56px; padding: 0; gap: 0; border-radius: 8px; overflow: hidden; }
+      #${APP_ID} .aifx-dock .aifx-material-tile-label { position: absolute; left: 0; right: 0; bottom: 0; flex: none; font-size: 0; line-height: 0; pointer-events: none; }
+      #${APP_ID} .aifx-dock .aifx-material-tile-index { display: block; margin: 0; padding: 2px 4px; font-size: 10px; line-height: 13px; color: #fff; background: rgba(0, 0, 0, 0.62); white-space: nowrap; overflow: hidden; }
+      #${APP_ID} .aifx-dock .aifx-material-remove { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border: 0; border-radius: 4px; font-size: 12px; opacity: 0; transition: opacity .12s; }
+      #${APP_ID} .aifx-dock .aifx-material-tile:hover .aifx-material-remove { opacity: 1; }
+      #${APP_ID} .aifx-dock .aifx-material-tile video, #${APP_ID} .aifx-dock .aifx-material-tile img, #${APP_ID} .aifx-dock .aifx-material-tile canvas { display: block; flex: none; width: 100%; height: 100%; border-radius: 0; background: #000; object-fit: cover; }
       #${APP_ID} .aifx-dock .aifx-source-tile { order: -2; border-color: rgba(30, 166, 114, 0.55); }
       #${APP_ID} .aifx-dock .aifx-material-status { flex: none; margin: -2px 0 0; }
       /* 输入框：一条标题栏 + 文字区，同视频版块的提示词框 */
@@ -3722,6 +3727,7 @@
         label.appendChild(number)
         label.appendChild(document.createTextNode(item.kind === 'preset' ? item.preset.label : item.entry.fileName))
         label.title = item.kind === 'preset' ? item.preset.label : item.entry.fileName
+        tile.title = '@参考图' + (index + 1) + ' · ' + label.title
         tile.appendChild(label)
         const remove = document.createElement('button')
         remove.type = 'button'
@@ -3750,14 +3756,14 @@
         tile = document.createElement('div')
         tile.className = 'aifx-material-tile aifx-source-tile'
         tile.setAttribute('data-source-tile', sourceKey)
-        tile.title = '这次生成用的素材；在右侧资源列表里点别的可以换'
+        tile.title = entry.name + '：这次生成用的素材（' + (entry.kind === 'icon' ? '一张图' : entry.kind === 'motion' ? '动作视频' : '黑底特效') + '）；在右侧资源列表里点别的可以换'
         const picture = resourceThumb(state.icon ? state.icon.image : state.sourceFrames[Math.floor(state.sourceFrames.length * 0.35)] || state.sourceFrames[0], 84)
         tile.appendChild(picture)
         const label = document.createElement('div')
         label.className = 'aifx-material-tile-label'
         const kind = document.createElement('span')
         kind.className = 'aifx-material-tile-index'
-        kind.textContent = entry.kind === 'icon' ? '素材 · 一张图' : entry.kind === 'motion' ? '素材 · 动作视频' : '素材 · 黑底特效'
+        kind.textContent = '素材'
         label.appendChild(kind)
         label.appendChild(document.createTextNode(entry.name))
         tile.appendChild(label)
