@@ -101,7 +101,12 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
   assert.match(runtime, /return \{ motionReference: state\.source\.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceImages: \[\], referenceParts: \[\], prompt: motionPrompt\(english\) \}/)
   // a dark scene behind a character is not a black plate; the guess can be corrected by hand
-  assert.match(runtime, /\* \(data\[i \+ 3\] \/ 255\) < 16\) dark \+= 1/)
+  assert.match(runtime, /\* \(data\[i \+ 3\] \/ 255\) < 24\) dark \+= 1/)
+  // what 模板制作 and 模板库 hand over is a black plate by definition, never guessed
+  assert.equal(runtime.split("{ kind: 'clip' })").length - 1, 2)
+  assert.match(runtime, /<option value="icon">一张图（按描述做特效）<\/option>/)
+  // the material in use leads the dock's reference row
+  assert.match(runtime, /tile\.className = 'aifx-material-tile aifx-source-tile'/)
   assert.match(runtime, /<option value="motion">动作视频（出跟随特效层）<\/option>/)
   // the nudge moves the exported sequence too
   assert.match(runtime, /const from = frames\[index - shift\]/)

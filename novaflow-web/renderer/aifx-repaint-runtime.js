@@ -1348,11 +1348,11 @@
         background: #161616; border-radius: 10px;
       }
       .aifx-dock-row { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; }
-      .aifx-dock-row .aifx-slider { flex: none; width: 96px; }
+      .aifx-dock-row .aifx-slider { flex: none; width: 72px; }
       .aifx-dock-label { flex: none; font-size: 12px; color: rgba(230, 230, 230, 0.72); }
-      .aifx-dock-pair { flex: none; display: flex; align-items: center; gap: 8px; }
+      .aifx-dock-pair { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
       .aifx-dock-pair[hidden] { display: none; }
-      .aifx-dock-pair .aifx-select { width: 190px; }
+      .aifx-dock-pair .aifx-select { flex: 0 1 150px; width: 150px; min-width: 84px; }
       .aifx-dock-spacer { flex: 1; }
       #${APP_ID} .aifx-dock .aifx-dock-button { flex: none; width: auto; height: 32px; padding: 0 12px; font-size: 12px; }
       #${APP_ID} .aifx-dock .aifx-dock-button[hidden] { display: none; }
@@ -1366,7 +1366,8 @@
       #${APP_ID} .aifx-dock .aifx-material-board { flex: none; display: flex; align-items: center; gap: 8px; margin: 0; padding-top: 10px; border-top: 1px solid #2a2a2a; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
       #${APP_ID} .aifx-dock .nf-upload-dropzone.aifx-reference-zone.aifx-material-add { order: -1; flex: none; width: 80px !important; min-width: 80px !important; height: 56px !important; min-height: 56px !important; padding: 4px !important; gap: 2px !important; box-sizing: border-box; }
       #${APP_ID} .aifx-dock .aifx-material-tile { flex: none; width: 172px; height: 56px; padding: 6px; gap: 8px; border-radius: 8px; }
-      #${APP_ID} .aifx-dock .aifx-material-tile video, #${APP_ID} .aifx-dock .aifx-material-tile img { width: 42px; height: 42px; border-radius: 6px; }
+      #${APP_ID} .aifx-dock .aifx-material-tile video, #${APP_ID} .aifx-dock .aifx-material-tile img, #${APP_ID} .aifx-dock .aifx-material-tile canvas { display: block; flex: none; width: 42px; height: 42px; border-radius: 6px; background: #000; }
+      #${APP_ID} .aifx-dock .aifx-source-tile { order: -2; border-color: rgba(30, 166, 114, 0.55); }
       #${APP_ID} .aifx-dock .aifx-material-status { flex: none; margin: -2px 0 0; }
       /* 输入框：一条标题栏 + 文字区，同视频版块的提示词框 */
       .aifx-dock-prompt { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid #2c2c2c; border-radius: 8px; background: #1f1f1f; overflow: hidden; }
@@ -1501,16 +1502,17 @@
           <section class="aifx-candidates" data-candidates hidden></section>
           <section class="aifx-dock" data-dock>
             <div class="aifx-dock-row">
-              <span class="aifx-dock-label">数量</span>
-              <input class="aifx-slider" data-action="candidates" type="range" min="1" max="4" value="2">
-              <div class="aifx-value" data-candidates-value>2</div>
               <span class="aifx-dock-pair" data-source-kind-row hidden>
                 <span class="aifx-dock-label">素材</span>
-                <select class="aifx-select" data-source-kind title="动作视频：生成一层跟着动作走的特效，原视频不会被画进去。黑底特效：把这段特效换成别的材质。">
+                <select class="aifx-select" data-source-kind title="软件按放进来的素材自己认：一张图 = 在图上做特效；动作视频 = 生成一层跟着动作走的特效，原视频不会被画进去；黑底特效 = 把这段特效换成别的材质。视频认错了可以在这里改。">
+                  <option value="icon">一张图（按描述做特效）</option>
                   <option value="motion">动作视频（出跟随特效层）</option>
                   <option value="clip">黑底特效（换材质）</option>
                 </select>
               </span>
+              <span class="aifx-dock-label">数量</span>
+              <input class="aifx-slider" data-action="candidates" type="range" min="1" max="4" value="2">
+              <div class="aifx-value" data-candidates-value>2</div>
               <span class="aifx-dock-pair" data-icon-row hidden>
                 <span class="aifx-dock-label">动作</span>
                 <select class="aifx-select" data-icon-motion title="软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"></select>
@@ -1866,7 +1868,7 @@
     // 新素材进来前，把现在这份素材的生成结果收回它自己名下；图标换动作（keepIcon）不算换素材，结果留着
     const fresh = !options.keepIcon && !options.resource
     if (fresh) stashResults()
-    const moving = !options.keepIcon && (options.resource ? options.resource.kind === 'motion' : !isBlackPlate(decoded.frames))
+    const moving = !options.keepIcon && options.kind !== 'clip' && (options.resource ? options.resource.kind === 'motion' : !isBlackPlate(decoded.frames))
     state.motion = moving ? { offset: options.resource ? Number(options.resource.offset) || 0 : 0 } : null
     const kept = options.keepIcon ? state.candidates : []
     state.source = {
@@ -3240,7 +3242,7 @@
     if (state.source && state.userTemplateId === item.id) return
     setStatus('载入中', item.label)
     refreshUi()
-    await adoptSource(base64ToBlob(item.data, item.mime), item.fileName)
+    await adoptSource(base64ToBlob(item.data, item.mime), item.fileName, { kind: 'clip' })
     const shapes = SHAPES()
     if (item.archetype && shapes && shapes.ARCHETYPES[item.archetype]) {
       state.shapeArchetype = item.archetype
@@ -3295,7 +3297,7 @@
         if (warehouse && typeof warehouse.save === 'function') await warehouse.save({ blob, name: 'template.mp4' })
       },
       onUse: async (blob, info) => {
-        await adoptSource(blob, (asciiPart(info.name) || 'template') + '.mp4')
+        await adoptSource(blob, (asciiPart(info.name) || 'template') + '.mp4', { kind: 'clip' })
         const ai = info.ai || {}
         const shapes = SHAPES()
         if (ai.archetype && shapes && shapes.ARCHETYPES[ai.archetype]) {
@@ -3736,6 +3738,31 @@
         tile.appendChild(remove)
         host.appendChild(tile)
       })
+    }
+    // 正在用的素材（上传的、模板制作做的、模板库里选的）排在参考区最前面：这次生成就是拿它做
+    const board = host.parentElement
+    if (board) {
+      const entry = activeResourceEntry()
+      const sourceKey = state.source && entry ? entry.id + ':' + entry.kind + ':' + entry.name : ''
+      let tile = board.querySelector('[data-source-tile]')
+      if (!sourceKey) { if (tile) tile.remove() } else if (!tile || tile.getAttribute('data-source-tile') !== sourceKey) {
+        if (tile) tile.remove()
+        tile = document.createElement('div')
+        tile.className = 'aifx-material-tile aifx-source-tile'
+        tile.setAttribute('data-source-tile', sourceKey)
+        tile.title = '这次生成用的素材；在右侧资源列表里点别的可以换'
+        const picture = resourceThumb(state.icon ? state.icon.image : state.sourceFrames[Math.floor(state.sourceFrames.length * 0.35)] || state.sourceFrames[0], 84)
+        tile.appendChild(picture)
+        const label = document.createElement('div')
+        label.className = 'aifx-material-tile-label'
+        const kind = document.createElement('span')
+        kind.className = 'aifx-material-tile-index'
+        kind.textContent = entry.kind === 'icon' ? '素材 · 一张图' : entry.kind === 'motion' ? '素材 · 动作视频' : '素材 · 黑底特效'
+        label.appendChild(kind)
+        label.appendChild(document.createTextNode(entry.name))
+        tile.appendChild(label)
+        board.insertBefore(tile, board.firstChild)
+      }
     }
     put(state.refs.materialStatus, 'textContent', materialStatusText() || assignmentText(materialAssignment()))
     put(state.refs.styleZone, 'hidden', materialCount() >= MAX_MATERIALS)
@@ -4292,7 +4319,7 @@
           if (x > 1 && x < size - 2 && y > 1 && y < size - 2) continue
           const i = (y * size + x) * 4
           total += 1
-          if (Math.max(data[i], data[i + 1], data[i + 2]) * (data[i + 3] / 255) < 16) dark += 1
+          if (Math.max(data[i], data[i + 1], data[i + 2]) * (data[i + 3] / 255) < 24) dark += 1
         }
       }
     }
@@ -4818,9 +4845,11 @@
     put(refs.boardZoomValue, 'textContent', Math.round((state.boardFit || 1) * state.boardZoom * 100) + '%')
     putAttr(refs.boardFit, 'data-active', state.boardZoom === 1 ? '1' : '0')
     if (refs.sourceKindRow && refs.sourceKind) {
-      put(refs.sourceKindRow, 'hidden', !state.source || Boolean(state.icon))
-      put(refs.sourceKind, 'value', state.motion ? 'motion' : 'clip')
-      put(refs.sourceKind, 'disabled', state.isGenerating)
+      put(refs.sourceKindRow, 'hidden', !state.source)
+      // 图只能是图，视频只能在「动作视频 / 黑底特效」里改
+      for (const option of Array.from(refs.sourceKind.options)) put(option, 'disabled', state.icon ? option.value !== 'icon' : option.value === 'icon')
+      put(refs.sourceKind, 'value', state.icon ? 'icon' : state.motion ? 'motion' : 'clip')
+      put(refs.sourceKind, 'disabled', state.isGenerating || Boolean(state.icon))
     }
     if (refs.boardView) {
       // 图：特效叠在图上 / 只看特效那一层；黑底特效动画：和原素材并排 / 只看结果

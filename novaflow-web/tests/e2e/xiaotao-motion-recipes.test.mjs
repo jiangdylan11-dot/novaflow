@@ -257,7 +257,7 @@ test('names written into a project by effects and motions are ASCII',async()=>{
  const proj=R.projectFromLayers([{name:'头发',x:0,y:0,width:4,height:4,dataUrl:'data:image/png;base64,AA'},{name:'身体',x:0,y:0,width:4,height:4,dataUrl:'data:image/png;base64,AA'}],{width:8,height:8});
  for(const s of proj.json?proj.json.slots:JSON.parse(proj.skeleton.text).slots)assert.match(s.name,/^[A-Za-z0-9_-]+$/);
  const aifx=await readFile(new URL('../../renderer/aifx-repaint-runtime.js',import.meta.url),'utf8');
- assert.ok(aifx.includes("return ['aifx', asciiPart(template)"));assert.ok(aifx.includes("await adoptSource(blob, (asciiPart(info.name) || 'template') + '.mp4')"));
+ assert.ok(aifx.includes("return ['aifx', asciiPart(template)"));assert.ok(aifx.includes("await adoptSource(blob, (asciiPart(info.name) || 'template') + '.mp4', { kind: 'clip' })"));
 });
 
 test('the effect and motion entries run without a parent window',()=>{
