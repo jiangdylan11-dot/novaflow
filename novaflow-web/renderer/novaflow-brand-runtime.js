@@ -35334,11 +35334,13 @@
         // 美工's groups keep their 3 above and below after being opened and
         // closed (the split runtime cleared it, and the rows closed up).
         when: "body.novaflow-primary-target-art",
-        selector: "[data-novaflow-spine-split-control-category]",
+        // 布局 is one of these groups too: it kept 3 or lost it depending on which group was opened last.
+        selector: "[data-novaflow-spine-split-control-category], [data-novaflow-ui-layout-section]",
         // The first group starts flush, as every other page's does (its
         // title at the list's top, not 3 lower - 绘图 <-> UI jumped by it).
         style: (node) => {
-          const first = !(node.previousElementSibling && node.previousElementSibling.hasAttribute("data-novaflow-spine-split-control-category"));
+          // 布局 sits among them as a group of its own: the group after it is not "first".
+          const first = !(node.previousElementSibling && node.previousElementSibling.matches('[data-novaflow-spine-split-control-category], [data-novaflow-ui-layout-section]'));
           return { "padding-top": first ? "0" : "3px", "padding-bottom": "3px", "margin-top": "0", "margin-bottom": "0" };
         }
       },
