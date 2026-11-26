@@ -155,7 +155,8 @@ test('three modes above the board; the dock is 数量, 生成, labelled input sl
   assert.match(runtime, /state\.mode = 'picture'\s+const owner = options\.resource \|\| activeResourceEntry\(\)/)
   assert.match(runtime, /if \(state\.source && !state\.icon && mode !== 'picture'\) setSourceKind\(mode === 'video' \? 'motion' : 'clip'\)/)
   // the first slot is the mode's own material or a box to put one in; references are not offered for a video
-  assert.match(runtime, /\{ id: 'picture', label: '图片加特效', slot: '图片'/)
+  // the picture is the 底图: a 风格 reference is a picture too, so plain 图片 would not tell them apart
+  assert.match(runtime, /\{ id: 'picture', label: '图片加特效', slot: '底图'/)
   assert.match(runtime, /\{ id: 'video', label: '视频加特效', slot: '视频'/)
   // a black-plate effect is a video: its box is called 视频 (the user asked where a video would be uploaded otherwise)
   assert.match(runtime, /\{ id: 'restyle', label: '特效换风格', slot: '视频'/)
@@ -172,7 +173,7 @@ test('three modes above the board; the dock is 数量, 生成, labelled input sl
 
 // Dylan, 2026-11-26: 模板库 is a video-like resource, 风格库 an image-like reference - different kinds must look different.
 test('every resource carries a coloured kind chip, the same set in the list and in the input slots', () => {
-  assert.match(runtime, /const KIND_CHIPS = \{ icon: '图片', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格' \}/)
+  assert.match(runtime, /const KIND_CHIPS = \{ icon: '底图', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格' \}/)
   for (const kind of ['icon', 'motion', 'clip', 'layer', 'preset', 'upload']) assert.ok(runtime.includes('.aifx-kind[data-kind="' + kind + '"] { background: #'), kind)
   assert.match(runtime, /meta\.append\(kindChip\(entry\.kind\), /)
   assert.match(runtime, /facts\.append\(kindChip\('layer'\), /)

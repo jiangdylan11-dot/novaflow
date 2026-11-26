@@ -4110,7 +4110,7 @@
   // 点素材 = 换回这份素材，点特效层 = 看这一版。当前素材的结果在 state.candidates 里，其他的收在各自条目上。
   let resourceSeq = 0
   /** 类型小标：图片 / 视频 / 特效（黑底特效动画）/ 结果（生成出来的特效层）/ 风格（风格库）/ 参考（自己传的参考图）。 */
-  const KIND_CHIPS = { icon: '图片', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格' }
+  const KIND_CHIPS = { icon: '底图', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格' }
   const kindChip = (kind) => {
     const chip = document.createElement('span')
     chip.className = 'aifx-kind'
@@ -4560,7 +4560,7 @@
   }
 
   const MODES = [
-    { id: 'picture', label: '图片加特效', slot: '图片', need: '放一张图进来：点下面的「图片」格子，或在右侧上传资源' },
+    { id: 'picture', label: '图片加特效', slot: '底图', need: '放一张底图进来：点下面的「底图」格子，或在右侧上传资源' },
     { id: 'video', label: '视频加特效', slot: '视频', need: '放一段视频进来：点下面的「视频」格子，或在右侧上传资源' },
     { id: 'restyle', label: '特效换风格', slot: '视频', need: '放一段黑底特效视频或一组序列帧进来：点下面的「视频」格子上传，或用左侧的模板制作 / 模板库' },
   ]
