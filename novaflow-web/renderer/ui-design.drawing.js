@@ -372,6 +372,15 @@
       // UI 设计 is a 生图 mode now: its dock opens when the mode is switched on, not on entering the page.
 
       const uiMode = isActive()
+      // 布局 only feeds UI 设计 (Dylan, 2026-11-27): in 文生图 / 图生图 its row is greyed and closed.
+      if (header.disabled === uiMode) {
+        header.disabled = !uiMode
+        header.title = uiMode ? '' : '布局只在 UI 设计 中使用'
+        section.setAttribute('data-novaflow-ui-layout-disabled', uiMode ? '0' : '1')
+        header.style.setProperty('opacity', uiMode ? '1' : '0.4', 'important')
+        header.style.setProperty('cursor', uiMode ? 'pointer' : 'not-allowed', 'important')
+      }
+      if (!uiMode && opened) show(false)
 
       if (uiMode && !started && drawing()) drawing().activate(drawing().state.running ? undefined : 'img2img')
 
