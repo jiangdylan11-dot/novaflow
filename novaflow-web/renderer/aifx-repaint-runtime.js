@@ -1446,7 +1446,6 @@
       /* 格子统一一个尺寸 87×59（同视频版块的首帧格子）：素材、参考图、上传框都一样大 */
       #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile { width: 87px; height: 59px; }
       /* 参考图只在「图片加特效」「特效换风格」里用；提醒文字并进上面那行状态，不另占一行把输入框挤小 */
-      #${APP_ID} .aifx-dock[data-mode="video"] [data-material-items], #${APP_ID} .aifx-dock[data-mode="video"] [data-style-zone] { display: none !important; }
       #${APP_ID} .aifx-dock .aifx-material-status { display: none !important; }
       /* 左侧不折叠：模型选择在上，下面一行一个工具（同工具版块的列表：不带图标，行间一道细线） */
       .aifx-flat { display: flex; flex-direction: column; padding: 4px 8px 0; }
@@ -1460,6 +1459,9 @@
       #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-model, #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-model .nf-xiaotao-brains { height: 28px; min-height: 28px; max-height: 28px; margin: 0 !important; box-sizing: border-box; }
       #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-brains .nf-xiaotao-model-trigger { height: 26px !important; min-height: 26px !important; }
       #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-model-trigger .nf-xiaotao-model-name { line-height: 24px !important; }
+      /* 下拉箭头和旁边「数量」那种下拉框是同一个（站里统一的细箭头 10×6，离右边 10），不用它自带的那个大一号的 */
+      #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-brains .nf-xiaotao-model-trigger::after { content: none !important; display: none !important; }
+      #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-brains .nf-xiaotao-model-trigger { background-color: #262626 !important; background-image: url(\"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 10 6%27%3E%3Cpath d=%27M1 1l4 4 4-4%27 fill=%27none%27 stroke=%27rgba(238,244,252,0.68)%27 stroke-width=%271.35%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E\") !important; background-repeat: no-repeat !important; background-position: right 10px center !important; background-size: 10px 6px !important; }
       #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-engine-label { flex: none; margin: 0; font-size: 11px; color: #a9a9a9; }
       #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-model { flex: 0 1 150px; width: 150px; min-width: 96px; margin: 0; }
       #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-brains .nf-xiaotao-model-trigger { height: 28px; min-height: 28px; border-radius: 6px; }
@@ -2619,16 +2621,18 @@
     refreshUi()
   }
 
-  const clearTemplate = () => {
-    state.resources = state.resources.filter((entry) => entry.id !== state.activeResource)
+  const clearTemplate = ({ keepResource = false, keepReferences = false } = {}) => {
+    // 格子上的 × 只是把素材从这次生成里拿下来：它和它的结果还留在资源列表里，风格也不动
+    if (keepResource) stashResults()
+    else state.resources = state.resources.filter((entry) => entry.id !== state.activeResource)
     state.activeResource = ''
     state.motion = null
     revokeSource(state.source)
     clearIcon()
-    state.references.forEach(revokeSource)
+    if (!keepReferences) state.references.forEach(revokeSource)
     state.source = null
     state.sourceFrames = []
-    state.references = []
+    if (!keepReferences) state.references = []
     state.shapeArchetype = ''
     state.shapeAuto = ''
     state.lifecycle = ''
@@ -2901,7 +2905,7 @@
           durationSec: state.source.duration,
           seed,
           ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText }),
-          ...motionWorkflowOverrides({ english: supplementEnglish || supplementText }),
+          ...motionWorkflowOverrides({ english: supplementEnglish || supplementText, attribute, pictures: referencePicture ? references.length : 0 }),
         })
         restyle.validateWorkflow(workflow)
         stageLabel = [label, total > 1 ? '\u5019\u9009 ' + (index + 1) + '/' + total : ''].filter(Boolean).join(' \u00b7 ')
@@ -3882,6 +3886,20 @@
           kind.append(kindChip(entry.kind), document.createTextNode(plainMeta(entry.meta).split(' · ')[0]))
           label.appendChild(kind)
           slot.appendChild(label)
+          const off = document.createElement('button')
+          off.type = 'button'
+          off.className = 'aifx-material-remove'
+          off.textContent = '×'
+          off.title = '从这次生成里拿下来（它还留在右侧资源列表里）'
+          off.setAttribute('aria-label', off.title)
+          off.addEventListener('click', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            if (state.isGenerating) return
+            stopPlayback()
+            clearTemplate({ keepResource: true, keepReferences: true })
+          })
+          slot.appendChild(off)
         } else {
           slot.setAttribute('role', 'button')
           slot.className = 'nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add aifx-slot-add'
@@ -4565,16 +4583,21 @@
     return !total || dark / total >= 0.8
   }
 
-  const motionPrompt = (english) => {
+  const motionPrompt = (english, { material = '', pictures = 0 } = {}) => {
     const say = String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing energy trail'
+    // 风格：读成文字的材质直接写进去；按图片送的就点名 <Picture N>（只当材质参考，不出现在画面里）
+    const names = Array.from({ length: Math.max(0, Math.min(4, pictures)) }, (_, index) => '<Picture ' + (index + 1) + '>')
+    const look = names.length
+      ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
+      : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
     return [
       'subject_definitions: (<Subject 1> is the main moving character or object in <Video 1>, together with whatever it holds.)',
       '',
-      'summary: [video editing] The target video is an edited version of <Video 1>. <Subject 1> and the background are removed and replaced with a pure flat black screen; only a visual effect remains: ' + say + '. The effect follows the path, speed and timing of the motion of <Subject 1> frame by frame.',
+      'summary: [video editing] The target video is an edited version of <Video 1>. <Subject 1> and the background are removed and replaced with a pure flat black screen; only a visual effect remains: ' + say + '.' + look + ' The effect follows the path, speed and timing of the motion of <Subject 1> frame by frame.',
       '',
       'retention_analysis: <Video 1>: partially_preserved - the trajectory, speed and timing of the motion, the framing and the fixed camera are kept; the character, anything it holds and the background are replaced by pure black.',
       '',
-      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '. It peaks with the move, then breaks up and clears, leaving the screen pure black.',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -4583,9 +4606,12 @@
   }
 
   /** 动作视频：原视频既是底也是动作参考，整段重画（denoise 1），不上色不去色。 */
-  const motionWorkflowOverrides = ({ english }) => {
+  const motionWorkflowOverrides = ({ english, attribute = '', pictures = 0 }) => {
     if (!state.motion || !state.source) return {}
-    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceImages: [], referenceParts: [], prompt: motionPrompt(english) }
+    // 风格库 / 参考图读成的材质：一个对象带 material，或者是风格库里某一项的 id
+    const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
+    const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
+    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures }) }
   }
 
   const MODES = [
@@ -5170,9 +5196,9 @@
       const fits = modeFits()
       const plan = !fits ? modeInfo().need
         : state.mode === 'picture' ? '按描述在图上做特效，出来的是单独一层' + (iconPickLabel() && state.icon.pick && state.icon.pick.route === 'lib' ? '（' + iconPickLabel().replace(/^动作：/, '') + '）' : '')
-        : state.mode === 'video' ? '按描述给视频里的动作加特效，出来的是单独一层，原视频不变'
+        : state.mode === 'video' ? '按描述给视频里的动作加特效，出来的是单独一层，原视频不变；可以再加风格'
         : '把这段特效换成描述、参考图或风格库指定的风格' + (state.shapeAuto ? '（已识别：' + state.shapeAuto + (state.lifecycleAuto ? ' · ' + state.lifecycleAuto : '') + '）' : '')
-      const extra = state.mode === 'video' ? '' : String(refs.materialStatus && refs.materialStatus.textContent || '').trim()
+      const extra = String(refs.materialStatus && refs.materialStatus.textContent || '').trim()
       put(refs.templateDetected, 'textContent', plan + (extra ? '　' + extra : ''))
       putAttr(refs.templateDetected, 'title', plan + (extra ? ' ' + extra : ''))
     }

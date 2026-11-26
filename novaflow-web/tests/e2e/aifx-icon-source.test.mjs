@@ -102,7 +102,13 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(text, /leaving the screen pure black\./)
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
-  assert.match(runtime, /return \{ motionReference: state\.source\.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceImages: \[\], referenceParts: \[\], prompt: motionPrompt\(english\) \}/)
+  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures }) }"))
+  // a style goes in with the motion (2026-11-27): words name the material, pictures are named <Picture N> and kept out of frame
+  const styled = motionPrompt('a slash trail', { material: 'made of cracked blue ice.' })
+  assert.ok(styled.includes('only a visual effect remains: a slash trail. Material and look of the effect: made of cracked blue ice. The effect follows'))
+  const pictured = motionPrompt('a slash trail', { pictures: 2 })
+  assert.ok(pictured.includes('takes its material, colours and texture from <Picture 1> and <Picture 2>; they are only a material reference and must not appear in the video.'))
+  assert.ok(!motionPrompt('a slash trail').includes('Material and look'))
   // a dark scene behind a character is not a black plate; the guess can be corrected by hand
   assert.match(runtime, /\* \(data\[i \+ 3\] \/ 255\) < 24\) dark \+= 1/)
   // what 模板制作 and 模板库 hand over is a black plate by definition, never guessed
@@ -164,7 +170,8 @@ test('three modes above the board; the dock is 数量, 生成, labelled input sl
   assert.match(runtime, /\{ id: 'video', label: '视频加特效', slot: '视频'/)
   // a black-plate effect is a video: its box is called 视频 (the user asked where a video would be uploaded otherwise)
   assert.match(runtime, /\{ id: 'restyle', label: '特效换风格', slot: '视频'/)
-  assert.match(runtime, /\.aifx-dock\[data-mode="video"\] \[data-material-items\]/)
+  // 风格 is offered in every mode, 视频加特效 included
+  assert.ok(!runtime.includes('.aifx-dock[data-mode="video"] [data-material-items]'))
   // 生成 waits for a material that fits the mode; a run started without the panel follows its material
   assert.match(runtime, /\|\| !chosen \|\| !modeFits\(\)\)/)
   assert.match(runtime, /if \(!modeFits\(\)\) state\.mode = state\.icon \? 'picture' : state\.motion \? 'video' : 'restyle'/)
@@ -228,4 +235,11 @@ test('the page-wide prompt-frame finder leaves the 特效 dock alone', () => {
   assert.ok(body.includes(`!node.closest('[data-novaflow-runtime-ignore="1"]') &&`))
   assert.ok(runtime.includes('<div class="aifx-material-board aifx-slots" data-material-board data-novaflow-runtime-ignore="1">'))
   assert.ok(runtime.includes('<div class="aifx-dock-prompt" data-novaflow-runtime-ignore="1">'))
+})
+
+// Dylan, 2026-11-27: an uploaded 特效 in its slot could not be taken off. Every filled slot has a ×.
+test('the material slot has a × that takes it off this run and keeps it in the resource list', () => {
+  assert.ok(runtime.includes("clearTemplate({ keepResource: true, keepReferences: true })"))
+  assert.ok(runtime.includes('if (keepResource) stashResults()'))
+  assert.ok(runtime.includes('if (!keepReferences) state.references = []'))
 })
