@@ -1471,6 +1471,22 @@
       /* 格子里：类型小标盖在左上角，尺寸 / 名字那条留在底部 */
       #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile-label { top: 0; display: flex; flex-direction: column; justify-content: flex-end; }
       #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile-index .aifx-kind { position: absolute; left: 3px; top: 3px; margin: 0; line-height: 14px; }
+      /* 模式页签和看法切换照视频版块「文生 / 图生」那排量的：条高 38、离画板顶 7、底 #161616 描边 #333 圆角 9、内边距 4、间距 3；
+         页签高 28、11 号字 500、圆角 5，选中是 rgb(28,65,54) 底 + rgb(164,233,212) 字，没选中 #a0a0a0。
+         模式页签的位置也和视频版块那排一样（离画板左边 244）；看法切换在它左边。 */
+      #${APP_ID} .aifx-modes, #${APP_ID} .aifx-board-view { top: 7px; height: 38px; box-sizing: border-box; align-items: center; gap: 3px; padding: 4px; border: 1px solid #333333; border-radius: 9px; background: #161616; }
+      #${APP_ID} .aifx-modes { left: 244px; }
+      #${APP_ID} .aifx-board-view { left: auto; right: calc(var(--aifx-res-w) + 7px); }
+      #${APP_ID} .aifx-board-view button:disabled { color: #5e5e5e; cursor: default; background: transparent; }
+      /* 视频加特效的「提前 / 延后」放在生成区状态行右边，不挤画板上方 */
+      #${APP_ID} .aifx-dock .aifx-board-nudge { flex: none; margin: 0; padding: 0; box-shadow: none; gap: 4px; }
+      #${APP_ID} .aifx-dock .aifx-board-nudge button { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: #272727; color: #e0e0e0; font-size: 11px; cursor: pointer; }
+      #${APP_ID} .aifx-dock .aifx-board-nudge button:hover { background: #303030; }
+      #${APP_ID} .aifx-modes button, #${APP_ID} .aifx-board-view button { height: 28px; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 5px; background: transparent; color: #a0a0a0; font-size: 11px; font-weight: 500; }
+      #${APP_ID} .aifx-modes button:hover:not(:disabled), #${APP_ID} .aifx-board-view button:hover { background: #1f1f1f; color: #d8d8d8; }
+      #${APP_ID} .aifx-modes button[data-active="1"], #${APP_ID} .aifx-board-view button[data-active="1"] { background: rgb(28, 65, 54); color: rgb(164, 233, 212); }
+      /* 画板背景同视频版块：一整块 #242424，不要点阵 */
+      body.novaflow-aifx-open #${APP_ID}.is-open .aifx-main::before { background: #242424 !important; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
         width: calc(var(--aifx-res-w) - 10px);
@@ -1555,7 +1571,7 @@
           <section class="aifx-preview-wrap">
             <canvas class="aifx-preview-grid" data-preview-grid></canvas>
             <canvas class="aifx-preview-canvas" data-preview></canvas>
-            <div class="aifx-board-zoom" data-board-zoom>
+            <div class="aifx-board-zoom aifx-hidden" data-board-zoom>
                 <span data-board-zoom-value>100%</span>
                 <button type="button" data-action="board-fit" title="把画面整幅放回画板">自动适配</button>
             </div>
@@ -1575,12 +1591,7 @@
           </div>
           <div class="aifx-board-view" data-board-view hidden>
             <button type="button" data-board-view-pick="overlay"></button>
-            <button type="button" data-board-view-pick="effect">只看特效</button>
-            <span class="aifx-board-nudge" data-board-nudge hidden>
-              <button type="button" data-board-nudge-step="-1" title="特效整体提前 1 帧">提前</button>
-              <span data-board-nudge-value>0 帧</span>
-              <button type="button" data-board-nudge-step="1" title="特效整体延后 1 帧">延后</button>
-            </span>
+            <button type="button" data-board-view-pick="effect" title="只看生成出来的特效这一层">结果</button>
           </div>
           <section class="aifx-candidates" data-candidates hidden></section>
           <section class="aifx-dock" data-dock>
@@ -1614,6 +1625,11 @@
             </div>
             <div class="aifx-dock-row aifx-dock-row2">
               <div class="aifx-dock-note"><span data-template-detected></span><span data-effect-type></span><span data-aifx-material-credit></span><span data-aifx-material-settlement></span></div>
+              <span class="aifx-board-nudge" data-board-nudge hidden>
+                <button type="button" data-board-nudge-step="-1" title="特效整体提前 1 帧">提前</button>
+                <span data-board-nudge-value>0 帧</span>
+                <button type="button" data-board-nudge-step="1" title="特效整体延后 1 帧">延后</button>
+              </span>
               <button class="aifx-seed-lock" data-action="lock-seed" type="button" hidden></button>
               <button class="aifx-button aifx-dock-button" data-action="send-result-skeleton" type="button" hidden title="把正在看的这一版特效（透明序列帧，空边已裁）送进骨骼动画的图片文件夹，在那边写入动画">送到骨骼动画</button>
               <button class="aifx-button aifx-dock-button" data-action="save-result-template" type="button" hidden title="把正在看的这一版特效存进模板库，以后当素材直接取用">存入模板库</button>
@@ -4694,7 +4710,7 @@
     refs.boardFit?.addEventListener('click', () => { state.boardZoom = 1; state.boardPanX = 0; state.boardPanY = 0; refreshUi(); drawPreview() })
     // 滚轮缩放（以鼠标所在处为中心），放大后按住拖动
     refs.previewWrap?.addEventListener('wheel', (event) => {
-      if (!frameCount()) return
+      if (!BOARD_ZOOM || !frameCount()) return
       event.preventDefault()
       const rect = refs.previewWrap.getBoundingClientRect()
       const px = event.clientX - rect.left - rect.width / 2, py = event.clientY - rect.top - rect.height / 2
@@ -4709,7 +4725,7 @@
     }, { passive: false })
     let boardDrag = null
     refs.previewWrap?.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || state.boardZoom === 1 || !frameCount()) return
+      if (!BOARD_ZOOM || event.button !== 0 || state.boardZoom === 1 || !frameCount()) return
       boardDrag = { x: event.clientX, y: event.clientY, panX: state.boardPanX, panY: state.boardPanY }
       try { refs.previewWrap.setPointerCapture(event.pointerId) } catch (_) {}
     })
@@ -5106,10 +5122,15 @@
     if (refs.boardView) {
       // 图：特效叠在图上 / 只看特效那一层；黑底特效动画：和原素材并排 / 只看结果
       const canSwitch = state.icon ? Boolean(state.source) : state.resultFrames.length > 0
-      put(refs.boardView, 'hidden', !canSwitch)
+      // 两个按钮一直在右上角；没有可切换的东西时是灰的
+      put(refs.boardView, 'hidden', false)
       for (const button of Array.from(refs.boardView.querySelectorAll('[data-board-view-pick]'))) {
         const view = button.getAttribute('data-board-view-pick')
-        if (view === 'overlay') put(button, 'textContent', state.icon || state.motion ? '叠在素材上' : '对比原素材')
+        if (view === 'overlay') {
+          put(button, 'textContent', '对比')
+          putAttr(button, 'title', state.icon || state.motion ? '特效叠在素材上看' : '和原来的特效并排看')
+        }
+        put(button, 'disabled', !canSwitch)
         putAttr(button, 'data-active', view === state.boardView ? '1' : '0')
       }
       // 动作视频：特效层整体前后挪几帧，对上动作；导出的序列帧跟着挪
@@ -5249,6 +5270,8 @@
     ctx.restore()
   }
 
+  // 画板缩放（滚轮 + 自动适配）已按用户意见取消：画面始终整幅放在画板里
+  const BOARD_ZOOM = false
   const drawPreview = () => {
     const canvas = state.refs.preview
     if (!canvas) return

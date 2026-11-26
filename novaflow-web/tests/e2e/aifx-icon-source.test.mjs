@@ -85,7 +85,7 @@ test('the panel is laid out like 视频: tools on the left, 资源列表 on the 
   assert.match(runtime, /data-action="pick-template" type="button"[^>]*>上传资源</)
   assert.match(runtime, /host\.hidden = true\s+host\.innerHTML = ''\s+renderResources\(\)/)
   // board: 叠在素材上 / 只看特效, and all three drawing paths (clip, picture, motion video) honour it
-  assert.match(runtime, /data-board-view-pick="effect">只看特效</)
+  assert.ok(runtime.includes('data-board-view-pick="effect" title="只看生成出来的特效这一层">结果</button>'))
   assert.ok(runtime.split("state.boardView !== 'effect'").length - 1 >= 3)
 })
 
@@ -113,12 +113,15 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(runtime, /const from = frames\[index - shift\]/)
 })
 
-test('the board zooms like 视频: percentage of the material\'s own pixels, 自动适配 puts it back', () => {
-  const wrap = runtime.slice(runtime.indexOf('<section class="aifx-preview-wrap">'), runtime.indexOf('<section class="aifx-dock"'))
-  assert.match(wrap, /data-board-zoom-value>100%<\/span>\s*<button type="button" data-action="board-fit"[^>]*>自动适配</)
-  assert.match(runtime, /state\.boardZoom = 1; state\.boardPanX = 0; state\.boardPanY = 0; refreshUi\(\); drawPreview\(\)/)
-  assert.match(runtime, /Math\.round\(\(state\.boardFit \|\| 1\) \* state\.boardZoom \* 100\) \+ '%'/)
-  // every draw starts from a clean transform, so a zoom never leaks into the next frame
+// Dylan, 2026-11-26: 自动适配 is not wanted; the top-right corner holds just 对比 and 结果.
+test('the board has no zoom bar; 对比 / 结果 sit top-right and are always shown', () => {
+  assert.ok(runtime.includes('<div class="aifx-board-zoom aifx-hidden" data-board-zoom>'))
+  assert.ok(runtime.includes('const BOARD_ZOOM = false'))
+  assert.ok(runtime.includes("if (!BOARD_ZOOM || !frameCount()) return"))
+  assert.ok(runtime.includes("put(button, 'textContent', '对比')"))
+  assert.ok(runtime.includes("put(refs.boardView, 'hidden', false)"))
+  assert.ok(runtime.includes('.aifx-board-view { left: auto; right: calc(var(--aifx-res-w) + 7px); }'))
+  // every draw still starts from a clean transform
   assert.match(runtime, /ctx\.setTransform\(1, 0, 0, 1, 0, 0\)\s+ctx\.clearRect\(0, 0, width, height\)/)
 })
 
