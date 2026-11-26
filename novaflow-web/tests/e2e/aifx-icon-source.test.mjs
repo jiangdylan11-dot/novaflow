@@ -299,7 +299,7 @@ test('effects that hug the picture keep its outline: the silhouette is named and
   assert.ok(runtime.includes("const named = (text) => String(text || '').replace(/custom-shaped border/g, plate + ' border').replace(/custom-shaped/g, plate + ' plate')"))
   assert.ok(runtime.includes("if (fill >= 0.86) return aspect > 1.25 ? 'wide rectangular' : aspect < 0.8 ? 'tall rectangular' : 'square'"))
   assert.ok(runtime.includes('hugs = !icon.pick.user && !!window.NovaFlowFxMaker.effectOf(icon.pick.id).usesImage'))
-  assert.ok(runtime.includes('return hugs ? { denoise: 0.4, ...(styled ? {} : { desaturate: 0 }) } : {}'))
+  assert.ok(runtime.includes('if (hugs) return { denoise: 0.4, ...(styled ? {} : { desaturate: 0 }) }'))
 })
 
 // 2026-11-27 第二轮测试
@@ -328,4 +328,13 @@ test('a sentence that names no colour takes the picture own main colour', () => 
 test('a result row shows the name the warehouse gave the file', () => {
   assert.ok(runtime.includes("if (saved && saved.pending && saved.id && typeof warehouse.whenSaved === 'function') warehouse.whenSaved(saved.id, named)"))
   assert.ok(runtime.includes('title.textContent = candidate.savedName || made'))
+})
+
+test('a coloured picture run paints the init and redraws lightly, so the motion stays where it was laid out', () => {
+  // 2026-11-27：光芒迸射在 0.7 的重画力度下光根会跑到画面最底边被切掉；垫底刷颜色 + 0.55 位置跟着模板走
+  assert.ok(runtime.includes("const said = NAMED_TINTS.find(([words]) => words.test(String(state.supplement || '')))"))
+  assert.ok(runtime.includes("const tint = said ? said[1] : hue >= 0 ? HUE_TINTS[hue] : ''"))
+  assert.ok(runtime.includes('return tint ? { denoise: 0.55, tint } : {}'))
+  const fx = readFileSync(new URL('../../renderer/aifx-template-maker.fx.js', import.meta.url), 'utf8')
+  assert.ok(fx.includes('The whole fan, its root included, stays inside the frame'))
 })

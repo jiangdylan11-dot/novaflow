@@ -4955,6 +4955,8 @@
 
   /** 图的主色，说成一个颜色词：只数够鲜艳的像素，按色相分 12 档取最多的一档。灰白黑的图没有主色。 */
   const HUE_NAMES = ['red', 'orange', 'golden yellow', 'lime green', 'green', 'emerald green', 'cyan', 'sky blue', 'blue', 'purple', 'magenta', 'rose red']
+  const HUE_TINTS = ['#ff3636', '#ff8a2a', '#ffd23a', '#b4f03a', '#3adf4a', '#2fe08f', '#35e6e6', '#3aa8ff', '#4a5cff', '#a04aff', '#ff3adf', '#ff3a7a']
+  const NAMED_TINTS = [[/红|red/i, '#ff3636'], [/橙|orange/i, '#ff8a2a'], [/金|gold/i, '#ffc23a'], [/黄|yellow/i, '#ffe03a'], [/绿|green/i, '#3adf4a'], [/青|cyan/i, '#35e6e6'], [/蓝|blue/i, '#3a7dff'], [/紫|purple/i, '#a04aff'], [/粉|pink/i, '#ff6ab0']]
   const iconMainColour = (rgba) => {
     const bins = new Array(12).fill(0)
     let all = 0
@@ -4989,7 +4991,15 @@
       // 重画得轻颜色补不回来，没放风格时就留着动作自己的颜色（冰是蓝的、火是橙的），不先去色
       let hugs = false
       try { hugs = !icon.pick.user && !!window.NovaFlowFxMaker.effectOf(icon.pick.id).usesImage } catch (_) {}
-      return hugs ? { denoise: 0.4, ...(styled ? {} : { desaturate: 0 }) } : {}
+      if (hugs) return { denoise: 0.4, ...(styled ? {} : { desaturate: 0 }) }
+      // 跟图标主色走的那种：垫底直接刷成这个颜色，重画放轻。力度大时模型会把光挪位置
+      //（光芒迸射的光根跑到画面最底边、被边缘切掉），放轻了位置跟着摆好的动作走，颜色靠垫底带出来
+      // 话里自己点了颜色（金色的光芒）也一样：垫底刷成说的那个颜色
+      if (styled) return {}
+      const said = NAMED_TINTS.find(([words]) => words.test(String(state.supplement || '')))
+      const hue = HUE_NAMES.indexOf(iconColourWords(state.supplement).replace(/^, glowing in vivid | light$/g, ''))
+      const tint = said ? said[1] : hue >= 0 ? HUE_TINTS[hue] : ''
+      return tint ? { denoise: 0.55, tint } : {}
     }
     if (!promptOnly) return { denoise: 0.85 }
     const say = String(english || '').trim().replace(/[.。]+$/, '')

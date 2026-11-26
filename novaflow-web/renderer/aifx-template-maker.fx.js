@@ -2771,7 +2771,7 @@
           dot(D, x, y, sz, 1.5 * Math.pow(1 - age, 0.9) * edgeFade(geo, x, y) * b, ramp(pal, 1, C))
         }
       },
-      ai: () => ['rays', 'burst of rays from below, soft beams of light of uneven width and length fanning upward from a point at the bottom, bright at their roots, with bright specks flying out along them'],
+      ai: () => ['rays', 'upward fan of rays, soft beams of light of uneven width and length fanning upward from one point that sits in the lower middle of the picture, well above the bottom edge, bright at their roots, with bright specks flying out along them. The whole fan, its root included, stays inside the frame with empty black below it and at the sides; nothing touches or is cut by the edges of the frame'],
     },
     {
       id: 'glowring', retired: true, label: '柔光环', group: '选中', hint: '一圈柔和的光环：环线不是正圆、有点手绘的不规则，外面裹着一层厚厚的柔光，一呼一吸', palette: 'white', lifecycle: 'loop',
