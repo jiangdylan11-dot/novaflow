@@ -5,9 +5,11 @@
   const home = doc.getElementById('foart-home');
   const host = doc.getElementById('foart-editor-host');
   const status = doc.getElementById('foart-home-status');
-  const surfaces = Object.freeze({ '骨骼动画':'animation', '音视频':'video', '特效制作':'effects',
-    'UI 设计':'ui', '图片编辑':'drawing', '常用工具':'tools' });
-  const allowed = new Set(Object.values(surfaces));
+  const surfaces = Object.freeze({ '骨骼动画':'animation', '视频':'video', '音频':'audio', '特效制作':'effects',
+    '图片编辑':'drawing', '常用工具':'tools' });
+  // UI 设计 is a 生图 mode inside 美工 now: an old ?surface=ui link still opens it
+  const legacy = Object.freeze(['ui']);
+  const allowed = new Set([...Object.values(surfaces), ...legacy]);
   let frame = null, frameReady = null, opening = false, queued = null, epoch = 0, lastEntry = null;
 
   function message(text) { status.textContent = String(text || ''); }

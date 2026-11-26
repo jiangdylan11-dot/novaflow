@@ -7,7 +7,7 @@ import {createDomSandbox} from '../../worker/src/comfy/dom-shim.mjs';
 
 const source = await readFile(new URL('../../renderer/home-shell.js',import.meta.url),'utf8');
 const tick = () => new Promise(resolve=>setTimeout(resolve,10));
-const names = ['骨骼动画','音视频','特效制作','UI 设计','图片编辑','常用工具'];
+const names = ['骨骼动画','视频','音频','特效制作','图片编辑','常用工具'];
 function fixture({authenticated=true,href='https://foart.invalid/'}={}) {
   const listeners = new Map(), calls = [], navigations = [], buttons = names.map(name=>({dataset:{name},isConnected:true,focus(){},addEventListener(type,fn){this[type]=fn;}}));
   let frames=0, gate=0, auth=authenticated, booting=false;
@@ -39,7 +39,7 @@ test('unauthenticated homepage stays hidden and uses the existing login gate',as
   const f=fixture({authenticated:false});await tick();assert.equal(f.home.hidden,true);assert.equal(f.frames,0);assert.equal(f.gate,1);
 });
 test('six buttons dispatch the existing native surface and reuse one editor',async()=>{
-  const f=fixture();await tick();const expected=['animation','video','effects','ui','drawing','tools'];
+  const f=fixture();await tick();const expected=['animation','video','audio','effects','drawing','tools'];
   for(let i=0;i<names.length;i++){f.buttons[i].click();await tick();assert.equal(f.calls.at(-1),expected[i]);assert.equal(f.host.hidden,false);
     f.listeners.get('message')({origin:'https://foart.invalid',source:f.editor,data:{type:'foart:return-home'}});assert.equal(f.home.hidden,false);}
   assert.equal(f.frames,1);assert.equal(f.calls.length,6);

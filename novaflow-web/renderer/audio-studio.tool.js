@@ -12,16 +12,18 @@
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   if (window.NovaFlowAudioStudio) return;
 
-  const LABEL = '音视';                // the rail entry; its two sub-entries are 视频 (the AI sequence section) and 音频 (this overlay)
+  // Two rail entries of their own (2026-11-26, user: 音视 splits in two): 视频 hands over to
+  // the React AI sequence section, 音频 is this overlay. No second-level 视频 | 音频 switch.
+  const LABEL = '音频';
   const SUB_VIDEO_CLASS = 'novaflow-primary-target-av-video';
-  const SUB_TOGGLE_ID = 'novaflow-av-sub-toggle';
-  const SECONDARY_SHELL_H = 37;        // SECONDARY_GROUP_HEIGHT in the brand runtime
+  const SUB_TOGGLE_ID = 'novaflow-av-sub-toggle';   // the retired switch: removed if an old page left one
   const CELL_ID = 'novaflow-primary-audio-cell';
+  const VIDEO_CELL_ID = 'novaflow-primary-video-cell';
   const MASK_ID = 'novaflow-primary-audio-mask';
   const ROOT_ID = 'novaflow-audio-studio';
   const STYLE_ID = 'novaflow-audio-studio-style';
   const BODY_CLASS = 'novaflow-primary-target-audio';
-  const RAIL_AFTER = '特效';            // the entry the 音视 cell sits under
+  const RAIL_AFTER = '特效';            // the entry the 视频 / 音频 cells sit under
   const RAIL_PITCH = 70;               // PRIMARY_RAIL_ITEM_PITCH in the brand runtime
   const STAGE_TOP = 62;                // TOPBAR_HEIGHT + PRIMARY_PANEL_TOP_GAP
   const EDGE_GAP = 10;
@@ -34,8 +36,14 @@
   const TRANSPORT_H = 50;
   const DOCK_H = 213;
   const STACK_STAGE_MIN = 320;         // stack tier: the stage (top bar + timeline) never shrinks below this
-  // 音视: a clapper board with a note
-  const ICON = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='8' width='18' height='12' rx='2'/%3E%3Cpath d='M3 8l3-4h12l3 4'/%3E%3Cpath d='M8 4l2 4M13 4l2 4'/%3E%3Cpath d='M10 17v-4l4-1v4'/%3E%3Ccircle cx='9' cy='17' r='1.2'/%3E%3Ccircle cx='13' cy='16' r='1.2'/%3E%3C/svg%3E\")";
+  // 视频: a video camera; 音频: a music note
+  const VIDEO_ICON = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='6' width='13' height='12' rx='2'/%3E%3Cpath d='M15.5 10.5l6-3.5v10l-6-3.5'/%3E%3C/svg%3E\")";
+  const AUDIO_ICON = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V6l11-2v12'/%3E%3Ccircle cx='6.5' cy='18' r='2.5'/%3E%3Ccircle cx='17.5' cy='16' r='2.5'/%3E%3C/svg%3E\")";
+  // rail order: 特效 / 视频 / 音频 / 美工 ...
+  const RAIL_CELLS = [
+    { id: VIDEO_CELL_ID, label: '视频', sub: 'video', icon: VIDEO_ICON, slot: 1 },
+    { id: CELL_ID, label: '音频', sub: 'audio', icon: AUDIO_ICON, slot: 2 }
+  ];
 
   // ---- vocabulary: the page speaks Chinese, the model reads English --------
   const MUSIC_STYLES = [
@@ -106,7 +114,7 @@
   // ---- state -----------------------------------------------------------------
   const state = {
     active: false,
-    sub: 'video',                       // 'video' (the AI sequence section under 音视) | 'audio' (this overlay)
+    sub: 'video',                       // 'video' (the AI sequence section of the 视频 entry) | 'audio' (this overlay)
     mode: 'music',                      // 'music' | 'sfx'
     open: 'generate',                   // which left row is expanded
     music: { style: 'auto', mood: 'auto', bpm: 100, seconds: 30, loop: true, text: '', rewrite: true },
@@ -133,38 +141,47 @@
     return cell instanceof HTMLElement ? cell : entry;
   }
 
+  function cellActive(spec) { return state.active && state.sub === spec.sub; }
   function ensureCell() {
     const anchor = railEntry(RAIL_AFTER);
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    let cell = document.getElementById(CELL_ID);
+    for (const spec of RAIL_CELLS) ensureOneCell(spec, anchor, rect);
+  }
+  function ensureOneCell(spec, anchor, rect) {
+    let cell = document.getElementById(spec.id);
     if (!cell) {
       cell = document.createElement('div');
-      cell.id = CELL_ID;
+      cell.id = spec.id;
+      cell.className = 'nf-av-rail-cell';
       // Not data-novaflow-primary-cell: that attribute invites the brand
       // runtime's own cell rules (padding, widths) on top of these. The extra
-      // marker is what moves the entries after 动画 down one slot.
+      // marker is what moves the entries after 特效 down one slot per cell.
       cell.setAttribute('data-novaflow-primary-extra-cell', '1');
       cell.setAttribute('data-novaflow-runtime-ignore', '1');
       cell.setAttribute('data-novaflow-primary-cell-active', '0');
       const button = document.createElement('button');
       button.type = 'button';
       button.setAttribute('data-novaflow-audio-entry', '1');
-      button.setAttribute('data-novaflow-primary-label', LABEL);
-      button.setAttribute('aria-label', LABEL);
+      button.setAttribute('data-novaflow-av-entry', spec.sub);
+      button.setAttribute('data-novaflow-primary-label', spec.label);
+      button.setAttribute('aria-label', spec.label);
       button.setAttribute('aria-pressed', 'false');
-      button.title = LABEL;
-      button.style.setProperty('--nf-rail-icon', ICON);
+      button.title = spec.label;
+      button.style.setProperty('--nf-rail-icon', spec.icon);
       for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
         button.addEventListener(type, (event) => { event.stopPropagation(); }, true);
       }
-      // entering 音视 from the rail always lands on 视频
-      button.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); activate('video'); }, true);
+      button.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); activate(spec.sub); }, true);
       cell.appendChild(button);
       document.body.appendChild(cell);
     }
-    const want = { left: Math.round(rect.left) + 'px', top: Math.round(rect.top + RAIL_PITCH) + 'px', width: Math.round(rect.width) + 'px', height: Math.round(rect.height) + 'px' };
+    const active = cellActive(spec);
+    if (cell.getAttribute('data-novaflow-primary-cell-active') !== (active ? '1' : '0')) cell.setAttribute('data-novaflow-primary-cell-active', active ? '1' : '0');
+    const button = cell.querySelector('button');
+    if (button && button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
+    const want = { left: Math.round(rect.left) + 'px', top: Math.round(rect.top + RAIL_PITCH * spec.slot) + 'px', width: Math.round(rect.width) + 'px', height: Math.round(rect.height) + 'px' };
     const style = cell.style;
     for (const key of Object.keys(want)) if (style.getPropertyValue(key) !== want[key]) style.setProperty(key, want[key], 'important');
     const rail = anchor.closest('[data-novaflow-primary-rail]');
@@ -172,20 +189,20 @@
     if (zIndex && zIndex !== 'auto' && style.zIndex !== zIndex) style.setProperty('z-index', zIndex, 'important');
     const radius = getComputedStyle(anchor).borderRadius;
     if (radius && style.borderRadius !== radius) style.setProperty('border-radius', radius, 'important');
-    copyCellLook(cell);
+    copyCellLook(cell, active);
   }
   // The rail's own pressed / idle look (fill, stroke, shadow, label colour) off
-  // a React entry in the same state, so 音视 never drifts from its neighbours.
+  // a React entry in the same state, so 视频 / 音频 never drift from its neighbours.
   const CELL_PROPS = ['background-color', 'background-image', 'border', 'box-shadow', 'outline', 'border-radius'];
   // the colour goes through --nf-cell-color (not an inline !important) so the hover's white wins
   const CELL_BUTTON_PROPS = ['font-size', 'font-weight', 'letter-spacing', 'font-family', 'gap', 'padding'];
-  function copyCellLook(cell) {
+  function copyCellLook(cell, active) {
     const entries = Array.from(document.querySelectorAll('[data-novaflow-primary-entry="1"]'));
-    // never off a hovered entry: its hover fill was copied and 音视 lit up with it
+    // never off a hovered entry: its hover fill was copied and the cell lit up with it
     const calm = entries.filter((e) => !(e.closest('[data-novaflow-primary-cell="1"]') || e).matches(':hover'));
     const pressed = calm.find((e) => e.getAttribute('aria-pressed') === 'true');
     const idle = calm.find((e) => e.getAttribute('aria-pressed') !== 'true');
-    const ref = state.active ? (pressed || idle) : (idle || pressed);
+    const ref = active ? (pressed || idle) : (idle || pressed);
     if (!ref) return;
     const host = ref.closest('[data-novaflow-primary-cell="1"]') || ref;
     const button = cell.querySelector('button');
@@ -291,8 +308,6 @@
     state.active = true;
     state.sub = sub;
     setAnimationSecondaryFlag();
-    const cell = document.getElementById(CELL_ID);
-    if (cell) { cell.setAttribute('data-novaflow-primary-cell-active', '1'); cell.querySelector('button')?.setAttribute('aria-pressed', 'true'); }
     if (sub === 'audio') {
       document.body.classList.add(BODY_CLASS);
       document.body.classList.remove(SUB_VIDEO_CLASS);
@@ -319,8 +334,8 @@
     ensureCell(); // the cell's pressed look now, not at the next tick
   }
   function deactivateSilently() { deactivate(true); }
-  // React renders the 骨骼 page asynchronously after the mode flips: the 音视 page
-  // (its classes, the 视频|音频 toggle, the 音频 root) stays as it is until the 骨骼
+  // React renders the 骨骼 page asynchronously after the mode flips: the 视频 / 音频 page
+  // (its classes, the 音频 root) stays as it is until the 骨骼
   // rows are in the column, then goes in the same frame they first paint
   let pendingTeardown = null;
   function cancelPendingTeardown() {
@@ -356,11 +371,9 @@
     textReviewEpoch += 1;
     state.active = false;
     setAnimationSecondaryFlag();
-    // leaving 音视 for 动画 itself: the pointerdown above already covers and switches
+    // leaving 视频 / 音频 for 动画 itself: the pointerdown above already covers and switches
     const toSkeleton = silent !== true && animationEntry()?.getAttribute('aria-pressed') === 'true';
     if (toSkeleton) { beginSwitch('skeleton'); teardownWhenSkeletonMounted(); } else teardownPage();
-    const cell = document.getElementById(CELL_ID);
-    if (cell) { cell.setAttribute('data-novaflow-primary-cell-active', '0'); cell.querySelector('button')?.setAttribute('aria-pressed', 'false'); }
     closeDropdown();
     if (editor) editor.pause();
     stopPreview();
@@ -369,7 +382,7 @@
     ensureCell(); // the idle look now - it lagged a tick behind the rail
   }
   // ---- the React 动画 section ---------------------------------------------------------------
-  // Under 音视 / 视频 it runs as AI序列动画; entered from its own rail entry it is
+  // Under 视频 it runs as AI序列动画; entered from its own rail entry it is
   // 骨骼动画 only. Its AI序列动画 / 骨骼动画 toggle stays hidden either way.
   function animationEntry() { return document.querySelector('[data-novaflow-primary-entry="1"][data-novaflow-primary-label="动画"]'); }
   function secondaryButton(label) {
@@ -388,17 +401,12 @@
       target.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, init) : new MouseEvent(type, init));
     }
   }
-  // The React AI序列动画 / 骨骼动画 group: the brand runtime paints it invisible
-  // and decides from body[data-nf-animation-secondary] whether the content
-  // starts at its spot (动画 alone) or below it (音视 / 视频, our toggle on top).
-  function animationGroup() {
-    const ai = secondaryButton('AI序列动画') || secondaryButton('骨骼动画');
-    return (ai && ai.closest('[data-novaflow-secondary-group="1"]')) || null;
-  }
+  // The React AI序列动画 / 骨骼动画 group is painted invisible by the brand runtime;
+  // the content starts at its spot under both 动画 and 视频 (no second-level switch).
   function secondaryActive(button) {
     return button.getAttribute('data-novaflow-secondary-active') === '1' || button.getAttribute('aria-pressed') === 'true';
   }
-  // Entering 动画 (骨骼) or 音视 / 视频 (AI序列): nothing is covered or hidden
+  // Entering 动画 (骨骼) or 视频 (AI序列): nothing is covered or hidden
   // (a board over the content was itself a blank frame - recorded on the
   // screencast; without it the first painted frame is the finished page).
   // A MutationObserver only waits for React to show the wanted mode, then
@@ -473,28 +481,10 @@
     if (state.active) deactivateSilently();
     beginSwitch('skeleton');
   }, true);
-  // 视频 | 音频 over the React toggle's spot while 音视 / 视频 is active
+  // The old 视频 | 音频 switch is gone (视频 and 音频 are rail entries now): drop any left over
   function syncSubToggle() {
-    let toggle = document.getElementById(SUB_TOGGLE_ID);
-    if (!(state.active && state.sub === 'video')) { if (toggle) toggle.remove(); return; }
-    const group = animationGroup();
-    if (!group) { if (toggle) toggle.hidden = true; return; }
-    if (!toggle) {
-      toggle = el('div', 'nf-as-mode');
-      toggle.id = SUB_TOGGLE_ID;
-      toggle.setAttribute('data-novaflow-runtime-ignore', '1');
-      const video = el('button', null, '视频'); video.type = 'button'; video.setAttribute('aria-pressed', 'true'); video.setAttribute('data-novaflow-source-layout', '1'); video.style.setProperty('border-radius', '5px', 'important');
-      const audio = el('button', null, '音频'); audio.type = 'button'; audio.setAttribute('aria-pressed', 'false'); audio.setAttribute('data-novaflow-source-layout', '1'); audio.style.setProperty('border-radius', '5px', 'important');
-      audio.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); activate('audio'); });
-      for (const b of [video, audio]) for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) b.addEventListener(type, (e) => e.stopPropagation(), true);
-      toggle.appendChild(video); toggle.appendChild(audio);
-      document.body.appendChild(toggle);
-    }
-    toggle.hidden = false;
-    const r = group.getBoundingClientRect();
-    if (r.width < 10) { toggle.hidden = true; return; }
-    const want = { left: Math.round(r.left) + 'px', top: Math.round(r.top) + 'px', width: Math.round(r.width) + 'px', height: Math.round(r.height) + 'px' };
-    for (const key of Object.keys(want)) if (toggle.style.getPropertyValue(key) !== want[key]) toggle.style.setProperty(key, want[key], 'important');
+    const toggle = document.getElementById(SUB_TOGGLE_ID);
+    if (toggle) toggle.remove();
   }
   document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
@@ -521,12 +511,12 @@
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      #${CELL_ID}{position:fixed;display:block;overflow:hidden;background:var(--nf-rail-entry-bg,transparent);box-sizing:border-box}
-      #${CELL_ID} button{-webkit-appearance:none;appearance:none;width:100%;height:100%;min-width:0;border:0;border-radius:inherit;box-shadow:none;outline:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:0 6px;margin:0;font-size:11px;font-weight:500;line-height:1.2;color:#9c9c9c;background:transparent;cursor:pointer;font-family:inherit}
-      #${CELL_ID} button{color:var(--nf-cell-color,#9c9c9c)!important}
-      #${CELL_ID} button::before{content:"";display:block;flex:0 0 auto;width:19px;height:19px;background-color:currentColor;-webkit-mask:var(--nf-rail-icon) center / contain no-repeat;mask:var(--nf-rail-icon) center / contain no-repeat}
-      #${CELL_ID} button::after{content:attr(data-novaflow-primary-label);display:block;white-space:nowrap}
-      #${CELL_ID}[data-novaflow-primary-cell-active="0"] button:hover{background:#373737!important;background-color:#373737!important;color:#ffffff!important}
+      :is(#${VIDEO_CELL_ID},#${CELL_ID}){position:fixed;display:block;overflow:hidden;background:var(--nf-rail-entry-bg,transparent);box-sizing:border-box}
+      :is(#${VIDEO_CELL_ID},#${CELL_ID}) button{-webkit-appearance:none;appearance:none;width:100%;height:100%;min-width:0;border:0;border-radius:inherit;box-shadow:none;outline:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:0 6px;margin:0;font-size:11px;font-weight:500;line-height:1.2;color:#9c9c9c;background:transparent;cursor:pointer;font-family:inherit}
+      :is(#${VIDEO_CELL_ID},#${CELL_ID}) button{color:var(--nf-cell-color,#9c9c9c)!important}
+      :is(#${VIDEO_CELL_ID},#${CELL_ID}) button::before{content:"";display:block;flex:0 0 auto;width:19px;height:19px;background-color:currentColor;-webkit-mask:var(--nf-rail-icon) center / contain no-repeat;mask:var(--nf-rail-icon) center / contain no-repeat}
+      :is(#${VIDEO_CELL_ID},#${CELL_ID}) button::after{content:attr(data-novaflow-primary-label);display:block;white-space:nowrap}
+      :is(#${VIDEO_CELL_ID},#${CELL_ID})[data-novaflow-primary-cell-active="0"] button:hover{background:#373737!important;background-color:#373737!important;color:#ffffff!important}
       /* the pressed / idle look is copied from the React entries at runtime (copyCellLook) */
       #${MASK_ID}{position:fixed;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;margin:0;padding:0 6px;border:0;outline:0;box-shadow:none;background:var(--nf-mask-bg,#161616);background-clip:padding-box;color:#9c9c9c;font-size:11px;font-weight:500;line-height:1.2;cursor:pointer;font-family:inherit;box-sizing:border-box;isolation:isolate}
       /* the hover fill is a rounded face one pixel inside the square mask */
@@ -559,15 +549,13 @@
       /* left card: the section panel */
       .nf-as-left{background:var(--nf-ref-panel,#161616);border:1px solid var(--nf-ref-line,#2e2e2e);border-radius:var(--nf-ref-radius-panel,12px);padding:10px 9px 9px;overflow:hidden auto;display:flex;flex-direction:column;gap:0}
       /* the runtime's secondary group: #101010 / #262626 / 8px, 3px pad and gap, 29px pills (5px), active #1c4136 + #9be4cd with a #2c604f ring */
-      #${ROOT_ID} .nf-as-mode,#${SUB_TOGGLE_ID}{display:grid!important;grid-template-columns:1fr 1fr!important;gap:3px!important;padding:3px!important;background:#101010!important;border:1px solid #262626!important;border-radius:8px!important;box-sizing:border-box!important;height:37px!important;align-items:center!important;box-shadow:none!important}
+      #${ROOT_ID} .nf-as-mode{display:grid!important;grid-template-columns:1fr 1fr!important;gap:3px!important;padding:3px!important;background:#101010!important;border:1px solid #262626!important;border-radius:8px!important;box-sizing:border-box!important;height:37px!important;align-items:center!important;box-shadow:none!important}
       #${ROOT_ID} .nf-as-mode{margin:0 0 17px}
-      #${ROOT_ID} .nf-as-mode button,#${SUB_TOGGLE_ID} button{height:29px!important;min-height:29px!important;max-height:29px!important;min-width:0!important;width:auto!important;margin:0!important;border:0!important;border-radius:5px!important;background:transparent!important;color:#eaeaea!important;font-size:12px!important;font-weight:500!important;line-height:normal!important;padding:0 6px!important;box-shadow:none!important;letter-spacing:normal!important;outline:0!important}
+      #${ROOT_ID} .nf-as-mode button{height:29px!important;min-height:29px!important;max-height:29px!important;min-width:0!important;width:auto!important;margin:0!important;border:0!important;border-radius:5px!important;background:transparent!important;color:#eaeaea!important;font-size:12px!important;font-weight:500!important;line-height:normal!important;padding:0 6px!important;box-shadow:none!important;letter-spacing:normal!important;outline:0!important}
       .nf-as-mode-kind button:hover{--nf-mode-bg:#373737;--nf-mode-c:#fff}
-      #${ROOT_ID} .nf-as-mode button:hover,#${SUB_TOGGLE_ID} button:hover{background:#373737!important;color:#fff!important}
-      #${ROOT_ID} .nf-as-mode button[aria-pressed="true"],#${SUB_TOGGLE_ID} button[aria-pressed="true"]{background:#1c4136!important;color:#9be4cd!important;box-shadow:none!important}
+      #${ROOT_ID} .nf-as-mode button:hover{background:#373737!important;color:#fff!important}
+      #${ROOT_ID} .nf-as-mode button[aria-pressed="true"]{background:#1c4136!important;color:#9be4cd!important;box-shadow:none!important}
       .nf-as-mode.nf-as-mode-kind{margin:0 0 4px}
-      /* the React AI序列动画 / 骨骼动画 toggle never shows: 动画 is 骨骼 only, 音视 / 视频 floats its own */
-      #${SUB_TOGGLE_ID}{position:fixed;z-index:2147483000;margin:0;box-sizing:border-box}
       /* rows: the animation section's collapse headings - icon plate and chevron are pseudo elements */
       .nf-as-rows{display:flex;flex-direction:column;gap:0}
       .nf-as-row{padding:3px 0;border-bottom:1px solid #272727}
@@ -909,17 +897,8 @@
 
     // left card ---------------------------------------------------------------
     const left = el('div', 'nf-as-left');
-    // 音视's sub-entries: 视频 hands over to the AI sequence section, 音频 is this overlay
-    // (data-novaflow-source-layout: the runtime's page-wide rules - font-weight 400 on
-    // everything not source-owned, disabled opacity - skip elements that carry it)
-    const sub = el('div', 'nf-as-mode');
-    const subVideo = el('button', null, '视频'); subVideo.type = 'button'; subVideo.setAttribute('data-novaflow-source-layout', '1'); subVideo.style.setProperty('border-radius', '5px', 'important'); subVideo.setAttribute('aria-pressed', 'false');
-    const subAudio = el('button', null, '音频'); subAudio.type = 'button'; subAudio.setAttribute('data-novaflow-source-layout', '1'); subAudio.style.setProperty('border-radius', '5px', 'important'); subAudio.setAttribute('aria-pressed', 'true');
-    subVideo.addEventListener('click', () => activate('video'));
-    sub.appendChild(subVideo); sub.appendChild(subAudio);
-    left.appendChild(sub);
-    ui.subToggle = sub;
-
+    // (data-novaflow-source-layout on the mode buttons: the runtime's page-wide rules - font-weight
+    // 400 on everything not source-owned, disabled opacity - skip elements that carry it)
     const rows = el('div', 'nf-as-rows');
     left.appendChild(rows);
     const gen = row(rows, 'generate', '音频生成', ROW_ICONS.generate);

@@ -1,4 +1,4 @@
-// 视频编辑 - the 音视 / 视频 tool that replaced 视频合并. Tracks of video,
+// 视频编辑 - the 视频 tool that replaced 视频合并. Tracks of video,
 // image and audio clips on a timeline (video-editor.timeline.js), a
 // compositing stage (video-editor.preview.js), per-clip masks from the
 // production mask tool, and one 保存到资源列表 that renders through
@@ -120,7 +120,6 @@
     body[data-nf-ve-masking="1"] [data-novaflow-ai-resource-card="1"],
     body[data-nf-ve-masking="1"] [data-novaflow-ai-collapse-heading],
     body[data-nf-ve-masking="1"] [data-novaflow-ai-tool-heading],
-    body[data-nf-ve-masking="1"] #novaflow-av-sub-toggle,
     body[data-nf-ve-masking="1"] .nf-vm-zoom-hud{pointer-events:none!important;opacity:.4!important}
     .nf-ve-busy{position:fixed;left:50%;top:50%;z-index:2147483001;transform:translate(-50%,-50%);min-width:300px;max-width:440px;padding:14px 16px;border:1px solid #3c3c3c;border-radius:12px;background:rgba(29,29,29,.96);color:#eaeaea;font-size:13px;box-shadow:0 12px 32px rgba(0,0,0,.45);display:grid;gap:8px;font-family:Inter,"Microsoft YaHei",sans-serif}
     .nf-ve-busy .row{display:flex;align-items:center;gap:8px}
@@ -728,7 +727,7 @@
       if (!maskEdit) return
       const target = event.target instanceof Element ? event.target : null
       if (!target) return
-      if (target.closest('#ve-mask-box, #ve-mask-edit, .nf-vm-stage, [data-foart-brush-pen-bar], #nf-xiaotao-art-root, [data-novaflow-primary-entry="1"], #novaflow-primary-audio-cell, [data-nf-mask-label]')) return
+      if (target.closest('#ve-mask-box, #ve-mask-edit, .nf-vm-stage, [data-foart-brush-pen-bar], #nf-xiaotao-art-root, [data-novaflow-primary-entry="1"], #novaflow-primary-audio-cell, #novaflow-primary-video-cell, [data-nf-mask-label]')) return
       event.preventDefault(); event.stopImmediatePropagation()
     }
     function endMask(apply) {

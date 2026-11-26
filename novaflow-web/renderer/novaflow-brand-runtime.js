@@ -30502,14 +30502,14 @@
     };
   }
 
-  // Rail order on screen (2026-10-16 user: 动画 at the top): 动画 / 特效 / 音视 / 美工 / 工具.
-  // The entry indices stay React's (0 特效, 1 动画, 2 美工, 3 工具); only the slot each one
-  // is painted in changes. The 音视 section (audio-studio.tool.js) owns a rail cell of
-  // its own right under 特效: the entries after it move down one slot while it exists.
+  // Rail order on screen (2026-10-16 user: 动画 at the top; 2026-11-26 音视 split in two):
+  // 动画 / 特效 / 视频 / 音频 / 美工 / 工具. The entry indices stay React's (0 特效, 1 动画,
+  // 2 美工, 3 工具); only the slot each one is painted in changes. audio-studio.tool.js owns
+  // the 视频 and 音频 cells right under 特效: the entries after them move down one slot per cell.
   const PRIMARY_RAIL_ORDER = [1, 0, 2, 3];
   const PRIMARY_EXTRA_RAIL_SLOT = PRIMARY_RAIL_ORDER.indexOf(0) + 1;
   function primaryExtraRailCells() {
-    return document.querySelectorAll('[data-novaflow-primary-extra-cell="1"]').length ? 1 : 0;
+    return document.querySelectorAll('[data-novaflow-primary-extra-cell="1"]').length;
   }
   function primaryRailSlotForIndex(index) {
     const at = PRIMARY_RAIL_ORDER.indexOf(index);
@@ -30518,7 +30518,7 @@
   }
   function primaryIndexForRailSlot(slot) {
     const extra = primaryExtraRailCells();
-    if (extra && slot === PRIMARY_EXTRA_RAIL_SLOT) return -1;
+    if (extra && slot >= PRIMARY_EXTRA_RAIL_SLOT && slot < PRIMARY_EXTRA_RAIL_SLOT + extra) return -1;
     const pos = extra && slot > PRIMARY_EXTRA_RAIL_SLOT ? slot - extra : slot;
     return pos >= 0 && pos < PRIMARY_RAIL_ORDER.length ? PRIMARY_RAIL_ORDER[pos] : pos;
   }
@@ -31315,7 +31315,7 @@
     // 仓库 and 导出 sit at the foot of the rail, as asked, with their line
     // above them; never over the page entries on a short window, and on the
     // stacked tier (which scrolls) they stay under the entries.
-    // 音视 adds a rail cell of its own under 特效 (audio-studio.tool.js); the foot entries sit under the last entry.
+    // 视频 and 音频 add rail cells of their own under 特效 (audio-studio.tool.js); the foot entries sit under the last entry.
     const stackedDividerTop = top + (PRIMARY_ENTRY_LABELS.length + primaryExtraRailCells()) * PRIMARY_RAIL_ITEM_PITCH + PRIMARY_OUTPUT_SHORTCUT_DIVIDER_MARGIN;
     const stackedCellTop = stackedDividerTop + 1 + PRIMARY_OUTPUT_SHORTCUT_DIVIDER_MARGIN + (PRIMARY_RAIL_ITEM_PITCH - PRIMARY_SIDEBAR_ITEM_HEIGHT);
     const railFootCellTop = Math.round((window.innerHeight || 0) - PRIMARY_PANEL_BOTTOM_GAP - PRIMARY_RAIL_INNER_PAD - PRIMARY_SIDEBAR_ITEM_HEIGHT - PRIMARY_RAIL_ITEM_PITCH);
@@ -32996,8 +32996,6 @@
       "[data-novaflow-ai-post-section='1']",
       "[data-novaflow-canvas-bar-button]",
       "#novaflow-particle-project-top-actions",
-      // 音视's 视频 | 音频 toggle keeps the 8px of every section's top toggle
-      "#novaflow-av-sub-toggle",
       "select"
     ].join(","))) {
       return true;
@@ -58650,9 +58648,8 @@
     const shieldTop = upperRail ? Math.round(upperRail.bottom) : top;
     // 动画 shows no AI序列动画 / 骨骼动画 toggle: the group stays in the document
     // (React and this layout still need it) but is painted invisible. Entered from
-    // its own rail entry the content starts where the group would be (like 工具);
-    // under 音视 / 视频 (body flag "ai") the 视频 | 音频 toggle of audio-studio.tool.js
-    // floats over the group's spot, so the content keeps its place below it.
+    // its own rail entry or from 视频 (body flag "ai") the content starts where the
+    // group would be (like 工具): 视频 has no second-level switch any more.
     // React reuses the group node across sections, so this is decided per pass.
     const pairLabels = buttons.map((button) => normalizeText(button?.textContent || ""));
     const animationPair = isAiSequenceSecondaryGroup(pairLabels);
@@ -58663,9 +58660,7 @@
     nfSetStyleIfChanged(group, "opacity", hiddenPair ? "0" : "", hiddenPair ? "important" : "");
     nfSetStyleIfChanged(group, "pointer-events", hiddenPair ? "none" : "", hiddenPair ? "important" : "");
     nfSetStyleIfChanged(group, "clip-path", hiddenPair ? "inset(100%)" : "", hiddenPair ? "important" : "");
-    // the AI rows keep their place while React still shows them (音视 -> 动画 renders the
-    // 骨骼 page asynchronously); the mount observer re-runs this pass when the 骨骼 rows land
-    const secondaryCollapsed = artPair || (animationPair && animationWantedSecondaryLabel() !== "AI序列动画" && !areAiAnimationRowsShown());
+    const secondaryCollapsed = artPair || animationPair;
     const desiredContentTop = Math.round(secondaryCollapsed ? top : top + shellHeight + SECONDARY_TO_CONTENT_GAP);
     // Inline, because the group's padding and the pills' radius are each set
     // by more than one stylesheet rule and the last one kept winning. This is
@@ -87740,6 +87735,7 @@
     if (requested === "tools") return primaryTargetClass === "novaflow-primary-target-tools";
     if (requested === "effects") return primaryTargetClass === "novaflow-primary-target-particle" && window.NovaFlowAifxMvp?.isOpen?.() === true;
     if (requested === "video") return primaryTargetClass === "novaflow-primary-target-animation" && window.NovaFlowAudioStudio?.sub?.() === "video";
+    if (requested === "audio") return window.NovaFlowAudioStudio?.sub?.() === "audio";
     if (requested === "animation") return primaryTargetClass === "novaflow-primary-target-animation" && window.NovaFlowSkeletonEditor?.active?.() === true;
     if (STARTUP_DEFAULT_ANIMATION_AT) {
       if (nowMs() - STARTUP_DEFAULT_ANIMATION_AT > 8000) return true;

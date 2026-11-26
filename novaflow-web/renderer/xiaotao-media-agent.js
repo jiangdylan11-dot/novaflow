@@ -94,13 +94,13 @@
   }
   async function openEditor(target) {
     const audio=root.NovaFlowAudioStudio;
-    if(!audio)fail('音视版块尚未加载，请刷新页面');
+    if(!audio)fail('视频和音频版块尚未加载，请刷新页面');
     if(target==='audio') {audio.open('audio');return audio.editor?.() || fail('音频编辑器尚未就绪');}
     audio.open('video');
     const workspace=root.NovaFlowAiSequenceVideoMergeWorkspace;
     if(!workspace?.isOpen?.()) {
       const heading=root.document?.querySelector('[data-novaflow-ai-tool-heading="video-merge"]');
-      if(!heading)fail('请先打开音视的视频编辑页面');
+      if(!heading)fail('请先打开视频版块的视频编辑页面');
       const rect=heading.getBoundingClientRect(),init={bubbles:true,cancelable:true,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2,button:0};
       for(const type of ['pointerdown','mousedown','pointerup','mouseup','click'])heading.dispatchEvent(type.startsWith('pointer')?new root.PointerEvent(type,init):new root.MouseEvent(type,init));
     }

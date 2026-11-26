@@ -25,13 +25,13 @@ app.whenReady().then(async()=>{try{
  const results=[];
  for(const [width,height]of [[1480,950],[1100,740],[900,650]]){
   win.setSize(width,height);await win.loadURL(origin+'/index.html');await pause(2500);
-  for(const name of ['动画','美工','音视','特效']){
+  for(const name of ['动画','美工','视频','特效']){
    const clicked=await run(`(()=>{const b=[...document.querySelectorAll('[data-novaflow-primary-entry],[data-novaflow-audio-entry]')].find(b=>{if(!(b.dataset.novaflowPrimaryLabel===${JSON.stringify(name)}||b.getAttribute('aria-label')===${JSON.stringify(name)}||b.textContent.trim()===${JSON.stringify(name)}))return false;const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});if(!b)return null;const r=b.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`);
    assert(clicked,name+' navigation');
    win.webContents.sendInputEvent({type:'mouseDown',...clicked,button:'left',clickCount:1});win.webContents.sendInputEvent({type:'mouseUp',...clicked,button:'left',clickCount:1});await pause(700);
    await run(`(()=>{const root=document.querySelector('[data-novaflow-left-content-root="1"]');if(!root)return;
     if(${JSON.stringify(name)}==='美工')for(const label of ['编辑','拆图']){const b=[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);if(b&&b.closest('.nf-panel')?.getAttribute('data-open')!=='1')b.click();}
-    if(${JSON.stringify(name)}==='音视'){const b=[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='视频编辑');if(b)b.click();}
+    if(${JSON.stringify(name)}==='视频'){const b=[...root.querySelectorAll('button')].find(b=>b.textContent.trim()==='视频编辑');if(b)b.click();}
     if(${JSON.stringify(name)}==='特效')document.querySelectorAll('#novaflow-aifx-mvp [data-section-toggle]').forEach(b=>{if(b.getAttribute('aria-expanded')==='false')b.click();});
    })()`);await pause(1100);
    const read=`(()=>{const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}};

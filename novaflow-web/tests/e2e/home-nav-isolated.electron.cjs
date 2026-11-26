@@ -88,7 +88,7 @@ app.whenReady().then(async()=>{
     await run(`history.forward()`);await until(()=>run(`!document.getElementById('foart-editor-host').hidden`),'browser Forward did not return editor');
     const forward=await run(`document.querySelector('#foart-editor-host iframe').contentWindow.NovaFlowSkeletonEditor.api().json()`);
     assert.deepEqual(forward,initial.json,'browser history changed the unsaved project');
-    const surfaces=[['音视频','video'],['特效制作','effects'],['UI 设计','ui'],['图片编辑','drawing'],['常用工具','tools']];
+    const surfaces=[['视频','video'],['音频','audio'],['特效制作','effects'],['图片编辑','drawing'],['常用工具','tools']];
     const checked=[];
     for(const [label,surface] of surfaces) {
       await run(`document.querySelector('#foart-editor-host iframe').contentDocument.querySelector('.nf-brand img[alt="logo"]').click()`);

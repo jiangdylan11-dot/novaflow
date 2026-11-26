@@ -190,7 +190,7 @@ test('audio-studio never references the retired closeAssistant/assistant symbols
   assert.doesNotMatch(stripped, /(?<!\.)\bassistant\b/);
 });
 
-test('entering 音视 from another module activates without throw; reload does not duplicate the API', async () => {
+test('entering 视频 from another module activates without throw; reload does not duplicate the API', async () => {
   const editorSource = await readFile(ROOT + 'renderer/audio-timeline.editor.js', 'utf8');
   const source = await readFile(ROOT + 'renderer/audio-studio.tool.js', 'utf8');
   const sandbox = createDomSandbox({});
@@ -202,7 +202,7 @@ test('entering 音视 from another module activates without throw; reload does n
   runInContext(source, context, { filename: 'audio-studio.tool.js' });
   const first = sandbox.NovaFlowAudioStudio;
   assert.ok(first && typeof first.open === 'function');
-  // Rail entry into 音视 always lands on 视频 (the path that used to call the removed closeAssistant).
+  // The 视频 rail entry opens the AI sequence section (the path that used to call the removed closeAssistant).
   assert.doesNotThrow(() => first.open('video'));
   assert.equal(first.isOpen(), true);
   assert.equal(first.sub(), 'video');

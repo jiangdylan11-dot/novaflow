@@ -84,8 +84,8 @@ if(path.basename(file)==='novaflow-brand-runtime.js')bytes=Buffer.from(bytes.toS
  assert.equal(placeholders.length,3);assert(placeholders.every(s=>s==='11px'));
  await auditButtons(win,'animation');
  await fs.writeFile(path.join(out,'editor-ui.png'),(await win.webContents.capturePage()).toPNG());
- for(const label of ['特效','音视','美工','工具']){
-   const clicked=await win.webContents.executeJavaScript(`(()=>{const n=${JSON.stringify(label)}==='音视'?document.querySelector('[data-novaflow-audio-entry="1"]'):[...document.querySelectorAll('[data-novaflow-primary-entry="1"], [data-novaflow-audio-entry="1"]')].find(n=>n.innerText.trim()===${JSON.stringify(label)});if(!n)return false;n.click();return true})()`);
+ for(const label of ['特效','视频','美工','工具']){
+   const clicked=await win.webContents.executeJavaScript(`(()=>{const n=${JSON.stringify(label)}==='视频'?document.querySelector('[data-novaflow-av-entry="video"]'):[...document.querySelectorAll('[data-novaflow-primary-entry="1"], [data-novaflow-audio-entry="1"]')].find(n=>n.innerText.trim()===${JSON.stringify(label)});if(!n)return false;n.click();return true})()`);
    if(!clicked)continue;await delay(900);await auditButtons(win,label);
    const sep=await win.webContents.executeJavaScript(`(()=>{const n=document.querySelector('.nf-brand-version'),s=getComputedStyle(n,'::before');return {html:n.outerHTML,style:s.cssText,width:s.width,height:s.height,display:s.display,bg:s.backgroundColor,overflow:getComputedStyle(n).overflow,ancestors:[n.parentElement,n.parentElement.parentElement].map(a=>({cls:a.className,overflow:getComputedStyle(a).overflow}))}})()`);
    await fs.writeFile(path.join(out,'separator-'+label+'.json'),JSON.stringify(sep,null,2));assert.equal(sep.overflow,'visible','version separator must not be clipped in '+label);
@@ -104,7 +104,7 @@ if(path.basename(file)==='novaflow-brand-runtime.js')bytes=Buffer.from(bytes.toS
      }
      assert(bodies.length>=2);assert(bodies.every(s=>s==='rgba(0, 0, 0, 0)'),'FX expanded groups should not add a second plate');
    }
-   if(label==='音视'){
+   if(label==='视频'){
      const swatches=await win.webContents.executeJavaScript(`[...document.querySelectorAll('[data-novaflow-ai-preview-bg-option]')].map(n=>({mode:n.getAttribute('data-novaflow-ai-preview-bg-option'),bg:getComputedStyle(n).backgroundColor,outline:getComputedStyle(n).outlineWidth}))`);assert.equal(swatches.length,3);assert.equal(swatches.find(n=>n.mode==='white').bg,'rgb(255, 255, 255)');assert.equal(new Set(swatches.map(n=>n.bg)).size,3);assert(swatches.some(n=>n.outline==='2px'));await fs.writeFile(path.join(out,'video-background-swatches.json'),JSON.stringify(swatches,null,2));
 
      assert.equal(await win.webContents.executeJavaScript(`document.getElementById('novaflow-warehouse-notice')?.hidden`),true,'pending FX reminder must disappear after module switch');
@@ -120,7 +120,7 @@ if(path.basename(file)==='novaflow-brand-runtime.js')bytes=Buffer.from(bytes.toS
      const frame=await win.webContents.executeJavaScript(`(()=>{__appearanceFrameStyle();const p=document.createElement('div');p.setAttribute('data-novaflow-video-frame-edit-panel','1');p.innerHTML='<button class="nf-vfe-apply" disabled>生成新资源</button>';document.body.append(p);const s=getComputedStyle(p.firstElementChild);const r={bg:s.backgroundColor,opacity:s.opacity};p.remove();return r})()`);assert.equal(frame.bg,'rgb(30, 166, 114)');assert(Number(frame.opacity)>0&&Number(frame.opacity)<1);
      const videoSpacing=await win.webContents.executeJavaScript(`(()=>{const a=document.querySelector('[data-novaflow-ai-main-model-section="1"]'),b=document.querySelector('[data-novaflow-ai-lora-section="1"]');const label=[...document.querySelectorAll('[data-novaflow-ai-mode-section="1"] label')].find(n=>n.textContent.trim()==='模型方式');const field=label?.parentElement;return {modelHeight:field?.getBoundingClientRect().height,loraGap:b&&field?b.getBoundingClientRect().y-field.getBoundingClientRect().bottom:null}})()`);
      await fs.writeFile(path.join(out,'video-spacing.json'),JSON.stringify(videoSpacing));
-     await win.webContents.executeJavaScript(`[...document.querySelectorAll('#novaflow-av-sub-toggle button')].find(n=>n.textContent.trim()==='音频')?.click()`);
+     await win.webContents.executeJavaScript(`document.querySelector('[data-novaflow-av-entry="audio"]')?.click()`);
      await wait(win,`document.querySelector('#novaflow-audio-studio .nf-as-mode-kind button')?.checkVisibility()`);
      assert.equal(await win.webContents.executeJavaScript(`getComputedStyle(document.querySelector('#novaflow-audio-studio .nf-as-mode button[aria-pressed="true"]')).backgroundColor`),'rgb(28, 65, 54)');
      await win.webContents.executeJavaScript(`[...document.querySelectorAll('#novaflow-audio-studio .nf-as-row-head')].find(n=>n.innerText.trim()==='音频编辑')?.click()`);await delay(100);

@@ -2050,7 +2050,7 @@
             const videoReady=page?.mode==='minimax_h3_local'&&['text_video','image_video','first_last','multi_reference'].includes(page.genType)&&!emptySlot&&(page.genType!=='multi_reference'||page.h3References?.length>0);
             const brief=intent?.revision&&priorTask?.baseRequest?priorTask.baseRequest+'；'+positiveRequest:missedVideo&&String(page?.prompt||'').trim()?page.prompt:positiveRequest;
             if(videoWanted&&videoReady&&!madeVideo)plan={...plan,status:'act',operations:[{action:'media',operation:{action:'generate_video',target:'video',prompt:brief.slice(0,1500),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{})}}]};
-            else if(!receipts.some(r=>r.phase==='completed'))plan={...plan,reply:videoWanted&&!videoReady?(emptySlot?'视频还没有提交：参考图位置还没放满，请把图片放进对应位置后再让我生成。':'视频还没有提交：请先在音视里选好视频生成模式，再让我生成。'):promisesWork?'这一步还没有实际执行。请再说一次要做什么，我会直接执行。':plan.reply};
+            else if(!receipts.some(r=>r.phase==='completed'))plan={...plan,reply:videoWanted&&!videoReady?(emptySlot?'视频还没有提交：参考图位置还没放满，请把图片放进对应位置后再让我生成。':'视频还没有提交：请先在视频版块选好视频生成模式，再让我生成。'):promisesWork?'这一步还没有实际执行。请再说一次要做什么，我会直接执行。':plan.reply};
           }
           if(plan.status==='act'&&videoWanted)plan={...plan,operations:plan.operations.map(op=>op.action==='media'&&op.operation?.action==='optimize_video_prompt'?{...op,operation:{...op.operation,action:'generate_video'}}:op)};
           // The same for pictures: a brain that stops at the prompt step would leave the person to press 生成.
@@ -3700,7 +3700,7 @@
     memoryClear.onclick = () => {const memory = memoryModule(); if (!memory) return; memoryClear.disabled = true; void memory.clear().finally(renderMemory);};
     memoryModule()?.subscribe?.(renderMemory); renderMemory();
     const messages = el('div', 'nf-xiaotao-messages'); messages.setAttribute('role', 'log'); messages.setAttribute('aria-label', '小桃全局对话');
-    const intro = el('p', 'nf-xiaotao-intro', '上传素材并描述想要的结果，我会根据需求调用美工、音视、特效、动画或工具；拿不准你的意思时，会先向你问清楚。'); messages.append(intro);
+    const intro = el('p', 'nf-xiaotao-intro', '上传素材并描述想要的结果，我会根据需求调用美工、视频、音频、特效、动画或工具；拿不准你的意思时，会先向你问清楚。'); messages.append(intro);
     const proposal = el('details', 'nf-xiaotao-proposal'), summary = el('summary', '', '提示词与执行'), proposalText = el('pre'), copyPrompt=el('button','','复制完整提示词'); copyPrompt.type='button'; copyPrompt.onclick=()=>void copyText(controller.state.proposal?.prompt || '',copyPrompt); proposal.hidden = true; proposal.append(summary,copyPrompt,proposalText);
     const actions = el('div', 'nf-xiaotao-actions'), applyButton = el('button', '', '应用到绘图'), generateButton = el('button', 'nf-xiaotao-primary', '应用并生成一张'); for (const b of [applyButton, generateButton]) b.type = 'button'; generateButton.setAttribute('data-nf-xiaotao-art-generate','1'); const cancelImageReviewButton=el('button','','\u53d6\u6d88\u8349\u7a3f'),undoImageReviewButton=el('button','','\u64a4\u9500\u5e94\u7528');cancelImageReviewButton.type=undoImageReviewButton.type='button';cancelImageReviewButton.hidden=undoImageReviewButton.hidden=true;actions.append(applyButton, generateButton,cancelImageReviewButton,undoImageReviewButton); proposal.append(actions);
     const mediaPromptPanel=el('section','nf-xiaotao-proposal'),mediaPromptText=el('p'),mediaPromptActions=el('div','nf-xiaotao-actions');

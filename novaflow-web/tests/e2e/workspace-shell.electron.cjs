@@ -25,11 +25,11 @@ app.whenReady().then(async () => {
     win.webContents.session.webRequest.onBeforeRequest((request, done) => done({ cancel: /^https?:/.test(request.url) && !request.url.startsWith(origin + '/') }));
     await win.loadURL(origin + '/index.html');
     await pause(3000);
-    const cases = ['动画', '工具', 'JPG 压缩', 'PNG 去黑', 'MP4 压缩', '视频格式转换', 'SPINE 图集转换', '美工', '音视', '音频', '特效', '工具'];
+    const cases = ['动画', '工具', 'JPG 压缩', 'PNG 去黑', 'MP4 压缩', '视频格式转换', 'SPINE 图集转换', '美工', '视频', '音频', '特效', '工具'];
     const results = [];
     for (const name of cases) {
       const clicked = await win.webContents.executeJavaScript(`(() => {
-        const selector = ${JSON.stringify(name)} === '音频' ? '#novaflow-av-sub-toggle button' : '[data-novaflow-primary-entry], [data-novaflow-audio-entry], [data-novaflow-tools-entry]';
+        const selector = ['视频', '音频'].includes(${JSON.stringify(name)}) ? '[data-novaflow-av-entry]' : '[data-novaflow-primary-entry], [data-novaflow-tools-entry]';
         const compact = value => String(value || '').trim().replaceAll(' ','');
         const button = [...document.querySelectorAll(selector)].find(b => b.dataset.novaflowPrimaryLabel === ${JSON.stringify(name)} || b.getAttribute('aria-label') === ${JSON.stringify(name)} || compact(b.textContent).startsWith(compact(${JSON.stringify(name)})));
         if (!button) return false; button.click(); return true;
@@ -60,7 +60,7 @@ app.whenReady().then(async () => {
       assert.equal(state.box.width, 68); assert.equal(state.box.height, 88);
       assert.deepEqual(state.surfaces.filter(surface => surface.visibleBorder), [], name + ': panel outlines must be absent');
       assert(state.tools.every(tool=>tool.shadow==='none'&&tool.divider==='""'), name + ': tool navigation keeps its row separators without an outer outline');
-      if (name === '音视') {
+      if (name === '视频') {
         assert(state.models.length > 0 && state.models.every(model=>model.label==='本地模型' && model.value==='beta5_int8'), 'Local model label changes without changing the selected profile');
         assert(state.lora.every(row=>!row.visible), 'LoRA catalogue errors must not occupy the sidebar');
       }
