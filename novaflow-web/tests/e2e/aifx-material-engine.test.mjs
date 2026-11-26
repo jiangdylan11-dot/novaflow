@@ -261,9 +261,9 @@ test('the old radio, fixed price and fixed cloud model are gone; the picker is �
   assert.doesNotMatch(runtimeSource, /data-aifx-material-engine-value|type="radio" name="aifx-material-engine"/);
   assert.doesNotMatch(runtimeSource, /smartAiImageReverse|本次将扣|CLOUD_MATERIAL_MODEL|deepseek|'grok'|云端/);
   assert.doesNotMatch(runtimeSource, /localStorage\.setItem\([^)]*material/);
-  // Panel order (Dylan, 2026-11-26, like 视频): the left column keeps the model picker and 风格库; the dock under the
-  // board has 数量 and 生成特效, then the 参考图 upload box, then the sentence.
-  const order = ['data-aifx-material-model', 'data-action="open-style-library"', 'class="aifx-dock"', 'data-action="candidates"', 'data-action="generate"', 'data-action="pick-style"', 'data-action="prompt-supplement"']
+  // Panel order (Dylan, 2026-11-26, like 视频): the left column is three plain rows (模板制作 / 模板库 / 风格库); the dock under
+  // the board has the model picker, 数量 and 生成特效, then the 参考图 upload box, then the sentence.
+  const order = ['data-action="open-style-library"', 'class="aifx-dock"', 'data-aifx-material-model', 'data-action="candidates"', 'data-action="generate"', 'data-action="pick-style"', 'data-action="prompt-supplement"']
     .map((marker) => runtimeSource.indexOf(marker));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), String(order));
   assert.match(runtimeSource, /nf-upload-dropzone--small aifx-reference-zone/);

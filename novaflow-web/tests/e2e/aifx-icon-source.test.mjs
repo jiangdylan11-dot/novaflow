@@ -65,10 +65,13 @@ test('the cloud under 直接画 is internal: hidden from both lists, centred, cl
 
 test('the panel is laid out like 视频: tools on the left, 资源列表 on the right, results listed under their material', () => {
   // left: 特效生成 open, 模板制作 / 模板库 as tool rows; no template upload box in front of generation any more
-  const order = ['data-aifx-section="mode"', 'data-action="open-template-maker"', 'data-action="tool-template-library"'].map((mark) => runtime.indexOf(mark))
+  // 2026-11-26: nothing folds on the left - the model picker, then 模板制作 / 模板库 / 风格库 as plain rows (like 工具), no icons
+  const order = ['data-action="open-template-maker"', 'data-action="tool-template-library"', 'data-action="open-style-library"', 'class="aifx-dock"', 'data-aifx-material-model', 'data-action="candidates"'].map((mark) => runtime.indexOf(mark))
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), String(order))
   assert.doesNotMatch(runtime, /data-aifx-section="template"/)
-  assert.match(runtime, /sectionOpen: \{ mode: true \}/)
+  const left = runtime.slice(runtime.indexOf('<aside class="aifx-side">'), runtime.indexOf('</aside>'))
+  assert.doesNotMatch(left, /data-section-toggle|aifx-section-header|<i class="fas/)
+  assert.equal((left.match(/class="aifx-tool-row"/g) || []).length, 3)
   // right: the list takes uploads and holds the generated layers; the old strip under the board stays hidden
   assert.match(runtime, /class="aifx-resources" data-resources/)
   // each generated layer is a row of its own in the list (2026-11-26: no thumbnails hung under the material)

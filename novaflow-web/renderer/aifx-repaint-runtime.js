@@ -132,7 +132,7 @@
     hostScrollFreezeEpoch: 0,
     hostScrollFreezeRafId: 0,
     hostScrollFreezeTimerId: 0,
-    sectionOpen: { mode: true },
+    sectionOpen: {},
     // 资源列表：放进来的素材（图 / 特效动画）和它们各自生成出来的特效层；boardView = 画板看法
     resources: [],
     activeResource: '',
@@ -1430,6 +1430,20 @@
       /* 参考图只在「图片加特效」「特效换风格」里用；提醒文字并进上面那行状态，不另占一行把输入框挤小 */
       #${APP_ID} .aifx-dock[data-mode="video"] [data-material-items], #${APP_ID} .aifx-dock[data-mode="video"] [data-style-zone] { display: none !important; }
       #${APP_ID} .aifx-dock .aifx-material-status { display: none !important; }
+      /* 左侧不折叠：模型选择在上，下面一行一个工具（同工具版块的列表：不带图标，行间一道细线） */
+      .aifx-flat { display: flex; flex-direction: column; padding: 4px 8px 0; }
+      .aifx-tool-rows { display: flex; flex-direction: column; }
+      #${APP_ID} .aifx-tool-row { position: relative; width: 100%; height: 48px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: #ececec; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; display: flex; align-items: center; justify-content: flex-start; }
+      /* 行间细线画在伪元素上（站里的规则会去掉按钮自己的描边和阴影） */
+      #${APP_ID} .aifx-tool-row::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #262626; pointer-events: none; }
+      /* 模型选择排进参数行，在数量前面 */
+      #${APP_ID} .aifx-dock .aifx-dock-model { flex: 0 1 auto; min-width: 0; }
+      #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-engine-label { flex: none; margin: 0; font-size: 11px; color: #a9a9a9; }
+      #${APP_ID} .aifx-dock .aifx-dock-model .aifx-material-model { flex: 0 1 150px; width: 150px; min-width: 96px; margin: 0; }
+      #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-brains .nf-xiaotao-model-trigger { height: 28px; min-height: 28px; border-radius: 6px; }
+      #${APP_ID} .aifx-dock .aifx-dock-model #aifx-material-model.aifx-material-model .nf-xiaotao-model-trigger .nf-xiaotao-model-name { font-size: 11px; line-height: 26px; }
+      #${APP_ID} .aifx-tool-row:hover:not(:disabled) { background: #1f1f1f; }
+      #${APP_ID} .aifx-tool-row:disabled { color: #7a7a7a; cursor: default; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
         width: calc(var(--aifx-res-w) - 10px);
@@ -1490,32 +1504,12 @@
       root.innerHTML = `
         <aside class="aifx-side">
           <div class="aifx-panel">
-            <div class="aifx-section nf-panel" data-novaflow-editor-panel="1" data-aifx-section="mode" data-open="1">
-              <button class="aifx-section-header nf-panel-header" type="button" data-section-toggle="mode" aria-expanded="true">
-                <span class="aifx-section-title-wrap"><i class="fas fa-magic aifx-section-title-icon" aria-hidden="true"></i><span class="aifx-section-title">特效生成</span></span>
-                <i class="fas fa-chevron-down aifx-section-chevron" data-section-chevron aria-hidden="true"></i>
-              </button>
-              <div class="aifx-section-body nf-panel-body" data-section-body="mode">
-                <div class="aifx-material-engine" data-aifx-material-engine>
-                  <div class="aifx-material-engine-label">模型选择</div>
-                  <div id="aifx-material-model" class="aifx-material-model nf-xiaotao-model-host" data-aifx-material-model><div class="nf-xiaotao-brains" data-aifx-material-model-slot></div></div>
-                  <div class="aifx-material-engine-note" data-aifx-material-credit></div>
-                  <div class="aifx-material-engine-settlement" data-aifx-material-settlement></div>
-                </div>
-                <button class="aifx-button" data-action="open-style-library" type="button" style="width:100%; margin-top:12px">风格库</button>
+            <div class="aifx-flat" data-aifx-flat>
+              <div class="aifx-tool-rows">
+                <button class="aifx-tool-row" type="button" data-action="open-template-maker" title="选效果、画轮廓、拉几个滑块，自己做一段黑底特效；做好的进资源列表，也能存进模板库">模板制作</button>
+                <button class="aifx-tool-row" type="button" data-action="tool-template-library" title="存过的模板，点一个放进资源列表">模板库</button>
+                <button class="aifx-tool-row" type="button" data-action="open-style-library" title="现成的风格，选了就排进参考图那一行">风格库</button>
               </div>
-            </div>
-            <div class="aifx-section nf-panel" data-novaflow-editor-panel="1" data-aifx-section="maker" data-open="0">
-              <button class="aifx-section-header nf-panel-header" type="button" data-action="open-template-maker" title="选效果、画轮廓、拉几个滑块，自己做一段黑底特效；做好的进资源列表，也能存进模板库">
-                <span class="aifx-section-title-wrap"><i class="fas fa-sliders-h aifx-section-title-icon" aria-hidden="true"></i><span class="aifx-section-title">模板制作</span></span>
-                <i class="fas fa-chevron-right aifx-section-chevron" data-section-chevron aria-hidden="true"></i>
-              </button>
-            </div>
-            <div class="aifx-section nf-panel" data-novaflow-editor-panel="1" data-aifx-section="library" data-open="0">
-              <button class="aifx-section-header nf-panel-header" type="button" data-action="tool-template-library" title="存过的模板，点一个放进资源列表">
-                <span class="aifx-section-title-wrap"><i class="fas fa-layer-group aifx-section-title-icon" aria-hidden="true"></i><span class="aifx-section-title">模板库</span></span>
-                <i class="fas fa-chevron-right aifx-section-chevron" data-section-chevron aria-hidden="true"></i>
-              </button>
             </div>
             <!-- 旧的「特效模板」上传区：素材现在进右侧资源列表，这几样留着只为老代码读写不落空 -->
             <div class="aifx-hidden" data-legacy-template>
@@ -1573,6 +1567,10 @@
                   <option value="clip">黑底特效（换材质）</option>
                 </select>
               </span>
+              <span class="aifx-dock-pair aifx-dock-model aifx-material-engine" data-aifx-material-engine>
+                <div class="aifx-material-engine-label">模型选择</div>
+                <div id="aifx-material-model" class="aifx-material-model nf-xiaotao-model-host" data-aifx-material-model><div class="nf-xiaotao-brains" data-aifx-material-model-slot></div></div>
+              </span>
               <span class="aifx-dock-pair">
                 <span class="aifx-dock-label">数量</span>
                 <select class="aifx-select aifx-dock-count" data-action="candidates" title="一次生成几个，各自成为资源列表里的一条">
@@ -1588,7 +1586,7 @@
               <button class="aifx-primary" data-action="generate" type="button">生成特效</button>
             </div>
             <div class="aifx-dock-row aifx-dock-row2">
-              <div class="aifx-dock-note"><span data-template-detected></span><span data-effect-type></span></div>
+              <div class="aifx-dock-note"><span data-template-detected></span><span data-effect-type></span><span data-aifx-material-credit></span><span data-aifx-material-settlement></span></div>
               <button class="aifx-seed-lock" data-action="lock-seed" type="button" hidden></button>
               <button class="aifx-button aifx-dock-button" data-action="send-result-skeleton" type="button" hidden title="把正在看的这一版特效（透明序列帧，空边已裁）送进骨骼动画的图片文件夹，在那边写入动画">送到骨骼动画</button>
               <button class="aifx-button aifx-dock-button" data-action="save-result-template" type="button" hidden title="把正在看的这一版特效存进模板库，以后当素材直接取用">存入模板库</button>
