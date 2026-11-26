@@ -290,8 +290,20 @@
     function timeToX(t) { return Math.round(t * state.zoom); }
     function xToTime(x) { return x / state.zoom; }
     function laneTop(index) { return RULER_H + index * (LANE_H + LANE_GAP); }
-    function contentWidth() { return Math.max(scroller.clientWidth, timeToX(projectEnd() + 30)); }
-    function contentHeight() { return Math.max(scroller.clientHeight, RULER_H + state.tracks.length * (LANE_H + LANE_GAP) + 20); }
+    // The scroller's real box can be fractional (browser zoom, 125% / 150% displays) while
+    // clientWidth / clientHeight round it, sometimes up: a canvas of that size overflowed by a
+    // fraction of a pixel, both scrollbars came up, the next layout shrank it, they went away,
+    // and so on for ever. Size from the real box, rounded down.
+    function viewportSize() {
+      const r = scroller.getBoundingClientRect();
+      const w = r.width - (scroller.offsetWidth - scroller.clientWidth), h = r.height - (scroller.offsetHeight - scroller.clientHeight);
+      return {
+        w: r.width > 0 ? Math.min(scroller.clientWidth, Math.floor(w + 0.01)) : scroller.clientWidth,
+        h: r.height > 0 ? Math.min(scroller.clientHeight, Math.floor(h + 0.01)) : scroller.clientHeight
+      };
+    }
+    function contentWidth() { return Math.max(viewportSize().w, timeToX(projectEnd() + 30)); }
+    function contentHeight() { return Math.max(viewportSize().h, RULER_H + state.tracks.length * (LANE_H + LANE_GAP) + 20); }
 
     let drawQueued = false;
     function layout() {
