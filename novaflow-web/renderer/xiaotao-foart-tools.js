@@ -13,7 +13,9 @@
   const uiLayout=()=>{if(!root.NovaFlowUiDesignDrawing?.isActive?.())return null;const node=root.NovaFlowUiDesignBridge?.getAgentLayout?.();return {active:true,selectedBlockId:root.NovaFlowUiDesignDrawing.agentSelection?.()?.blockId,partialEditEngine:'qwen-2.1',id:node?.id,width:node?.data?.canvasSize?.width,height:node?.data?.canvasSize?.height,blocks:(node?.data?.blocks||[]).map(({id,name,purpose,requirements,x,y,width,height})=>({id,name,purpose,requirements,x,y,width,height}))};};
   const particle=()=>{if(!root.document.body?.classList?.contains('novaflow-primary-target-particle')||root.NovaFlowAifxMvp?.isOpen?.())return null;const snapshot=root.NovaFlowParticleAgent?.snapshot?.();return snapshot?{...snapshot,exportSettings:root.NovaFlowParticleExportAgent?.snapshot?.()}:null;};
   const effectIds=new WeakMap();let effectSequence=0;
-  function effects(){const tool=root.NovaFlowAifxMvp;if(!tool?.isOpen?.())return null;const s=tool.getState();if(s.source&&!effectIds.has(s.source))effectIds.set(s.source,'effect-source-'+(++effectSequence));return {active:true,busy:s.isGenerating,status:s.status,detail:s.detail,source:s.source?{id:effectIds.get(s.source),name:s.source.fileName,bytes:s.source.blob?.size,width:s.source.width,height:s.source.height,duration:s.source.duration,frames:s.sourceFrames.length}:null,reference:s.reference?{name:s.reference.fileName,materialState:s.reference.materialState}:null,attribute:s.attribute,attributeLabel:root.NovaFlowAifxRestyleWorkflow?.getPreset?.(s.attribute)?.label||'',strength:s.strength??root.NovaFlowAifxRestyleWorkflow?.defaultStrengthFor?.(s.reference?'':s.attribute,s.lifecycle,Boolean(String(s.supplement||'').trim())),presetStrength:root.NovaFlowAifxRestyleWorkflow?.defaultStrengthFor?.(s.reference?'':s.attribute,s.lifecycle,false),shape:tool.detectedShape?.()||null,supplement:s.supplement,count:s.candidateCount,selected:s.selectedCandidate,candidates:s.candidates.map(c=>{if(!effectIds.has(c))effectIds.set(c,'effect-'+(++effectSequence));return {id:effectIds.get(c),seed:c.seed,frames:c.result?.frames?.length||0};}),displayedSource:s.finalProduct?.source};}
+  // 特效的三种做法（aifx-repaint-runtime MODES）：一张图 + 一句话 / 一段动作视频 + 一句话 / 一段黑底特效换风格
+  const EFFECT_MODES=Object.freeze({picture:'图片加特效',video:'视频加特效',restyle:'特效换风格'});
+  function effects(){const tool=root.NovaFlowAifxMvp;if(!tool?.isOpen?.())return null;const s=tool.getState(),refs=Array.isArray(s.references)?s.references:s.reference?[s.reference]:[],ref=refs[0]||null,presets=Array.isArray(s.presets)?s.presets:[],attribute=s.attribute??presets[0];if(s.source&&!effectIds.has(s.source))effectIds.set(s.source,'effect-source-'+(++effectSequence));return {active:true,busy:s.isGenerating,status:s.status,detail:s.detail,source:s.source?{id:effectIds.get(s.source),name:s.source.fileName,bytes:s.source.blob?.size,width:s.source.width,height:s.source.height,duration:s.source.duration,frames:s.sourceFrames.length}:null,mode:s.mode||'',modeLabel:EFFECT_MODES[s.mode]||'',sourceKind:s.source?s.icon?'picture':s.motion?'video':'effect_clip':'',picture:s.icon?{name:s.icon.fileName,width:s.icon.w,height:s.icon.h}:null,styles:presets.map(id=>root.NovaFlowAifxRestyleWorkflow?.getPreset?.(id)?.label||id),references:refs.map(r=>({name:r.fileName,materialState:r.materialState})),reference:ref?{name:ref.fileName,materialState:ref.materialState}:null,attribute,attributeLabel:root.NovaFlowAifxRestyleWorkflow?.getPreset?.(attribute)?.label||'',strength:s.strength??root.NovaFlowAifxRestyleWorkflow?.defaultStrengthFor?.(ref?'':attribute,s.lifecycle,Boolean(String(s.supplement||'').trim())),presetStrength:root.NovaFlowAifxRestyleWorkflow?.defaultStrengthFor?.(ref?'':attribute,s.lifecycle,false),shape:tool.detectedShape?.()||null,supplement:s.supplement,count:s.candidateCount,selected:s.selectedCandidate,candidates:s.candidates.map(c=>{if(!effectIds.has(c))effectIds.set(c,'effect-'+(++effectSequence));return {id:effectIds.get(c),seed:c.seed,frames:c.result?.frames?.length||0};}),displayedSource:s.finalProduct?.source};}
   const FORBIDDEN=/登录|登出|退出账号|退出登录|密码|密钥|API\s*Key|充值|购买|会员|授权码|算力.*分享|分享.*算力|(?:清空|删除).*(?:全部|所有|账号|工程|项目)/i;
   const ids=new WeakMap(),elements=new Map(),materials=new Map();let sequence=0,nativePending=null,lastResult=null,lastToolOutput=null;
   const imageIds=new WeakMap();let imageSequence=0;
@@ -281,6 +283,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       lastToolOutput:lastToolOutput?{...lastToolOutput}:null,pending:nativePending?{id:nativePending.id,name:nativePending.name,state:nativePending.state,error:nativePending.error||''}:null,lastOutput:lastResult?{id:lastResult.id,name:lastResult.name}:null};
   }
   function click(el){const r=el.getBoundingClientRect(),init={bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0,pointerId:1,pointerType:'mouse',isPrimary:true};for(const type of ['pointerdown','mousedown','pointerup','mouseup','click'])el.dispatchEvent(type.startsWith('pointer')?new root.PointerEvent(type,init):new root.MouseEvent(type,init));}
+  // 页面上看到的名字：顶栏 动画 / 特效 / 视频 / 音频 / 美工 / 工具；美工的生图分 文生图 | 图生图 | UI 设计
+  const SURFACE_NAMES=Object.freeze({drawing:'美工（生图）',ui:'美工（生图 · UI 设计）',animation:'动画',video:'视频',audio:'音频',tools:'工具版块',effects:'特效',particle:'粒子特效'});
   async function open(surface,{signal}={}){
     if(surface==='tools'&&signal?.aborted)fail('操作已停止，请确认当前工作区。');
     const toolsReady=()=>root.NovaFlowAudioStudio?.isOpen?.()!==true&&root.document.body?.classList?.contains('novaflow-primary-target-tools')===true;
@@ -305,7 +309,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       ||['audio','video'].includes(surface)&&mediaOpen&&root.NovaFlowAudioStudio.sub()===surface;
     // Re-clicking the current art entry reactivates generation and discards an
     // in-progress mask. A tool handoff within the same surface must preserve it.
-    if(alreadyOpen)return {action:'open',phase:'opened',surface,reused:true,message:'已在当前'+({drawing:'绘图',ui:'UI设计',animation:'动画',video:'视频',audio:'音频',tools:'工具版块',effects:'AI特效',particle:'粒子特效'}[surface])+'工具中继续'};
+    if(alreadyOpen)return {action:'open',phase:'opened',surface,reused:true,message:'已在当前'+SURFACE_NAMES[surface]+'中继续'};
     if(surface==='animation'){
       root.NovaFlowAudioStudio?.close?.();
       let primaryAttempts=0,idleSamples=0,selectedSecondary=false;
@@ -326,7 +330,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       }
       if(!root.NovaFlowSkeletonEditor?.active?.())fail('动画编辑器尚未就绪');
     }
-    else if(['audio','video'].includes(surface)){if(!root.NovaFlowAudioStudio)fail('音视工具尚未加载');root.NovaFlowAudioStudio.open(surface);}
+    else if(['audio','video'].includes(surface)){if(!root.NovaFlowAudioStudio)fail('视频 / 音频工具尚未加载');root.NovaFlowAudioStudio.open(surface);}
     else if(['effects','particle','tools'].includes(surface)){
       root.NovaFlowAudioStudio?.close?.();
       const title=surface==='tools'?'工具':'特效';
@@ -358,7 +362,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
           await sleep(100);
         }
         if(signal?.aborted)fail('操作已停止，请确认当前工作区。');
-        if(!uiReady())fail('UI 设计工作区尚未准备完成，请重试。');
+        if(!uiReady())fail('美工 UI 设计模式尚未准备完成，请重试。');
       }
       if(surface==='drawing'){
         // A route class alone does not mean the drawing workspace has mounted.
@@ -368,21 +372,21 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
           const rt=root.__NovaFlowArtGenerate;
           const current=rt?.captureContext?.().generationSurface;
           if(current==='drawing')reachedDrawing=true;
-          else if(reachedDrawing&&current)fail('已切换工作区，请重新打开绘图。');
+          else if(reachedDrawing&&current)fail('已切换工作区，请重新打开美工。');
           if(current==='drawing'&&attempt%3===0){
             if(rt.state?.active!==true)rt.activate?.();
             else if(!root.document.getElementById('novaflow-art-generate-workspace'))rt.render?.();
           }
           if(!drawingReady())await sleep(100);
         }
-        if(!drawingReady())fail('绘图工作区尚未准备完成，请重试。');
+        if(!drawingReady())fail('美工工作区尚未准备完成，请重试。');
       }
     }
     await sleep(100);
     if(surface==='tools'&&(signal?.aborted||!toolsReady()))fail('工具工作区已变更或停止，请确认当前页面。');
-    if(surface==='ui'&&(signal?.aborted||!uiReady()))fail('UI 设计工作区已变更或停止，请确认当前页面。');
-    if(['audio','video'].includes(surface)&&(root.NovaFlowAudioStudio?.isOpen?.()!==true||root.NovaFlowAudioStudio?.sub?.()!==surface))fail('音视入口未保持打开，请根据当前工作区重试');
-    return {action:'open',phase:'opened',surface,message:surface==='tools'?'已打开工具版块':'已打开'+({drawing:'绘图',ui:'UI设计',video:'视频',audio:'音频',effects:'AI特效',particle:'粒子特效',animation:'动画'}[surface])+'工具'};
+    if(surface==='ui'&&(signal?.aborted||!uiReady()))fail('美工 UI 设计模式已变更或停止，请确认当前页面。');
+    if(['audio','video'].includes(surface)&&(root.NovaFlowAudioStudio?.isOpen?.()!==true||root.NovaFlowAudioStudio?.sub?.()!==surface))fail((surface==='audio'?'音频':'视频')+'版块未保持打开，请根据当前工作区重试');
+    return {action:'open',phase:'opened',surface,message:'已打开'+SURFACE_NAMES[surface]};
   }
   async function useResult(){
     const rt=root.__NovaFlowArtGenerate,nativeStillExists=nativeResultExists();
@@ -435,7 +439,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     const scopedUploads=scopedVision&&referenceSource==='uploads';
     if(scopedText&&scopedVision)fail('绘图优化范围冲突，未提交或扣费。');
     if(scopedVision&&(provider!=='api'||op.action!=='image_optimize'||op.generationMode!=='img2img'||!['page','uploads'].includes(referenceSource)))
-      fail('请先在绘图页面确认参考图来源和用途，未提交或扣费。');
+      fail('请先在美工页面确认参考图来源和用途，未提交或扣费。');
     if(scopedText&&(provider!=='api'||op.action!=='image_optimize'||op.generationMode!=='txt2img'))
       fail('该入口只支持当前绘图的纯文字提示词优化，未提交或扣费。');
     const selectedOnlineArt=provider==='api'&&(scopedText
@@ -460,7 +464,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       if(!Number.isSafeInteger(initialRoute))fail('页面状态无法核验，请重新打开后重试');
       if(typeof selectedCurrent!=='function'||typeof projectStillCurrent!=='function')fail('无法验证当前模型与页面，未提交或扣费。');
       selectionStillCurrent=()=>{try{return selectedCurrent()===true&&projectStillCurrent()===true&&root.__NovaFlowArtGenerate===rt&&root.NovaFlowUiDesignDrawing?.isActive?.()!==true&&rt.captureContext?.()?.generationSurface==='drawing'&&rt.captureContext?.()?.routeRevision===initialRoute&&rt.state.active===true;}catch{return false;}};
-      if(!selectionStillCurrent())fail('请回到当前绘图页面选择参考图，未提交或扣费。');
+      if(!selectionStillCurrent())fail('请回到当前美工页面选择参考图，未提交或扣费。');
     }
     if(scopedText&&(ui||rt.state.mode!=='txt2img'||typeof rt.references!=='function'||Array.from(rt.references()).some(Boolean)))
       fail('该入口不支持参考图片或图生图，未提交或扣费。');
@@ -472,9 +476,9 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(localImageEdit){
       const selectedCurrent=selectionStillCurrent,context=rt.captureContext?.(),route=context?.routeRevision,revision=context?.referenceRevision;
       if(rt.state.nsfw===true||typeof selectedCurrent!=='function'||!Number.isSafeInteger(route)||!Number.isSafeInteger(revision)||context?.generationSurface!=='drawing'||context.state!==rt.state||rt.state.active!==true)
-        fail('当前绘图页面、参考图或内容状态无法核验，未提交。');
+        fail('当前美工页面、参考图或内容状态无法核验，未提交。');
       selectionStillCurrent=()=>{try{const now=rt.captureContext();return selectedCurrent()===true&&root.__NovaFlowArtGenerate===rt&&now.state===rt.state&&rt.state.active===true&&now.generationSurface==='drawing'&&now.routeRevision===route&&now.referenceRevision===revision;}catch{return false;}};
-      if(!selectionStillCurrent())fail('绘图页面或参考图已变化，未提交。');
+      if(!selectionStillCurrent())fail('美工页面或参考图已变化，未提交。');
     }
     if(selectedLocalArt && (ui||op.action!=='image_optimize'||!(op.generationMode==='txt2img'&&!localReferences.length||localImageEdit)))
       fail('本地节点仅在能力就绪时支持 1–3 张参考图优化；请检查图片数量和节点版本。');
@@ -489,10 +493,10 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       const requestedGpt=/GPT\s*(?:Image\s*)?2[.．]5/i.test(requestedText),requestedQwen=/Qwen|千问/i.test(requestedText);
       if(requestedGpt&&requestedQwen)fail('请明确本次使用哪个绘图模型，未提交优化。');
       if(!gptDrawing&&requestedGpt)
-        fail('请先在绘图面板选择 GPT Image 2.5，未提交优化。');
-      if(gptDrawing&&requestedQwen)fail('请先在绘图面板选择 Qwen 绘图模型，未提交优化。');
-      if(op.useResult)fail('请先在绘图界面手动选好要使用的结果，再提交优化。');
-      if(rt.state.mode!==op.generationMode)fail('请先在绘图界面切换到所需模式，再提交优化。');
+        fail('请先在美工生图面板选择 GPT Image 2.5，未提交优化。');
+      if(gptDrawing&&requestedQwen)fail('请先在美工生图面板选择 Qwen 绘图模型，未提交优化。');
+      if(op.useResult)fail('请先在美工页面手动选好要使用的结果，再提交优化。');
+      if(rt.state.mode!==op.generationMode)fail('请先在美工页面切换到所需模式，再提交优化。');
       const capability=root.NovaFlowArtGenerateModels?.capabilityFor?.(rt.state.provider,op.generationMode,rt.state);
       if(!capability||(gptDrawing?capability.negativePrompt!==false:!['qwen-2.1','qwen-2.1-turbo'].includes(capability.engine)))
         fail('当前绘图引擎尚未接入所选小桃在线模型，未提交优化或生成。');
@@ -516,8 +520,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       if(Number.isInteger(wantedCount)&&wantedCount>=1&&wantedCount<=10&&wantedCount!==rt.state.count)await writeDrawingField('生成数量',wantedCount);
       const currentSize=gptDrawing?(rt.state.gptSize==='Custom'?String(rt.state.gptCustomWidth)+'x'+String(rt.state.gptCustomHeight):String(rt.state.gptSize||'')):String(rt.state.width)+'x'+String(rt.state.height);
       if(sizes.length>1||sizes.length===1&&sizes[0]!==currentSize)
-        fail('请先在绘图界面设置所需尺寸，再提交优化。');
-      if((op.count!==undefined&&op.count!==rt.state.count)||(requestedCount!==undefined&&requestedCount!==rt.state.count))fail('请先在绘图界面设置所需数量，再提交优化。');
+        fail('请先在美工页面设置所需尺寸，再提交优化。');
+      if((op.count!==undefined&&op.count!==rt.state.count)||(requestedCount!==undefined&&requestedCount!==rt.state.count))fail('请先在美工页面设置所需数量，再提交优化。');
       const count=rt.state.count??1;
       if(!Number.isInteger(count)||count<1||count>10)fail('绘图数量不在原有范围内。');
       if(typeof rt.captureAgentPreparedSnapshot!=='function'||typeof rt.replaceAgentPrepared!=='function'||typeof rt.restoreAgentPrepared!=='function'||typeof rt.isAgentPreparedReplacementCurrent!=='function'||typeof selectionStillCurrent!=='function')
@@ -626,7 +630,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
   function activity(){
     if([...root.document.querySelectorAll('[data-novaflow-export-blocking]')].some(visible))return '原生导出';
     if(root.__NovaFlowFxMakerOpen?.state?.busy)return '特效模板制作';
-    if(effects()?.busy)return 'AI特效生成';
+    if(effects()?.busy)return '特效生成';
     if(productionTools().some(t=>t.busy))return '实用工具处理';
     if(root.NovaFlowSpineSplitBridge?.getState?.()?.busy)return '美工处理';
     if(root.NovaFlowVideoFrameEditTool?.isBusy?.())return '视频帧编辑';
@@ -679,7 +683,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(op.action==='ui_theme'){
       // 换主题 is 小桃's job (Dylan, 2026-11-10): the theme flow runs with the user's own words.
       const rt=root.__NovaFlowArtGenerate,theme=root.FoartUiThemeSwitch;
-      if(!theme?.runBatch||rt?.captureContext?.().generationSurface!=='ui')fail('请先打开UI设计');
+      if(!theme?.runBatch||rt?.captureContext?.().generationSurface!=='ui')fail('请先打开美工生图的 UI 设计模式');
       if(rt.state.running)fail('已有生成正在进行，请稍候');
       const screens=[];
       for(const id of Array.isArray(op.uploadIds)?op.uploadIds:[]){
@@ -701,7 +705,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       return {action:op.action,phase:'completed',provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||'',done:outcome.done,total:outcome.total,outputs,message:'已按主题生成 '+outcome.done+' 张界面，已放入结果列表'+(outcome.error?'；'+outcome.error:'')};
     }
     if(op.action==='ui_layout'){
-      if(!uiLayout())fail('请先打开UI设计');
+      if(!uiLayout())fail('请先打开美工生图的 UI 设计模式');
       const result=await root.NovaFlowUiDesignBridge.applyAgentLayout({width:op.width,height:op.height,blocks:copy(op.blocks)});
       const refs=root.__NovaFlowArtGenerate?.references?.()||[];if(!refs.some(ref=>ref?.uiLayoutId===result?.id&&ref.dataUrl))fail('原生布局参考未生成，尚不能制作UI');
       return {action:op.action,phase:'applied',uiLayout:uiLayout(),message:'已创建并启用原生布局参考，共 '+result.data.blocks.length+' 个模块；尚未生成最终UI图片'};
@@ -777,11 +781,16 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       return {action:'tool',name:op.name,operation:op.operation,phase:op.operation==='run'?'completed':'returned',inputs,outputs,atlases:after.atlases,message:op.operation==='run'?'原生工具已返回实际结果':'已调用原生导出，请以工具保存状态为准'};
     }
     if(op.action==='effect_generate'){
-      const tool=root.NovaFlowAifxMvp,before=effects();if(!before?.source||before.busy)fail('特效素材尚未就绪');
-      // With no style, reference or 提示词补充, the user's own words are the material: write them into 提示词补充 rather than stopping.
-      if(!before.reference&&!before.attributeLabel&&!String(before.supplement||'').trim()){const words=String(requirements||'').replace(/(?:请|帮我|给我|麻烦)|用?(?:这|那)(?:段|个|张|组)?[^，。,]{0,8}?(?:视频|素材|图片|序列帧?|动图)|(?:生成|制作|做成?|变成|改成|换成)|(?:一|1)(?:个|段|组|种)|AI\s*|特效|效果/gi,' ').replace(/\s+/g,' ').trim().slice(0,400);if(words){const field=root.document.getElementById('novaflow-aifx-prompt-supplement');if(field){setControl(field,words);await sleep(60);}if(!String(tool.getState().supplement||'').trim())tool.setSupplement?.(words);}}
+      const tool=root.NovaFlowAifxMvp;let before=effects();if(!before?.source||before.busy)fail('特效素材尚未就绪');
+      // 三种做法：图片加特效要一张底图，视频加特效 / 特效换风格要一段视频；手上的素材不对就说清楚，不让面板自己改成另一种
+      if(op.mode&&op.mode!==before.mode){
+        if(op.mode==='picture'?before.sourceKind!=='picture':before.sourceKind==='picture')fail(EFFECT_MODES[op.mode]+'需要'+(op.mode==='picture'?'一张底图':'一段视频')+'，当前素材是'+(before.sourceKind==='picture'?'一张图':'一段视频')+'；请先放入对应素材');
+        tool.setMode?.(op.mode);await sleep(60);before=effects();if(before?.mode!==op.mode)fail('特效模式没有切到'+EFFECT_MODES[op.mode]);
+      }
+      // 图片加特效 / 视频加特效 always need the sentence; 特效换风格 needs it only with no style or reference. The user's own words fill 特效描述 rather than stopping.
+      if(!String(before.supplement||'').trim()&&(before.mode!=='restyle'||!before.references?.length&&!before.styles?.length&&!before.attributeLabel)){const words=String(requirements||'').replace(/(?:请|帮我|给我|麻烦)|(?:用|给|为|在|把)?(?:这|那)(?:段|个|张|组)?[^，。,]{0,8}?(?:视频|素材|图片|图|序列帧?|动图)(?:上面?|里面?)?(?:加上?|添加|配上?)?|(?:生成|制作|做成?|变成|改成|换成)|(?:一|1)(?:个|段|组|种)|AI\s*|特效|效果/gi,' ').replace(/\s+/g,' ').replace(/^[的，,。\s]+|[的，,。\s]+$/g,'').slice(0,400);if(words){const field=root.document.getElementById('novaflow-aifx-prompt-supplement');if(field){setControl(field,words);await sleep(60);}if(!String(tool.getState().supplement||'').trim())tool.setSupplement?.(words);}}
       const abort=()=>tool.cancel?.();signal?.addEventListener('abort',abort,{once:true});
-      try{onStatus('正在按原有特效材质、形状和运动规则编译并生成…');const selected=root.NovaFlowXiaotaoArtAgent?.panel?.controller?.businessModelSnapshot?.();await tool.runProductionPipeline({model:selected?.provider==='api'?selected.modelId:''});if(signal?.aborted)fail('已停止特效生成');const after=effects(),ids=new Set(before.candidates.map(c=>c.id)),outputs=after.candidates.filter(c=>!ids.has(c.id)&&c.frames>0);if(!outputs.length)fail('AI特效没有返回新结果');return {action:op.action,phase:'completed',outputs,selected:after.selected,displayedSource:after.displayedSource,attributeLabel:after.attributeLabel,strength:after.strength,message:'已用'+(after.attributeLabel||'当前材质')+'生成 '+outputs.length+' 个新特效候选（'+outputs.map(o=>o.frames+' 帧').join('、')+'）'+(after.displayedSource==='result'?'，结果已显示在画板。':'。'),optimization:{framework:'native-aifx-material-shape-lifecycle'}};}finally{signal?.removeEventListener('abort',abort);}
+      try{onStatus('正在按原有特效材质、形状和运动规则编译并生成…');const selected=root.NovaFlowXiaotaoArtAgent?.panel?.controller?.businessModelSnapshot?.();await tool.runProductionPipeline({model:selected?.provider==='api'?selected.modelId:''});if(signal?.aborted)fail('已停止特效生成');const after=effects(),ids=new Set(before.candidates.map(c=>c.id)),outputs=after.candidates.filter(c=>!ids.has(c.id)&&c.frames>0);if(!outputs.length)fail('特效没有返回新结果');return {action:op.action,phase:'completed',outputs,mode:after.mode,modeLabel:after.modeLabel,selected:after.selected,displayedSource:after.displayedSource,attributeLabel:after.attributeLabel,strength:after.strength,message:(after.modeLabel?'「'+after.modeLabel+'」':'')+'已用'+(after.styles?.length?after.styles.join('、'):after.attributeLabel||(after.mode==='restyle'?'当前材质':'特效描述'))+'生成 '+outputs.length+' 个新特效候选（'+outputs.map(o=>o.frames+' 帧').join('、')+'）'+(after.displayedSource==='result'?'，结果已显示在画板。':'。'),optimization:{framework:'native-aifx-material-shape-lifecycle'}};}finally{signal?.removeEventListener('abort',abort);}
     }
     if(op.action==='effect_export'){
       if(!/导出|下载|保存/.test(requirements))fail('本次未要求导出特效');
@@ -812,7 +821,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       const nonEmpty=files.filter(file=>file.blob.size>0);if(!nonEmpty.length)fail('原生动画导出返回的文件都是空的');files.splice(0,files.length,...nonEmpty);
       const output=await downloadFiles(files,op.name||'Foart-动画'+(op.operation==='export_project'?'工程':op.kind==='sequence'?'序列帧':'视频'));
       return {action:'animation',operation:op.operation,phase:'completed',projects:result.projects?.map(p=>({name:p.name,images:p.images,missing:p.missing})),outputs:[output],message:'原生动画导出已返回 '+files.length+' 个实际文件，已发起下载：'+output.name+'（'+output.bytes+' 字节）'};
-    }if(op.operation==='from_art_layers'){const R=root.NovaFlowMotionRecipes,bridge=root.NovaFlowSpineSplitBridge,st=bridge?.getState?.();if(!R?.projectFromLayers)fail('动作合成模块尚未加载');const parts=(st?.parts||[]).filter(p=>p&&p.visible!==false&&p.dataUrl&&p.width>0&&p.height>0).sort((a,b)=>(Number(a.layer)||0)-(Number(b.layer)||0));if(parts.length<2)fail('美工里还没有拆好的图层，先在美工运行一键拆图');onStatus('正在把 '+parts.length+' 个美工图层建成动画工程…');const src=R.projectFromLayers(parts,st.sourceSize,{name:op.name||st.source?.fileName});const ok=await api.loadSource(src,{operation:'append',noFolderAsk:true});if(!ok||!api.loaded())fail('动画工程没有建立');return {action:'animation',operation:op.operation,phase:'completed',layers:parts.length,context:api.agentContext(),message:'已把美工的 '+parts.length+' 个图层建成新的动画工程（还没有骨骼，做角色动作时会自动架设、蒙皮、权重）'};}if(op.operation==='add_effect'){onStatus('正在加特效…');const result=await api.agentAction(op);if(result?.phase!=='applied')fail('特效没有写入');return {action:'animation',operation:'add_effect',phase:'applied',effect:result.effect,animation:result.animation,time:result.time,end:result.end,layers:result.layers,context:result.context,message:result.parts?'已给动画「'+result.animation+'」配上'+result.label+'（'+(result.kit==='loop'?'循环段':'进场段')+'）：'+result.parts.map(p=>p.label).join('、')+'，共 '+result.layers+' 层':'已在动画「'+result.animation+'」的 '+Math.round(result.time*100)/100+' 秒处加上「'+result.label+'」，共 '+result.layers+' 层'+(result.under?'，放在主体后面':'')+(result.read&&result.read.swing?'，跟着挥动的轨迹':'')+(result.tone?'，色调用'+({fire:'火红',gold:'金色',green:'青绿',ice:'冰蓝',purple:'紫色'}[result.tone]||'')+(op.tone?'':'（配主体的颜色）'):'')};}if(op.operation==='motion'){onStatus('正在生成动作…');const result=await api.agentAction(op);if(result?.phase!=='applied')fail('动作没有写入');return {action:'animation',operation:'motion',phase:'applied',motion:result.motion,animation:result.animation,report:result.report,prepared:result.prepared,context:result.context,into:result.into,message:(result.into==='merged'?'已把动作加进动画「'+result.animation+'」':result.into==='filled'?'已写进动画「'+result.animation+'」':result.into==='beside'?'原有动画「'+result.kept+'」保持不变，新动作放在「'+result.animation+'」':'已生成动画「'+result.animation+'」')+'：'+(result.report?.keys||0)+' 个关键帧'+(result.prepared?'；先自动架设了 '+result.prepared.bones+' 根骨、蒙皮 '+result.prepared.meshes+' 层':'')};}if(op.operation==='new_project'){if(!/新建|新工程|创建.{0,6}工程|new project/i.test(requirements))fail('本次未要求新建动画工程');const result=await api.newProject(op.name,{operation:'append'});if(!result||!api.loaded())fail('原生动画工程未建立');return {action:op.action,phase:'completed',operation:op.operation,context:api.agentContext(),message:'已新增独立动画工程：'+result.name};}if(op.operation==='auto_rig'){if(!/自动(?:架设|骨骼|绑定|搭建)|auto.?rig/i.test(requirements))fail('未要求自动架设，未替换当前骨架');if(typeof api.autoRig!=='function')fail('原生自动架设尚未就绪');onStatus('正在运行原生自动架设…');const result=await api.autoRig(onStatus);if(!result||!(result.bones>0))fail('原生自动架设没有返回骨架结果');return {action:'animation',operation:'auto_rig',phase:'applied',...result,context:api.agentContext(),message:'原生自动架设已完成：'+result.bones+' 根骨骼、'+result.ik+' 个IK约束、'+result.layers+' 个图层'};}const result=await api.agentAction(op);return {action:op.action,...result,message:result.slot?(op.operation==='create_slot'?'已新建':op.operation==='update_slot'?'已修改':'已选中')+'原生插槽：'+result.slot.name+'，父骨骼 '+result.slot.bone:result.skin?(op.operation==='create_skin'?'已新建':'已选中')+'原生皮肤：'+result.skin.name:result.constraint?(op.operation==='create_constraint'?'已建立':op.operation==='update_constraint'?'已修改':'已选中')+'原生'+({ik:'IK',transform:'变换',path:'路径'}[op.constraintKind]||'')+'约束“'+result.constraint.name+'”：'+result.constraint.bones.join(' → ')+'，目标 '+result.constraint.target+(op.constraintKind==='ik'?'，混合 '+(result.constraint.mix??1):''):result.attachment?(op.operation==='auto_mesh'?'已运行原生自动蒙皮：':op.operation==='auto_weights'?'已运行原生自动权重：':'已打开原生附件：')+result.attachment.name+'（'+result.attachment.vertexCount+' 个顶点）':op.operation==='key_bones'?'已向原生动画写入 '+result.keyCount+' 组骨骼关键帧':op.operation==='seek'?'已定位到第 '+op.frame+' 帧':op.operation==='select_bone'?'已选中骨骼：'+op.boneName:op.operation==='create_bone'?'已新建骨骼：'+op.name:op.operation==='update_bone'?(result.changed===false?'骨骼参数已符合要求，未重复修改：':'已修改骨骼：')+op.boneName:op.operation==='create_animation'?'已新建动画：'+op.name:op.operation==='select_animation'?'已切换动画：'+op.name:({play:'已播放动画',pause:'已暂停动画',undo:'已撤销上一步动画修改',redo:'已重做动画修改'}[op.operation]||'已更新原生动画')};}
+    }if(op.operation==='from_art_layers'){const R=root.NovaFlowMotionRecipes,bridge=root.NovaFlowSpineSplitBridge,st=bridge?.getState?.();if(!R?.projectFromLayers)fail('动作合成模块尚未加载');const parts=(st?.parts||[]).filter(p=>p&&p.visible!==false&&p.dataUrl&&p.width>0&&p.height>0).sort((a,b)=>(Number(a.layer)||0)-(Number(b.layer)||0));if(parts.length<2)fail('美工里还没有拆好的图层，先在美工运行一键拆图');onStatus('正在把 '+parts.length+' 个美工图层建成动画工程…');const src=R.projectFromLayers(parts,st.sourceSize,{name:op.name||st.source?.fileName});const ok=await api.loadSource(src,{operation:'append',noFolderAsk:true});if(!ok||!api.loaded())fail('动画工程没有建立');return {action:'animation',operation:op.operation,phase:'completed',layers:parts.length,context:api.agentContext(),message:'已把美工的 '+parts.length+' 个图层建成新的动画工程（还没有骨骼，做角色动作时会自动架设、蒙皮、权重）'};}if(op.operation==='add_effect'){onStatus('正在加特效…');const result=await api.agentAction(op);if(result?.phase!=='applied')fail('特效没有写入');return {action:'animation',operation:'add_effect',phase:'applied',effect:result.effect,animation:result.animation,time:result.time,end:result.end,layers:result.layers,context:result.context,message:result.parts?'已给动画「'+result.animation+'」配上'+result.label+'（'+(result.kit==='loop'?'循环段':'进场段')+'）：'+result.parts.map(p=>p.label).join('、')+'，共 '+result.layers+' 层':'已在动画「'+result.animation+'」的 '+Math.round(result.time*100)/100+' 秒处加上「'+result.label+'」，共 '+result.layers+' 层'+(result.under?'，放在主体后面':'')+(result.read&&result.read.swing?'，跟着挥动的轨迹':'')+(result.tone?'，色调用'+({fire:'火红',gold:'金色',green:'青绿',ice:'冰蓝',purple:'紫色'}[result.tone]||'')+(op.tone?'':'（配主体的颜色）'):'')};}if(op.operation==='motion'){onStatus('正在生成动作…');const result=await api.agentAction(op);if(result?.phase!=='applied')fail('动作没有写入');return {action:'animation',operation:'motion',phase:'applied',motion:result.motion,animation:result.animation,report:result.report,prepared:result.prepared,context:result.context,into:result.into,message:(result.into==='merged'?'已把动作加进动画「'+result.animation+'」':result.into==='filled'?'已写进动画「'+result.animation+'」':result.into==='beside'?'原有动画「'+result.kept+'」保持不变，新动作放在「'+result.animation+'」':'已生成动画「'+result.animation+'」')+'：'+(result.report?.keys||0)+' 个关键帧'+(result.prepared?'；先自动架设了 '+result.prepared.bones+' 根骨、蒙皮 '+result.prepared.meshes+' 层':'')};}if(op.operation==='new_project'){if(!/新建|新工程|创建.{0,6}工程|new project/i.test(requirements))fail('本次未要求新建动画工程');const result=await api.newProject(op.name,{operation:'append'});if(!result||!api.loaded())fail('原生动画工程未建立');return {action:op.action,phase:'completed',operation:op.operation,context:api.agentContext(),message:'已新增独立动画工程：'+result.name};}if(op.operation==='auto_rig'){if(!/自动(?:架设|骨骼|绑定|搭建)|骨架生成|(?:生成|建|搭|做|重做|重新生成)(?:一[套副个])?骨(?:架|骼)|auto.?rig/i.test(requirements))fail('未要求自动架设（骨架生成），未替换当前骨架');if(typeof api.autoRig!=='function')fail('原生自动架设尚未就绪');onStatus('正在运行原生自动架设…');const result=await api.autoRig(onStatus);if(!result||!(result.bones>0))fail('原生自动架设没有返回骨架结果');return {action:'animation',operation:'auto_rig',phase:'applied',...result,context:api.agentContext(),message:'原生自动架设已完成：'+result.bones+' 根骨骼、'+result.ik+' 个IK约束、'+result.layers+' 个图层'};}const result=await api.agentAction(op);return {action:op.action,...result,message:result.slot?(op.operation==='create_slot'?'已新建':op.operation==='update_slot'?'已修改':'已选中')+'原生插槽：'+result.slot.name+'，父骨骼 '+result.slot.bone:result.skin?(op.operation==='create_skin'?'已新建':'已选中')+'原生皮肤：'+result.skin.name:result.constraint?(op.operation==='create_constraint'?'已建立':op.operation==='update_constraint'?'已修改':'已选中')+'原生'+({ik:'IK',transform:'变换',path:'路径'}[op.constraintKind]||'')+'约束“'+result.constraint.name+'”：'+result.constraint.bones.join(' → ')+'，目标 '+result.constraint.target+(op.constraintKind==='ik'?'，混合 '+(result.constraint.mix??1):''):result.attachment?(op.operation==='auto_mesh'?'已运行原生自动蒙皮：':op.operation==='auto_weights'?'已运行原生自动权重：':'已打开原生附件：')+result.attachment.name+'（'+result.attachment.vertexCount+' 个顶点）':op.operation==='key_bones'?'已向原生动画写入 '+result.keyCount+' 组骨骼关键帧':op.operation==='seek'?'已定位到第 '+op.frame+' 帧':op.operation==='select_bone'?'已选中骨骼：'+op.boneName:op.operation==='create_bone'?'已新建骨骼：'+op.name:op.operation==='update_bone'?(result.changed===false?'骨骼参数已符合要求，未重复修改：':'已修改骨骼：')+op.boneName:op.operation==='create_animation'?'已新建动画：'+op.name:op.operation==='select_animation'?'已切换动画：'+op.name:({play:'已播放动画',pause:'已暂停动画',undo:'已撤销上一步动画修改',redo:'已重做动画修改'}[op.operation]||'已更新原生动画')};}
     if(op.action==='use_result')return useResult();
     if(op.action==='pose_select'){const selected=root.NovaFlowPoseReferenceTool?.agentSelectBone?.(op.boneName);if(!selected)fail('请先打开姿势参考工具');return {action:op.action,phase:'applied',...selected,message:'已选中姿势关节：'+selected.label};}
     if(op.action==='frame_open')return frameOpen(op.resourceId,{signal,onStatus});
@@ -866,7 +875,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       await sleep(120);return {action:op.action,phase:'started',taskId:pending.id,name:op.name,label:toolLabel,message:'已启动'+toolLabel+'，等待参数或实际结果'};
     }
     const el=elements.get(op.controlId);if(!el||!(visible(el)||op.action==='assign_upload'&&(visible(el.parentElement)||el.closest(PRODUCTION_SCOPE)||el.ownerDocument!==root.document))||el.disabled)fail('控件已变化，请重新读取工具目录');
-    if(FORBIDDEN.test(label(el)))fail('该操作不属于美工或音视制作工具');
+    if(FORBIDDEN.test(label(el)))fail('该操作不属于美工、视频或音频的制作工具');
     if(op.action==='assign_upload'){
       if(el.type!=='file')fail('不是原生素材输入位置');const uploadIds=op.uploadIds||[op.uploadId],files=[];
       const compressionInput=productionTools().find(tool=>['png_compress','jpg_compress'].includes(tool.name));
@@ -1073,7 +1082,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       }});
       review.markUploadCommitted();imageReviewUndo={reviewId,rt,binding,transaction:review.uploadTransaction,selectionStillCurrent:review.selectionStillCurrent,sessionStillCurrent:review.sessionStillCurrent};pendingImageReview=null;
       try{rt.render?.({forceBottom:true});if(!review.uploadTransaction.isCurrent()||imageBinding(rt)!==binding)throw Error('drawing changed');}
-      catch{try{review.uploadTransaction.undo();imageReviewUndo=null}catch{reviewUncertain('草稿应用后状态变化，请查看绘图界面。')}fail('草稿应用失败，写入已撤销。');}
+      catch{try{review.uploadTransaction.undo();imageReviewUndo=null}catch{reviewUncertain('草稿应用后状态变化，请查看美工页面。')}fail('草稿应用失败，写入已撤销。');}
       return {phase:'applied',reviewId};
     }
     const previous={prompt:rt.state.prompt,negativePrompt:rt.state.negativePrompt};let undoToken,writtenBinding=null;
@@ -1095,14 +1104,14 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     try{
       rt.render?.({forceBottom:true});
       if(!review.selectionStillCurrent()||!review.sessionStillCurrent()||imageBinding(rt)!==imageReviewUndo.binding||!rt.isAgentPreparedReplacementCurrent(undoToken))
-        fail('审核稿应用后状态已变化，请查看绘图界面。');
+        fail('审核稿应用后状态已变化，请查看美工页面。');
     }
     catch(error){
       try{
         if(imageBinding(rt)!==imageReviewUndo.binding)throw Error('drawing changed');
         rt.restoreAgentPrepared(imageReviewUndo.undoToken);
         rt.state.prompt=previous.prompt;rt.state.negativePrompt=previous.negativePrompt;imageReviewUndo=null;
-      }catch{reviewUncertain('审核稿可能已写入且状态发生变化，请先查看绘图界面。');}
+      }catch{reviewUncertain('审核稿可能已写入且状态发生变化，请先查看美工页面。');}
       fail('显示审核稿失败，本次写入已撤销。');
     }
     return {phase:'applied',reviewId};
@@ -1154,10 +1163,10 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(undo.transaction){undo.transaction.undo();imageReviewUndo=null;try{rt.render?.({forceBottom:true});return {phase:'undone',reviewId};}catch{return {phase:'undone',reviewId,warning:'撤销已恢复，请刷新查看。'};}}
     rt.restoreAgentPrepared(undo.undoToken);
     try{rt.state.prompt=undo.previous.prompt;rt.state.negativePrompt=undo.previous.negativePrompt;}
-    catch{imageReviewUndo=null;reviewUncertain('准备态已恢复，提示词恢复未确认，请查看绘图界面。');}
+    catch{imageReviewUndo=null;reviewUncertain('准备态已恢复，提示词恢复未确认，请查看美工页面。');}
     imageReviewUndo=null;
     try{rt.render?.({forceBottom:true});return {phase:'undone',reviewId};}
-    catch{return {phase:'undone',reviewId,warning:'内容已恢复，但绘图界面刷新失败，请手动刷新。'};}
+    catch{return {phase:'undone',reviewId,warning:'内容已恢复，但美工页面刷新失败，请手动刷新。'};}
   }
   function cancelImageReview(reviewId){
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;

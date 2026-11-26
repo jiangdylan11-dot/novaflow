@@ -612,9 +612,9 @@
     let applied = null;
     const snapshotOwners = new WeakMap(), creationSettings = new WeakMap(), optimizedCreations = new WeakMap();
     function context() {
-      const rt = runtime(); if (!rt?.captureContext) fail('绘图页面尚未就绪，请稍后再试');
+      const rt = runtime(); if (!rt?.captureContext) fail('美工页面尚未就绪，请稍后再试');
       rt.capturePrompt?.(); const value = rt.captureContext();
-      if (value.generationSurface !== 'drawing' || !value.state.active) fail('请回到绘图页面使用桃子');
+      if (value.generationSurface !== 'drawing' || !value.state.active) fail('请回到美工页面使用桃子');
       return value;
     }
     function clearPrepared() {applied = null; runtime()?.clearAgentPrepared?.();}
@@ -626,7 +626,7 @@
       const engine=root.NovaFlowArtGenerateModels?.capabilityFor?.('local',s.mode,s)?.engine || s.localDrawEngine;
       if (!['qwen-2.1','qwen-2.1-turbo'].includes(engine)) fail('当前小桃执行绘图支持 Qwen 2.1，请先选择该模型');
       const sampling=root.NovaFlowArtGenerateModels?.localSamplingFor?.(s,s.mode,s.negativePrompt,engine,'drawing');
-      if (!Number.isFinite(sampling?.steps) || !Number.isFinite(sampling?.cfg)) fail('未能读取当前创作的实际采样参数，请先打开绘图页面');
+      if (!Number.isFinite(sampling?.steps) || !Number.isFinite(sampling?.cfg)) fail('未能读取当前创作的实际采样参数，请先打开美工页面');
       const refs=ctx.generationSurface === 'drawing' && s.mode === 'img2img' ? ctx.references.map((r,i)=>r?.dataUrl?{...r,source:i+1,referenceIdentity:referenceIdentity(r)}:null).filter(Boolean) : [];
       if (refs.length>1) fail('多参考图请明确主体与画风用途');
       const lastResult=ctx.generationSurface === 'drawing' ? rt.selectedResult?.() || null : null;
@@ -654,7 +654,7 @@
       }
       runtime()?.activate?.(mode);
       for(let i=0;i<40;i++) {const ctx=runtime()?.captureContext?.(); if(ctx?.generationSurface==='drawing') {if(ctx.state.active) return ctx; runtime()?.activate?.(mode);} await new Promise(resolve=>root.setTimeout(resolve,50));}
-      fail('绘图页面未就绪，未写入或生成');
+      fail('美工页面未就绪，未写入或生成');
     }
     function captureChat({includeResult=false, drawingPreview=false, includeDrawingReferences=true}={}) {
       let ctx; try {ctx = runtime()?.captureContext?.();} catch {}
@@ -699,7 +699,7 @@
       if (!['qwen-2.1','qwen-2.1-turbo'].includes(engine)) fail('当前采样确认支持 Qwen 2.1 绘图，请先选择该模型');
       const policy = ctx.generationSurface === 'drawing' && s.mode === 'img2img' && (ctx.references || []).filter(ref=>ref?.dataUrl).length === 2 ? direction()?.samplingOptions?.(ctx) : undefined;
       const sampling = models?.localSamplingFor?.(s, s.mode, s.negativePrompt, 'qwen-2.1', 'drawing', policy);
-      if (!Number.isFinite(sampling?.steps) || !Number.isFinite(sampling?.cfg)) fail('未能读取实际生图参数，请先打开绘图页面');
+      if (!Number.isFinite(sampling?.steps) || !Number.isFinite(sampling?.cfg)) fail('未能读取实际生图参数，请先打开美工页面');
       const binding = {artContext:copy(Object.fromEntries(SETTINGS.filter(k => k !== 'prompt' && s[k] !== undefined).map(k => [k,s[k]]))),
         images:(ctx.references || []).map((ref,i) => ref?.dataUrl ? {source:i+1,role:ref.drawingRole || 'auto',dataUrl:ref.dataUrl} : null).filter(Boolean)};
       Object.assign(binding.artContext,{surface:ctx.generationSurface,steps:sampling.steps,cfg:sampling.cfg});
@@ -766,7 +766,7 @@
         if(proposal.generationMode==='img2img' && !refs.length && current.lastResult?.imageUrl) refs.push({dataUrl:current.lastResult.imageUrl,name:current.lastResult.name || '当前成图',source:1,role:'subject'});
         if(proposal.generationMode==='img2img' && refs.length!==1) fail('没有可供修改的完整原图或成图');
         const owner=snapshotOwners.get(snapshot), ctx=await openDrawing(proposal.generationMode), state=ctx.state, rt=runtime();
-        if(owner && owner!==state || state.running || (state.prompt || '')!==current.artContext.prompt || (state.negativePrompt || '')!==current.artContext.negativePrompt) fail('绘图工作区已变化，未执行旧方案');
+        if(owner && owner!==state || state.running || (state.prompt || '')!==current.artContext.prompt || (state.negativePrompt || '')!==current.artContext.negativePrompt) fail('美工工作区已变化，未执行旧方案');
         if(Object.entries(creationSettings.get(current) || {}).some(([key,value])=>key!=='mode' && JSON.stringify(canonical(state[key]))!==JSON.stringify(canonical(value)))) fail('绘图参数已变化，未执行旧方案');
         const settings=proposal.settings || {};
         if(Object.keys(settings).some(k=>!['width','height'].includes(k) || !Number.isInteger(settings[k]) || settings[k]<64 || settings[k]>4096)) fail('绘图尺寸无效');
@@ -1717,7 +1717,7 @@
         :row.action==='media'?row.results.map(r=>r.action?.startsWith('generate_')?mediaGenerationReceipt(r):r.action==='save_mix'?'已将实际混音保存到资源列表：'+r.name+'（'+Number(r.seconds||0).toFixed(2)+' 秒）':r.fileName?'导出完成：'+r.fileName:r.action==='optimize_video_prompt'?'已优化并写入'+r.modeLabel+'提示词':'已执行音视操作：'+({trim:'裁切',split:'分割',move:'移动',rate:'变速',volume:'音量调整',fade:'淡入淡出',duplicate:'复制片段',remove:'移除片段',import_resource:'导入时间轴',save_mix:'保存实际混音资源',select_clip:'选择片段',loops:'片段循环',track_gain:'音轨音量',track_mute:'静音',track_solo:'独奏',clip_transform:'画面变换',clip_visibility:'画面显示',play:'播放',pause:'暂停',seek:'调整播放位置'}[r.action]||r.action)).join('\n')
         :row.action==='tool'?row.operation==='run'?'工具处理结果：'+row.outputs.map(o=>o.name+'（'+o.bytes+' 字节'+(o.keptOriginal?'，原文件更小，已保留原文件':'')+'）').join('、'):row.message
         :row.action==='particle'?row.message
-        :row.action==='effect_generate'?row.message||'AI特效生成完成：'+row.outputs.map(o=>o.id+'，'+o.frames+' 帧').join('；')
+        :row.action==='effect_generate'?row.message||'特效生成完成：'+row.outputs.map(o=>o.id+'，'+o.frames+' 帧').join('；')
         :row.action==='effect_export'?row.message
         :row.action==='art_action'?row.plannerPrompt?row.message:row.fileName?'已发起文件下载：'+row.fileName:row.phase==='completed'?'已完成'+(row.label||row.name)+'，实际结果已更新':row.phase==='returned'?'美工工具已返回：'+row.message:'已打开'+(row.label||row.name)
         :row.action==='open'?row.message:row.action==='set_control'?'已设置'+row.control+'：'+row.value:row.action==='draw'?(row.surface==='animation'?row.message:'已绘制选区'):row.message||'已操作'+row.control).join('\n');
@@ -1994,7 +1994,7 @@
             +(artActionRetries?'\n上轮美工入口选择不符，未执行：用户明确要求'+enhancementNames[namedEnhancements[0]]+'，对应 art_action name:'+namedEnhancements[0]+'。不要改用其他增强功能。无限扩图需要完整尺寸和具体画面 prompt。':'');
           if(planMessage.length>12000)fail('本次需求与执行记录过长，已保留已完成操作，请缩短补充说明');
           activeRequest=root.crypto.randomUUID();if(round===0)activeStartedAt=Date.now();state.status=(receipts.length?summarize(receipts.slice(-1)).slice(0,100)+'；':'')+'小桃正在安排下一步…';notify();
-          const finalSurface=/AI特效/.test(message)?'effects':intent?.surface==='audio'?'audio':intent?.surface==='video'||/视频|动画|循环/.test(message)?'video':'image';
+          const finalSurface=uploadApi()?.effectsPanelRequest?.(message)===true?'effects':intent?.surface==='audio'?'audio':intent?.surface==='video'||/视频|动画|循环/.test(message)&&!snapshot?.effects?.active?'video':snapshot?.effects?.active?'effects':'image';
           const finalOutput=receipts.some(r=>r.phase==='completed'&&(finalSurface==='image'?r.action==='image_generate':finalSurface==='effects'?r.action==='effect_generate':(r.results||[]).some(v=>(finalSurface==='video'?v.action==='generate_video':['generate_music','generate_sfx'].includes(v.action))&&v.resources?.length)));
           const exportBrief=positiveRequest.split(/[。；;\n]/).map(clause=>clause.match(/(?:导出|下载)[\s\S]*/)?.[0]||'').join('；');
           const exportFormats=[...new Set((exportBrief.match(/\b(?:PNG|PSD|JSON)\b/gi)||[]).map(value=>value.toLowerCase()))];
@@ -2400,7 +2400,7 @@
       const line=root.NovaFlowArtGenerateModels?.providerTitle?.(rt()?.state?.provider,rt()?.state)||(rt()?.state?.provider==='local'?'Qwen（本地）':'当前绘图线路');
       state.status='';
       return folderSay('「'+name+'」'+(done.length?'做完了 '+done.length+' 张':'没有做成')+(skipped.length?'，'+skipped.length+' 张没做成：'+skipped.join('、')+(why?'（'+why.replace(/[。.]$/,'')+'）':''):'')
-        +(job.stop?'，已按你的要求停下':'')+'。用的是 '+line+'，结果在绘图页面的结果里。');
+        +(job.stop?'，已按你的要求停下':'')+'。用的是 '+line+'，结果在美工页面的结果里。');
     }
     // Several pictures with one instruction for each of them ("分别把这5张图的UI和人物都去掉"): each picture is its own job,
     // made one after another with only that picture, through the same queue a folder uses. It is not one generation
@@ -2569,7 +2569,7 @@
       const explicitDrawingGeneration=state.provider==='api'&&!pendingPromptSource&&!forbidsGeneration(message)&&
         /^(?:请|帮我)?\s*(?:先)?优化(?:一下)?(?:当前|页面(?:上|里)?的?)?提示词[，,\s]*(?:然后|并且?|再)(?:帮我|给我)?(?:生成|生图|出图)(?:一张)?(?:图片|图)?[。.!！\s]*$/i.test(message);
       if(explicitDrawingGeneration){const info=activePromptSource();if(!info||info.surface!=='drawing'||!info.pagePrompt.trim()){
-        state.error='请先在绘图页面填写当前提示词；本次未提交或扣费。';state.status='未提交';notify();return false;}}
+        state.error='请先在美工页面填写当前提示词；本次未提交或扣费。';state.status='未提交';notify();return false;}}
       const reverseImage=state.provider==='api'&&imageReverseRequest(message);
       // 本地反推走和"优化提示词"同一条路：提示词节点读参考图，结果写进提示词框。没有图才建议切换在线模型。
       if(state.provider==='local'&&imageReverseRequest(message)){
@@ -2749,7 +2749,7 @@
       if(state.provider==='api'&&!invocationUploads.length&&!continuation&&uploadApi()?.missedResultRequest?.(message)===true&&state.activeTask?.status==='completed'&&state.activeTask.outputs?.some(output=>output?.name)){
         const made=state.activeTask.outputs.filter(output=>output?.name).slice(-3).map(output=>output.name).join('、');
         pushUser(message);
-        state.messages.push({role:'assistant',content:'上一条已经做好了：'+made+'，就在'+({video:'视频',audio:'音频',image:'绘图',animation:'动画',effects:'特效'}[state.activeTask.surface]||'当前')+'页面的结果里。没看到或者想重做，告诉我一声。'});
+        state.messages.push({role:'assistant',content:'上一条已经做好了：'+made+'，就在'+({video:'视频',audio:'音频',image:'美工',animation:'动画',effects:'特效'}[state.activeTask.surface]||'当前')+'页面的结果里。没看到或者想重做，告诉我一声。'});
         state.error='';state.status='已回复';notify();return true;
       }
       const operationTextOnly=state.provider==='api' && selectedPricingPayload().operationBillingV3===true;
@@ -2885,7 +2885,7 @@
     }
     function applyOptimizedDrawingPrompt(receipt,current) {
       const tools=root.NovaFlowFoartTools;
-      if(typeof current!=='function'||current()!==true||typeof tools?.confirmImageReview!=='function')throw Error('绘图页面已变化，未更新提示词。');
+      if(typeof current!=='function'||current()!==true||typeof tools?.confirmImageReview!=='function')throw Error('美工页面已变化，未更新提示词。');
       const result=tools.confirmImageReview(receipt.reviewId);
       if(result?.phase!=='applied'||result.reviewId!==receipt.reviewId)throw Error('绘图提示词更新未能确认。');
       pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false;state.proposal=null;state.proposalSnapshot=null;state.applied=true;
@@ -3075,9 +3075,9 @@
         try {const context=rt?.captureContext?.();return root.__NovaFlowArtGenerate===rt && context?.generationSurface==='drawing' && context.state===rt?.state && context.state.active===true;}
         catch{return false;}
       };
-      if(!drawingCurrent()){state.error='请回到当前绘图页面后再优化提示词，未提交或扣费。';notify();return false;}
+      if(!drawingCurrent()){state.error='请回到当前美工页面后再优化提示词，未提交或扣费。';notify();return false;}
       try {rt.capturePrompt?.();} catch {state.error='当前绘图提示词不可读取，未提交或扣费。';notify();return false;}
-      if(!drawingCurrent()){state.error='绘图页面已变化，未提交或扣费。';notify();return false;}
+      if(!drawingCurrent()){state.error='美工页面已变化，未提交或扣费。';notify();return false;}
       let replacePageReferencesConfirmed=false;
       if(referenceSource==='uploads'&&pageRefs.length){
         let oldRefs;try{oldRefs=tools.captureDrawingReferenceRoles?.();}catch{oldRefs=null;}
@@ -3086,12 +3086,12 @@
         if(!refsStillCurrent||source?.workspaceGuard?.()!==true){state.error='页面参考已变化，请重新选择；未上传或扣费。';notify();return false;}
         replacePageReferencesConfirmed=true;
       }
-      if(visual&&rt.state.mode!=='img2img'){state.error='请先在绘图页选择图生图，本次上传保留；未上传或扣费。';notify();return false;}
+      if(visual&&rt.state.mode!=='img2img'){state.error='请先在美工页面选择图生图，本次上传保留；未上传或扣费。';notify();return false;}
       if(referenceSource==='uploads'&&(staged.length<1||staged.length>3||staged.some(item=>item.status!=='ready'||item.kind!=='image'||typeof item.previewUrl!=='string'||!/^data:image\/(?:png|jpeg|webp);base64,/.test(item.previewUrl)))){state.error='请确认本次上传为 1–3 张已就绪的图片；未上传或扣费。';notify();return false;}
       if(referenceSource==='page'&&((visual&&(pageRefs.length<1||pageRefs.length>3))||(!visual&&pageRefs.length))){state.error='请在当前图生图页面确认 1–3 张参考图；未上传或扣费。';notify();return false;}
       const selectedPrompt=source?.prompt??rt?.state?.prompt;
       if(!tools?.execute||!rt?.state||typeof selectedPrompt!=='string'||!selectedPrompt.trim()) {
-        state.error='请先打开绘图并填写要优化的提示词。';notify();return false;
+        state.error='请先打开美工并填写要优化的提示词。';notify();return false;
       }
       if(!['txt2img','img2img'].includes(rt.state.mode)){state.error='当前绘图模式尚不支持提示词优化，未提交或扣费。';notify();return false;}
       if(visual&&(typeof source?.workspaceGuard!=='function'||source.workspaceGuard()!==true)){state.error='当前绘图工程无法核验，未上传或扣费。';notify();return false;}
@@ -3158,7 +3158,7 @@
       if(recordMessage)pushUser(message);
       const surface=activePromptSource()?.surface,writable=['drawing','video'].includes(surface)&&!/打开|进入|切换|关闭|跳到|帧|播放|暂停|导出|导入|保存/.test(message);
       pendingLocalPromptOffer=writable?{message,surface}:null;
-      state.messages.push({role:'assistant',content:LOCAL_CHAT_ONLY_NOTICE+(writable?'\n\n也可以由我按这句话直接写一版提示词填进'+(surface==='video'?'视频':'绘图')+'输入框，你自己点生成。要吗？回复“要”即可。':'')});
+      state.messages.push({role:'assistant',content:LOCAL_CHAT_ONLY_NOTICE+(writable?'\n\n也可以由我按这句话直接写一版提示词填进'+(surface==='video'?'视频':'美工生图')+'输入框，你自己点生成。要吗？回复“要”即可。':'')});
       state.error='';state.status=writable?'等待回复':'未执行操作';notify();return true;
     }
     // A description on the video H3 or drawing page (or one sent with
@@ -3196,11 +3196,11 @@
       const tools=root.NovaFlowFoartTools,rt=root.__NovaFlowArtGenerate,info=activePromptSource();
       if(recordMessage)pushUser(message);
       const say=text=>{state.messages.push({role:'assistant',content:text});state.error='';state.status='未执行操作';state.pending=false;notify();return false;};
-      if(!info||info.surface!=='drawing'||!tools?.execute||!rt?.state)return say('请先打开绘图页面，再让我写提示词。');
+      if(!info||info.surface!=='drawing'||!tools?.execute||!rt?.state)return say('请先打开美工页面，再让我写提示词。');
       const images=state.staged.filter(item=>item.status==='ready'&&item.kind==='image');
       if(images.length){
         const control=(tools.capture().controls||[]).find(c=>c.kind==='file'&&!c.disabled&&/image/.test(c.accept||'')&&(c.multiple||images.length===1));
-        if(!control)return say('当前绘图页没有可放参考图的位置，请先切到图生图再试。');
+        if(!control)return say('当前美工页面没有可放参考图的位置，请先切到图生图再试。');
         tools.setUploads?.(images.map(item=>({kind:item.kind,name:item.name,file:item.file,mimeType:item.mimeType,dataUrl:item.previewUrl})));
         const ids=images.map((_,i)=>'upload-'+i);
         state.pending=true;state.status='正在放入参考图…';notify();
@@ -3210,7 +3210,7 @@
         for(let i=0;i<30&&Array.from(rt.references?.()||[]).filter(Boolean).length<images.length;i++)await new Promise(r=>root.setTimeout(r,100));
         state.pending=false;notify();
       }
-      let workspace;try{workspace=capturePromptWorkspace(activePromptSource());}catch(error){return say('当前绘图页面还没准备好：'+String(error?.message||error));}
+      let workspace;try{workspace=capturePromptWorkspace(activePromptSource());}catch(error){return say('当前美工页面还没准备好：'+String(error?.message||error));}
       return prepareQwenCurrentDrawingPrompt(offer.message,{recordMessage:false,source:{status:'ready',source:'conversation',prompt:offer.message,requirements:'',...workspace}});
     }
     // Online planner: write the prompt through the billed online drawing
@@ -3252,7 +3252,7 @@
         const fresh=Array.from(rt.state.results||[]).filter(item=>item&&!earlier.has(item.id)).reverse();
         return {action:op.action,phase:'completed',plannerPrompt:true,surface:'ui',provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||(rt.state.provider==='gpt'?'GPT Image 2.5':'Qwen'),outputs:fresh.map((item,index)=>({id:item.id,name:item.name||item.fileName||'UI成图'+(index+1)})),message:'已写入 UI 提示词并完成生成。'};
       }
-      if(!info||info.surface!=='drawing')throw Error('请先打开绘图页面，再优化提示词');
+      if(!info||info.surface!=='drawing')throw Error('请先打开美工页面，再优化提示词');
       // "改上一张": the previous picture becomes the 图生图 reference before the brief is written, so the edit is made on it and not on a fresh picture.
       // No previous picture to change is not a stop: the page's own pictures, if any, carry the request.
       if(op.useResult===true&&op.generationMode==='img2img'){
@@ -3279,7 +3279,7 @@
         if(styleAt.size||subjects!==1||refs.some(ref=>!ref.drawingRole)){let subjectSeen=false;refs.forEach((ref,i)=>{
           if(styleAt.has(i))ref.drawingRole='style';else if(!subjectSeen){ref.drawingRole='subject';subjectSeen=true;}else if(!ref.drawingRole||ref.drawingRole==='subject')ref.drawingRole='reference';});}
       }
-      let workspace;try{workspace=capturePromptWorkspace(info);}catch(error){throw Error('当前绘图页面还没准备好：'+String(error?.message||error));}
+      let workspace;try{workspace=capturePromptWorkspace(info);}catch(error){throw Error('当前美工页面还没准备好：'+String(error?.message||error));}
       const prompt=String(op.prompt||'').trim()||(info.pagePrompt.trim()!==turnStalePrompt?info.pagePrompt.trim():'')||message;
       // "好，生成吧" after the prompt was written: that text goes out untouched.
       const ready=asIs&&op.action==='image_generate'&&!!info.pagePrompt.trim();
@@ -3298,14 +3298,14 @@
       const outputs=(fresh.length?fresh.reverse():made?[made]:[]).map((item,index)=>({id:item.id,name:item.name||item.fileName||'成图'+(index+1)}));
       const drawn=Array.from(rt.references?.()||[]).filter(Boolean),subject=drawn.find(ref=>ref.drawingRole==='subject');
       if(subject&&drawn.some(ref=>ref.drawingRole==='style'))currentSubject={...subject};
-      return {action:op.action,phase:'completed',plannerPrompt:true,provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||(rt.state.provider==='gpt'?'GPT Image 2.5':'Qwen'),prompt:String(rt.state.prompt||''),outputs,message:'已写入提示词并完成生成，请在绘图页查看结果。'};
+      return {action:op.action,phase:'completed',plannerPrompt:true,provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||(rt.state.provider==='gpt'?'GPT Image 2.5':'Qwen'),prompt:String(rt.state.prompt||''),outputs,message:'已写入提示词并完成生成，请在美工页面查看结果。'};
     }
     // The brain's runs for this turn's pictures: one full generation per run, each writing its own texts and billed on its own.
     // A run puts the subject and only its own pictures on the page, each in the role the brain gave it; the page then shows the last run.
     // ownWords is what the person typed: the plan's text was written with the page's last prompt in view, so it can carry that picture's lighting.
     async function runImageRuns({subjectSlot,roles,runs,prompt,pictures:turn},signal,ownWords=''){
       if(!root.__NovaFlowArtGenerate?.state?.active)await root.NovaFlowFoartTools?.execute?.({action:'open',surface:'drawing'},{signal});
-      if(!root.__NovaFlowArtGenerate)throw Error('绘图页面还没准备好，未生成。');
+      if(!root.__NovaFlowArtGenerate)throw Error('美工页面还没准备好，未生成。');
       const rt=root.__NovaFlowArtGenerate,pictures=turn||Array.from(rt.references?.()||[]).filter(Boolean).map(ref=>({...ref})),outputs=[];let last=null;
       const subject=subjectSlot>=0?pictures[subjectSlot]:currentSubject;
       // Clearing a slot revokes its preview, so every placement takes a new one from the file.
@@ -3334,7 +3334,7 @@
       const selected=businessModelSnapshot(),abort=new AbortController();promptAbort=abort;
       const mode=rt.state.mode==='img2img'?'img2img':'txt2img',context=mode==='img2img'?rt.captureContext?.():null;
       const refs=mode==='img2img'?Array.from(rt.references?.()||[]).filter(Boolean):[];
-      if(mode==='img2img'&&(refs.length<1||refs.length>3||!Number.isSafeInteger(context?.routeRevision)||!Number.isSafeInteger(context?.referenceRevision))){if(promptAbort===abort)promptAbort=null;state.error='请在当前绘图页选择 1–3 张参考图后重试。';notify();return false;}
+      if(mode==='img2img'&&(refs.length<1||refs.length>3||!Number.isSafeInteger(context?.routeRevision)||!Number.isSafeInteger(context?.referenceRevision))){if(promptAbort===abort)promptAbort=null;state.error='请在当前美工页面选择 1–3 张参考图后重试。';notify();return false;}
       const pagePrompt=rt.state.prompt;
       const selectionCurrent=()=>!abort.signal.aborted&&state.provider===selected.provider&&state.modelId===selected.modelId&&businessModelEpoch===selected.epoch&&(!source?.workspaceGuard||source.workspaceGuard()===true);
       const preflightCurrent=()=>selectionCurrent()&&root.__NovaFlowArtGenerate===rt&&rt.state.mode===mode&&rt.state.prompt===pagePrompt&&(mode!=='img2img'||(rt.captureContext?.()?.routeRevision===context.routeRevision&&rt.captureContext?.()?.referenceRevision===context.referenceRevision));
@@ -3443,7 +3443,7 @@
     }
     function cancelFoartImageReview(){
       const review=pendingFoartImageReview;if(!review||state.pending||state.applying||state.generating)return false;
-      if(root.NovaFlowFoartTools?.cancelImageReview?.(review.id)!==true){state.error='审核取消未确认，请重新打开绘图界面查看。';notify();return false;}
+      if(root.NovaFlowFoartTools?.cancelImageReview?.(review.id)!==true){state.error='审核取消未确认，请重新打开美工页面查看。';notify();return false;}
       pendingFoartImageReview=null;
       state.proposal=null;state.proposalSnapshot=null;state.applied=false;state.error='';state.status='已取消审核，未写入绘图。';notify();return true;
     }

@@ -1693,8 +1693,8 @@
             </div>
           </div>
         </div>
-        <input class="aifx-hidden" data-template-input type="file" multiple accept="video/mp4,video/webm,image/gif,image/apng,image/png,image/jpeg,image/webp">
-        <input class="aifx-hidden" data-style-input type="file" multiple accept="image/*">
+        <input class="aifx-hidden" data-template-input type="file" multiple accept="video/mp4,video/webm,image/gif,image/apng,image/png,image/jpeg,image/webp" aria-label="上传特效素材：底图（一张图）、视频（动作视频或黑底特效）或 PNG 序列帧">
+        <input class="aifx-hidden" data-style-input type="file" multiple accept="image/*" aria-label="上传风格参考图">
       `
       document.body.appendChild(root)
       wireUi(root)
@@ -5892,6 +5892,8 @@
     }),
     setLifecycle: (value) => { state.lifecycle = String(value || ''); refreshUi() },
     setCandidateCount: (value) => { state.candidateCount = Number(value) || 1; refreshUi() },
+    // 三种做法 picture / video / restyle：桃子和脚本按这一句切，和点模式按钮一样
+    setMode: (mode) => { setMode(String(mode || '')); return state.mode },
     selectCandidate,
     loadSourceBlob: (blob, fileName) => adoptSource(blob, fileName),
     loadSourceFiles: (files) => adoptTemplateFiles(files),

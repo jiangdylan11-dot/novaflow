@@ -15,6 +15,7 @@ test('automatic rigging awaits the original native builder and reports its actua
  const op={action:'animation',operation:'auto_rig'};
  validateFoartPlan(plan(op),{schema:FOART_TOOL_SCHEMA,controls:[],animation:context});
  await assert.rejects(root.NovaFlowFoartTools.execute(op,{requirements:'把手抬高一点'}),/未要求自动架设/);assert.equal(ran,0);
+ await root.NovaFlowFoartTools.execute(op,{requirements:'帮这个角色做骨架生成'});assert.equal(ran,1,'骨架生成 is the button name of 自动架设');ran=0;context.bones.length=1;completed=false;
  const receipt=await root.NovaFlowFoartTools.execute(op,{requirements:'使用自动架设给这个工程建立骨架'});
  assert.equal(completed,true);assert.equal(receipt.bones,7);assert.equal(receipt.ik,2);assert.equal(receipt.layers,1);assert.equal(receipt.context.bones.length,2);
 });
@@ -224,6 +225,24 @@ test('effects require a new candidate and retain native material compiler and di
  await assert.rejects(root.NovaFlowFoartTools.execute({action:'effect_generate'}),/没有返回新结果/);
  root.NovaFlowAifxMvp.runProductionPipeline=async()=>{state.candidates.push({result:{frames:['new1','new2']},seed:2});};
  const receipt=await root.NovaFlowFoartTools.execute({action:'effect_generate'});assert.equal(receipt.outputs.length,1);assert.equal(receipt.outputs[0].frames,2);assert.equal(receipt.displayedSource,'result');
+});
+
+test('effects report the three modes; effect_generate switches the mode or refuses by the material in hand',async()=>{
+ const root=load();root.NovaFlowFoartToolContract={FOART_TOOL_SCHEMA};root.document.getElementById=()=>null;const state={mode:'picture',source:{fileName:'icon_template.mp4'},icon:{fileName:'coin.png',w:338,h:340},motion:null,sourceFrames:[{}],candidates:[],references:[{fileName:'ice.png',materialState:'ready'}],presets:['fire'],supplement:'',isGenerating:false,finalProduct:{source:'result'}};
+ const written=[];root.NovaFlowAifxMvp={isOpen:()=>true,getState:()=>state,setSupplement:value=>{state.supplement=value;written.push(value);},setMode:mode=>{state.mode=mode;if(mode!=='picture')state.motion=mode==='video'?{offset:0}:null;return mode;},runProductionPipeline:async()=>{state.candidates.push({result:{frames:['a','b']},seed:state.candidates.length+1});}};
+ let actual=root.NovaFlowFoartTools.capture().effects;
+ assert.equal(actual.mode,'picture');assert.equal(actual.modeLabel,'图片加特效');assert.equal(actual.sourceKind,'picture');assert.equal(actual.picture.name,'coin.png');assert.deepEqual(actual.references.map(r=>r.name),['ice.png']);assert.equal(actual.styles.length,1);
+ await assert.rejects(root.NovaFlowFoartTools.execute({action:'effect_generate',mode:'video'},{requirements:'给这张图加一个被火击中的特效'}),/视频加特效需要一段视频/);
+ let receipt=await root.NovaFlowFoartTools.execute({action:'effect_generate',mode:'picture'},{requirements:'给这张图加一个被火击中的特效'});
+ assert.equal(receipt.mode,'picture');assert.deepEqual(written,['被火击中'],'a picture always needs the sentence, even with a style picked');
+ state.icon=null;state.motion={offset:0};state.mode='video';state.supplement='';
+ assert.equal(root.NovaFlowFoartTools.capture().effects.sourceKind,'video');
+ await assert.rejects(root.NovaFlowFoartTools.execute({action:'effect_generate',mode:'picture'}),/图片加特效需要一张底图/);
+ receipt=await root.NovaFlowFoartTools.execute({action:'effect_generate',mode:'restyle'},{requirements:'换成冰的'});
+ assert.equal(receipt.mode,'restyle');assert.equal(receipt.modeLabel,'特效换风格');assert.equal(state.supplement,'','a picked style alone keeps 特效描述 empty in 特效换风格');
+ const ctx={schema:FOART_TOOL_SCHEMA,controls:[],effects:{active:true,busy:false,source:{name:'source.mp4'}}};
+ for(const mode of ['picture','video','restyle'])assert.equal(validateFoartPlan(plan({action:'effect_generate',mode}),ctx).status,'act');
+ assert.throws(()=>validateFoartPlan(plan({action:'effect_generate',mode:'material'}),ctx),/特效模式无效/);
 });
 
 test('effects expose the native preset and supplement strength difference without replacing its original rules',()=>{
