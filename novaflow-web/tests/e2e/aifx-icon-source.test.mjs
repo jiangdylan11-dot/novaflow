@@ -99,6 +99,8 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(text, /summary: \[video editing\] The target video is an edited version of <Video 1>/)
   assert.match(text, /replaced with a pure flat black screen; only a visual effect remains: a blazing fire slash trail\. The effect follows the path, speed and timing/)
   assert.match(text, /no character, no weapon, no hands and no scenery/)
+  // QA 2026-11-27: with an ice material the layer came back as an ice statue of the character
+  assert.ok(text.includes('it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it'))
   assert.match(text, /leaving the screen pure black\./)
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
@@ -259,4 +261,43 @@ test('the input slots take drops: files and resource rows, with a highlight and 
   // the mode whose slot took the drop decides how a video is used
   assert.ok(runtime.includes('if (state.mode !== wanted) setMode(wanted)'))
   for (const notice of ['「底图」格要一张图片', '「视频」格要一段视频或一组序列帧', '「风格」格要图片', '生成出来的特效层是黑底特效，请放到「特效换风格」里']) assert.ok(runtime.includes(notice), notice)
+})
+
+// QA 2026-11-27 with Dylan's own icons (a small subject on a solid blue plate, no alpha): the effect was laid out for the
+// whole square, several times the subject's size. The subject is what the picture is about.
+test('a picture on a solid plate is keyed to its subject, and a small subject is worked on by its own region', () => {
+  const from = runtime.indexOf('  const subjectPixels = (data, w, h) => {'), to = runtime.indexOf('  const adoptIcon = async (file, options = {}) => {')
+  const { subjectPixels, subjectRegion } = new Function(runtime.slice(from, to) + '; return { subjectPixels, subjectRegion }')()
+  const W = 120, H = 120
+  const plate = new Uint8ClampedArray(W * H * 4)
+  for (let p = 0; p < W * H; p += 1) plate.set([0, 65, 255, 255], p * 4)
+  for (let y = 50; y < 70; y += 1) for (let x = 45; x < 75; x += 1) plate.set([230, 180, 40, 255], (y * W + x) * 4)
+  const keyed = subjectPixels(plate, W, H)
+  assert.equal(keyed[3], 0, 'the plate colour is cleared from the border inwards')
+  assert.equal(keyed[(60 * W + 60) * 4 + 3], 255, 'the subject stays')
+  const part = subjectRegion(keyed, W, H)
+  assert.ok(part && part.w < 50 && part.h < 40 && part.x > 35 && part.y > 40, JSON.stringify(part && [part.x, part.y, part.w, part.h]))
+  // a picture with its own alpha, or a busy border, is left alone; a subject filling the picture is not cropped
+  const photo = new Uint8ClampedArray(W * H * 4)
+  for (let p = 0; p < W * H; p += 1) photo.set([(p * 37) % 255, (p * 91) % 255, (p * 13) % 255, 255], p * 4)
+  assert.equal(subjectPixels(photo, W, H), photo)
+  const cut = new Uint8ClampedArray(plate); cut[3] = 0; for (let p = 0; p < W * H; p += 1) if (p % 3 === 0) cut[p * 4 + 3] = 0
+  assert.equal(subjectPixels(cut, W, H), cut)
+  const big = new Uint8ClampedArray(W * H * 4).fill(255)
+  assert.equal(subjectRegion(big, W, H), null)
+})
+
+// QA 2026-11-27: while a picture's motion is being laid out (a few seconds) the button still read 生成特效; a second click started a second run.
+test('生成 cannot be started twice while the picture is being prepared', () => {
+  assert.ok(runtime.includes('if (state.isGenerating || state.launching) return'))
+  assert.ok(runtime.includes("try { await ensureIconTemplate() } finally { state.launching = false; refreshUi() }"))
+  assert.ok(runtime.includes("state.isGenerating ? '生成中…' : state.launching ? '准备中…' : '生成特效'"))
+})
+
+test('effects that hug the picture keep its outline: the silhouette is named and the redraw is light', () => {
+  // 2026-11-27 测试：「图标被冻住」画出了一个人形冰块。模板是对的，重画时形状词是 custom-shaped、力度又大，模型自己编了形状。
+  assert.ok(runtime.includes("const named = (text) => String(text || '').replace(/custom-shaped border/g, plate + ' border').replace(/custom-shaped/g, plate + ' plate')"))
+  assert.ok(runtime.includes("if (fill >= 0.86) return aspect > 1.25 ? 'wide rectangular' : aspect < 0.8 ? 'tall rectangular' : 'square'"))
+  assert.ok(runtime.includes('hugs = !icon.pick.user && !!window.NovaFlowFxMaker.effectOf(icon.pick.id).usesImage'))
+  assert.ok(runtime.includes('return hugs ? { denoise: 0.4, ...(styled ? {} : { desaturate: 0 }) } : {}'))
 })

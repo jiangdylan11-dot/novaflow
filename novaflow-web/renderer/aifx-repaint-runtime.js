@@ -2714,8 +2714,14 @@
     const restyle = RESTYLE()
     const client = CLIENT()
     if (!restyle || !client) throw new Error('AI 特效：生成模块未加载')
+    // 已经在跑（或正在准备）时再点一次不算：底图要先按描述摆好动作，这几秒里按钮还没变成「生成中」，连点会起两轮
+    if (state.isGenerating || state.launching) return
     // 素材是一张图：一句话变了，挑的动作可能跟着变，先把内部模板对齐
-    if (state.icon) await ensureIconTemplate()
+    if (state.icon) {
+      state.launching = true
+      refreshUi()
+      try { await ensureIconTemplate() } finally { state.launching = false; refreshUi() }
+    }
     if (!state.source) throw new Error('AI 特效：请先上传素材')
     // Clearing the style and writing 提示词补充 instead is the prompt-only
     // case: the words become the material description. What is not allowed is
@@ -2917,7 +2923,7 @@
           // fast the result plays back, so a 0.7s effect stays a 0.7s effect.
           durationSec: state.source.duration,
           seed,
-          ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText }),
+          ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText, styled: Boolean(attribute) || references.length > 0 }),
           ...motionWorkflowOverrides({ english: supplementEnglish || supplementText, attribute, pictures: referencePicture ? references.length : 0 }),
         })
         restyle.validateWorkflow(workflow)
@@ -4427,10 +4433,33 @@
     const shapes = SHAPES()
     if (ai.archetype && shapes && shapes.ARCHETYPES[ai.archetype]) { state.shapeArchetype = ai.archetype; state.shapeAuto = shapes.ARCHETYPES[ai.archetype].label }
     if (ai.lifecycle && shapes && shapes.LIFECYCLES[ai.lifecycle]) { state.lifecycle = ai.lifecycle; state.lifecycleAuto = shapes.LIFECYCLES[ai.lifecycle].label }
-    if (pick.route === 'lib' && ai.shape) state.customShape = { archetype: state.shapeArchetype, shape: ai.shape, plainShape: ai.plainShape || ai.shape }
+    if (pick.route === 'lib' && ai.shape) {
+      // 「custom-shaped」模型听不懂，会自己编一个形状（冻住一个图标画出了一个人形）：把图的轮廓说成它认得的几何词
+      const plate = silhouetteWords(icon.rgba, icon.w, icon.h)
+      const named = (text) => String(text || '').replace(/custom-shaped border/g, plate + ' border').replace(/custom-shaped/g, plate + ' plate')
+      state.customShape = { archetype: state.shapeArchetype, shape: named(ai.shape), plainShape: named(ai.plainShape || ai.shape) }
+    }
     icon.pick = pick
     icon.builtKey = key
     refreshUi()
+  }
+
+  /** 图的轮廓用模型认得的话说：占满外框的是长方形（高 / 宽 / 方），接近圆的是圆，其余是不规则的平片。 */
+  const silhouetteWords = (rgba, w, h) => {
+    let x0 = w, y0 = h, x1 = -1, y1 = -1, filled = 0
+    for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+      if (rgba[(y * w + x) * 4 + 3] <= 16) continue
+      filled += 1
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+    }
+    if (x1 < 0) return 'irregular flat'
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, fill = filled / (bw * bh), aspect = bw / bh
+    if (fill >= 0.86) return aspect > 1.25 ? 'wide rectangular' : aspect < 0.8 ? 'tall rectangular' : 'square'
+    if (fill >= 0.7 && aspect > 0.85 && aspect < 1.18) return 'round'
+    return 'irregular flat'
   }
 
   const buildIconTemplate = async (icon, pick) => {
@@ -4622,7 +4651,8 @@
     const canvas = document.createElement('canvas')
     canvas.width = icon.w
     canvas.height = icon.h
-    canvas.getContext('2d').drawImage(icon.image, 0, 0, icon.w, icon.h)
+    if (icon.src) canvas.getContext('2d').drawImage(icon.image, icon.src.sx, icon.src.sy, icon.src.sw, icon.src.sh, 0, 0, icon.w, icon.h)
+    else canvas.getContext('2d').drawImage(icon.image, 0, 0, icon.w, icon.h)
     const project = JSON.parse(JSON.stringify(made.project))
     project.base = { ...project.base, name: icon.fileName, w: icon.w, h: icon.h, data: canvas.toDataURL('image/png') }
     const stem = asciiPart(String(icon.fileName || '').replace(/\.[a-z0-9]+$/i, '')) || 'icon'
@@ -4644,6 +4674,71 @@
     })
   }
 
+  /**
+   * 底图的主体像素。带透明通道的图原样用；不透明、四周是同一种颜色的图（游戏图标常见的纯色底）从四边往里
+   * 把连着的底色标成透明，剩下的就是主体。底色不纯（照片、场景图）就不动，按整张图算。
+   */
+  const subjectPixels = (data, w, h) => {
+    const total = w * h
+    let clear = 0
+    for (let i = 3; i < data.length; i += 4 * 16) if (data[i] < 250) clear += 1
+    if (clear > total / 16 * 0.01) return data
+    // 四条边上的颜色：取中位数当底色，九成以上的边缘像素离它不远才算「纯色底」
+    const edge = []
+    const step = Math.max(1, Math.floor(Math.max(w, h) / 256))
+    for (let x = 0; x < w; x += step) { edge.push(x, (h - 1) * w + x) }
+    for (let y = 0; y < h; y += step) { edge.push(y * w, y * w + w - 1) }
+    const channel = (k) => { const values = edge.map((p) => data[p * 4 + k]).sort((a, b) => a - b); return values[values.length >> 1] }
+    const br = channel(0), bg = channel(1), bb = channel(2)
+    const near = (p, limit) => { const i = p * 4, dr = data[i] - br, dg = data[i + 1] - bg, db = data[i + 2] - bb; return dr * dr + dg * dg + db * db <= limit }
+    const TIGHT = 28 * 28, LOOSE = 56 * 56
+    if (edge.filter((p) => near(p, TIGHT)).length < edge.length * 0.9) return data
+    const out = new Uint8ClampedArray(data)
+    const seen = new Uint8Array(total)
+    const stack = new Int32Array(total)
+    let top = 0
+    const push = (p) => { if (!seen[p] && near(p, LOOSE)) { seen[p] = 1; stack[top++] = p } }
+    for (let x = 0; x < w; x += 1) { push(x); push((h - 1) * w + x) }
+    for (let y = 0; y < h; y += 1) { push(y * w); push(y * w + w - 1) }
+    let removed = 0
+    while (top > 0) {
+      const p = stack[--top]
+      out[p * 4 + 3] = 0
+      removed += 1
+      const x = p % w
+      if (x > 0) push(p - 1)
+      if (x < w - 1) push(p + 1)
+      if (p >= w) push(p - w)
+      if (p < total - w) push(p + w)
+    }
+    // 整张都被当成底色（纯色图）或几乎没去掉什么：不算数，按整张图
+    if (removed > total * 0.985 || removed < total * 0.05) return data
+    return out
+  }
+
+  /** 主体所在的那一块（四周留 8%）：主体占不到图的六成时才裁，返回 { x, y, w, h, data }；否则 null。 */
+  const subjectRegion = (data, w, h) => {
+    let x0 = w, y0 = h, x1 = -1, y1 = -1
+    for (let y = 0; y < h; y += 1) {
+      const row = y * w * 4
+      for (let x = 0; x < w; x += 1) {
+        if (data[row + x * 4 + 3] <= 16) continue
+        if (x < x0) x0 = x
+        if (x > x1) x1 = x
+        if (y < y0) y0 = y
+        if (y > y1) y1 = y
+      }
+    }
+    if (x1 < 0) return null
+    const pad = Math.round(Math.max(x1 - x0 + 1, y1 - y0 + 1) * 0.08)
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad)
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1
+    if (cw * ch > w * h * 0.6) return null
+    const out = new Uint8ClampedArray(cw * ch * 4)
+    for (let y = 0; y < ch; y += 1) out.set(data.subarray(((y0 + y) * w + x0) * 4, ((y0 + y) * w + x0 + cw) * 4), y * cw * 4)
+    return { x: x0, y: y0, w: cw, h: ch, data: out }
+  }
+
   const adoptIcon = async (file, options = {}) => {
     const objectUrl = URL.createObjectURL(file)
     const image = new Image()
@@ -4652,11 +4747,23 @@
     } catch (error) { URL.revokeObjectURL(objectUrl); throw error }
     // 轮廓和采样用不着原图那么大：最长边收到 1024
     const k = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight))
-    const w = Math.max(1, Math.round(image.naturalWidth * k)), h = Math.max(1, Math.round(image.naturalHeight * k))
+    let w = Math.max(1, Math.round(image.naturalWidth * k)), h = Math.max(1, Math.round(image.naturalHeight * k))
     const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h
     const g = canvas.getContext('2d', { willReadFrequently: true })
     g.drawImage(image, 0, 0, w, h)
-    const rgba = g.getImageData(0, 0, w, h).data
+    // 轮廓和落点按图里的主体算：整张图不透明、四周是一种纯色（蓝幕 / 绿幕 / 白底）时，先把这圈底色当成透明
+    const whole = subjectPixels(g.getImageData(0, 0, w, h).data, w, h)
+    // 主体只占图的一小块（大画布中间一个小图标）时，按主体那一块来做：不然特效是照整张图的大小铺的，比主体大好几倍
+    const part = subjectRegion(whole, w, h)
+    const rgba = part ? part.data : whole
+    const fullW = w, fullH = h
+    const src = part ? { sx: part.x / k, sy: part.y / k, sw: part.w / k, sh: part.h / k } : null
+    if (part) { w = part.w; h = part.h }
+    // 画板上垫在特效下面的就是这份主体（去掉了纯色底）：特效落在哪一目了然，也不会被一大片蓝幕盖住
+    const cut = document.createElement('canvas')
+    cut.width = w
+    cut.height = h
+    cut.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0)
     clearIcon()
     const before = { candidates: state.candidates, selected: state.selectedCandidate, active: state.activeResource }
     if (!options.resource) {
@@ -4666,7 +4773,7 @@
     }
     state.mode = 'picture'
     const owner = options.resource || activeResourceEntry()
-    state.icon = { blob: file, fileName: String(file.name || 'icon.png'), objectUrl, image, w, h, rgba, choice: owner && owner.choice || '', pick: null, builtKey: '', cache: owner ? (owner.templates || (owner.templates = {})) : {} }
+    state.icon = { blob: file, fileName: String(file.name || 'icon.png'), objectUrl, image, cut, w, h, rgba, src, fullW, fullH, choice: owner && owner.choice || '', pick: null, builtKey: '', cache: owner ? (owner.templates || (owner.templates = {})) : {} }
     try {
       await ensureIconTemplate()
     } catch (error) {
@@ -4725,7 +4832,7 @@
       '',
       'retention_analysis: <Video 1>: partially_preserved - the trajectory, speed and timing of the motion, the framing and the fixed camera are kept; the character, anything it holds and the background are replaced by pure black.',
       '',
-      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -4802,9 +4909,16 @@
   }
 
   /** 生成时给工作流的额外设置：直接画 = 垫底只定位置和时间，画成什么听那句话，所以重画得很彻底。 */
-  const iconWorkflowOverrides = ({ promptOnly, english }) => {
+  const iconWorkflowOverrides = ({ promptOnly, english, styled }) => {
     const icon = state.icon
-    if (!icon || !icon.pick || icon.pick.route !== 'draw') return {}
+    if (!icon || !icon.pick) return {}
+    if (icon.pick.route !== 'draw') {
+      // 贴着图形做的那几种（冰封、贴形火焰、碎裂、消散、扭曲、故障）形状就是图自己：重画得轻，轮廓才留得住；
+      // 重画得轻颜色补不回来，没放风格时就留着动作自己的颜色（冰是蓝的、火是橙的），不先去色
+      let hugs = false
+      try { hugs = !icon.pick.user && !!window.NovaFlowFxMaker.effectOf(icon.pick.id).usesImage } catch (_) {}
+      return hugs ? { denoise: 0.4, ...(styled ? {} : { desaturate: 0 }) } : {}
+    }
     if (!promptOnly) return { denoise: 0.85 }
     const say = String(english || '').trim().replace(/[.。]+$/, '')
     return {
@@ -5210,8 +5324,8 @@
     if (refs.generate) {
       const chosen = materialCount() > 0
         || Boolean(String(state.supplement || '').trim())
-      put(refs.generate, 'disabled', state.isGenerating || !state.source || !restyle || !chosen || !modeFits())
-      put(refs.generate, 'textContent', state.isGenerating ? '生成中…' : '生成特效')
+      put(refs.generate, 'disabled', state.isGenerating || state.launching || !state.source || !restyle || !chosen || !modeFits())
+      put(refs.generate, 'textContent', state.isGenerating ? '生成中…' : state.launching ? '准备中…' : '生成特效')
     }
     if (refs.templateMeta) {
       const saved = state.userTemplates.find(item => item.id === state.userTemplateId)
@@ -5545,7 +5659,7 @@
         const scale = Math.min(boxWidth / frameWidth, boxHeight / frameHeight)
         const drawWidth = frameWidth * scale, drawHeight = frameHeight * scale
         const left = inset + (boxWidth - drawWidth) / 2, top = inset + (boxHeight - drawHeight) / 2
-        ctx.drawImage(state.icon.image, left + place.x * drawWidth, top + place.y * drawHeight, place.w * drawWidth, place.h * drawHeight)
+        ctx.drawImage(state.icon.cut || state.icon.image, left + place.x * drawWidth, top + place.y * drawHeight, place.w * drawWidth, place.h * drawHeight)
         ctx.save()
         ctx.globalCompositeOperation = 'lighter'
         blit(sample, inset, inset, boxWidth, boxHeight)
