@@ -203,3 +203,10 @@ test('图片加特效 takes an optional 模板; a template handed over there doe
   // both upload boxes draw the same plus and label; the shared dropzone's own icon and title are hidden in the dock
   assert.ok(runtime.includes('.aifx-material-add > .nf-upload-dropzone__title { display: none !important; }'))
 })
+
+// Dylan, 2026-11-26: 以这版为准再生成 reads the same as 生成特效, and 提前 / 延后 is not needed. Neither is shown.
+test('the dock shows no 以这版为准再生成 and no 提前 / 延后', () => {
+  assert.ok(runtime.includes('<button class="aifx-seed-lock aifx-hidden" data-action="lock-seed" type="button" hidden></button>'))
+  assert.ok(runtime.includes('<span class="aifx-board-nudge aifx-hidden" data-board-nudge hidden>'))
+  assert.ok(runtime.includes('.aifx-hidden { display: none !important; }'))
+})

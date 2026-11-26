@@ -1625,12 +1625,12 @@
             </div>
             <div class="aifx-dock-row aifx-dock-row2">
               <div class="aifx-dock-note"><span data-template-detected></span><span data-effect-type></span><span data-aifx-material-credit></span><span data-aifx-material-settlement></span></div>
-              <span class="aifx-board-nudge" data-board-nudge hidden>
+              <span class="aifx-board-nudge aifx-hidden" data-board-nudge hidden>
                 <button type="button" data-board-nudge-step="-1" title="特效整体提前 1 帧">提前</button>
                 <span data-board-nudge-value>0 帧</span>
                 <button type="button" data-board-nudge-step="1" title="特效整体延后 1 帧">延后</button>
               </span>
-              <button class="aifx-seed-lock" data-action="lock-seed" type="button" hidden></button>
+              <button class="aifx-seed-lock aifx-hidden" data-action="lock-seed" type="button" hidden></button>
               <button class="aifx-button aifx-dock-button" data-action="send-result-skeleton" type="button" hidden title="把正在看的这一版特效（透明序列帧，空边已裁）送进骨骼动画的图片文件夹，在那边写入动画">送到骨骼动画</button>
               <button class="aifx-button aifx-dock-button" data-action="save-result-template" type="button" hidden title="把正在看的这一版特效存进模板库，以后当素材直接取用">存入模板库</button>
             </div>
