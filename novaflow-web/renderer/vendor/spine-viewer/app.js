@@ -1862,6 +1862,45 @@ function patchRuntimeRendererResolution(runtimeApi) {
       try { return calculate.apply(this, args); }
       finally { skeleton.getBounds = getBounds; }
     };
+    // An animation with no visible picture (all pictures live in a named skin, or
+    // only appear in another animation) has no bounds; the 4.x player then refuses
+    // the whole project. Try a skin that has pictures, else frame the skeleton's
+    // own export size, so the project still loads.
+    const measure = playerPrototype.calculateAnimationViewport;
+    const boundsValid = (viewport) => [viewport.x, viewport.y].every(Number.isFinite) && viewport.width > 0 && viewport.height > 0 && Number.isFinite(viewport.width) && Number.isFinite(viewport.height);
+    const measureQuietly = (player, animation, viewport, rest) => {
+      const own = Object.prototype.hasOwnProperty.call(player, "showError") ? player.showError : null;
+      const showError = player.showError;
+      let invalid = false;
+      player.showError = function (message, ...more) {
+        if (/^Animation bounds are invalid/.test(String(message))) { invalid = true; return; }
+        return showError.call(this, message, ...more);
+      };
+      try { measure.call(player, animation, viewport, ...rest); }
+      finally { if (own) player.showError = own; else delete player.showError; }
+      return !invalid && boundsValid(viewport);
+    };
+    // Only the 4.x players fill a viewport argument and report invalid bounds; 3.x returns its own.
+    if (calculate.length >= 2) playerPrototype.calculateAnimationViewport = function (animation, viewport, ...rest) {
+      if (measureQuietly(this, animation, viewport, rest)) return;
+      const skeleton = this.skeleton;
+      const data = skeleton && skeleton.data;
+      const current = skeleton && skeleton.skin;
+      for (const skin of (data && data.skins) || []) {
+        if (skin === current || typeof skin.getAttachments !== "function" || !skin.getAttachments().length) continue;
+        skeleton.setSkin(skin);
+        skeleton.setSlotsToSetupPose();
+        if (measureQuietly(this, animation, viewport, rest)) { this.__spineViewerAutoSkin = skin.name; return; }
+      }
+      if (current && skeleton.skin !== current) { skeleton.setSkin(current); skeleton.setSlotsToSetupPose(); }
+      const width = Number(data && data.width), height = Number(data && data.height);
+      const sized = width > 0 && height > 0;
+      viewport.x = sized && Number.isFinite(data.x) ? data.x : -50;
+      viewport.y = sized && Number.isFinite(data.y) ? data.y : -50;
+      viewport.width = sized ? width : 100;
+      viewport.height = sized ? height : 100;
+      this.__spineViewerEmptyAnimations = (this.__spineViewerEmptyAnimations || new Set()).add(animation && animation.name);
+    };
     playerPrototype.__finiteBoundsPatch = true;
   }
   const webgl = runtimeApi && runtimeApi.webgl;
@@ -2086,10 +2125,12 @@ function initializeSceneItem(item) {
   item.animationNames = getAnimationNames(item.player);
   item.skinNames = getSkinNames(item.player);
   item.animationName = item.animationNames[0] || "";
-  item.skinName = item.skinNames.includes("default") ? "default" : item.skinNames[0] || "";
   applyMix(item, item.mix);
   applySpeed(item, item.speed);
   if (item.animationName) applyAnimation(item, item.animationName);
+  // Measuring the animation may move to a skin with pictures when the first skin is empty.
+  const shownSkin = item.player.__spineViewerAutoSkin || "";
+  item.skinName = item.skinNames.includes(shownSkin) ? shownSkin : item.skinNames.includes("default") ? "default" : item.skinNames[0] || "";
   if (item.skinName) applySkin(item, item.skinName);
   captureBasePreviewViewport(true, item);
   applyPreviewZoom(item);
