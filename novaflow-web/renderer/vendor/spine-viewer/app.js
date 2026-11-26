@@ -629,24 +629,24 @@ function updatePlaybackButton() {
   elements.playPauseButton.setAttribute('aria-label', label);
 }
 
-let timelineResumeId = "";
+let timelineResumeIds = [];
 function beginTimelineScrub() {
   if (state.progressDragging) return;
   state.progressDragging = true;
-  const item = getActiveSceneItem();
-  timelineResumeId = item && !item.player.paused ? item.id : "";
-  if (timelineResumeId) item.player.pause();
+  // Scrubbing holds every running animation so the shared clock stays together.
+  timelineResumeIds = state.sceneItems.filter((item) => item.player && !item.player.paused).map((item) => item.id);
+  timelineResumeIds.forEach((id) => getSceneItemById(id).player.pause());
   updatePlaybackButton();
 }
 
 function endTimelineScrub() {
   state.progressDragging = false;
-  const item = getSceneItemById(timelineResumeId);
-  timelineResumeId = "";
-  if (item) {
+  const items = timelineResumeIds.map(getSceneItemById).filter(Boolean);
+  timelineResumeIds = [];
+  items.forEach((item) => {
     if (viewerIsActive()) item.player.play();
     else viewerSuspendedPlayers.add(item.player);
-  }
+  });
   updateProgressControls();
 }
 
@@ -704,8 +704,41 @@ function seekProgress(value) {
   const entry = getCurrentTrackEntry();
   const timing = getTrackTiming(entry);
   if (!entry || !timing) return;
+  // One shared clock: the scrubbed time applies to every animation on the canvas.
+  syncSceneClocks(clamp(Number(value) || 0, 0, 1) * timing.duration);
+  updateProgressControls();
+}
 
-  const nextElapsed = clamp(Number(value) || 0, 0, 1) * timing.duration;
+function itemTrackEntry(item) {
+  const animationState = item?.player?.animationState;
+  if (!animationState) return null;
+  return typeof animationState.getCurrent === "function" ? animationState.getCurrent(0) : animationState.tracks?.[0] || null;
+}
+
+// All animations run on one clock: loading, copying or switching restarts every
+// skeleton at the same time so they play in step.
+function syncSceneClocks(seconds = 0) {
+  state.sceneItems.forEach((item) => {
+    if (item.disposed || item.exportHeld !== undefined) return;
+    const entry = itemTrackEntry(item);
+    const timing = getTrackTiming(entry);
+    if (!entry || !timing) return;
+    const elapsed = entry.loop ? seconds % timing.duration : Math.min(seconds, timing.duration);
+    seekTrackEntry(entry, timing, elapsed);
+    const player = item.player;
+    const wasPaused = Boolean(player.paused);
+    player.paused = true;
+    try {
+      player.animationState.apply(player.skeleton);
+      updateWorldTransformForPlayer(player);
+      if (typeof player.drawFrame === "function") player.drawFrame(false);
+    } finally {
+      player.paused = wasPaused;
+    }
+  });
+}
+
+function seekTrackEntry(entry, timing, nextElapsed) {
   entry.trackTime = nextElapsed;
   if ("trackLast" in entry) entry.trackLast = nextElapsed;
   if ("nextTrackLast" in entry) entry.nextTrackLast = nextElapsed;
@@ -715,9 +748,6 @@ function seekProgress(value) {
     entry.animationLast = timing.start + nextElapsed;
     entry.nextAnimationLast = timing.start + nextElapsed;
   }
-
-  drawCurrentFrame();
-  updateProgressControls();
 }
 
 function directoryOf(value) {
@@ -989,6 +1019,7 @@ async function pasteSceneSnapshots(snapshots) {
   syncResetControl();
   updateEmptyState();
   if (created.length) {
+    syncSceneClocks();
     state.selectedSceneIds.clear();
     created.forEach((item) => state.selectedSceneIds.add(item.id));
     selectSceneItem(created[created.length - 1].id, { preserveSelection: true });
@@ -2341,6 +2372,7 @@ async function loadProjectsIntoScene(projects) {
 
   syncResetControl();
   updateEmptyState();
+  if (loadedCount) syncSceneClocks();
   if (getActiveSceneItem()) selectSceneItem(state.activeSceneId, { preserveSelection: true });
   if (errors.length) {
     setStatus(`${loadedCount ? `已新增 ${loadedCount} 个动画；` : ""}${errors.join("；")}`, true);
@@ -2349,18 +2381,18 @@ async function loadProjectsIntoScene(projects) {
   }
 }
 
+// Play / pause drives every animation together, so they stay on one clock.
 function togglePlayback() {
-  const item = getActiveSceneItem();
-  if (!item || !item.player) return;
-  if (item.player.paused) {
-    if (typeof item.player.play === "function") item.player.play();
-    item.paused = false;
-    updatePlaybackButton();
-  } else {
-    if (typeof item.player.pause === "function") item.player.pause();
-    item.paused = true;
-    updatePlaybackButton();
-  }
+  const active = getActiveSceneItem();
+  if (!active || !active.player) return;
+  const play = Boolean(active.player.paused);
+  state.sceneItems.forEach((item) => {
+    if (!item.player || item.disposed) return;
+    if (play && typeof item.player.play === "function") item.player.play();
+    if (!play && typeof item.player.pause === "function") item.player.pause();
+    item.paused = !play;
+  });
+  updatePlaybackButton();
   updateProgressControls();
 }
 
@@ -2625,8 +2657,8 @@ function bindEvents() {
     elements.backgroundPicker.value = "";
   });
   elements.clearBackgroundButton.addEventListener("click", clearBackground);
-  elements.animationSelect.addEventListener("change", () => applyAnimation());
-  elements.nextAnimationButton.addEventListener('click', nextSelectedAnimation);
+  elements.animationSelect.addEventListener("change", () => { applyAnimation(); syncSceneClocks(); });
+  elements.nextAnimationButton.addEventListener('click', () => { nextSelectedAnimation(); syncSceneClocks(); });
   elements.carouselAnimationToggle.addEventListener('click', toggleGlobalCarousel);
   elements.skinSelect.addEventListener("change", () => applySkin());
   elements.speedRange.addEventListener("input", () => {

@@ -21,6 +21,14 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   server.unref();
   const url = process.env.NF_VIEWER_URL || `http://127.0.0.1:${server.address().port}/`;
+  // Local stack: NF_VIEWER_URL=http://127.0.0.1:4892/editor.html NF_VIEWER_LOGIN=1 signs in through dev-login first.
+  const login = async (target) => {
+    if (!process.env.NF_VIEWER_LOGIN) return;
+    await target.goto(new URL('dev-login.html', url).href);
+    await target.locator('#go').click();
+    await target.waitForURL((address) => !/dev-login/.test(String(address)));
+  };
+
   const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -28,6 +36,7 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
     page.on('pageerror', (error) => errors.push(error.message));
     // Authentication is exercised by the entry checks; this test covers the local tool UI.
     await page.route('**/novaflow-web-account.js*', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+    await login(page);
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: '特效', exact: true }).click();
     await fs.mkdir(output, { recursive: true });
@@ -41,7 +50,8 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
     for (const [viewportWidth, panelWidth] of [[1000, 174], [1280, 194], [1440, 218]]) {
       const page = await browser.newPage({ viewport: { width: viewportWidth, height: 1000 } });
       await page.route('**/novaflow-web-account.js*', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
-      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      await login(page);
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: '工具', exact: true }).click();
       for (const [label, panelSelector, uploadSelector] of [
         ['PNG 压缩', '[data-novaflow-tools-left-panel]', '[data-novaflow-tools-upload-zone]'],
@@ -94,7 +104,7 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
     assert.equal(await frame.locator('#projectSelect').count(), 0);
     assert.equal(await frame.locator('#removeAnimationButton').count(), 0);
     assert.deepEqual(await frame.locator('.canvas-toolbar button').evaluateAll((buttons) => buttons.map((button) => button.id)), ['actualSizeButton', 'autoFitButton']);
-    assert.deepEqual(await frame.locator('.canvas-actions button').evaluateAll((buttons) => buttons.map((button) => button.id)), ['resetTransformButton', 'pickBackgroundButton', 'clearBackgroundButton', 'premultiplyToggle', 'carouselAnimationToggle']);
+    assert.deepEqual(await frame.locator('.canvas-actions button').evaluateAll((buttons) => buttons.map((button) => button.id)), ['exportToggleButton', 'resetTransformButton', 'pickBackgroundButton', 'clearBackgroundButton', 'premultiplyToggle', 'carouselAnimationToggle']);
     assert.equal(await frame.locator('#canvasHint').count(), 0);
     const fixtureFiles = await frame.evaluate(async () => {
       const canvas = document.createElement('canvas'); canvas.width = canvas.height = 32;
@@ -128,6 +138,8 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
     assert(chooser.isMultiple());
     await chooser.setFiles(fixtureFiles.map(({ name, mimeType, bytes }) => ({ name, mimeType, buffer: Buffer.from(bytes) })));
     await frame.waitForFunction(() => state.sceneItems.length === 5);
+    await frame.waitForFunction(() => /^已新增/.test(elements.statusText.textContent));
+    assert(await frame.evaluate(() => { const times = state.sceneItems.map((item) => itemTrackEntry(item).trackTime); return Math.max(...times) - Math.min(...times) < .05; }), 'projects loaded together start on one clock');
     const imported = await frame.evaluate(() => ({ count: state.sceneItems.length, versions: state.sceneItems.map((item) => item.runtimeVersion), status: elements.statusText.textContent }));
     assert.equal(imported.count, 5, JSON.stringify(imported));
     assert.deepEqual(imported.versions, ['3.7', '3.8', '4.0', '4.1', '4.2']);
@@ -361,6 +373,8 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
     assert(await frame.evaluate(() => getActiveSceneItem().player.paused));
     await page.mouse.move(timeline.x + timeline.width * .75, timeline.y + timeline.height / 2);
     assert(await frame.evaluate(() => { const t = getTrackTiming(getCurrentTrackEntry()); return Math.abs(t.elapsed / t.duration - .75) < .1; }));
+    assert(await frame.evaluate(() => state.sceneItems.every((item) => item.player.paused)), 'scrubbing holds every animation');
+    assert(await frame.evaluate(() => { const clock = getTrackTiming(getCurrentTrackEntry()).elapsed; return state.sceneItems.every((item) => { const t = getTrackTiming(itemTrackEntry(item)); return Math.abs(t.elapsed - clock % t.duration) < .01; }); }), 'scrubbing moves the shared clock');
     await page.mouse.up();
     assert(await frame.evaluate(() => !getActiveSceneItem().player.paused));
     await frame.locator('#playPauseButton').click();
@@ -381,8 +395,7 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
     assert.equal(await frame.evaluate(() => state.sceneItems.length), 5);
     assert.equal(await frame.evaluate(() => getActiveSceneItem().speed), 1.5);
     assert.equal(await frame.evaluate(() => state.activeSceneId), selected);
-    assert(await frame.evaluate(() => getActiveSceneItem().player.paused));
-    assert(await frame.evaluate(() => state.sceneItems.some((item) => !item.player.paused)));
+    assert(await frame.evaluate(() => state.sceneItems.every((item) => item.player.paused)), 'pause holds every animation on the shared clock');
     await page.getByRole('button', { name: 'PNG 压缩', exact: true }).click();
     assert(await page.locator('#novaflow-spine-viewer-root').isHidden());
     await entry.click();
@@ -470,6 +483,7 @@ const output = path.resolve(__dirname, '../../../work/spine-viewer');
     await page.keyboard.press('Control+c');
     await page.keyboard.press('Control+v');
     await frame.waitForFunction(() => state.sceneItems.length === 6);
+    assert(await frame.evaluate(() => state.sceneItems.every((item) => item.player.paused || itemTrackEntry(item).trackTime < .2)), 'a paste restarts every animation together');
     const pasted = await frame.evaluate((sourceId) => {
       const source = getSceneItemById(sourceId), copy = getActiveSceneItem();
       return { sameProject: copy.project === source.project, label: copy.label, sourceLabel: source.label, animation: copy.animationName, speed: copy.speed,
