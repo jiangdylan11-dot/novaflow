@@ -74,31 +74,6 @@ test('explicit partial request with no selected block runs as a whole-picture ed
  await e.run();assert.deepEqual(e.failures,[]);assert.ok(e.builds.length>0);
  const args=e.builds[0];assert.equal(args[8].uiLayoutMode,'preserve');assert.equal(args[8].uiRunIntent,'style-transfer');assert.equal(args[10].uiNativeEdit,undefined);
 });
-test('drawing batch reads mounted selection, excludes guide bitmap and carries native region and stable base role',async()=>{
- const refs=[{id:'guide',uiLayoutId:'guide-id',role:'layout',dataUrl:'data:image/png;base64,guide'},{id:'actual-screen',role:'layout',dataUrl:'data:image/png;base64,screen'},{id:'art-language',role:'style',dataUrl:'data:image/png;base64,style'}];
- const e=environment({qwen:true,references:refs,optimize:async input=>({prompt:input.prompt,uiPlan:planFor(input.references,{visualMode:'partial'})})});
- e.state.prompt='只修改图2装备槽的光影，图3是风格，其他不变';e.state.width=720;e.state.height=1280;e.state.count=1;
- mountSelection(e,selected());await e.run();assert.deepEqual(e.failures,[]);
- assert.equal(e.uploads.length,2);assert.equal(e.uploads.some(x=>x.dataUrl===refs[0].dataUrl),false);
- const args=e.builds[0],options=args[10];assert.equal(args[8].uiLayoutMode,'partial');assert.equal(args[8].uiRunIntent,'iteration');
- assert.equal(options.uiNativeEdit.baseSourceId,'actual-screen');assert.equal(options.uiNativeEdit.neutralizeConditioning,false);
- assert.equal(options.referenceRoles[0].sourceId,'actual-screen');assert.equal(options.referenceRoles[1].sourceId,'art-language');
- assert.deepEqual(JSON.parse(JSON.stringify(options.uiNativeEdit.regions[0])),{x:.125,y:.25,width:.25,height:.2,source:'layout-selection',blockId:'sword-slot'});
- assert.match(args[4],/<image1>装备槽/);assert.match(args[4],/<image2>是风格/);
-});
-test('replacement clears only conditioning and bound selection changes the optimizer cache key',async()=>{
- const refs=[{id:'screen',role:'layout',dataUrl:'data:image/png;base64,screen'}];
- const e=environment({qwen:true,references:refs,optimize:async input=>({prompt:input.prompt,uiPlan:planFor(input.references,{visualMode:'partial'})})});
- e.sandbox.document.createElement=()=>({width:0,height:0,getContext:()=>({drawImage(){},getImageData:()=>({data:[16,32,48,255]})})});
- e.state.prompt='只替换剑图标，其他不变';e.state.width=720;e.state.height=1280;
- const first=e.adapter.inputFor({state:e.state,references:refs,referenceLimit:10,selection:selected()});
- const second=e.adapter.inputFor({state:e.state,references:refs,referenceLimit:10,selection:{...selected(),block:{...selected().block,x:180}}});
- assert.notEqual(e.sandbox.NovaFlowUiDesignPromptPipeline.key(first),e.sandbox.NovaFlowUiDesignPromptPipeline.key(second));
- const prepared=await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10,selection:selected()});
- assert.equal(prepared.nativeEdit.neutralizeConditioning,true);assert.equal(prepared.nativeEdit.fillColor,0x102030);
- const options=e.adapter.generationOptions(prepared);options.uiNativeEdit.regions[0].x=0;
- assert.equal(prepared.nativeEdit.regions[0].x,.125);
-});
 
 
 function deferred() { let resolve, reject; const promise=new Promise((a,b)=>{resolve=a;reject=b;}); return {promise,resolve,reject}; }
@@ -106,19 +81,17 @@ function tokens(e) {
  const b=source('novaflow-brand-runtime.js');e.sandbox.localStorage={getItem:()=>''};e.sandbox.ART_GENERATE_LAST_RUNTIME_KEY='test';
  vm.runInContext(b.slice(b.indexOf('  function beginArtGenerateRun('),b.indexOf('  function selectedArtGenerateResult(')),e.sandbox);
 }
-test('mounted selection is bound to image bytes and output canvas until explicitly reselected',async()=>{
- const refs=[{id:'screen',role:'layout',dataUrl:'data:image/png;base64,first'}];
- const e=environment({qwen:true,references:refs});e.state.prompt='只修改高光，其他不变';e.state.width=720;e.state.height=1280;
- mountSelection(e,selected());refs[0]={...refs[0],dataUrl:'data:image/png;base64,replaced-same-id'};
- await e.run();assert.match(e.failures.at(-1),/底图|重新选/);assert.equal(e.calls.length,0);assert.equal(e.uploads.length,0);
- e.workbenchOptions.onSelectionChange();await e.run();assert.equal(e.builds.length,2);
- e.state.width=1440;e.state.height=2560;assert.throws(()=>e.adapter.inputFor({state:e.state,references:refs,referenceLimit:10}),/尺寸|重新选/);
+test('a block picked in 布局编辑 is never an edit region: local wording still edits the whole reference',async()=>{
+ const refs=[{id:'actual-screen',role:'layout',dataUrl:'data:image/png;base64,screen'},{id:'art-language',role:'style',dataUrl:'data:image/png;base64,style'}];
+ const e=environment({qwen:true,references:refs});e.state.prompt='只修改图1装备槽的光影，图2是风格，其他不变';e.state.width=720;e.state.height=1280;e.state.count=1;
+ assert.equal(e.adapter.inputFor({state:e.state,references:refs,referenceLimit:10,selection:selected()}).editRegion,null);
+ mountSelection(e,selected());await e.run();assert.deepEqual(e.failures,[]);assert.ok(e.builds.length>0);
+ const args=e.builds[0];assert.equal(args[8].uiLayoutMode,'preserve');assert.equal(args[8].uiRunIntent,'style-transfer');assert.equal(args[10].uiNativeEdit,undefined);
 });
 test('local wording and layout iterations without a selection keep the layout and never carry a native mask',async()=>{
  for(const prompt of ['局部替换按钮','局部修改光影','edit selected button','人物缩小20%，其他不变']){
   const e=environment({qwen:true});e.state.prompt=prompt;await e.run();assert.deepEqual(e.failures,[]);assert.ok(e.builds.length>0);assert.equal(e.builds[0][8].uiLayoutMode,'preserve');assert.equal(e.builds[0][8].uiPreserveLayout,true);assert.equal(e.builds[0][10].uiNativeEdit,undefined);
  }
- const e=environment({qwen:true});e.state.prompt='局部调整按钮';e.state.width=721;e.state.height=1280;assert.throws(()=>e.adapter.inputFor({state:e.state,references:e.references,referenceLimit:10,selection:selected()}),/尺寸/);
 });
 test('changed input while planner or style preprocessing is pending is rejected before uploads',async()=>{
  for(const stage of ['planner','style']){
@@ -173,9 +146,6 @@ test('cached plans are isolated from caller mutation and reference/region revisi
  for(const patch of [{references:[{...input.references[0],dataUrl:'data:image/png;base64,new'}]},{references:[{...input.references[0],id:'new-id'}]},{editRegion:{x:.1,y:.1,width:.1,height:.1,blockId:'a'}},{size:{width:720,height:1280}}]){await p.run({...options,input:{...input,...patch}});}
  assert.equal(calls,5);
 });
-test('decoded partial base aspect mismatch is rejected before any upload',async()=>{
- const e=environment({qwen:true});e.state.prompt='只修改高光';e.state.width=720;e.state.height=1280;mountSelection(e,selected());e.sandbox.loadNovaflowArtExportImage=async()=>({naturalWidth:1024,naturalHeight:1024});await e.run();assert.match(e.failures.at(-1),/底图.*尺寸/);assert.equal(e.uploads.length,0);assert.equal(e.builds.length,0);
-});
 
 test('changed input during queue acknowledgement cancels only the accepted old prompt',async()=>{
  const e=environment({qwen:true}),gate=deferred(),entered=deferred(),interrupts=[];e.state.count=1;
@@ -195,24 +165,3 @@ test('affirmative whole-theme changes preserve functional layout without being m
  const e=environment({qwen:true});e.state.prompt='只替换按钮为珊瑚主题，其他不变';await e.run();assert.deepEqual(e.failures,[]);assert.equal(e.builds[0][8].uiRunIntent,'style-transfer');assert.equal(e.builds[0][10].uiNativeEdit,undefined);
 });
 
-test('all reference declaration aliases reject changing the selected base until the user reselects',async()=>{
- for(const prefix of ['图','参考图','@参考图']){
-  const refs=[{id:'selected-base',role:'reference',dataUrl:'data:image/png;base64,selected-base'},{id:'different-base',role:'reference',dataUrl:'data:image/png;base64,different-base'}];
-  const e=environment({qwen:true,references:refs});e.state.prompt='只修改高光，其他不变';e.state.width=720;e.state.height=1280;e.state.count=1;mountSelection(e,selected());
-  e.state.prompt=prefix+'2为布局，'+prefix+'1为风格，只修改高光，其他不变';await e.run();
-  assert.match(e.failures.at(-1)||'',/底图|重新选/);assert.equal(e.calls.includes('optimize'),false);assert.equal(e.uploads.length,0);assert.equal(e.builds.length,0);
-  e.workbenchOptions.onSelectionChange();await e.run();assert.equal(e.builds.length,1);assert.equal(e.builds[0][10].uiNativeEdit.baseSourceId,'different-base');assert.equal(e.builds[0][10].referenceRoles[0].sourceId,'different-base');
- }
-});
-test('sparse reference slots use the same base binding before and after number compaction',async()=>{
- const refs=[{id:'selected-base',role:'reference',dataUrl:'data:image/png;base64,a'},null,{id:'different-base',role:'reference',dataUrl:'data:image/png;base64,b'}];
- const e=environment({qwen:true,references:refs});e.state.prompt='只修改高光，其他不变';e.state.width=720;e.state.height=1280;e.state.count=1;mountSelection(e,selected());e.state.prompt='图3为布局，图1为风格，只修改高光，其他不变';
- await e.run();assert.match(e.failures.at(-1)||'',/底图|重新选/);assert.equal(e.uploads.length,0);e.workbenchOptions.onSelectionChange();await e.run();assert.equal(e.builds[0][10].uiNativeEdit.baseSourceId,'different-base');assert.equal(e.uploads.length,2);
-});
-test('compiled native base identity and bytes are checked again before conditioning or uploads',async()=>{
- for(const replacement of [{id:'different-id'},{dataUrl:'data:image/png;base64,different-pixels'}]){
-  const refs=[{id:'selected-base',role:'layout',dataUrl:'data:image/png;base64,selected-base'}],e=environment({qwen:true,references:refs});e.state.prompt='只修改高光，其他不变';e.state.width=720;e.state.height=1280;e.state.count=1;mountSelection(e,selected());
-  const pipeline=e.sandbox.NovaFlowUiDesignPromptPipeline;e.sandbox.NovaFlowUiDesignPromptPipeline={...pipeline,compileQwenPlan:(result,input)=>{const compiled=pipeline.compileQwenPlan(result,input);return {...compiled,references:[{...compiled.references[0],...replacement}]};}};
-  await e.run();assert.match(e.failures.at(-1)||'',/编译.*底图.*绑定/);assert.equal(e.uploads.length,0);assert.equal(e.builds.length,0);assert.equal(e.state.results.length,0);
- }
-});

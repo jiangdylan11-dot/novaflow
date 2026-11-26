@@ -556,9 +556,10 @@
 
     const selected = selection === undefined ? mounted?.editor?.getSelection?.() : selection
 
-    // No block picked in 布局编辑: "只修改… / 其余不变" edits the whole reference and keeps the rest
-    // (it used to be refused). A picked block still bounds the edit to that block.
-    const editRegion = (state.provider || 'local') === 'local' && intent === 'iteration' ? selectedEditRegion(selected) : null
+    // 布局编辑 only draws the layout picture (Dylan, 2026-11-26): a block picked there is never an
+    // edit region. "只修改… / 其余不变" edits the whole reference and keeps the rest; boxed local
+    // edits are 编辑 → 局部编辑.
+    const editRegion = null
 
     if (editRegion) {
 
