@@ -1337,6 +1337,8 @@
       .aifx-hidden { display: none !important; }
       /* 版式同视频版块：中间画板 + 播放条，右侧一列资源列表（宽 210，和画板隔 10） */
       #${APP_ID} { --aifx-res-w: 220px; }
+      /* 宽屏档资源列表 236（视频 / 音频 / 美工同宽），窄屏档 210 */
+      html[data-novaflow-layout-tier="wide"] #${APP_ID} { --aifx-res-w: 246px; }
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-main::before,
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-preview-wrap,
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-timeline { right: var(--aifx-res-w) !important; }

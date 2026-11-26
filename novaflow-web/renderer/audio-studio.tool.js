@@ -314,6 +314,9 @@
       mount();
       // entering 音频 always opens 音频生成
       if (state.open !== 'generate') { state.open = 'generate'; renderRows(); }
+      // the resource list on the right is the 动画 AI section's own: entering from the
+      // home card or from 特效 / 美工 must bring that section up under us as 视频 does
+      ensureAnimationSection();
       layout();
       syncMask();
       refreshCapabilities();
