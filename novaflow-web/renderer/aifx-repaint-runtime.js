@@ -123,7 +123,6 @@
     // few and the artist picks.
     candidateCount: 2,
     // 前后穿插：'low' = 特效经过主体下半身的那段盖在主体前面；'none' = 特效全在主体身后
-    wrap: 'low',
     // 特效范围：主体占特效画面的几分之几（0.6 = 标准）。越小四周留给特效的空间越大；超出画面的才会被切
     reach: 0.6,
     candidates: [],
@@ -1413,7 +1412,6 @@
       #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select.aifx-dock-count { flex: none; width: 56px; min-width: 56px; }
       #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select.aifx-dock-reach { flex: none; width: 76px; min-width: 76px; }
       #${APP_ID} .aifx-dock[data-mode="restyle"] [data-reach-pair] { display: none; }
-      #${APP_ID} .aifx-dock:not([data-mode="video"]) [data-wrap-pair] { display: none; }
       #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select:disabled { color: #7a7a7a; }
       #${APP_ID} .aifx-dock .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-seed-lock[data-action="lock-seed"] {
         height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 400;
@@ -1644,12 +1642,6 @@
                 <span class="aifx-dock-label">数量</span>
                 <select class="aifx-select aifx-dock-count" data-action="candidates" title="一次生成几个，各自成为资源列表里的一条">
                   <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
-                </select>
-              </span>
-              <span class="aifx-dock-pair" data-wrap-pair>
-                <span class="aifx-dock-label" title="视频加特效：特效和角色谁在前。「环绕」= 特效经过角色下半身的那段盖在角色前面，上半段在身后；「身后」= 特效全在角色后面">层次</span>
-                <select class="aifx-select aifx-dock-reach" data-action="wrap" title="视频加特效：特效和角色谁在前。「环绕」= 特效经过角色下半身的那段盖在角色前面，上半段在身后；「身后」= 特效全在角色后面">
-                  <option value="low" selected>环绕</option><option value="none">身后</option>
                 </select>
               </span>
               <span class="aifx-dock-pair" data-reach-pair>
@@ -2235,6 +2227,16 @@
   const SUBJECT_IN_SKILL = /分身|幻影|化身|替身|残影|残像|复制|克隆|clone|double|doppel|afterimage|copy|copies/i
   const skillShowsSubject = (sentence) => SUBJECT_IN_SKILL.test(String(sentence || ''))
 
+  // 特效和角色谁在前，由特效描述决定，不设选项（能用文字说清的事不做预设）：
+  // 写了缠绕 / 环绕 / 盘绕 / 围着转这类，或者什么都没写：经过角色下半身的那段盖在前面；
+  // 只写了身后 / 背后 / 脚下 / 光晕 / 冲击这类：整层都在角色身后。
+  const EFFECT_WRAPS = /缠|环绕|盘绕|盘旋|围绕|围着|绕着|绕身|绕圈|旋绕|裹|包住|包裹|wrap|coil|swirl|spiral|orbit|circl|around/i
+  const EFFECT_BEHIND = /身后|背后|后面|后方|脚下|脚底|地面|地上|光晕|光环|背光|冲击|爆|behind|back of|under|beneath|ground|aura|halo|shockwave|burst|explo/i
+  const effectStaysBehind = (sentence) => {
+    const say = String(sentence || '')
+    return !EFFECT_WRAPS.test(say) && EFFECT_BEHIND.test(say)
+  }
+
   const AIFX_STEPS = 8
   /** 模型出的每一帧是按这个帧率对着动作视频的。 */
   const MODEL_FPS = 24
@@ -2430,7 +2432,7 @@
     if (!state.motion || !state.motion.silhouette) {
       // 2026-11-27 用户：猴子怎么一直在前面。环绕类的特效要和角色前后穿插：
       // 特效经过主体下半身的那一段盖在主体前面（从腰线往下渐渐盖上），上半段留在身后。「全在身后」时不做。
-      if (state.wrap === 'none') return { back: frames.slice(), cutout, front: null, frontKeyed: null }
+      if (effectStaysBehind(state.supplement)) return { back: frames.slice(), cutout, front: null, frontKeyed: null }
       const client = CLIENT()
       const front = [], frontKeyed = []
       let some = false
@@ -5893,8 +5895,6 @@
       state.candidateCount = Number(refs.candidateCount.value) || 1
       refreshUi()
     })
-    refs.wrap = root.querySelector('[data-action="wrap"]')
-    refs.wrap?.addEventListener('change', () => { state.wrap = refs.wrap.value === 'none' ? 'none' : 'low' })
     refs.reach = root.querySelector('[data-action="reach"]')
     refs.reach?.addEventListener('change', guard(async () => {
       state.reach = Number(refs.reach.value) || ICON_BASE_SCALE

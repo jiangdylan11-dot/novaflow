@@ -533,9 +533,16 @@ test('all three modes sample at 8 steps', () => {
 
 test('层次: the effect crossing the subject lower half goes in front of it, the rest stays behind', () => {
   // 2026-11-27 用户：「我看猴子怎么一直在前面」
-  assert.ok(runtime.includes("wrap: 'low',"))
-  assert.ok(runtime.includes('data-action="wrap"'))
-  assert.ok(runtime.includes("if (state.wrap === 'none') return { back: frames.slice(), cutout, front: null, frontKeyed: null }"))
+  // 谁在前由特效描述决定，生成区不加选项
+  assert.ok(!runtime.includes('data-action="wrap"'))
+  assert.ok(runtime.includes('if (effectStaysBehind(state.supplement)) return { back: frames.slice(), cutout, front: null, frontKeyed: null }'))
+  const from = runtime.indexOf('const EFFECT_WRAPS')
+  const stays = new Function(runtime.slice(from, runtime.indexOf('}', runtime.indexOf('const effectStaysBehind')) + 1) + '; return effectStaysBehind')()
+  assert.equal(stays('一条水龙缠绕着角色盘旋而上'), false)
+  assert.equal(stays('向上丢出一个火球'), false)
+  assert.equal(stays('脚下升起一圈火焰'), true)
+  assert.equal(stays('身后展开金色光晕'), true)
+  assert.equal(stays('光环绕着角色转，然后爆开'), false)
   assert.ok(runtime.includes('const line = (top + (bottom - top) * 0.55) * scaleY'))
   assert.ok(runtime.includes('if (keyedOver) blit(keyedOver, inset, inset, boxWidth, boxHeight)'))
 })
