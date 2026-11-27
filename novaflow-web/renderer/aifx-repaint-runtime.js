@@ -2230,7 +2230,11 @@
   // 特效和角色谁在前，由特效描述决定，不设选项（能用文字说清的事不做预设）：
   // 写了缠绕 / 环绕 / 盘绕 / 围着转这类，或者什么都没写：经过角色下半身的那段盖在前面；
   // 只写了身后 / 背后 / 脚下 / 光晕 / 冲击这类：整层都在角色身后。
-  const EFFECT_WRAPS = /缠|环绕|盘绕|盘旋|围绕|围着|绕着|绕身|绕圈|旋绕|裹|包住|包裹|wrap|coil|swirl|spiral|orbit|circl|around/i
+  // 2026-11-28 用户：「假如我不要挖的。有些特效本身就是要求盖在上面的」。写了盖在身上 / 覆盖 / 罩住 / 护盾这类：
+  // 整份特效盖在角色上面，一点不挖。这一条排在最前。
+  const EFFECT_COVERS = /盖|罩|遮住|挡住|身上|身前|护盾|护罩|屏障|裹|包住|吞没|淹没|附着|附在|不要挖|不挖|cover|over the|on top|in front|shield|barrier|engulf|envelop|coat/i
+  const effectCoversSubject = (sentence) => EFFECT_COVERS.test(String(sentence || ''))
+  const EFFECT_WRAPS = /缠|环绕|盘绕|盘旋|围绕|围着|绕着|绕身|绕圈|旋绕|wrap|coil|swirl|spiral|orbit|circl|around/i
   const EFFECT_BEHIND = /身后|背后|后面|后方|脚下|脚底|地面|地上|光晕|光环|背光|冲击|爆|behind|back of|under|beneath|ground|aura|halo|shockwave|burst|explo/i
   const effectStaysBehind = (sentence) => {
     const say = String(sentence || '')
@@ -2435,6 +2439,7 @@
       // 2026-11-28 用户：「之前是一个特效啊，只不过是遮罩做顺序不太对罢了」。还是一个特效、盖在角色上面：
       // 该在角色身后的地方，按这一帧抠出来的角色在特效里挖空（遮罩逐帧跟着动作走）。
       // 环绕类只挖腰线以上（腰线以下的特效留着，盖在角色前面）；描述是身后 / 脚下 / 光晕这类就整个角色都挖。
+      if (effectCoversSubject(state.supplement)) return { back: frames.slice(), cutout: null, front: null, frontKeyed: null }
       const behind = effectStaysBehind(state.supplement)
       const holed = []
       for (let index = 0; index < total; index += 1) {

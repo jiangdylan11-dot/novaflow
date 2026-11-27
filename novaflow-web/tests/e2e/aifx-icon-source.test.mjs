@@ -538,6 +538,14 @@ test('层次: the effect crossing the subject lower half goes in front of it, th
   // 2026-11-28 用户：还是一个特效，遮罩逐帧挖在这一份里，不分成两组
   assert.ok(runtime.includes('const behind = effectStaysBehind(state.supplement)'))
   assert.ok(runtime.includes('return { back: holed, cutout: null, front: null, frontKeyed: null }'))
+  // 2026-11-28 用户：有些特效本身就是要盖在上面的，不挖
+  assert.ok(runtime.includes('if (effectCoversSubject(state.supplement)) return { back: frames.slice(), cutout: null, front: null, frontKeyed: null }'))
+  const coverFrom = runtime.indexOf('const EFFECT_COVERS')
+  const covers = new Function(runtime.slice(coverFrom, runtime.indexOf('const EFFECT_WRAPS')) + '; return effectCoversSubject')()
+  assert.equal(covers('一层冰霜覆盖在角色身上'), true)
+  assert.equal(covers('金色护盾罩住角色'), true)
+  assert.equal(covers('一条水龙缠绕着角色盘旋而上'), false)
+  assert.equal(covers('脚下升起一圈火焰'), false)
   const from = runtime.indexOf('const EFFECT_WRAPS')
   const stays = new Function(runtime.slice(from, runtime.indexOf('}', runtime.indexOf('const effectStaysBehind')) + 1) + '; return effectStaysBehind')()
   assert.equal(stays('一条水龙缠绕着角色盘旋而上'), false)
