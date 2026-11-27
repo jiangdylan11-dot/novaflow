@@ -576,9 +576,9 @@ test('图生图 takes the interface rules by itself for interface requests and l
   const e=environment({ui:false}),ref={dataUrl:'data:image/png;base64,a'},layout={dataUrl:'data:image/png;base64,l',uiLayoutId:'L'};
   e.sandbox.document.body.classList.contains=name=>name==='novaflow-primary-target-art';
   const takes=(prompt,references)=>e.adapter.shouldPrepare({state:{prompt},references});
-  for(const prompt of ['根据参考图1的排版布局，重新制作一个以12生肖为主题的老虎机','给游戏做一个登录页','做一个背包 UI','参考图1的界面布局，做一个卡通风格的背包界面','这个界面换成海盗主题','整个界面重新设计成国风'])assert.equal(takes(prompt,[ref]),true,prompt);
-  // a restyle or a small edit of a screen is an ordinary edit in place, and so is anything that is not an interface
-  for(const prompt of ['把这个界面换成赛博朋克画风，内容不变','按钮改成金色','只修改界面的标题，其他不变','老虎机布局不变，只改材质为毛毡','换成白色衬衫','把背景改成雪山','改成水彩画风','人物转身看向镜头','设计一张角色海报'])assert.equal(takes(prompt,[ref]),false,prompt);
+  for(const prompt of ['根据参考图1的排版布局，重新制作一个以12生肖为主题的老虎机','给游戏做一个登录页','做一个背包 UI','参考图1的界面布局，做一个卡通风格的背包界面','这个界面换成海盗主题','整个界面重新设计成国风','把这个界面换成赛博朋克画风，内容不变','老虎机布局不变，只改材质为毛毡','界面配色改成蓝金色'])assert.equal(takes(prompt,[ref]),true,prompt);
+  // a small edit of a screen is an ordinary edit in place, and so is anything that is not an interface
+  for(const prompt of ['按钮改成金色','只修改界面的标题，其他不变','换成白色衬衫','把背景改成雪山','改成水彩画风','人物转身看向镜头','设计一张角色海报'])assert.equal(takes(prompt,[ref]),false,prompt);
   assert.equal(takes('换成国风',[layout]),true,'a layout picture is an interface request by itself');
   assert.equal(takes('做一个老虎机界面',[]),false,'文生图 keeps its own route');
 });

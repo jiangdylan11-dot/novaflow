@@ -31,10 +31,11 @@
   // true while 生图 is in UI 设计 mode (the unseen 绘图 | UI pair is on UI); the page itself is one
   const isActive = () => Boolean(root.document?.body?.classList?.contains('novaflow-primary-target-art') && root.document.querySelector('[data-novaflow-art-ui-host="1"]'))
 
-  // 生图 has no UI 设计 mode: a 图生图 run that asks to make or redo an interface takes the interface
-  // rules by itself, as a style change takes the style-redraw rules. It only picks the rule set; it
-  // never refuses a run. A restyle or a small edit of a screen stays an ordinary edit in place (it
-  // keeps the content better: 2026-11-28 the interface rules redrew panels on "换成赛博朋克画风，内容不变").
+  // 生图 has no UI 设计 mode: a 图生图 run that makes, redoes or restyles an interface takes the
+  // interface rules by itself, as a style change takes the style-redraw rules. It only picks the rule
+  // set; it never refuses a run. On real game screens (2026-11-28, a lobby and a reward panel) the
+  // restyle rules kept every plate, number and label, a shade better than the plain edit. A small edit
+  // of a screen ("按钮改成金色", "只修改…其他不变") stays an ordinary edit in place.
   // The unseen mode (桃子 still switches it) and a layout picture always count.
   const INTERFACE_REQUEST = /UI|界面|老虎机|slot(?:\s+machine)?|HUD|弹窗|按钮|菜单|图标栏|操作栏|登录页/iu
   const MAKE_REQUEST = /做|制作|设计|生成|画(?:一|1)?(?:个|张|套)|重做|重新绘制/u
@@ -45,7 +46,10 @@
     if (!Array.isArray(references) || !references.some(ref => ref?.dataUrl)) return false
     if (references.some(ref => ref?.dataUrl && ref.uiLayoutId)) return true
     const prompt = String(state?.prompt || '')
-    if (!INTERFACE_REQUEST.test(prompt) || restyleOnly(prompt) || requestIntent(prompt) !== 'redesign') return false
+    if (!INTERFACE_REQUEST.test(prompt)) return false
+    const intent = requestIntent(prompt)
+    if (intent === 'style-transfer' || (intent === 'redesign' && restyleOnly(prompt))) return true
+    if (intent !== 'redesign') return false
     return MAKE_REQUEST.test(prompt) || root.NovaFlowUiDesignPromptPipeline.requestsThemeRedesign?.({ prompt, generationIntent: 'redesign' }) === true
 
   }

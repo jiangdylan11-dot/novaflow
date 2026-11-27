@@ -69,7 +69,9 @@ test('plain character or scene Drawing stays on the drawing preparation and neve
 });
 test('Drawing style-only and negative theme requests do not expand to whole UI redesign',()=>{
  const e=environment({ui:false,qwen:true,references:refs});becomeDrawing(e);
- for(const prompt of ['老虎机布局不变，只改材质为毛毡','参考图1布局，不要换中国风主题，只调亮度','布局不变，换一个中国风主题的角色'])assert.equal(e.adapter.shouldPrepare({state:{prompt},references:refs}),false);
+ // without an interface named the request stays on the drawing route; a restyle of a named interface takes the interface rules (it keeps the content)
+ for(const prompt of ['参考图1布局，不要换中国风主题，只调亮度','布局不变，换一个中国风主题的角色'])assert.equal(e.adapter.shouldPrepare({state:{prompt},references:refs}),false);
+ assert.equal(e.adapter.shouldPrepare({state:{prompt:'老虎机布局不变，只改材质为毛毡'},references:refs}),true);
  assert.equal(e.adapter.shouldPrepare({state:{prompt:shortRequest},references:[]}),false);
 });
 test('the active UI tab continues to compile the same short input and binds its sole reference as layout',async()=>{
