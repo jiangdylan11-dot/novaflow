@@ -10,17 +10,21 @@
   const PRB_ENTRY_ATTR = 'data-novaflow-png-remove-black-entry'
   const MP4_ENTRY_ATTR = 'data-novaflow-mp4-compress-entry'
   const FORMATS = [
-    { id: 'jpg', label: 'JPG', mime: 'image/jpeg', ext: 'jpg', note: '体积小、通用。透明部分铺黑底。' },
+    { id: 'jpg', label: 'JPG', mime: 'image/jpeg', ext: 'jpg', note: '体积小、通用。透明部分铺上底色。' },
     { id: 'png', label: 'PNG', mime: 'image/png', ext: 'png', note: '无损，保留透明，体积较大。' },
     { id: 'webp', label: 'WEBP', mime: 'image/webp', ext: 'webp', note: '体积最小，保留透明，网页和引擎常用。' }
   ]
   const INPUT_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp']
   const DEFAULT_QUALITY = 92
+  // JPG has no alpha: transparent pixels go on this colour. Black by default, the 工具 section's
+  // rule for PNG → JPG (JPG 压缩 does the same); Dylan 2026-11-27 asked for a colour choice on top.
+  const DEFAULT_BACKGROUND = '#000000'
+  const isHexColor = (value) => /^#[0-9a-f]{6}$/i.test(String(value || ''))
   // A Chrome that kept a stale folder handle can leave a file promise pending forever;
   // every file access gives up after this long and says so.
   const FILE_TIMEOUT_MS = 20000
   const WRITE_TIMEOUT_MS = 45000
-  const state = { active: false, items: [], selectedId: '', format: 'png', quality: DEFAULT_QUALITY, processing: false, exporting: false }
+  const state = { active: false, items: [], selectedId: '', format: 'png', quality: DEFAULT_QUALITY, background: DEFAULT_BACKGROUND, processing: false, exporting: false }
   let nativeWorkspace = null
   let runToken = 0
   let noticeTimer = 0
@@ -64,63 +68,34 @@
     return `${value} B`
   }
 
-  // The same look the theme gives the other tools that draw their own panel (视频格式转换,
-  // PNG 去黑): column on #161616, segmented format switch, dashed upload well, grey panels.
+  // The panel is built from the same markup the native PNG 压缩 / JPG 压缩 panel renders
+  // (data-novaflow-tools-left-panel, -section, -mode-row, nf-upload-dropzone, -action-row,
+  // -start-button, -batch-item, -right-panel, -preview-card …), so the brand runtime's 工具
+  // spec styles both with one set of rules: buttons, slider, well, list and cards stay
+  // identical, including state colours. Only the overlay box and its notice are ours.
   function installStyle() {
     if (document.getElementById(STYLE_ID)) return
     const style = document.createElement('style')
     style.id = STYLE_ID
     const R = `html body #${ROOT_ID}`
     style.textContent = `
-      ${R}{position:fixed;z-index:120;display:grid;grid-template-columns:var(--nf-tools-params-width,218px) minmax(0,1fr);gap:10px;padding:0;background:transparent;color:#e6e6e6;box-sizing:border-box;overflow:hidden;font-size:13px}
-      ${R} *{box-sizing:border-box} ${R} button,${R} input{font:inherit}
-      ${R} .nf-ifc-side{min-width:0;min-height:0;height:100%;display:flex;flex-direction:column;gap:12px;padding:16px 13px;background:#161616;border:1px solid #2e2e2e;border-radius:12px;overflow:hidden}
-      ${R} .nf-ifc-side>*{flex:0 0 auto;width:100%;min-width:0;max-width:100%}
-      ${R} .nf-ifc-formats{display:flex;gap:3px;padding:3px;height:37px;background:#101010;border:1px solid #262626;border-radius:8px}
-      ${R} .nf-ifc-format{flex:1 1 0;height:29px;min-height:29px;padding:4px 7px;border:1px solid transparent;border-radius:5px;background:transparent;color:#eaeaea;font-size:12px;font-weight:500;cursor:pointer}
-      ${R} .nf-ifc-format:hover:not(.active):not(:disabled){background:#373737}
-      ${R} .nf-ifc-format.active{background:#1c4136;border-color:#2c604f;color:#9be4cd}
-      ${R} .nf-ifc-upload{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:88px;min-height:88px;padding:0;background:#212121;border:1px dashed #4b4b4b;border-radius:7px;color:#d8d8d8;font-size:13px;font-weight:500;cursor:pointer}
-      ${R} .nf-ifc-upload:hover{background:#262626;border-color:#1ea672}
-      ${R} .nf-ifc-controls{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:8px}
-      ${R} .nf-ifc-quality{display:grid;gap:6px}${R} .nf-ifc-quality span{color:#bfe8d7;font-size:11px;font-weight:400}
-      ${R} input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:12px;min-height:12px;max-height:12px;padding:0;margin:0;border:0;accent-color:#1ea672;background:linear-gradient(90deg,#1ea672 0%,#1ea672 var(--nf-range-pct,0%),#303030 var(--nf-range-pct,0%),#303030 100%) center / 100% 2px no-repeat;background-color:transparent;cursor:pointer}
-      ${R} input[type=range]::-webkit-slider-runnable-track{height:2px;border:0;background:transparent}
-      ${R} input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:12px;height:12px;margin-top:-5px;border:0;border-radius:999px;background:#dfe7ee;box-shadow:0 0 0 1px rgba(255,255,255,.2),0 1px 4px rgba(0,0,0,.35)}
-      ${R} .nf-ifc-hint{font-size:11px;line-height:1.7;color:#9a9a9a}
-      ${R} .nf-ifc-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
-      ${R} .nf-ifc-btn{height:32px;min-height:32px;width:100%;padding:0 12px;border:0;border-radius:7px;background:#252629;color:#c5c5c5;font-size:13px;font-weight:500;cursor:pointer;box-shadow:none}
-      ${R} .nf-ifc-btn:hover:not(:disabled){background:#373737;color:#fff}
-      ${R} .nf-ifc-btn:disabled{color:#969aa2;opacity:.38;cursor:default}
-      ${R} .nf-ifc-count{font-size:11px;line-height:1.6;color:#929292}
-      ${R} .nf-ifc-list{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0;display:grid;align-content:start;gap:6px}
-      ${R} .nf-ifc-item{position:relative;width:100%;min-width:0;height:52px;display:grid;grid-template-columns:42px minmax(0,1fr);column-gap:8px;align-items:center;padding:6px 30px 6px 8px;border:0;border-radius:6px;background:transparent;color:#eee;text-align:left;cursor:pointer;overflow:hidden}
-      ${R} .nf-ifc-item:hover:not(.active){background:#222}
-      ${R} .nf-ifc-item.active{background:linear-gradient(90deg,rgba(30,166,114,.12),rgba(30,166,114,.02) 68%,rgba(30,166,114,0));box-shadow:inset 2px 0 0 rgba(37,188,132,.92)}
-      ${R} .nf-ifc-thumb{width:40px;height:40px;object-fit:contain;border-radius:6px;background:#111}
-      ${R} .nf-ifc-item-info{min-width:0;height:40px;display:grid;align-content:center;gap:2px;overflow:hidden}
-      ${R} .nf-ifc-item-name{line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#f8fafc}
-      ${R} .nf-ifc-item-meta{line-height:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#8b8b8b}${R} .nf-ifc-item-meta.done{color:#7fd3ae}${R} .nf-ifc-item-meta.error{color:#fca5a5}
-      ${R} .nf-ifc-item-delete{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:18px;height:18px;padding:0;border:0;background:transparent;color:#fff;font-size:16px;line-height:18px;text-align:center;cursor:pointer;opacity:.88}
-      ${R} .nf-ifc-main{position:relative;min-width:0;min-height:0;height:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:10px;overflow:hidden}
-      ${R} .nf-ifc-panel{min-width:0;min-height:0;display:grid;grid-template-rows:34px minmax(0,1fr);row-gap:12px;padding:12px;background:#1d1d1d;border-radius:12px;overflow:hidden}
-      ${R} .nf-ifc-panel-head{display:flex;align-items:center;gap:8px;min-width:0;color:#eaeaea;font-size:12px;font-weight:500}
-      ${R} .nf-ifc-panel-head small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgba(232,239,246,.62);font-size:11px;font-weight:400}
-      ${R} .nf-ifc-preview{min-width:0;min-height:0;display:grid;place-items:center;overflow:hidden;background:#242424;border-radius:8px}
-      ${R} .nf-ifc-preview img{display:block;max-width:94%;max-height:94%;object-fit:contain;background:repeating-conic-gradient(#2e2e2e 0% 25%,#262626 0% 50%) 0 0 / 16px 16px}
-      ${R} .nf-ifc-empty{text-align:center;color:#777;font-size:12px;line-height:1.8}
-      ${R} .nf-ifc-top-actions{position:absolute;right:13px;top:15px;display:flex;gap:6px}
-      ${R} .nf-ifc-top-actions>button{width:102px;height:30px;min-height:30px;padding:5px 8px;border:1px solid transparent;border-radius:7px;background:#252629;color:#c5c5c5;font-size:11px;font-weight:500;cursor:pointer;box-shadow:none}
-      ${R} .nf-ifc-top-actions>button:hover:not(:disabled){background:#373737;color:#fff}
-      ${R} .nf-ifc-top-actions>button:disabled{opacity:.38;cursor:default}
-      ${R} :is(button,[role=button]):focus,${R} :is(button,[role=button]):focus-visible{outline:none}
-      ${R} .nf-ifc-notice{position:absolute;z-index:5;left:50%;top:56px;transform:translateX(-50%);max-width:min(560px,calc(100% - 40px));padding:7px 12px;border-radius:8px;background:rgba(28,28,28,.96);border:1px solid #3a3a3a;color:#cfcfcf;font-size:12px;line-height:18px;text-align:center;pointer-events:none;opacity:0;transition:opacity .15s}
+      ${R}{position:fixed;z-index:120;display:flex;flex-direction:row;align-items:stretch;gap:10px;padding:0;margin:0;background:transparent;color:#e6e6e6;box-sizing:border-box;overflow:hidden;font-size:13px;line-height:1.5}
+      ${R} [data-novaflow-tools-left-panel]{flex:0 0 var(--nf-tools-params-width,218px);width:var(--nf-tools-params-width,218px);min-height:0;align-self:stretch}
+      ${R} [data-novaflow-tools-right-panel]{flex:1 1 auto;min-width:0;min-height:0;align-self:stretch;position:relative}
+      ${R} [data-novaflow-tools-preview-card]{min-width:0;min-height:0;overflow:hidden}
+      ${R} [data-novaflow-tools-preview-card] > div:first-child > div:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      ${R} [data-novaflow-tools-preview-card-body]{display:grid;place-items:center;overflow:hidden}
+      ${R} [data-novaflow-tools-preview-card-body] img{display:block;max-width:94%;max-height:94%;object-fit:contain;background:repeating-conic-gradient(#2e2e2e 0% 25%,#262626 0% 50%) 0 0 / 16px 16px}
+      ${R} [data-ifc-empty]{text-align:center;color:#888;font-size:12px;line-height:1.8}
+      ${R} [data-novaflow-tools-output-settings]{position:absolute;top:12px;right:13px;z-index:5}
+      ${R} [data-ifc-bg-row]{display:flex;align-items:center;justify-content:space-between;gap:8px}${R} [data-ifc-bg-row] input[type=color]{width:30px;height:24px;padding:0;border:0;background:transparent;cursor:pointer}
+      ${R} [data-ifc-bg-row] input[type=color]:disabled{opacity:.38;cursor:default}
+      ${R} [data-novaflow-tools-batch-item] [data-ifc-state]{display:none}
+      ${R} .nf-ifc-notice{position:absolute;z-index:6;left:calc(var(--nf-tools-params-width,218px) + 10px + (100% - var(--nf-tools-params-width,218px) - 10px) / 2);top:56px;transform:translateX(-50%);max-width:min(560px,calc(100% - 300px));padding:7px 12px;border-radius:8px;background:rgba(28,28,28,.96);border:1px solid #3a3a3a;color:#cfcfcf;font-size:12px;line-height:18px;text-align:center;pointer-events:none;opacity:0;transition:opacity .15s}
       ${R} .nf-ifc-notice[data-show="1"]{opacity:1}${R} .nf-ifc-notice[data-kind="ok"]{color:#8ff0c7}${R} .nf-ifc-notice[data-kind="error"]{color:#fca5a5;border-color:#5a2a2a}
-      .nf-ifc-stop{margin-top:12px;height:30px;padding:0 18px;border:1px solid transparent;border-radius:7px;background:#252629;color:#c5c5c5;font-size:12px;font-weight:500;cursor:pointer}
+      .nf-ifc-stop{margin-top:12px;height:30px;padding:0 18px;border:1px solid transparent;border-radius:7px;background:#272727;color:#c5c5c5;font-size:12px;font-weight:500;cursor:pointer}
       .nf-ifc-stop:hover:not(:disabled){background:#373737;color:#fff}.nf-ifc-stop:disabled{opacity:.5;cursor:default}
     `
-    // The editor's own button rules are !important; the panel's look has to be too.
-    style.textContent = style.textContent.replace(/([^{};]+:[^{};]+?)(?=;|\})/g, '$1 !important')
     document.head.appendChild(style)
   }
 
@@ -315,7 +290,7 @@
 
   // The canvas encoder of a browser that cannot write WebP (Safari) quietly returns a PNG;
   // that must not be saved under a .webp name.
-  async function encode(item, format, quality) {
+  async function encode(item, format, quality, background) {
     const target = formatOf(format)
     const image = await decode(item.file)
     try {
@@ -325,9 +300,9 @@
       canvas.height = height
       const ctx = canvas.getContext('2d')
       if (!ctx) throw new Error('浏览器无法创建画布')
-      // JPG has no alpha. Transparent pixels go on black, the 工具 section's rule for PNG → JPG
-      // (JPG 压缩 does the same, and the brand runtime enforces it on every JPEG encode here).
-      if (target.id === 'jpg') { ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, width, height) }
+      // The brand runtime rewrites a full-canvas white fillRect to black while 工具 is open
+      // (its PNG → JPG rule), so the chosen colour is laid with a path fill, which it leaves alone.
+      if (target.id === 'jpg') { ctx.fillStyle = isHexColor(background) ? background : DEFAULT_BACKGROUND; ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.fill() }
       ctx.drawImage(image, 0, 0, width, height)
       const blob = await withTimeout(new Promise((resolve) => canvas.toBlob(resolve, target.mime, target.id === 'png' ? undefined : clamp(quality, 1, 100) / 100)), FILE_TIMEOUT_MS, '编码超时')
       canvas.width = 0
@@ -382,6 +357,7 @@
     if (!targets.length) return
     const format = state.format
     const quality = state.quality
+    const background = state.background
     const target = formatOf(format)
     const token = ++runToken
     let stopped = false
@@ -402,7 +378,7 @@
           // Same format in and out: the original bytes, not a lossy second encode.
           const converted = item.from === format
             ? { blob: item.file, width: item.width, height: item.height, kept: true }
-            : await encode(item, format, quality)
+            : await encode(item, format, quality, background)
           if (token !== runToken || !state.items.includes(item)) continue
           item.result = { blob: converted.blob, url: URL.createObjectURL(converted.blob), fileName, format, width: converted.width, height: converted.height, kept: Boolean(converted.kept) }
           item.status = converted.kept ? `已是 ${target.label}，保留原图` : `已转换为 ${target.label}`
@@ -493,17 +469,15 @@
     return state.items.find((item) => item.id === state.selectedId) || state.items[0] || null
   }
 
-  function itemMetaText(item) {
-    const size = item.result ? `${formatBytes(item.bytes)} → ${formatBytes(item.result.blob.size)}` : formatBytes(item.bytes)
-    return `${size}｜${escapeHtml(item.status)}`
+  const countText = (done) => `已选 ${state.items.length} 张 | 完成 ${done} 张 | 可导出 ${done} 张`
+
+  function sourceHeadText(item) {
+    return item ? `${String(item.from).toUpperCase()} | ${item.width} × ${item.height} | ${formatBytes(item.bytes)}` : ''
   }
 
+  // The native list shows the name only; progress and results read in the 结果图 card header.
   function paintItem(item) {
-    const meta = document.getElementById(ROOT_ID)?.querySelector(`[data-ifc-item="${item.id}"] .nf-ifc-item-meta`)
-    if (!(meta instanceof HTMLElement)) return
-    meta.innerHTML = itemMetaText(item)
-    meta.classList.toggle('done', Boolean(item.result))
-    meta.classList.toggle('error', Boolean(item.error))
+    if (item.id === selectedItem()?.id) paintResultPanel()
   }
 
   function runLabel() {
@@ -518,20 +492,21 @@
     if (run instanceof HTMLButtonElement) { run.disabled = state.processing || !state.items.length; run.textContent = runLabel() }
     const clear = root.querySelector('[data-ifc-clear]')
     if (clear instanceof HTMLButtonElement) clear.disabled = state.processing || !state.items.length
-    const count = root.querySelector('.nf-ifc-count')
-    if (count instanceof HTMLElement) count.textContent = `已选 ${state.items.length} 张｜完成 ${done} 张｜可导出 ${done} 张`
+    const count = root.querySelector('[data-ifc-count]')
+    if (count instanceof HTMLElement) count.textContent = countText(done)
     const exportButton = root.querySelector('[data-ifc-export]')
     if (exportButton instanceof HTMLButtonElement) { exportButton.disabled = state.exporting || state.processing || !done; exportButton.textContent = state.exporting ? '导出中…' : '导出另存' }
   }
 
   function resultHeadText(item) {
-    if (!item?.result) return ''
-    return `${formatOf(item.result.format).label}｜${item.result.width} × ${item.result.height}｜${formatBytes(item.bytes)} → ${formatBytes(item.result.blob.size)}`
+    if (!item) return ''
+    if (!item.result) return item.status
+    return `${formatOf(item.result.format).label} | ${item.result.width} × ${item.result.height} | ${formatBytes(item.bytes)} → ${formatBytes(item.result.blob.size)}`
   }
 
   function resultPanelHtml(item) {
-    if (item?.error) return `<div class="nf-ifc-empty">${escapeHtml(item.status)}</div>`
-    if (!item?.result) return '<div class="nf-ifc-empty">等待转换结果<br>尺寸保持不变，透明区域用棋盘格显示</div>'
+    if (item?.error) return `<div data-ifc-empty>${escapeHtml(item.status)}</div>`
+    if (!item?.result) return '<div data-ifc-empty>等待转换结果<br>尺寸保持不变，透明区域用棋盘格显示</div>'
     return `<img src="${escapeHtml(item.result.url)}" alt="${escapeHtml(item.result.fileName)}">`
   }
 
@@ -571,31 +546,40 @@
     const done = state.items.filter((item) => item.result).length
     const active = formatOf(state.format)
     const lossy = active.id !== 'png'
-    const listScroll = root.querySelector('.nf-ifc-list')?.scrollTop || 0
+    const busy = state.processing ? 'disabled' : ''
+    const listScroll = root.querySelector('[data-novaflow-tools-section-kind="batch"]')?.scrollTop || 0
+    const pickedBg = 'linear-gradient(90deg, rgba(30, 166, 114, 0.12), rgba(30, 166, 114, 0.02) 68%, rgba(30, 166, 114, 0))'
     root.innerHTML = `
       <input data-ifc-file type="file" accept="image/jpeg,image/png,image/webp,${INPUT_EXTENSIONS.join(',')}" multiple hidden aria-label="选择要转换的图片">
-      <div class="nf-ifc-side">
-        <div class="nf-ifc-formats" role="group" aria-label="目标格式">${FORMATS.map((format) => `<button type="button" class="nf-ifc-format ${format.id === state.format ? 'active' : ''}" data-ifc-format="${format.id}" aria-pressed="${format.id === state.format}" aria-label="转换为 ${format.label}" ${state.processing ? 'disabled' : ''}>${format.label}</button>`).join('')}</div>
-        <button type="button" class="nf-ifc-upload" data-ifc-pick data-nf-drop-slot="1"><span class="nf-tool-upload-plus" data-novaflow-plus-glyph="1" aria-hidden="true"></span><span>选择 JPG / PNG / WebP</span></button>
-        <div class="nf-ifc-controls">
-          ${lossy ? `<label class="nf-ifc-quality"><span>质量 ${state.quality}</span><input data-ifc-quality data-novaflow-tools-range="1" type="range" min="1" max="100" value="${state.quality}" aria-label="输出质量" ${state.processing ? 'disabled' : ''}></label>` : ''}
-          <div class="nf-ifc-hint">${escapeHtml(active.note)}</div>
-          <div class="nf-ifc-actions"><button type="button" class="nf-ifc-btn" data-ifc-run ${state.processing || !state.items.length ? 'disabled' : ''}>${runLabel()}</button><button type="button" class="nf-ifc-btn" data-ifc-clear ${state.processing || !state.items.length ? 'disabled' : ''}>清空</button></div>
-          <div class="nf-ifc-count">已选 ${state.items.length} 张｜完成 ${done} 张｜可导出 ${done} 张</div>
+      <div data-novaflow-tools-left-panel="1">
+        <div data-novaflow-tools-section="1" data-novaflow-tools-section-kind="file">
+          <div data-novaflow-tools-mode-row="1" role="group" aria-label="目标格式">${FORMATS.map((format) => `<button type="button" data-ifc-format="${format.id}" data-novaflow-tools-mode-button="1" data-novaflow-tools-mode-active="${format.id === state.format ? 1 : 0}" aria-pressed="${format.id === state.format}" aria-label="转换为 ${format.label}" ${busy}>${format.label}</button>`).join('')}</div>
+          <button type="button" class="nf-upload-dropzone nf-upload-dropzone--medium" data-ifc-pick data-nf-upload-dropzone="1" data-novaflow-tools-upload-zone="1"><div class="nf-upload-dropzone__icon" data-novaflow-plus-glyph="1">+</div><div data-novaflow-tools-upload-title-slot="1"><div class="nf-upload-dropzone__title">选择图片</div></div></button>
         </div>
-        <div class="nf-ifc-list">${state.items.length ? state.items.map((item) => `<div class="nf-ifc-item ${item.id === selected?.id ? 'active' : ''}" data-ifc-item="${item.id}" role="button" tabindex="0"><img class="nf-ifc-thumb" src="${escapeHtml(item.url)}" alt=""><div class="nf-ifc-item-info"><div class="nf-ifc-item-name">${escapeHtml(item.name)}</div><div class="nf-ifc-item-meta ${item.result ? 'done' : ''} ${item.error ? 'error' : ''}">${itemMetaText(item)}</div></div><button class="nf-ifc-item-delete" type="button" data-ifc-delete="${item.id}" aria-label="删除 ${escapeHtml(item.name)}">×</button></div>`).join('') : '<div class="nf-ifc-empty">支持批量转换，可直接拖入图片</div>'}</div>
+        <div data-novaflow-tools-section="1" data-novaflow-tools-section-kind="settings">
+          <div>
+            ${lossy ? `<label><span data-ifc-quality-label>质量 ${state.quality}</span><input data-ifc-quality type="range" min="1" max="100" value="${state.quality}" data-novaflow-range-fill="1" data-novaflow-tools-range="1" aria-label="输出质量" ${busy}></label>` : ''}
+            ${active.id === 'jpg' ? `<div data-ifc-bg-row><span>底色</span><input data-ifc-background type="color" value="${escapeHtml(state.background)}" aria-label="JPG 底色" ${busy}></div>` : ''}
+            <div>${escapeHtml(active.note)}</div>
+          </div>
+          <div data-novaflow-tools-action-row="1"><button type="button" data-ifc-run data-novaflow-tools-start-button="1" ${state.processing || !state.items.length ? 'disabled' : ''}>${runLabel()}</button><button type="button" data-ifc-clear data-novaflow-tools-clear-button="1" ${state.processing || !state.items.length ? 'disabled' : ''}>清空</button></div>
+          <div data-ifc-count>${countText(done)}</div>
+        </div>
+        <div data-novaflow-tools-section="1" data-novaflow-tools-section-kind="batch">${state.items.length ? state.items.map((item) => `<button type="button" data-ifc-item="${item.id}" data-novaflow-tools-batch-item="1" style="background:${item.id === selected?.id ? pickedBg : 'transparent'};color:rgb(230, 230, 230);font-size:12px;cursor:pointer;text-align:left"><div><img alt="${escapeHtml(item.name)}" src="${escapeHtml(item.url)}"><div><div>${escapeHtml(item.name)}</div></div></div><span role="button" tabindex="0" aria-label="删除素材" data-ifc-delete="${item.id}" data-novaflow-tools-batch-item-delete="1"></span></button>`).join('') : '<div style="border-radius:7px">支持批量转换</div>'}</div>
       </div>
-      <div class="nf-ifc-main">
-        <div class="nf-ifc-panel"><div class="nf-ifc-panel-head"><span>原图</span><small>${selected ? `${String(selected.from).toUpperCase()}｜${selected.width} × ${selected.height}｜${formatBytes(selected.bytes)}` : ''}</small></div><div class="nf-ifc-preview">${selected ? `<img src="${escapeHtml(selected.url)}" alt="${escapeHtml(selected.name)}">` : '<div class="nf-ifc-empty">还没有图片</div>'}</div></div>
-        <div class="nf-ifc-panel"><div class="nf-ifc-panel-head"><span>结果图</span><small data-ifc-result-head>${escapeHtml(resultHeadText(selected))}</small></div><div class="nf-ifc-preview" data-ifc-result-preview>${resultPanelHtml(selected)}</div></div>
-      </div>
-      <div class="nf-ifc-top-actions"><button type="button" data-ifc-export ${state.exporting || state.processing || !done ? 'disabled' : ''}>${state.exporting ? '导出中…' : '导出另存'}</button></div>`
+      <div data-novaflow-tools-right-panel="1">
+        <div data-novaflow-tools-output-settings="1" data-novaflow-tools-preview-actions="1"><div><button type="button" data-ifc-export ${state.exporting || state.processing || !done ? 'disabled' : ''}>${state.exporting ? '导出中…' : '导出另存'}</button></div></div>
+        <div data-novaflow-tools-preview-grid="1">
+          <div data-novaflow-tools-preview-card="1"><div><div>原图</div><div>${escapeHtml(sourceHeadText(selected))}</div></div><div data-novaflow-tools-preview-card-body="1">${selected ? `<img src="${escapeHtml(selected.url)}" alt="${escapeHtml(selected.name)}">` : '<div data-ifc-empty>还没有图片</div>'}</div></div>
+          <div data-novaflow-tools-preview-card="1" data-novaflow-tools-result-card="1"><div><div>结果图</div><div data-ifc-result-head>${escapeHtml(resultHeadText(selected))}</div></div><div data-novaflow-tools-preview-card-body="1" data-ifc-result-preview>${resultPanelHtml(selected)}</div></div>
+        </div>
+      </div>`
     root.appendChild(notice instanceof HTMLElement ? notice : Object.assign(document.createElement('div'), { className: 'nf-ifc-notice' }))
     const noticeNode = root.lastElementChild
     noticeNode.setAttribute('data-ifc-notice', '1')
     noticeNode.setAttribute('role', 'status')
     noticeNode.setAttribute('aria-live', 'polite')
-    const list = root.querySelector('.nf-ifc-list')
+    const list = root.querySelector('[data-novaflow-tools-section-kind="batch"]')
     if (list) list.scrollTop = listScroll
     root.querySelector('[data-ifc-pick]')?.addEventListener('click', () => root.querySelector('[data-ifc-file]')?.click())
     root.querySelector('[data-ifc-file]')?.addEventListener('change', (event) => { const files = Array.from(event.target.files || []); event.target.value = ''; void addFiles(files) })
@@ -609,9 +593,10 @@
     slider?.addEventListener('input', (event) => {
       state.quality = clamp(Math.round(Number(event.target.value) || DEFAULT_QUALITY), 1, 100)
       syncRangeFill(event.target)
-      const label = root.querySelector('.nf-ifc-quality span')
+      const label = root.querySelector('[data-ifc-quality-label]')
       if (label instanceof HTMLElement) label.textContent = `质量 ${state.quality}`
     })
+    root.querySelector('[data-ifc-background]')?.addEventListener('input', (event) => { if (isHexColor(event.target.value)) state.background = event.target.value.toLowerCase() })
     root.querySelector('[data-ifc-run]')?.addEventListener('click', () => { void processAll() })
     root.querySelector('[data-ifc-clear]')?.addEventListener('click', clearAll)
     root.querySelector('[data-ifc-export]')?.addEventListener('click', () => { void exportAll() })
@@ -628,7 +613,7 @@
   ;(window.NovaFlowProductionTools ||= {})[TOOL_ID] = {
     snapshot: () => ({
       name: TOOL_ID, active: state.active, busy: state.processing || state.exporting, selectedId: state.selectedId,
-      settings: { format: state.format, quality: state.quality, formats: FORMATS.map((format) => format.id) },
+      settings: { format: state.format, quality: state.quality, background: state.background, formats: FORMATS.map((format) => format.id) },
       items: state.items.map((item) => ({
         id: item.id, name: item.name, status: item.error ? 'error' : item.status, message: item.status, sourceMaterialId: item.sourceMaterialId, inputBytes: item.bytes,
         width: item.width, height: item.height, from: item.from,
@@ -639,6 +624,12 @@
       if (!FORMATS.some((entry) => entry.id === format)) throw new Error('目标格式只能是 jpg、png 或 webp')
       if (state.processing) throw new Error('正在转换，请稍候')
       state.format = format
+      render()
+    },
+    setBackground: (color) => {
+      if (!isHexColor(color)) throw new Error('底色要写成 #rrggbb')
+      if (state.processing) throw new Error('正在转换，请稍候')
+      state.background = color.toLowerCase()
       render()
     },
     run: processAll,
