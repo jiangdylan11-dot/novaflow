@@ -555,21 +555,28 @@ test('Xiaotao online analysis override stays scoped to its UI request and leaves
  assert.equal(e.adapter.inputFor(context).engine,'local');
 });
 
-test('UI 设计 still generates from the user words when no node can run the local analysis',async()=>{
+test('UI 设计 reads the references with the online analysis when no node can run the local one',async()=>{
   const refs=[{dataUrl:'data:image/png;base64,slot',role:'reference'}];
-  const e=environment({qwen:true,references:refs});
+  const seen=[],prompts=[];
+  const e=environment({qwen:true,references:refs,optimize:async input=>{seen.push({engine:input.engine,catalog:input.uiCatalogEnabled,contract:input.foartUiContract,refs:input.references.length});prompts.push(input.prompt);return {prompt:'将旧主题全部换成十二生肖主题。',uiPlan:planFor(input.references)};}});
   e.state.prompt='根据 @参考图1（图1）的排版布局，重新制作一个以12生肖为主题的老虎机';e.state.width=576;e.state.height=1250;
   e.sandbox.electronAPI={promptAssistantGetStatus:async()=>({ok:true,result:{available:false,reason:'compute-node'}})};
   const prepared=await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});
-  assert.equal(e.calls.includes('optimize'),false,'the retired local analysis is not asked');
+  assert.deepEqual(seen,[{engine:'grok',catalog:false,contract:'independent-ui-v263',refs:1}],'analysis is not skipped: it goes online, off the node-bound catalogue route');
+  assert.equal(prompts[0],'根据 @参考图1的排版布局，重新制作一个以12生肖为主题的老虎机','one picture named twice is read once');
   assert.match(prepared.promptSnapshot.prompt,/12生肖为主题的老虎机/);
   assert.equal(prepared.uiPlan.layoutMode,'preserve');assert.equal(prepared.uiPlan.visualMode,'theme-redesign');
+  assert.equal(e.adapter.inputFor({state:e.state,references:refs,referenceLimit:10}).engine,'local','the stored choice is untouched');
   e.sandbox.electronAPI.promptAssistantGetStatus=async()=>({ok:false,error:'offline'});
   e.state.prompt='重新制作一个以12生肖为主题的老虎机，参考图1的布局';
   await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});
-  assert.equal(e.calls.includes('optimize'),false,'an unanswered status is treated as unavailable');
+  assert.equal(seen[1].engine,'grok','an unanswered status is treated as unavailable');
   e.sandbox.electronAPI.promptAssistantGetStatus=async()=>({ok:true,result:{available:true}});
   e.state.prompt='重新制作一个以生肖牛为主题的老虎机，参考图1的布局';
   await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});
-  assert.equal(e.calls.filter(x=>x==='optimize').length,1,'a pool that can run it still analyses first');
+  assert.deepEqual([seen[2].engine,seen[2].catalog],['local',true],'a pool that can run the local analysis keeps it');
+  e.state.prompt='重新制作一个以生肖虎为主题的老虎机，参考图1的布局';
+  e.sandbox.electronAPI.promptAssistantGetStatus=async()=>({ok:true,result:{available:false}});
+  e.sandbox.NovaFlowUiDesignAssistantWorkflow.run=async()=>{throw new Error('积分不足');};
+  await assert.rejects(()=>e.adapter.prepare({state:e.state,references:refs,referenceLimit:10}),/积分不足/,'a failed online read is reported, never skipped');
 });

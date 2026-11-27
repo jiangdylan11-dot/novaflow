@@ -85996,19 +85996,78 @@
   // 1 MP, within the same 1.5 MP extra total; ordinary edits and multi-role controls retain their budgets.
   const QWEN21_ART_STYLE_REFERENCE_PIXELS = 1048576;
 
-  function artQwen21WorkingSize(width, height) {
-    if (width * height <= QWEN21_ART_MAX_WORKING_PIXELS) {
-      const round32 = (value) => Math.max(256, Math.round(value / 32) * 32);
-      return { width: round32(width), height: round32(height) };
+  // W / H are the finished size. The model samples on the 32 grid, so the canvas is the picture
+  // padded up to the next multiple of 32 (never stretched) and the pad is cut off again after
+  // decoding. Only a canvas over the model's pixel limit (maxPixels) is scaled down first, in
+  // proportion, and scaled back to W / H at the end; fixedPixels samples every size on one area.
+  //   inner   the user's picture inside the canvas (W / H, or its proportional reduction)
+  //   working the canvas the model samples
+  function qwen21CanvasPlan(width, height, options = {}) {
+    const w = Math.max(1, Math.round(Number(width) || 1024));
+    const h = Math.max(1, Math.round(Number(height) || 1024));
+    const up32 = (value) => Math.max(256, Math.ceil(value / 32) * 32);
+    const maxPixels = Number(options.maxPixels) > 0 ? Number(options.maxPixels) : Infinity;
+    const fixedPixels = Number(options.fixedPixels) > 0 ? Number(options.fixedPixels) : 0;
+    let scale = fixedPixels ? Math.sqrt(fixedPixels / (w * h)) : 1;
+    if (!fixedPixels && up32(w) * up32(h) > maxPixels) scale = Math.sqrt(maxPixels / (w * h));
+    const limit = fixedPixels || maxPixels;
+    let inner = { width: w, height: h };
+    for (let pass = 0; pass < 64; pass += 1) {
+      inner = scale === 1 ? { width: w, height: h } : { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
+      if (scale === 1 || up32(inner.width) * up32(inner.height) <= limit || (inner.width <= 256 && inner.height <= 256)) break;
+      scale *= 0.99;
     }
-    return uiQwen21WorkingSize(width, height, QWEN21_ART_MAX_WORKING_PIXELS);
+    const working = { width: up32(inner.width), height: up32(inner.height) };
+    const left = Math.floor((working.width - inner.width) / 2);
+    const top = Math.floor((working.height - inner.height) / 2);
+    return {
+      inner, working, left, top,
+      right: working.width - inner.width - left,
+      bottom: working.height - inner.height - top,
+      padded: working.width !== inner.width || working.height !== inner.height,
+      scaled: inner.width !== w || inner.height !== h
+    };
   }
 
-  // Unlike the sizes above this also scales up: every style redraw samples on the same area.
-  function artQwen21StyleWorkingSize(width, height, pixels) {
-    const factor = Math.sqrt(pixels / (width * height));
-    const round32 = (value) => Math.max(256, Math.floor(value * factor / 32) * 32);
-    return { width: round32(width), height: round32(height) };
+  // A picture placed on the plan's canvas without stretching, then padded out to the 32 grid. On the
+  // same aspect it is scaled to the inner size (the centre is kept when it is off by a pixel or two);
+  // on another aspect the whole picture is fitted inside and the rest of the canvas is pad.
+  function qwen21PlaceOnCanvas(workflow, image, size, plan, scaleId, padId) {
+    const inner = plan.inner;
+    const width = Math.max(0, Math.round(Number(size?.width) || 0));
+    const height = Math.max(0, Math.round(Number(size?.height) || 0));
+    let left = plan.left, top = plan.top, placed = inner;
+    if (width > 0 && height > 0 && Math.abs(width / height - inner.width / inner.height) > (inner.width / inner.height) * 0.02) {
+      const heightLimited = width / height < inner.width / inner.height;
+      placed = heightLimited
+        ? { width: Math.max(1, Math.min(inner.width, Math.round(width * inner.height / height))), height: inner.height }
+        : { width: inner.width, height: Math.max(1, Math.min(inner.height, Math.round(height * inner.width / width))) };
+      left += Math.floor((inner.width - placed.width) / 2);
+      top += Math.floor((inner.height - placed.height) / 2);
+    }
+    if (!(width === placed.width && height === placed.height)) {
+      workflow[scaleId] = { class_type: "ImageScale", inputs: { image, upscale_method: "lanczos", width: placed.width, height: placed.height, crop: placed === inner ? "center" : "disabled" } };
+      image = [scaleId, 0];
+    }
+    const right = plan.working.width - placed.width - left, bottom = plan.working.height - placed.height - top;
+    if (left || top || right || bottom) {
+      workflow[padId] = { class_type: "ImagePadForOutpaint", inputs: { image, left, top, right, bottom, feathering: 0 } };
+      image = [padId, 0];
+    }
+    return image;
+  }
+
+  // The decoded canvas back at W / H: the pad cut off, then (only for a reduced canvas) scaled up.
+  function qwen21DeliverAtSize(workflow, image, plan, requested, cropId, scaleId) {
+    if (plan.padded) {
+      workflow[cropId] = { class_type: "ImageCrop", inputs: { image, width: plan.inner.width, height: plan.inner.height, x: plan.left, y: plan.top } };
+      image = [cropId, 0];
+    }
+    if (plan.scaled) {
+      workflow[scaleId] = { class_type: "ImageScale", inputs: { image, upscale_method: "lanczos", width: requested.width, height: requested.height, crop: "disabled" } };
+      image = [scaleId, 0];
+    }
+    return image;
   }
 
   // sampling: the drawing panel's steps / CFG (localSamplingFor). With it the graph gets only the
@@ -86052,11 +86111,13 @@
     const encode = { clip: ["2", 0], vae: ["3", 0], prompt: String(positivePrompt || ""), negative_prompt: guidance.negative, resolution: 0 };
     workflow["5"] = { class_type: "TextEncodeQwenImage21", inputs: encode };
     if (mode === "txt2img") {
-      const round32 = (value) => Math.max(256, Math.min(2048, Math.round((Number(value) || 1024) / 32) * 32));
-      workflow["6"] = { class_type: "EmptyLatentImage", inputs: { width: round32(state?.width), height: round32(state?.height), batch_size: 1 } };
+      const edge = (value) => Math.max(256, Math.min(2048, Math.round(Number(value) || 1024)));
+      const wanted = { width: edge(state?.width), height: edge(state?.height) };
+      const canvas = qwen21CanvasPlan(wanted.width, wanted.height);
+      workflow["6"] = { class_type: "EmptyLatentImage", inputs: { width: canvas.working.width, height: canvas.working.height, batch_size: 1 } };
       workflow["7"] = { class_type: "KSampler", inputs: { model, positive: ["5", 0], negative: ["5", 1], latent_image: ["6", 0], seed, steps, cfg, sampler_name: "euler", scheduler: "simple", denoise: 1 } };
       workflow["8"] = { class_type: "VAEDecode", inputs: { samples: ["7", 0], vae: ["3", 0] } };
-      workflow["9"] = { class_type: "SaveImage", inputs: { images: ["8", 0], filename_prefix: String(outputPrefix || "Foart_Art") } };
+      workflow["9"] = { class_type: "SaveImage", inputs: { images: qwen21DeliverAtSize(workflow, ["8", 0], canvas, wanted, "12", "13"), filename_prefix: String(outputPrefix || "Foart_Art") } };
       return { workflow:window.NovaFlowQwen21Turbo.apply(workflow,{cfg:turboCfg}), modelKey: "qwen-image-2.1-turbo-t2i" };
     }
     const sizes = references.map((_, index) => {
@@ -86068,7 +86129,8 @@
     const first = sizes[0];
     const firstPixels = first.width * first.height;
     const requested = { width: clampEdge(state?.width, first.width), height: clampEdge(state?.height, first.height) };
-    const working = styleRedraw ? artQwen21StyleWorkingSize(requested.width, requested.height, models.STYLE_REDRAW_WORKING_PIXELS) : artQwen21WorkingSize(requested.width, requested.height);
+    const canvas = qwen21CanvasPlan(requested.width, requested.height, styleRedraw ? { fixedPixels: models.STYLE_REDRAW_WORKING_PIXELS } : { maxPixels: QWEN21_ART_MAX_WORKING_PIXELS });
+    const working = canvas.working;
     // The encoder's own latent is reference 1's size; sampling on it keeps an edit in place (any other
     // size shifts the edit). So with W / H on reference 1's aspect, reference 1 goes in at the working
     // size and the run is an edit. Native UI preservation also keeps that spatial input
@@ -86100,6 +86162,17 @@
       const factor = Math.sqrt(pixels / (width * height));
       return scaleTo(index, image, Math.max(32, Math.floor(width * factor / 32) * 32), Math.max(32, Math.floor(height * factor / 32) * 32));
     };
+    // The encoder rounds every reference to the 32 grid by stretching it. One that is not on the grid
+    // is cut to it around its centre instead (scaled up a hair when it is small, so little is lost).
+    const onGrid = (index, image) => {
+      const node = workflow[image[0]];
+      if (node?.class_type === "ImageScale") { node.inputs.crop = "center"; return image; }
+      const { width, height } = sizes[index];
+      if (width * height <= 0 || (width % 32 === 0 && height % 32 === 0)) return image;
+      const cut = scaleTo(index, image, Math.max(32, Math.ceil(width / 32) * 32), Math.max(32, Math.ceil(height / 32) * 32));
+      workflow[cut[0]].inputs.crop = "center";
+      return cut;
+    };
     const extraBudgets = sizes.slice(1).map(({ width, height }) => (
       width * height > 0 ? Math.min(width * height, styleRedraw ? QWEN21_ART_STYLE_REFERENCE_PIXELS : QWEN21_ART_REFERENCE_PIXELS) : styleRedraw ? QWEN21_ART_STYLE_REFERENCE_PIXELS : QWEN21_ART_REFERENCE_PIXELS
     ));
@@ -86110,11 +86183,11 @@
       workflow[loadId] = { class_type: "LoadImage", inputs: { image: name } };
       let image = [loadId, 0];
       if (index === 0 && editInPlace) {
-        if (first.width !== working.width || first.height !== working.height) image = scaleTo(0, image, working.width, working.height);
+        image = qwen21PlaceOnCanvas(workflow, image, first, canvas, "200", "300");
       } else if (index === 0) {
-        image = scaleToPixels(0, image, styleRedraw ? models.STYLE_REDRAW_CONTENT_PIXELS : QWEN21_ART_FIRST_REFERENCE_PIXELS);
+        image = onGrid(0, scaleToPixels(0, image, styleRedraw ? models.STYLE_REDRAW_CONTENT_PIXELS : QWEN21_ART_FIRST_REFERENCE_PIXELS));
       } else {
-        image = scaleToPixels(index, image, extraBudgets[index - 1] * share);
+        image = onGrid(index, scaleToPixels(index, image, extraBudgets[index - 1] * share));
       }
       encode[`images.image_${index + 1}`] = image;
     });
@@ -86125,12 +86198,8 @@
     }
     workflow["7"] = { class_type: "KSampler", inputs: { model, positive: ["5", 0], negative: ["5", 1], latent_image: latent, seed, steps, cfg, sampler_name: "euler", scheduler: "simple", denoise: 1 } };
     workflow["8"] = { class_type: "VAEDecode", inputs: { samples: ["7", 0], vae: ["3", 0] } };
-    let output = ["8", 0];
-    // Delivered at W / H exactly: the working size is on the 32 grid and capped at ~1.3 MP.
-    if (working.width !== requested.width || working.height !== requested.height) {
-      workflow["9"] = { class_type: "ImageScale", inputs: { image: output, upscale_method: "lanczos", width: requested.width, height: requested.height, crop: "disabled" } };
-      output = ["9", 0];
-    }
+    // Delivered at W / H exactly: the pad is cut off; a canvas over ~1.3 MP was reduced and is scaled back.
+    const output = qwen21DeliverAtSize(workflow, ["8", 0], canvas, requested, "12", "9");
     workflow["10"] = { class_type: "SaveImage", inputs: { images: output, filename_prefix: String(outputPrefix || "Foart_Art") } };
     return { workflow:window.NovaFlowQwen21Turbo.apply(workflow,{cfg:turboCfg}), modelKey: "qwen-image-2.1-turbo-i2i" };
   }
@@ -86293,7 +86362,11 @@
     if (highNativeRequested && !safeNative) throw new Error('864×1536 原生采样当前仅支持已测模型、40步/CFG1、最多三图及受限参考像素；请使用较小尺寸或减少参考图。');
     if (nativeEdit && requested.width * requested.height > 1048576 && !highNativeRequested) throw new Error("局部原生采样超过已验证尺寸；请使用不超过1MP的尺寸");
     if (nativeEdit && (!isBase(0) || !nativeEdit.baseSourceId || nativeEdit.baseSourceId !== roleEntry(0).sourceId || !sizes[0]?.width || !sizes[0]?.height || Math.abs(sizes[0].width / sizes[0].height - requested.width / requested.height) > .001 || requested.width % 8 || requested.height % 8)) throw new Error("局部修改底图、区域或尺寸不匹配；请使用同一底图比例和8的倍数尺寸");
-    const working = nativeEdit || highNativeRequested ? requested : uiQwen21WorkingSize(requested.width, requested.height);
+    // A masked local edit and the measured native size sample W / H as they are.
+    const canvas = nativeEdit || highNativeRequested
+      ? { inner: requested, working: requested, left: 0, top: 0, right: 0, bottom: 0, padded: false, scaled: false }
+      : qwen21CanvasPlan(requested.width, requested.height, { maxPixels: QWEN21_UI_MAX_WORKING_PIXELS });
+    const working = canvas.working;
     names.forEach((name, index) => {
       const loadId = String(100 + index);
       workflow[loadId] = { class_type: "LoadImage", inputs: { image: name } };
@@ -86305,18 +86378,21 @@
         const scaleId = String(200 + index);
         // Fit and pad preserves the complete source when the user changes aspect.
         // It also keeps the first encoded image at the actual sampling dimensions.
-        if (width > 0 && height > 0 && Math.abs(width / height - working.width / working.height) > 0.00001) {
-          if (!info.ImagePadForOutpaint) throw new Error('节点缺少等比扩展画布组件，无法保留完整布局。');
-          const heightLimited = width / height < working.width / working.height;
-          const fitWidth = heightLimited ? Math.round(width * working.height / height) : working.width;
-          const fitHeight = heightLimited ? working.height : Math.round(height * working.width / width);
-          workflow[scaleId] = { class_type: "ImageScale", inputs: { image, upscale_method: "lanczos", width: heightLimited ? 0 : working.width, height: heightLimited ? working.height : 0, crop: "disabled" } };
-          const left = Math.floor((working.width - fitWidth) / 2), top = Math.floor((working.height - fitHeight) / 2), padId = String(300 + index);
+        // The whole screen goes inside the user's W / H, in proportion: bars where the aspect differs,
+        // plus the pad that takes the canvas up to the 32 grid. Nothing is stretched.
+        const inner = canvas.inner;
+        const padId = String(300 + index);
+        if ((canvas.padded || (width > 0 && height > 0 && Math.abs(width / height - inner.width / inner.height) > 0.00001)) && !info.ImagePadForOutpaint) throw new Error('节点缺少等比扩展画布组件，无法保留完整布局。');
+        if (width > 0 && height > 0 && Math.abs(width / height - inner.width / inner.height) > 0.00001) {
+          const heightLimited = width / height < inner.width / inner.height;
+          const fitWidth = heightLimited ? Math.max(1, Math.min(inner.width, Math.round(width * inner.height / height))) : inner.width;
+          const fitHeight = heightLimited ? inner.height : Math.max(1, Math.min(inner.height, Math.round(height * inner.width / width)));
+          workflow[scaleId] = { class_type: "ImageScale", inputs: { image, upscale_method: "lanczos", width: fitWidth, height: fitHeight, crop: "disabled" } };
+          const left = canvas.left + Math.floor((inner.width - fitWidth) / 2), top = canvas.top + Math.floor((inner.height - fitHeight) / 2);
           workflow[padId] = { class_type: "ImagePadForOutpaint", inputs: { image: [scaleId, 0], left, right: working.width - fitWidth - left, top, bottom: working.height - fitHeight - top, feathering: 0 } };
           image = [padId, 0];
         } else {
-          workflow[scaleId] = { class_type: "ImageScale", inputs: { image, upscale_method: "lanczos", width: working.width, height: working.height, crop: "disabled" } };
-          image = [scaleId, 0];
+          image = qwen21PlaceOnCanvas(workflow, image, { width, height }, canvas, scaleId, padId);
         }
       } else if (pixels <= 0 && info.ImageScaleToTotalPixels) {
         const scaleId = String(200 + index);
@@ -86332,9 +86408,14 @@
             upscale_method: "lanczos",
             width: Math.max(32, Math.floor(width * factor / 32) * 32),
             height: Math.max(32, Math.floor(height * factor / 32) * 32),
-            crop: "disabled"
+            crop: "center"
           }
         };
+        image = [scaleId, 0];
+      } else if (pixels > 0 && (width % 32 || height % 32)) {
+        // The encoder would stretch it onto the 32 grid; cut it to the grid around its centre instead.
+        const scaleId = String(200 + index);
+        workflow[scaleId] = { class_type: "ImageScale", inputs: { image, upscale_method: "lanczos", width: Math.max(32, Math.ceil(width / 32) * 32), height: Math.max(32, Math.ceil(height / 32) * 32), crop: "center" } };
         image = [scaleId, 0];
       }
       encode[`images.image_${index + 1}`] = image;
@@ -86370,13 +86451,13 @@
     workflow["8"] = { class_type: "VAEDecode", inputs: { samples: ["7", 0], vae: ["3", 0] } };
     // 2.1 always decodes RGBA; a UI screen is opaque, so keep the colour and drop the alpha.
     workflow["9"] = { class_type: "SplitImageWithAlpha", inputs: { image: ["8", 0] } };
-    workflow["10"] = { class_type: "ImageScale", inputs: { image: ["9", 0], upscale_method: "lanczos", width: requested.width, height: requested.height, crop: "disabled" } };
-    workflow["11"] = { class_type: "SaveImage", inputs: { images: ["10", 0], filename_prefix: String(outputPrefix || "Foart_UI") } };
+    // Delivered at W / H exactly: the pad is cut off; a canvas over 1 MP was reduced and is scaled back.
+    workflow["11"] = { class_type: "SaveImage", inputs: { images: qwen21DeliverAtSize(workflow, ["9", 0], canvas, requested, "12", "10"), filename_prefix: String(outputPrefix || "Foart_UI") } };
     if (nativeEdit) {
       // A latent noise mask still passes the untouched image through the VAE.
       // Paste only the edited pixels onto the original reference at output.
       workflow["412"] = { class_type: "ImageCompositeMasked", inputs: { destination: nativeEditBase, source: ["9",0], mask: nativeEditMask, x: 0, y: 0, resize_source: false } };
-      workflow["11"].inputs.images = ["412",0]; delete workflow["10"];
+      workflow["11"].inputs.images = ["412",0];
     }
     return finishUiQwen21(workflow);
   }

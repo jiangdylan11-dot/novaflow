@@ -761,14 +761,17 @@
 
       state.localDrawEngine = root.NovaFlowArtGenerateModels?.capabilityFor?.(state.provider, state.mode, state)?.engine || ''
 
-      // The local picture-reading helper behind 'local' analysis was retired on 2026-11-05, so most pools
-      // have no node for it. Then the user's own words go straight to the edit model, which reads the
-      // reference itself; generation never stops for a missing helper.
-      // A host without the status call keeps the analysis.
-      const analysisStatus = input.engine === 'local' ? root.electronAPI?.promptAssistantGetStatus : null
-      const result = await (typeof analysisStatus === 'function' && !(await alive(() => localAnalysisAvailable(analysisStatus)))
-        ? { prompt: input.prompt.trim() || '根据参考图生成新的完整 UI 设计', negativePrompt: '', uiPlan: null }
-        : root.NovaFlowUiDesignPromptPipeline.run({ id: 'ui-drawing', input, signal: controller.signal, assistant: root.NovaFlowUiDesignAssistantWorkflow }))
+      // Reading the references and rewriting the request ran on a node-local model until that helper was
+      // retired (2026-11-05); a pool without it gets the same step from the online 智能 AI (one charged
+      // read, as the refusal text always promised), then the plan is compiled and drawn as before.
+      // The catalogue route needs the node helper for its first stage too, so it is left off with it.
+      // A host without the status call keeps the route it asked for.
+      // "@参考图1（图1）" names one picture twice; the rewrite must return every mention exactly once and
+      // would fail on the echo, so the analysis reads it once. The draw prompt keeps the user's text.
+      const onceEach = text => String(text || '').replace(/(@参考图[1-9][0-9]*)\s*[（(]\s*\1\s*[)）]/g, '$1')
+      const analysisStatus = root.electronAPI?.promptAssistantGetStatus
+      const online = typeof analysisStatus === 'function' && !(await alive(() => localAnalysisAvailable(analysisStatus)))
+      const result = await root.NovaFlowUiDesignPromptPipeline.run({ id: 'ui-drawing', input: online ? { ...input, engine: 'grok', uiCatalogEnabled: false, prompt: onceEach(input.prompt) } : input, signal: controller.signal, assistant: root.NovaFlowUiDesignAssistantWorkflow })
 
       assertCurrent()
 

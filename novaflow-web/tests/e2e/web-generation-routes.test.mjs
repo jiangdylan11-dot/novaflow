@@ -299,7 +299,7 @@ const buildArt = async (mode, refs, sizes, extraState = {}) => JSON.parse(JSON.s
 const t2i = await buildArt('txt2img', [], []);
 assert.equal(byClass(t2i, 'TextEncodeQwenImage21').length, 1);
 const t2iLatent = byClass(t2i, 'EmptyLatentImage')[0][1].inputs;
-assert.deepEqual([t2iLatent.width, t2iLatent.height], [896, 1312]);
+assert.deepEqual([t2iLatent.width, t2iLatent.height], [928, 1312]); // 900x1300 padded up to the 32 grid, cut back after decoding
 const t2iSampler = byClass(t2i, 'SamplerCustom')[0][1].inputs;
 // Every 2.1 run is Turbo since 2026-11-06: eight fixed sigmas, CFG 1 with no user's negative prompt.
 assert.deepEqual([t2iSampler.noise_seed, t2iSampler.cfg, t2i[t2iSampler.sigmas[0]].class_type], [42, 1, 'ManualSigmas']);
@@ -307,10 +307,13 @@ assert.equal(byClass(t2i, 'SaveImage')[0][1].inputs.filename_prefix, 'Foart_Art'
 // W / H on reference 1's size (as a new reference 1 fills them): an edit on the encoder's own latent.
 const i2i = await buildArt('img2img', ['ref.png'], [{ width: 624, height: 1360 }], { width: 624, height: 1360 });
 const i2iEncode = byClass(i2i, 'TextEncodeQwenImage21')[0][1].inputs;
-// Reference 1 is put on the 32 grid by the graph (624 x 1360 -> 640 x 1376), the output scaled back.
+// Reference 1 is put on the 32 grid by the graph without stretching (624 x 1360 padded to 640 x 1376),
+// and the pad is cut off the result again.
 const i2iFirst = i2i[i2iEncode['images.image_1'][0]];
-assert.deepEqual([i2iFirst.class_type, i2iFirst.inputs.width, i2iFirst.inputs.height], ['ImageScale', 640, 1376]);
+assert.deepEqual([i2iFirst.class_type, i2iFirst.inputs.left, i2iFirst.inputs.right, i2iFirst.inputs.top, i2iFirst.inputs.bottom], ['ImagePadForOutpaint', 8, 8, 8, 8]);
 assert.equal(i2i[i2iFirst.inputs.image[0]].inputs.image, 'ref.png');
+const i2iOut = i2i[byClass(i2i, 'SaveImage')[0][1].inputs.images[0]];
+assert.deepEqual([i2iOut.class_type, i2iOut.inputs.width, i2iOut.inputs.height, i2iOut.inputs.x, i2iOut.inputs.y], ['ImageCrop', 624, 1360, 8, 8]);
 assert.equal(i2iEncode.resolution, 0);
 assert.deepEqual(byClass(i2i, 'SamplerCustom')[0][1].inputs.latent_image[1], 2);
 // Another aspect (900 x 1300 here) is sampled on an empty latent of that size; a large reference 1 is

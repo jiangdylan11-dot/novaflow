@@ -118,9 +118,11 @@ for (const [extraState, latent] of [[{uiNativeEditPrompt:true,uiPreserveLayout:t
  ]}});
  assert.equal(resized['7'].inputs.latent_image[0],latent);
  if(latent==='5') {
-  const scale=resized[resized['5'].inputs['images.image_1'][0]];
+  // The whole 758x1640 screen sits inside 1024x1024 in proportion (473x1024), the rest is pad: never stretched.
+  const pad=resized[resized['5'].inputs['images.image_1'][0]],scale=resized[pad.inputs.image[0]];
+  assert.equal(pad.class_type,'ImagePadForOutpaint');assert.deepEqual([pad.inputs.left,pad.inputs.right,pad.inputs.top,pad.inputs.bottom],[275,276,0,0]);
   assert.equal(scale.class_type,'ImageScale');assert.equal(scale.inputs.crop,'disabled');
-  assert.equal(scale.inputs.width,1024);assert.equal(scale.inputs.height,1024);
+  assert.equal(scale.inputs.width,473);assert.equal(scale.inputs.height,1024);
  }
 }
 const uiRoles = (roles) => roles.map((role, index) => ({ index, role }));
@@ -142,7 +144,8 @@ for (const neutralizeConditioning of [false,true]) {
  ]}});
  const graph=JSON.parse(JSON.stringify(result)),output=graph[byClass(graph,'SaveImage')[0][1].inputs.images[0]];
  assert.equal(output.class_type,'ImageCompositeMasked');assert.deepEqual(output.inputs.mask,byClass(graph,'SetLatentNoiseMask')[0][1].inputs.mask);
- const originalScale=graph[output.inputs.destination[0]];assert.equal(originalScale.class_type,'ImageScale');assert.equal(graph[originalScale.inputs.image[0]].inputs.image,'screen.png');
+ // The base is already at W / H, so the untouched original itself is the destination (no resample).
+ const original=graph[output.inputs.destination[0]];assert.equal(original.class_type,'LoadImage');assert.equal(original.inputs.image,'screen.png');
  assert.equal(graph[output.inputs.source[0]].class_type,'SplitImageWithAlpha');assert.equal(output.inputs.resize_source,false);
  if(neutralizeConditioning)assert.notDeepEqual(output.inputs.destination,byClass(graph,'TextEncodeQwenImage21')[0][1].inputs['images.image_1']);
 }
@@ -166,16 +169,26 @@ for (let i = 0; i < 10; i += 1) {
 assert.equal(encodeInputs['images.image_11'], undefined);
 assert.equal(byClass(ui, 'TextEncodeQwenImageEditPlus').length, 0);
 assert.deepEqual(byClass(ui, 'UNETLoader').map(([, node]) => node.inputs.unet_name), ['Qwen-Image-2.1-Turbo-INT8-ConvRot-comfy.safetensors']);
-// The style screenshot and the background are over their 0.5 MP budget; the symbols go in as they are.
-const refScales = byClass(ui, 'ImageScale').filter(([, node]) => node.inputs.image[0] !== byClass(ui, 'SplitImageWithAlpha')[0][0]);
-assert.equal(refScales.length, 2);
-for (const [, node] of refScales) {
+// The style screenshot and the background are over their 0.5 MP budget. Every reference reaches the
+// encoder on the 32 grid cut around its centre, never stretched: the 148x125 symbols as 160x128.
+const refScales = byClass(ui, 'ImageScale').filter(([, node]) => ui[node.inputs.image[0]].class_type === 'LoadImage');
+assert.equal(refScales.length, 10);
+for (const [, node] of refScales) assert.equal(node.inputs.crop, 'center');
+const budgeted = refScales.filter(([, node]) => node.inputs.width * node.inputs.height > 300000);
+assert.equal(budgeted.length, 2);
+for (const [, node] of budgeted) {
   const { width, height } = node.inputs;
-  assert.ok(width * height <= 500000 && width * height > 300000 && width % 32 === 0 && height % 32 === 0, `${width}x${height}`);
+  assert.ok(width * height <= 500000 && width % 32 === 0 && height % 32 === 0, `${width}x${height}`);
 }
+assert.equal(refScales.filter(([, node]) => node.inputs.width === 160 && node.inputs.height === 128).length, 8);
 const latent = byClass(ui, 'EmptyLatentImage')[0][1].inputs;
-// The working size keeps the requested aspect within 1% (flooring both sides stretched it 3%).
-assert.deepEqual([latent.width, latent.height], [640, 1376]);
+// 756x1638 is over the 1 MP limit: reduced in proportion, padded up to the 32 grid, the pad cut off
+// again and the picture scaled back to 756x1638.
+assert.ok(latent.width % 32 === 0 && latent.height % 32 === 0 && latent.width * latent.height <= 1048576, `${latent.width}x${latent.height}`);
+const uiCrop = byClass(ui, 'ImageCrop')[0][1].inputs;
+assert.ok(Math.abs(uiCrop.width / uiCrop.height - 756 / 1638) < 0.001 && latent.width - uiCrop.width < 32 && latent.height - uiCrop.height < 32);
+const uiOut = ui[byClass(ui, 'SaveImage')[0][1].inputs.images[0]];
+assert.deepEqual([uiOut.class_type, uiOut.inputs.width, uiOut.inputs.height], ['ImageScale', 756, 1638]);
 // Every 2.1 run is Turbo since 2026-11-06: SamplerCustom on the eight fixed sigmas.
 const sampler = byClass(ui, 'SamplerCustom')[0][1].inputs;
 assert.deepEqual([sampler.noise_seed, sampler.cfg, sampler.latent_image[0]], [7, 1, byClass(ui, 'EmptyLatentImage')[0][0]]);
@@ -183,10 +196,13 @@ assert.deepEqual([sampler.noise_seed, sampler.cfg, sampler.latent_image[0]], [7,
 // being treated like a small style sample. The panel's sampling values are real.
 const preservedUi = await buildUi(host21, ['portrait.png','material.png'], [{width:576,height:1248},{width:512,height:512}], ['layout','material'], { uiPreserveLayout:true, uiNativeEditPrompt:true });
 assert.equal(preservedUi['7'].inputs.latent_image[0], '5');
-assert.equal(preservedUi['200'].inputs.width, 0);
-assert.equal(preservedUi['200'].inputs.height, preservedUi['6'].inputs.height);
-assert.equal(preservedUi['200'].inputs.crop, 'disabled');
-assert.equal(preservedUi[preservedUi['5'].inputs['images.image_1'][0]].class_type, 'ImagePadForOutpaint');
+// The layout goes inside the picture area in proportion and the rest of the canvas is pad.
+const preservedPad = preservedUi[preservedUi['5'].inputs['images.image_1'][0]], preservedCrop = byClass(preservedUi, 'ImageCrop')[0][1].inputs;
+assert.equal(preservedPad.class_type, 'ImagePadForOutpaint');
+assert.ok(Math.abs(preservedUi['200'].inputs.width / preservedUi['200'].inputs.height - 576 / 1248) < 0.002);
+assert.ok(preservedUi['200'].inputs.width <= preservedCrop.width && preservedUi['200'].inputs.height <= preservedCrop.height);
+assert.equal(preservedUi['200'].inputs.width + preservedPad.inputs.left + preservedPad.inputs.right, preservedUi['6'].inputs.width);
+assert.equal(preservedUi['200'].inputs.height + preservedPad.inputs.top + preservedPad.inputs.bottom, preservedUi['6'].inputs.height);
 const reflowUi = await buildUi(host21, ['portrait.png'], [{width:576,height:1248}], ['layout'], { uiPreserveLayout:true, uiLayoutMode:'reflow' });
 assert.equal(reflowUi['7'].inputs.latent_image[0], '6');
 // A filled negative prompt is used for real: cfg 1 would never evaluate it, so the run goes to 2.5.
@@ -200,7 +216,9 @@ assert.equal(byClass(withNegative, 'TextEncodeQwenImage21')[0][1].inputs.negativ
 assert.equal(byClass(withNegative, 'SamplerCustom')[0][1].inputs.cfg, 1);
 // Opaque output at the requested size.
 const [splitId] = byClass(ui, 'SplitImageWithAlpha')[0];
-const finish = byClass(ui, 'ImageScale').find(([, node]) => node.inputs.image[0] === splitId)[1].inputs;
+// The alpha-free picture has its pad cut off first, then goes back up to W / H.
+const finishCrop = byClass(ui, 'ImageCrop').find(([, node]) => node.inputs.image[0] === splitId)[0];
+const finish = byClass(ui, 'ImageScale').find(([, node]) => node.inputs.image[0] === finishCrop)[1].inputs;
 assert.deepEqual([finish.width, finish.height], [756, 1638]);
 assert.equal(byClass(ui, 'SaveImage')[0][1].inputs.filename_prefix, 'Foart_UI');
 
@@ -218,10 +236,14 @@ const iterationEncode = byClass(iteration, 'TextEncodeQwenImage21')[0][1].inputs
 const baseScale = iteration[iterationEncode['images.image_1'][0]];
 assert.equal(baseScale.class_type, 'ImagePadForOutpaint');
 const baseFit = iteration[baseScale.inputs.image[0]];
-assert.deepEqual([baseFit.inputs.width, baseFit.inputs.height, baseFit.inputs.crop], [0, 1376, 'disabled']);
-const iterationLatent = byClass(iteration, 'EmptyLatentImage')[0][1].inputs;
-assert.deepEqual([iterationLatent.width, iterationLatent.height], [640, 1376]);
-assert.equal(iteration[iterationEncode['images.image_2'][0]].class_type, 'LoadImage');
+const iterationLatent = byClass(iteration, 'EmptyLatentImage')[0][1].inputs, iterationCrop = byClass(iteration, 'ImageCrop')[0][1].inputs;
+// The base fills the picture area in proportion (the same reduction as W / H); the pad takes it to the 32 grid.
+assert.deepEqual([baseFit.inputs.width, baseFit.inputs.height], [iterationCrop.width, iterationCrop.height]);
+assert.ok(Math.abs(baseFit.inputs.width / baseFit.inputs.height - 756 / 1638) < 0.001);
+assert.deepEqual([baseFit.inputs.width + baseScale.inputs.left + baseScale.inputs.right, baseFit.inputs.height + baseScale.inputs.top + baseScale.inputs.bottom], [iterationLatent.width, iterationLatent.height]);
+assert.ok(iterationLatent.width % 32 === 0 && iterationLatent.height % 32 === 0 && iterationLatent.width * iterationLatent.height <= 1048576);
+const iterationSymbol = iteration[iterationEncode['images.image_2'][0]];
+assert.deepEqual([iterationSymbol.class_type, iterationSymbol.inputs.width, iterationSymbol.inputs.height, iterationSymbol.inputs.crop], ['ImageScale', 160, 128, 'center']);
 
 // A reference of unknown size is scaled by its real pixel count; no role goes in unbudgeted.
 const unknown = await buildUi(host21, ['a.png', 'b.png'], [{ width: 0, height: 0 }, { width: 8000, height: 8000 }], ['style', 'ui_layout']);
@@ -257,13 +279,15 @@ const drawI2i = await buildDraw(['ref.png'], [{ width: 512, height: 720 }], 512,
 // Drawing runs the Turbo eight-step schedule.
 assert.equal(byClass(drawI2i, 'SamplerCustom').length, 1);
 const drawSaved = drawI2i[byClass(drawI2i, 'SaveImage')[0][1].inputs.images[0]];
-assert.equal(drawSaved.class_type, 'ImageScale');
-assert.deepEqual([drawSaved.inputs.width, drawSaved.inputs.height], [512, 720]);
+// 512x720 is sampled as 512x736 (8 rows of pad above and below) and cut back: no resize at all.
+assert.equal(drawSaved.class_type, 'ImageCrop');
+assert.deepEqual([drawSaved.inputs.width, drawSaved.inputs.height, drawSaved.inputs.x, drawSaved.inputs.y], [512, 720, 0, 8]);
+assert.equal(byClass(drawI2i, 'ImageScale').length, 0);
 assert.equal(byClass(drawI2i, 'SamplerCustom')[0][1].inputs.cfg, 1);
 const drawEncode = byClass(drawI2i, 'TextEncodeQwenImage21')[0];
 assert.deepEqual(byClass(drawI2i, 'SamplerCustom')[0][1].inputs.latent_image, [drawEncode[0], 2]);
 const drawFirst = drawI2i[drawEncode[1].inputs['images.image_1'][0]];
-assert.deepEqual([drawFirst.class_type, drawFirst.inputs.width, drawFirst.inputs.height], ['ImageScale', 512, 736]);
+assert.deepEqual([drawFirst.class_type, drawFirst.inputs.left, drawFirst.inputs.right, drawFirst.inputs.top, drawFirst.inputs.bottom], ['ImagePadForOutpaint', 0, 0, 8, 8]);
 assert.equal(drawI2i[drawFirst.inputs.image[0]].class_type, 'LoadImage');
 // No node reads its own output (the old graph gave the output scale reference 1's loader id).
 const reaches = (graph, from, target, seen = new Set()) => {
@@ -278,10 +302,12 @@ const relayoutLatent = byClass(drawRelayout, 'EmptyLatentImage')[0];
 assert.deepEqual([relayoutLatent[1].inputs.width, relayoutLatent[1].inputs.height], [1024, 1024]);
 assert.deepEqual(byClass(drawRelayout, 'SamplerCustom')[0][1].inputs.latent_image, [relayoutLatent[0], 0]);
 assert.equal(drawRelayout[byClass(drawRelayout, 'SaveImage')[0][1].inputs.images[0]].class_type, 'VAEDecode');
-// A large W / H is sampled at ~1.3 MP and scaled up at the end.
+// A large W / H is sampled at ~1.3 MP (reduced in proportion, padded to the 32 grid) and scaled up at the end.
 const drawLarge = await buildDraw(['ref.png'], [{ width: 4000, height: 4000 }], 2048, 2048);
-const largeFirst = drawLarge[byClass(drawLarge, 'TextEncodeQwenImage21')[0][1].inputs['images.image_1'][0]].inputs;
-assert.ok(largeFirst.width === largeFirst.height && largeFirst.width * largeFirst.height <= 1300000 && largeFirst.width % 32 === 0);
+const largePad = drawLarge[byClass(drawLarge, 'TextEncodeQwenImage21')[0][1].inputs['images.image_1'][0]];
+const largeFirst = (largePad.class_type === 'ImagePadForOutpaint' ? drawLarge[largePad.inputs.image[0]] : largePad).inputs;
+const largeCanvas = largeFirst.width + (largePad.class_type === 'ImagePadForOutpaint' ? largePad.inputs.left + largePad.inputs.right : 0);
+assert.ok(largeFirst.width === largeFirst.height && largeCanvas * largeCanvas <= 1300000 && largeCanvas % 32 === 0 && largeCanvas - largeFirst.width < 32, `${largeFirst.width} on ${largeCanvas}`);
 const largeSaved = drawLarge[byClass(drawLarge, 'SaveImage')[0][1].inputs.images[0]].inputs;
 assert.deepEqual([largeSaved.width, largeSaved.height], [2048, 2048]);
 // Up to ten references (the model card's limit); the ones after reference 1 share 1.5 MP, 0.5 MP at
@@ -297,7 +323,9 @@ const extraPixels = Array.from({ length: 9 }, (_, i) => drawMany[manyEncode[`ima
   .map((inputs) => inputs.width * inputs.height);
 assert.ok(extraPixels.every((pixels) => pixels <= 500000) && extraPixels.reduce((a, b) => a + b, 0) <= 1500000);
 const fewExtra = await buildDraw(['a.png', 'b.png'], [{ width: 800, height: 600 }, { width: 400, height: 300 }], 800, 600);
-assert.equal(fewExtra[byClass(fewExtra, 'TextEncodeQwenImage21')[0][1].inputs['images.image_2'][0]].class_type, 'LoadImage');
+// A small extra reference is under its budget: only cut to the 32 grid around its centre (the encoder would stretch it).
+const fewSecond = fewExtra[byClass(fewExtra, 'TextEncodeQwenImage21')[0][1].inputs['images.image_2'][0]];
+assert.deepEqual([fewSecond.class_type, fewSecond.inputs.width, fewSecond.inputs.height, fewSecond.inputs.crop], ['ImageScale', 416, 320, 'center']);
 // Drawing on 2.1: only the user's own negative prompt (state.negativePrompt) counts and reaches the
 // graph; the quality profile's automatic negatives in the compiled argument neither switch CFG nor go
 // to 2.1.
@@ -655,22 +683,27 @@ console.log(checks + ' passed, 0 failed: UI design on Qwen-Image-2.1 (page plan,
  const native=await buildUi(host21,boundedNames,boundedSizes,['layout','style','asset'],boundedState);
  const working=native['6'].inputs;
  assert.ok(working.width*working.height<=1048576,'global working pixel cap');
- assert.ok(Math.abs(working.width/working.height-864/1536)<=0.01*(864/1536),'requested aspect kept within 1%');
+ // The canvas is the reduced picture padded to the 32 grid; the picture itself keeps the requested aspect.
+ const picture=native['12'].inputs;
+ assert.ok(working.width%32===0&&working.height%32===0&&working.width-picture.width<32&&working.height-picture.height<32,'padded to the 32 grid only');
+ assert.ok(Math.abs(picture.width/picture.height-864/1536)<=0.002*(864/1536),'requested aspect kept');
+ assert.deepEqual([native['10'].inputs.width,native['10'].inputs.height,native['10'].inputs.image],[864,1536,['12',0]]);
  assert.equal(native['7'].class_type,'SamplerCustom');
  assert.deepEqual(native['7'].inputs.latent_image,['5',2]);
  const ordinary=await buildUi(host21,boundedNames,boundedSizes,['layout','style','asset'],{...boundedState,width:1152,height:2048});
  assert.ok(ordinary['6'].inputs.width*ordinary['6'].inputs.height<=1048576,'global working pixel cap remains unchanged');
 }
 
-// Common service-valid portrait/landscape sizes keep their exact16 alignment
-// under the existing1MP cap, including a fourth role reference.
+// Common portrait/landscape sizes under the 1 MP cap are delivered exactly: sampled on the 32 grid
+// (720 -> 736, eight pixels of pad each side) and cut back, including with a fourth role reference.
 {
  const names=['layout.png','style.png','material.png','tiger.png'];
  const sizes=[{width:576,height:1250},{width:512,height:512},{width:768,height:384},{width:175,height:218}];
  for(const [width,height] of [[720,1280],[1280,720]]) {
   const graph=await buildUi(host21,names,sizes,['layout','style','style','asset'],{width,height,uiPreserveLayout:true,uiLayoutMode:'preserve',uiNativeEditPrompt:true,seed:10050506,randomSeed:false});
-  assert.equal(graph['6'].inputs.width,width);assert.equal(graph['6'].inputs.height,height);
-  assert.equal(graph['10'].inputs.width,width);assert.equal(graph['10'].inputs.height,height);
+  assert.equal(graph['6'].inputs.width,Math.ceil(width/32)*32);assert.equal(graph['6'].inputs.height,Math.ceil(height/32)*32);
+  assert.deepEqual(graph['12'].inputs,{image:['9',0],width,height,x:(Math.ceil(width/32)*32-width)/2,y:(Math.ceil(height/32)*32-height)/2});
+  assert.deepEqual(graph['11'].inputs.images,['12',0]);assert.equal(graph['10'],undefined);
   assert.equal(graph['7'].class_type,'SamplerCustom');assert.equal(graph['7'].inputs.cfg,1);
   assert.deepEqual(graph['7'].inputs.latent_image,['5',2]);
   assert.equal(Object.keys(graph['5'].inputs).filter(k=>k.startsWith('images.image_')).length,4);

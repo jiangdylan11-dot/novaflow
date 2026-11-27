@@ -15,6 +15,7 @@ const info={
  ImageScale:{input:{required:{...io('image','width','height'),upscale_method:[['lanczos']],crop:[['disabled','center']]}}},
  ImageScaleToTotalPixels:{input:{required:{...io('image','megapixels','resolution_steps'),upscale_method:[['lanczos']]}}},
  EmptyLatentImage:{input:{required:io('width','height','batch_size')}},
+ ImagePadForOutpaint:{input:{required:io('image','left','top','right','bottom','feathering')}},ImageCrop:{input:{required:io('image','width','height','x','y')}},
  SaveImage:{input:{required:io('images','filename_prefix')}},
  VAEEncode:{input:{required:io('pixels','vae')}},SetLatentNoiseMask:{input:{required:io('samples','mask')}},
  SolidMask:{input:{required:io('value','width','height')}},MaskComposite:{input:{required:io('destination','source','x','y','operation')}},
@@ -40,7 +41,14 @@ test('worker builds physical mask and samples untouched base latent at requested
 test('neutralization is optional and full-frame UI generation retains its existing graph',async()=>{
  const g=await build({}, {...options,uiNativeEdit:{...edit,neutralizeConditioning:false}});assert.equal(g['410'],undefined);assert.equal(g['411'],undefined);assert.deepEqual(g['5'].inputs['images.image_1'],g['400'].inputs.pixels);
  const full=await build({uiRunIntent:'style-transfer',uiLayoutMode:'preserve'},{taskProfile:'ui-design',referenceRoles:options.referenceRoles});
- assert.equal(full['400'],undefined);assert.equal(full['402'],undefined);assert.deepEqual(full['11'].inputs.images,['10',0]);
+ assert.equal(full['400'],undefined);assert.equal(full['402'],undefined);
+ // 720x1280 is the finished size: the screen is padded to the 32 grid (736x1280), never stretched, and the pad is cut off again.
+ assert.equal(full['200'],undefined,'a reference already at W / H is not rescaled');
+ assert.deepEqual(full['300'].inputs,{image:['100',0],left:8,top:0,right:8,bottom:0,feathering:0});
+ assert.deepEqual(full['5'].inputs['images.image_1'],['300',0]);
+ assert.deepEqual([full['6'].inputs.width,full['6'].inputs.height],[736,1280]);
+ assert.deepEqual(full['12'].inputs,{image:['9',0],width:720,height:1280,x:8,y:0});
+ assert.deepEqual(full['11'].inputs.images,['12',0]);assert.equal(full['10'],undefined,'no final resize under the pixel limit');
 });
 test('worker rejects stale base binding, invalid bounds, full-canvas edit, aspect mismatch and unmeasured sizes',async()=>{
  for(const patch of [{baseSourceId:'wrong'},{regions:[{x:-.1,y:0,width:.2,height:.2}]},{regions:[{x:1,y:0,width:1e-7,height:.2}]},{regions:[{x:0,y:0,width:1,height:1}]},{regions:Array(9).fill(edit.regions[0])},{fillColor:-1}])await assert.rejects(()=>build({}, {...options,uiNativeEdit:{...edit,...patch}}));
