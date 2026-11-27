@@ -2239,6 +2239,7 @@
     // 主体在整段里占过的范围：特效的画面以它为中心留空间
     // 按列、按行数实心的像素：零星的压缩噪点不算，一列 / 一行里够多才算主体
     const columns = new Uint32Array(w), rows = new Uint32Array(h)
+    const marks = []
     let counted = 0
     for (const canvas of decoded.frames) {
       if (!flat) break
@@ -2256,13 +2257,13 @@
         const near = edge.filter((p) => Math.hypot(p[0] - back[0], p[1] - back[1], p[2] - back[2]) < 40).length
         if (near < edge.length * 0.9) { flat = false; break }
       }
-      let filled = 0
+      let filled = 0, sumX = 0, sumY = 0, solidCount = 0, top = h, bottom = -1
       for (let y = 0, at = 0; y < h; y += 1) {
         for (let x = 0; x < w; x += 1, at += 4) {
           const far = Math.hypot(data[at] - back[0], data[at + 1] - back[1], data[at + 2] - back[2])
           const level = far <= 50 ? 0 : far >= 90 ? 150 : Math.round(150 * (far - 50) / 40)
           if (level) filled += 1
-          if (level === 150) { columns[x] += 1; rows[y] += 1 }
+          if (level === 150) { columns[x] += 1; rows[y] += 1; sumX += x; sumY += y; solidCount += 1; if (y < top) top = y; if (y > bottom) bottom = y }
           // 整套技能（keepLook）：这一帧原样留着，角色和它原来的纯色底都在。
           // 抠到黑底给模型看时，「换成黑底、去掉原角色」对它来说没什么可改的，原角色就常常留在结果里（2 次里 1 次）。
           if (!keepLook) {
@@ -2274,6 +2275,8 @@
       // 第一帧里主体占不到千分之五或占了大半：不是「纯色底上一个主体」，不做
       if (canvas === decoded.frames[0] && (filled < w * h * 0.005 || filled > w * h * 0.85)) { flat = false; break }
       context.putImageData(image, 0, 0)
+      // 这一帧主体的中心和个头：给模型看的只是标在这里的一个小点
+      marks.push(solidCount ? { x: sumX / solidCount, y: sumY / solidCount, r: Math.max(4, (bottom - top + 1) * 0.09) } : null)
       counted += 1
     }
     let x0 = w, y0 = h, x1 = -1, y1 = -1
@@ -2286,7 +2289,7 @@
     const moveFrame = bigMoveAt(frames)
     const head = moveFrame == null ? 0 : Math.max(0, moveFrame - 2)
     const lead = head >= frames.length * 0.15 && frames.length - head >= 8 ? head / frames.length : 0
-    if (lead) frames.splice(0, head)
+    if (lead) { frames.splice(0, head); marks.splice(0, head) }
     const box = flat && x1 >= x0 && y1 >= y0 ? { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } : { x: 0, y: 0, w, h }
     // 特效的画面：主体占「特效范围」那一份，四周留给特效；长边不超过 1280
     // 整套技能里分身要跳、要飞：至少按「很宽」留空间
@@ -2298,7 +2301,7 @@
     const scale = clamp(limit / Math.max(rawW, rawH), 0.25, Math.max(1, 640 / Math.max(rawW, rawH)))
     const stageW = Math.max(256, Math.round(rawW * scale / 16) * 16), stageH = Math.max(256, Math.round(rawH * scale / 16) * 16)
     const left = stageW / 2 - (box.x + box.w / 2) * scale, top = stageH / 2 - (box.y + box.h / 2) * scale
-    const staged = frames.map((frame) => {
+    const staged = frames.map((frame, index) => {
       const canvas = document.createElement('canvas')
       canvas.width = stageW
       canvas.height = stageH
@@ -2308,15 +2311,18 @@
       context.fillRect(0, 0, stageW, stageH)
       context.drawImage(frame, left, top, w * scale, h * scale)
       if (flat && !keepLook) {
-        // 2026-11-27 用户：角色周围的挖空不准（特效叠回去，角色边上露出一圈底）。模型会绕着剪影给主体留空，
-        // 留的空总比剪影大一圈。所以给它看的剪影往里收一圈（约画面短边的 0.6%；1.2% 用户看了说收多了）：它留的空就比角色小，
-        // 叠回去角色正好把空盖住。做法：剪影朝八个方向各挪一点、取最暗的。
-        const thin = Math.max(2, Math.round(Math.min(stageW, stageH) * 0.006))
-        context.globalCompositeOperation = 'darken'
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) {
-          context.drawImage(frame, left + dx * thin, top + dy * thin, w * scale, h * scale)
+        // 2026-11-27 用户：手都合上了，特效里留的空还是握法杖的姿势。模型看到完整的剪影就照着它把特效挖掉一块，
+        // 而且挖的那块不跟着角色动，事后怎么补都补不干净。所以不给它看剪影了，只在主体中心标一个小灰点：
+        // 它知道特效该在哪儿、什么时候动，出来的特效是完整的一层、没有空；主体由软件逐帧抠出来盖在上面。
+        const mark = marks[index]
+        context.fillStyle = '#000'
+        context.fillRect(0, 0, stageW, stageH)
+        if (mark) {
+          context.fillStyle = 'rgb(150, 150, 150)'
+          context.beginPath()
+          context.arc(left + mark.x * scale, top + mark.y * scale, mark.r * scale, 0, Math.PI * 2)
+          context.fill()
         }
-        context.globalCompositeOperation = 'source-over'
       }
       return canvas
     })
@@ -2411,6 +2417,8 @@
       }
       return pass(pass(input, 1, h, w), w, w, h)
     }
+    // 给模型看的是一个小点，不是剪影：特效里没有留给主体的空，整层都在主体身后，不用补、也没有「身前」那层
+    if (!state.motion || !state.motion.silhouette) return { back: frames.slice(), cutout, front: null }
     const ring = Math.max(2, Math.round(Math.min(w, h) * 0.02))
     const reach = Math.round(Math.min(w, h) * 0.16)
     const zoneCanvas = make(w, h), zoneContext = zoneCanvas.getContext('2d')

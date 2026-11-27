@@ -492,11 +492,12 @@ test('one generation per result: made small with room, delivered at the subject 
   assert.ok(runtime.includes('if (candidate.cut) { candidate.frames = softenEdges(candidate.frames); candidate.faded = true }'))
 })
 
-test('the silhouette the model sees is drawn in a little, so the hole it leaves is smaller than the subject', () => {
-  // 2026-11-27 用户：「这个挖空是不是不太准确」——特效叠回去，角色边上露出一圈底
-  assert.ok(runtime.includes('const thin = Math.max(2, Math.round(Math.min(stageW, stageH) * 0.006))'))
-  assert.ok(runtime.includes("context.globalCompositeOperation = 'darken'"))
-  assert.ok(runtime.includes('if (flat && !keepLook) {'))
+test('the model is shown a small dot at the subject, not its silhouette, so the effect has no hole', () => {
+  // 2026-11-27 用户：手都快合上了，遮罩还是握着法杖的那帧；补空也补不干净。模型照着剪影挖空，所以不给它看剪影
+  assert.ok(runtime.includes("marks.push(solidCount ? { x: sumX / solidCount, y: sumY / solidCount, r: Math.max(4, (bottom - top + 1) * 0.09) } : null)"))
+  assert.ok(runtime.includes('context.arc(left + mark.x * scale, top + mark.y * scale, mark.r * scale, 0, Math.PI * 2)'))
+  assert.ok(runtime.includes("if (!state.motion || !state.motion.silhouette) return { back: frames.slice(), cutout, front: null }"))
+  assert.ok(!runtime.includes("context.globalCompositeOperation = 'darken'"))
 })
 
 test('the motion clip handed to the model is encoded frame by frame, exactly as long as the source', () => {
