@@ -42,10 +42,31 @@ export function businessAssistantSelection(payload,{qwenBridgeEnabled=false}={})
   return {kind:'qwen'};
 }
 
-// The packaged trial may opt into only the two locally verified text tasks.
+// 特效's two local reads: one JPEG/PNG/WebP picture (aifx-material) or one short Chinese text (aifx-supplement).
+export const AIFX_QWEN_IMAGE_MAX_CHARS=Math.ceil(8*1024*1024/3)*4+64;
+export function aifxQwenRequest(payload) {
+  if(!payload || typeof payload!=='object' || Array.isArray(payload))return false;
+  const only=keys=>Object.keys(payload).every(key=>keys.includes(key));
+  const base=['requestId','purpose','assistantProvider','assistantModelId'];
+  if(payload.assistantProvider!=='local' || payload.assistantModelId!=='qwen3.5-9b-heretic')return false;
+  if(payload.requestId!==undefined && (typeof payload.requestId!=='string' || payload.requestId.length>128))return false;
+  if(payload.purpose==='aifx-supplement')
+    return only([...base,'supplement']) && typeof payload.supplement==='string' && Boolean(payload.supplement.trim())
+      && payload.supplement.length<=2000 && !/data:[a-z]+\//i.test(payload.supplement);
+  if(payload.purpose==='aifx-material')
+    return only([...base,'name','dataUrl']) && (payload.name===undefined || (typeof payload.name==='string' && payload.name.length<=120))
+      && typeof payload.dataUrl==='string' && payload.dataUrl.length<=AIFX_QWEN_IMAGE_MAX_CHARS
+      && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(payload.dataUrl);
+  return false;
+}
+
+// The packaged trial may opt into only the locally verified text tasks and 特效's two reads above.
 // Inspect the original request before any normalizer can discard attachments.
 export function qwenTextBusinessFailure(method,payload={}) {
   const unavailable={ok:false,errorCode:'qwen-business-text-only',error:'当前 Qwen 仅支持纯文字绘图、视频提示词优化和音频文字改写；图片或音视频素材分析尚未开放，本次未提交。'};
+  // 特效 also reads one style picture as a material entry, and translates its Chinese effect
+  // description. Both have a fixed shape; anything else in them is refused.
+  if(method==='describeArtStyle')return aifxQwenRequest(payload)?null:unavailable;
   if(method!=='optimizePrompt' && method!=='rewriteAudioPrompt')return unavailable;
   const artText=payload.surface==='art' && payload.purpose==='optimize' && payload.targetEngine==='qwen-2.1' && payload.qwenPromptMode==='txt2img';
   const h3Text=payload.surface==='animation' && payload.purpose==='minimax-h3-prompt-enhance' &&

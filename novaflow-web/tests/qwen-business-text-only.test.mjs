@@ -47,3 +47,26 @@ test('text-only scope requires explicit opt-in and leaves the production default
   const invalid=computePromptAssistantOptions({enableQwenBusinessBridge:'true',qwenBusinessTextOnly:'true'},{},[]);
   assert.equal(invalid.qwenBusinessBridge,false);assert.equal(invalid.qwenBusinessTextOnly,false);
 });
+// 特效's two local reads on the installed text-only node (2026-11-28): one picture read as a material
+// entry, one Chinese effect description translated. Nothing else rides on describeArtStyle.
+test('the text-only node also takes 特效 material reads and supplement translations, in their fixed shape only',async()=>{
+  const {aifxQwenRequest}=await import('../worker/src/local-model-selection.mjs');
+  const picture={...selected,requestId:'r1',purpose:'aifx-material',name:'reference.jpg',dataUrl:'data:image/jpeg;base64,QUFB'};
+  const words={...selected,requestId:'r2',purpose:'aifx-supplement',supplement:'蓝色火焰缠绕剑身'};
+  assert.equal(qwenTextBusinessFailure('describeArtStyle',picture),null);
+  assert.equal(qwenTextBusinessFailure('describeArtStyle',words),null);
+  for(const value of [{...picture,assistantModelId:'next'},{...picture,assistantProvider:'api'},{...picture,images:[{dataUrl:picture.dataUrl}]},
+    {...picture,dataUrl:'data:video/mp4;base64,AA=='},{...picture,dataUrl:'https://fixture.invalid/a.png'},{...picture,purpose:'style'},
+    {...picture,supplement:'x'},{...words,supplement:''},{...words,supplement:'看 data:image/png;base64,AA=='},{...words,dataUrl:picture.dataUrl},
+    {...words,artContext:{}},{...words,supplement:'字'.repeat(2001)}])
+    assert.equal(qwenTextBusinessFailure('describeArtStyle',value).errorCode,'qwen-business-text-only');
+  assert.equal(aifxQwenRequest(null),false);
+});
+test('a claimed 特效 read counts as the node own Qwen business task',async()=>{
+  const {isClaimedQwenTextBusinessTask}=await import('../worker/src/worker-core.mjs');
+  const cap='qwen3.5-9b-heretic-business-v1';
+  const task=action=>({id:'0f8fad5b-d9cb-469f-a165-70867728950e',status:'assigned',task_type:'prompt_assistant',model_id:cap,
+    parameters:{action,model_id:cap},references:[{name:'request.json',kind:'json'}]});
+  assert.equal(isClaimedQwenTextBusinessTask(task('describe-art-style')),true);
+  assert.equal(isClaimedQwenTextBusinessTask(task('reverse-image-prompt')),false);
+});

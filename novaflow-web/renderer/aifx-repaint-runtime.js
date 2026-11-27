@@ -1864,7 +1864,8 @@
     el.dataset.kind = kind || ''
     el.dataset.show = '1'
     clearTimeout(noticeTimer)
-    noticeTimer = setTimeout(() => { el.dataset.show = '' }, kind === 'error' ? 6000 : 4000)
+    // A long reason stays up long enough to be read through.
+    noticeTimer = setTimeout(() => { el.dataset.show = '' }, kind === 'error' ? Math.max(6000, text.length * 150) : 4000)
   }
 
   // Decode a clip into canvases once, so scrubbing and the compare view never
@@ -2652,7 +2653,8 @@
   // from elsewhere on the same runtime made the leaf read fail at once and the run fell back to the
   // picture path - no leaves at all. The run's own generation queues behind that job anyway, so
   // wait for it (asking again every 3 s, up to 10 minutes) instead of giving up.
-  const ASSISTANT_BUSY = new Set(['runtime-generation-busy', 'prompt-assistant-busy'])
+  // The node's local 9B on the GPU answers the same way while a generation runs or queues there.
+  const ASSISTANT_BUSY = new Set(['runtime-generation-busy', 'prompt-assistant-busy', 'qwen-gpu-generation-busy', 'qwen-gpu-worker-busy'])
   const ASSISTANT_BUSY_RETRY_MS = 3000
   const ASSISTANT_BUSY_WAIT_MS = 600000
   // While it waits, the page's queue notice says so (how many prompts the runtime still has) and
@@ -2740,19 +2742,30 @@
     if (/登录|积分|开通|结算|账单/.test(text)) return text
     return onlineFailureText
   }
-  // Local only. An online read must not enter this function.
-  const askAssistant = async (payload, timeoutMs) => {
+  // The local read says why it failed, in full (a node without the 9B, an old Foart 助手, a timeout).
+  const localFailureMessage = (result) => {
+    const text = String(result?.error || nestedResult(result).error || '').trim()
+    return text ? '本地材质识别失败：' + text : localFailureText
+  }
+  // Local only. An online read must not enter this function. It runs on the local 9B of a
+  // compute node (the page runtime sends it as that node's local text/picture business task).
+  // The read is a node task: it waits behind whatever that node is generating (measured 2026-11-28: a
+  // two-candidate run kept a read waiting 72 s), so the page waits up to 10 minutes, with the tile counting.
+  const LOCAL_READ_TIMEOUT_MS = 600000
+  const askAssistant = async (request, requestedTimeoutMs) => {
+    const timeoutMs = Math.max(requestedTimeoutMs || 0, LOCAL_READ_TIMEOUT_MS)
     const api = window.electronAPI
-    if (!api || typeof api.promptAssistantDescribeArtStyle !== 'function') return null
+    if (!api || typeof api.promptAssistantDescribeArtStyle !== 'function') return { ok: false, error: '本地模型通道不可用，请刷新网页后重试' }
+    const payload = { ...request, assistantSelectionScope: 'aifx-material', assistantProvider: 'local', assistantModelId: LOCAL_MATERIAL_MODEL }
     const started = Date.now()
     const key = 'aifx-' + payload.purpose
     let cancelled = false
     try {
       for (;;) {
         let timer = 0
-        const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), timeoutMs) })
-        const result = await Promise.race([api.promptAssistantDescribeArtStyle(payload), timeout]).finally(() => clearTimeout(timer))
-        if (!result || !ASSISTANT_BUSY.has(result.errorCode) || Date.now() - started > ASSISTANT_BUSY_WAIT_MS) return result
+        const timeout = new Promise(resolve => { timer = setTimeout(() => resolve({ ok: false, errorCode: 'local-timeout', error: '本地模型 ' + Math.round(timeoutMs / 60000) + ' 分钟内没有答完' }), timeoutMs) })
+        const result = await Promise.race([api.promptAssistantDescribeArtStyle({ ...payload, requestId: crypto.randomUUID() }), timeout]).finally(() => clearTimeout(timer))
+        if (!result || !ASSISTANT_BUSY.has(result.errorCode) || Date.now() - started > ASSISTANT_BUSY_WAIT_MS) return result || { ok: false, error: '本地模型没有返回结果' }
         const handoff = result.resourceHandoff || {}
         const ahead = Number(handoff.running) + Number(handoff.pending)
         window.NovaFlowQueueNotice?.wait(key, {
@@ -2825,7 +2838,7 @@
       return {
         read: null,
         quota: null,
-        error: isLocalMaterialModel(modelId) ? localFailureText : onlineFailureMessage(result),
+        error: isLocalMaterialModel(modelId) ? localFailureMessage(result) : onlineFailureMessage(result),
       }
     }
     const read = {
@@ -2955,6 +2968,8 @@
   // which is what every run used to get.
   const SUPPLEMENT_TIMEOUT_MS = 120000
   const supplementTranslations = new Map()
+  // Why the last translation failed, for the page notice of the run that asked.
+  let supplementFailure = ''
   const translateSupplement = (text) => {
     const supplement = String(text || '').trim()
     if (!supplement || !/[㐀-鿿]/.test(supplement)) return Promise.resolve(supplement)
@@ -2962,8 +2977,10 @@
       const job = (async () => {
         const result = await askAssistant({ purpose: 'aifx-supplement', supplement }, SUPPLEMENT_TIMEOUT_MS)
         const english = String(result && result.ok !== false && result.supplement || '').trim()
-        return english && !/[㐀-鿿]/.test(english) ? english : ''
-      })().catch(() => '')
+        if (english && !/[㐀-鿿]/.test(english)) return english
+        supplementFailure = String(result?.ok === false && result.error || '').trim() || '本地模型没有给出英文'
+        return ''
+      })().catch((error) => { supplementFailure = String(error?.message || '') || '本地模型没有给出英文'; return '' })
       supplementTranslations.set(supplement, job)
       // A failure is not remembered: the next run asks again.
       job.then((english) => { if (!english) supplementTranslations.delete(supplement) })
@@ -3186,6 +3203,13 @@
         refreshUi()
         referenceReads = reads.every(Boolean) ? reads : null
       }
+      // What the local model could not do this run is said on the page, not dropped silently.
+      const runNotices = [], noticeReasons = new Set()
+      if (references.length && !referenceReads) {
+        const failed = references.find((entry) => entry.materialState === 'failed')
+        runNotices.push('参考图材质没有读出来，本次把参考图直接交给生成模型')
+        noticeReasons.add(String(failed?.materialError || '').replace(/^本地材质识别失败：/, ''))
+      }
       // Read out as words, the references go through the style path and their pictures are not sent
       // at all. That needs every one read: one unread picture sends them all as pictures instead.
       const referencePicture = references.length > 0 && !referenceReads
@@ -3211,9 +3235,18 @@
         setStatus('翻译提示词补充', '')
         // A failed translation keeps the Chinese rather than dropping the request, and so does one
         // that lost or doubled a placeholder.
+        supplementFailure = ''
         const english = await stoppable(translateSupplement(toSay))
         const kept = (text) => (String(text).match(/REFMARK[0-9]+X/g) || []).sort().join()
         supplementEnglish = english && kept(english) === kept(toSay) ? english : toSay
+        if (supplementEnglish === toSay) {
+          runNotices.push('特效描述没有翻成英文，本次按中文原文生成')
+          noticeReasons.add(english ? '翻译丢了 @参考图' : supplementFailure || '本地模型没有给出英文')
+        }
+      }
+      if (runNotices.length) {
+        const why = [...noticeReasons].map((text) => text.replace(/[。.]+$/, '')).filter(Boolean)
+        showNotice(runNotices.join('；') + '。' + (why.length ? '原因：' + why.join('；') + '。' : ''), 'error')
       }
       supplementEnglish = unmark(supplementEnglish)
       // 图片加特效：话里的「图标」只是在说打在哪。模型听到 icon 会真画一个小图标出来（火球中心多出一个符号）

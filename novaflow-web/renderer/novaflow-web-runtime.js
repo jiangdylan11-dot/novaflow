@@ -436,6 +436,9 @@
   // local model or a paid provider when the selection is unavailable.
   async function selectedBusinessPrompt(action, payload = {}) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {ok:false,errorCode:'invalid-request',error:'请求格式不正确。'};
+    // 特效's local reads (the style picture as a material entry, the Chinese effect description in
+    // English) run on the local 9B of a node, as the same pooled task as 小桃's local text business.
+    if (payload.assistantSelectionScope === 'aifx-material' && payload.assistantProvider === 'local') return aifxLocalRead(action,payload);
     // 'aifx-material': the 特效 material reader keeps its own model choice (same list as 小桃)
     // and may only read a reference picture online. Everything else follows 小桃's choice.
     if (payload.assistantSelectionScope === 'aifx-material') {
@@ -614,6 +617,25 @@
   // Standalone text rewrite only. Never call this inside a multi-step tool operation.
   function incompleteSettlementMessage(receipt) {
     return `本次已扣 ${receipt.charged} 积分，另有 ${receipt.uncollected} 积分未结算。`;
+  }
+  async function aifxLocalRead(action,payload) {
+    const no=(errorCode,error)=>({ok:false,errorCode,error});
+    const keys=['requestId','name','purpose','dataUrl','supplement','assistantSelectionScope','assistantProvider','assistantModelId'];
+    if(action!=='describe-art-style'||Object.keys(payload).some(k=>!keys.includes(k))||payload.assistantModelId!=='qwen3.5-9b-heretic'||
+      !(payload.purpose==='aifx-material'?typeof payload.dataUrl==='string'&&payload.supplement===undefined:payload.purpose==='aifx-supplement'&&typeof payload.supplement==='string'&&payload.dataUrl===undefined))
+      return no('invalid-request','特效本地识别请求无效，本次未提交。');
+    const {assistantSelectionScope,...request}=payload;
+    if(typeof request.requestId!=='string'||!request.requestId)request.requestId=root.crypto.randomUUID();
+    const result=await localPromptAssistant(action,request);
+    if(result?.ok!==false)return result;
+    // Say what is missing in words a person can act on; the node's own refusal names Qwen's text-only scope.
+    const text=String(result.error||'');
+    const error=result.errorCode==='qwen-business-text-only'
+      ? '算力节点上的 Foart 助手版本较旧，还不能做特效本地识别；请更新 Foart 助手，或在识图模型里改选在线模型。'
+      : /支持该功能的 Qwen 节点|没有带本地模型的节点/.test(text)
+        ? '没有在线的本地模型节点；请打开 Foart 助手并开始共享，或在识图模型里改选在线模型。'
+        : text||'本地模型没有返回结果。';
+    return {...result,error};
   }
   async function selectedQwenStyleAnalysis(payload,selected,controller) {
     const no=(errorCode,error)=>({ok:false,errorCode,error});

@@ -144,7 +144,7 @@ export function isClaimedQwenTextBusinessTask(task) {
   const p=task?.parameters,refs=task?.references;
   return Boolean(task && QWEN_FOART_PLAN_ID.test(String(task.id||'')) && task.status==='assigned' &&
     task.task_type===PROMPT_ASSISTANT_TASK_TYPE && task.model_id===PROMPT_ASSISTANT_QWEN_BUSINESS_CAPABILITY &&
-    p?.model_id===PROMPT_ASSISTANT_QWEN_BUSINESS_CAPABILITY && ['optimize-prompt','rewrite-audio-prompt'].includes(p.action) &&
+    p?.model_id===PROMPT_ASSISTANT_QWEN_BUSINESS_CAPABILITY && ['optimize-prompt','rewrite-audio-prompt','describe-art-style'].includes(p.action) &&
     !p.assistant_tool_scope && Array.isArray(refs) && refs.length===1 && refs[0]?.name===PROMPT_ASSISTANT_REQUEST_FILE && refs[0]?.kind==='json');
 }
 // A plan task may report only deliberately selected, user-facing causes.

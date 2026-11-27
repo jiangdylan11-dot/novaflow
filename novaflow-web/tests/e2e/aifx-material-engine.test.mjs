@@ -75,7 +75,7 @@ function page({ withState = false, stored = {} } = {}) {
     document,
     electronAPI: {
       async promptAssistantDescribeArtStyle(payload) {
-        if (payload.assistantSelectionScope) {
+        if (payload.assistantProvider !== 'local') {
           calls.online.push(payload);
           return context.onlineReply ? context.onlineReply(payload) : { ok: false, error: 'unexpected online call' };
         }
@@ -194,7 +194,8 @@ test('a local failure does not go online', async () => {
   p.context.localReply = () => ({ ok: false, error: '本地 Flash 模型不可用', errorCode: 'flash-model-missing' });
   const found = await p.api.recognizeMaterial({}, image);
   assert.equal(found.read, null);
-  assert.match(found.error, /本地材质识别不可用/);
+  // The reason is said in full, not swapped for a generic line.
+  assert.equal(found.error, '本地材质识别失败：本地 Flash 模型不可用');
   assert.equal(p.calls.local.length, 1);
   assert.equal(p.calls.online.length, 0);
 });
@@ -417,4 +418,25 @@ test('several 风格库 picks are all materials: nothing read, nothing sent as a
   assert.equal(captured.strengthFor, '');
   assert.match(runtimeSource, /togglePreset\(preset\.id\)/);
   assert.doesNotMatch(runtimeSource, /state\.attribute\b/);
+});
+
+// 2026-11-28: the local reads go to a node's local 9B as a scoped business task (the old unscoped
+// call landed on the retired prompt-assistant route and failed at once), and a failure is said in full.
+test('local reads name the local 9B, and a failed translation says why', async () => {
+  const p = page();
+  await p.api.recognizeMaterial({}, image);
+  assert.equal(p.calls.local[0].assistantSelectionScope, 'aifx-material');
+  assert.equal(p.calls.local[0].assistantModelId, 'qwen3.5-9b-heretic');
+  p.context.localReply = () => ({ ok: false, errorCode: 'qwen-business-text-only', error: '算力节点上的 Foart 助手版本较旧' });
+  assert.equal(await p.api.translateSupplement('下缘不断滴落融水'), '');
+  assert.equal(p.calls.local.at(-1).assistantSelectionScope, 'aifx-material');
+  assert.equal(p.calls.local.at(-1).assistantProvider, 'local');
+  assert.match(runtimeSource, /noticeReasons\.add\(english \? '翻译丢了 @参考图' : supplementFailure/);
+  assert.match(runtimeSource, /showNotice\(runNotices\.join\('；'\) \+ '。' \+ \(why\.length \? '原因：'/);
+});
+
+test('the page runtime sends 特效 local reads to the pooled Qwen business route', () => {
+  assert.match(webRuntimeSource, /payload\.assistantSelectionScope === 'aifx-material' && payload\.assistantProvider === 'local'\) return aifxLocalRead\(action,payload\)/);
+  assert.match(webRuntimeSource, /const \{assistantSelectionScope,\.\.\.request\}=payload;[\s\S]{0,200}const result=await localPromptAssistant\(action,request\);/);
+  assert.match(webRuntimeSource, /result\.errorCode==='qwen-business-text-only'[\s\S]{0,120}请更新 Foart 助手/);
 });
