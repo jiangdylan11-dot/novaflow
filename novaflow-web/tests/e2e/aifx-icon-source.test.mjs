@@ -381,3 +381,21 @@ test('a drag over a slot turns its own dashed frame green, nothing is drawn outs
   assert.ok(runtime.includes('#${APP_ID} .aifx-dock .aifx-slots .is-drop-target::after { content: ""; position: absolute; inset: 0; border: 1px dashed ${AIFX_ACCENT};'))
   assert.ok(!runtime.includes('.is-drop-target { box-shadow'))
 })
+
+test('视频加特效 shows the model a grey silhouette and never the subject itself', () => {
+  // 2026-11-27 对照用户的参考视频：水浪里站着原角色。模型看得到角色、或听到 character，就会把人画进特效层
+  assert.ok(runtime.includes('const motionSilhouette = async () => {'))
+  assert.ok(runtime.includes('if (near < edge.length * 0.9) return null'), 'a busy backdrop keeps the original clip')
+  assert.ok(runtime.includes("? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName"))
+  const from = runtime.indexOf('  const motionPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
+  const motionPrompt = new Function(runtime.slice(from, to) + '; return motionPrompt')()
+  const text = motionPrompt('a huge wave surging up behind the character, then hitting the icon')
+  assert.ok(text.includes('surging up behind that spot, then hitting that spot'))
+  assert.ok(!/behind the character/.test(text))
+})
+
+test('a picture sentence never hands the model the word icon; 劈 picks the bolt from above', () => {
+  assert.ok(runtime.includes("if (state.icon) supplementEnglish = supplementEnglish.replace("))
+  assert.ok(runtime.includes("'the target')"))
+  assert.deepEqual(pick.pickIconMotion('一道闪电从上面劈中图标'), { route: 'lib', id: 'strike' })
+})

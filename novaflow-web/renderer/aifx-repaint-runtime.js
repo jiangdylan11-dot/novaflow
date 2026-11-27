@@ -2207,6 +2207,47 @@
     return recordClip(frames.frames, frames.width, frames.height, fps)
   }
 
+  /**
+   * 视频加特效给模型看的动作：主体变成一块灰色剪影、背景变黑。模型只要知道「什么时候、在哪动」，
+   * 看得到角色的样子它就会把角色也画进特效层（2026-11-27 水浪里站着原角色）。
+   * 只在背景是一种颜色（绿幕、纯色底）时做；背景杂的抠不干净，返回 null 用原视频。
+   */
+  const motionSilhouette = async () => {
+    const fps = SEQUENCE_FPS
+    const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
+    if (!decoded.frames.length) return null
+    const w = decoded.width, h = decoded.height
+    let back = null
+    for (const canvas of decoded.frames) {
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      const image = context.getImageData(0, 0, w, h)
+      const { data } = image
+      if (!back) {
+        // 背景色 = 第一帧四条边的中位色；四条边有一成以上不是这个颜色就不算纯色背景
+        const edge = []
+        const take = (x, y) => { const at = (y * w + x) * 4; edge.push([data[at], data[at + 1], data[at + 2]]) }
+        for (let x = 0; x < w; x += 4) { take(x, 0); take(x, h - 1) }
+        for (let y = 0; y < h; y += 4) { take(0, y); take(w - 1, y) }
+        const mid = (channel) => edge.map((p) => p[channel]).sort((a, b) => a - b)[edge.length >> 1]
+        back = [mid(0), mid(1), mid(2)]
+        const near = edge.filter((p) => Math.hypot(p[0] - back[0], p[1] - back[1], p[2] - back[2]) < 40).length
+        if (near < edge.length * 0.9) return null
+      }
+      let filled = 0
+      for (let at = 0; at < data.length; at += 4) {
+        const far = Math.hypot(data[at] - back[0], data[at + 1] - back[1], data[at + 2] - back[2])
+        const level = far <= 50 ? 0 : far >= 90 ? 150 : Math.round(150 * (far - 50) / 40)
+        if (level) filled += 1
+        data[at] = data[at + 1] = data[at + 2] = level
+        data[at + 3] = 255
+      }
+      // 第一帧里主体占不到千分之五或占了大半：不是「纯色底上一个主体」，不做
+      if (canvas === decoded.frames[0] && (filled < w * h * 0.005 || filled > w * h * 0.85)) return null
+      context.putImageData(image, 0, 0)
+    }
+    return recordClip(decoded.frames, w, h, fps)
+  }
+
   const referenceColour = (image) => {
     try {
       const size = 64
@@ -2828,6 +2869,8 @@
         supplementEnglish = english && kept(english) === kept(toSay) ? english : toSay
       }
       supplementEnglish = unmark(supplementEnglish)
+      // 图片加特效：话里的「图标」只是在说打在哪。模型听到 icon 会真画一个小图标出来（火球中心多出一个符号）
+      if (state.icon) supplementEnglish = supplementEnglish.replace(/\b(?:the|an|a|this|that)\s+(?:icon|symbol|logo|badge|picture|image|emblem)(?:'s)?\b/gi, 'the target')
       // 图片加特效、没放风格、话里也没说颜色：特效跟图自己的主色走，不出一片白
       if (supplementEnglish && !presets.length && !references.length) supplementEnglish += iconColourWords(state.supplement)
       const supplementText = unmark(marked)
@@ -2889,6 +2932,11 @@
         setStatus('按部分上色素材', assignmentText(assignment))
         partsClip = await stoppable(recolouredSource(assignment))
       }
+      let motionClip = null
+      if (state.motion && !partsClip) {
+        setStatus('准备动作', '把主体变成剪影，只让模型看动作。')
+        motionClip = await stoppable(motionSilhouette())
+      }
       setStatus('准备运行时', '正在准备生成环境。')
       await stoppable(client.ensureRuntime({ reason: 'aifx-restyle' }))
 
@@ -2899,8 +2947,10 @@
         setStatus('上传素材', state.source.fileName)
         state.source.uploadedName = partsClip
           ? await stoppable(client.uploadFile(partsClip, 'parts-' + state.source.fileName.replace(/\.[^.]+$/, '') + '.webm'))
+          : motionClip
+          ? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName.replace(/\.[^.]+$/, '') + '.webm'))
           : await stoppable(client.uploadFile(state.source.blob, state.source.fileName))
-        state.source.uploadedParts = Boolean(partsClip)
+        state.source.uploadedParts = Boolean(partsClip || motionClip)
         if (referencePicture) {
           for (const entry of references) {
             setStatus('上传参考图', entry.fileName)
@@ -2909,7 +2959,7 @@
         }
       }
       // A repainted clip is uploaded on every run; the plain source's name is kept for the next.
-      if (web || partsClip || state.source.uploadedParts || !state.source.uploadedName || (referencePicture && references.some((entry) => !entry.uploadedName))) await uploadInputs()
+      if (web || partsClip || motionClip || state.source.uploadedParts || !state.source.uploadedName || (referencePicture && references.some((entry) => !entry.uploadedName))) await uploadInputs()
 
       const label = presets.map((entry) => entry.label).join('+')
       const total = Math.max(1, Math.min(4, Math.round(state.candidateCount) || 1))
@@ -4214,6 +4264,7 @@
   // 没对上任何一条 = 直接画。元素（火 / 冰 / 雷 / 水）只在「击中 / 爆炸」这类里换成对应的动作。
   const ICON_INTENTS = [
     // 2026-11-27 用户：特效要和图标有关系、沿着图标轮廓来，比如在图标周围循环环绕的光、法阵、扩散光效
+    { words: /劈|落雷|雷击|天雷|打下来|从天而降/i, pick: 'strike' },
     { words: /环绕|围绕|绕着|绕圈|转圈|围着|orbit|around/i, pick: 'holy-twin' },
     { words: /法阵|魔法阵|magic circle/i, pick: 'magic' },
     { words: /扩散|脉冲|光潮|光波|一圈圈|spread|pulse/i, pick: 'holy-tide' },
@@ -4897,7 +4948,9 @@
   }
 
   const motionPrompt = (english, { material = '', pictures = 0 } = {}) => {
-    const say = String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing energy trail'
+    // 话里提到「角色 / 人物 / 图标」只是在说位置：换成「那个位置」，模型听到 character 就会画一个人出来
+    const say = (String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing energy trail')
+      .replace(/\b(?:the|a|an|his|her|its|their)\s+(?:main\s+|moving\s+)?(?:character|hero|heroine|figure|person|player|man|woman|girl|boy|warrior|general|fighter|monster|creature|icon|symbol)(?:'s)?\b/gi, 'that spot')
     // 风格：读成文字的材质直接写进去；按图片送的就点名 <Picture N>（只当材质参考，不出现在画面里）
     const names = Array.from({ length: Math.max(0, Math.min(4, pictures)) }, (_, index) => '<Picture ' + (index + 1) + '>')
     const look = names.length
@@ -4910,7 +4963,7 @@
       '',
       'retention_analysis: <Video 1>: partially_preserved - the trajectory, speed and timing of the motion, the framing and the fixed camera are kept; the character, anything it holds and the background are replaced by pure black.',
       '',
-      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn, and the place where it stood stays empty black. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
       '',
       'overall_soundscape: Silent.',
       '',
