@@ -627,12 +627,17 @@
   // scaled down past it with the aspect kept.
   const MAX_GENERATION_SIDE = 1024
 
-  function generationSize(width, height) {
+  // A redo that needs a larger canvas (an effect cut by the frame gets more room at the same pixel
+  // scale, not a smaller effect) may ask for more, up to this.
+  const MAX_ROOM_SIDE = 1536
+
+  function generationSize(width, height, maxSide) {
     const w = roundToMultiple(width, 640)
     const h = roundToMultiple(height, 640)
     const longest = Math.max(w, h)
-    if (longest <= MAX_GENERATION_SIDE) return { width: w, height: h }
-    const scale = MAX_GENERATION_SIDE / longest
+    const limit = Math.min(MAX_ROOM_SIDE, Math.max(MAX_GENERATION_SIDE, Math.round(Number(maxSide) || 0)))
+    if (longest <= limit) return { width: w, height: h }
+    const scale = limit / longest
     return { width: roundToMultiple(w * scale, 640), height: roundToMultiple(h * scale, 640) }
   }
 
@@ -1061,7 +1066,7 @@
     }
     const referenceCount = referenceImages.length
     const motionReference = String(options.motionReference || '').trim()
-    const { width, height } = generationSize(options.width, options.height)
+    const { width, height } = generationSize(options.width, options.height, options.maxSide)
     const steps = Math.max(1, Math.round(Number(options.steps) || DEFAULT_STEPS))
     const seed = Math.round(Number(options.seed) || 0)
     const timing = timingFor(options.durationSec)

@@ -2226,7 +2226,7 @@
   const SUBJECT_IN_SKILL = /分身|幻影|化身|替身|残影|残像|复制|克隆|clone|double|doppel|afterimage|copy|copies/i
   const skillShowsSubject = (sentence) => SUBJECT_IN_SKILL.test(String(sentence || ''))
 
-  const motionSilhouette = async ({ keepLook = false, room = 1 } = {}) => {
+  const motionSilhouette = async ({ keepLook = false, room = 1, limit = 1280 } = {}) => {
     const fps = SEQUENCE_FPS
     const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
     if (!decoded.frames.length) return null
@@ -2289,7 +2289,8 @@
     // room < 1：上一版被切了，重做时主体再缩小一些，四周多留空间
     const share = clamp(Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9), keepLook ? 0.28 : 1) * room, 0.14, 0.9)
     const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share
-    const scale = clamp(1280 / Math.max(rawW, rawH), 0.25, Math.max(1, 640 / Math.max(rawW, rawH)))
+    // 画面长边不超过 limit（平时 1280；重做要更大的画布时到 1536）
+    const scale = clamp(limit / Math.max(rawW, rawH), 0.25, Math.max(1, 640 / Math.max(rawW, rawH)))
     const stageW = Math.max(256, Math.round(rawW * scale / 16) * 16), stageH = Math.max(256, Math.round(rawH * scale / 16) * 16)
     const left = stageW / 2 - (box.x + box.w / 2) * scale, top = stageH / 2 - (box.y + box.h / 2) * scale
     const staged = frames.map((frame) => {
@@ -3110,6 +3111,9 @@
         const stageSize = state.motion && state.motion.canvas
           ? { width: state.motion.canvas.w, height: state.motion.canvas.h }
           : { width: state.source.width, height: state.source.height }
+        // 重做（上一版被切）：画布本身做大，主体和特效的像素大小基本不变，多出来的是四周的留白。
+        // 第一次重做长边到 1280，第二次到 1536；老的算力节点不认这个设置，就还是按 1024 出。
+        const maxSide = attempt === 1 ? 1280 : attempt >= 2 ? 1536 : undefined
         const stageLead = state.motion ? Number(state.motion.lead) || 0 : 0
         const stageDuration = state.source.duration * (1 - stageLead)
         const common = {
@@ -3119,6 +3123,7 @@
           lifecycleClause: currentLifecycleClause(),
           width: stageSize.width,
           height: stageSize.height,
+          maxSide,
           durationSec: stageDuration,
         }
         if (twoStep) {
@@ -3160,6 +3165,7 @@
           strength: currentStrength(),
           width: stageSize.width,
           height: stageSize.height,
+          maxSide,
           // The clip's own length decides how many frames H3 samples and how
           // fast the result plays back, so a 0.7s effect stays a 0.7s effect.
           durationSec: stageDuration,
@@ -3199,7 +3205,7 @@
           if (state.abort.signal.aborted) throw new Error('AI 特效生成已取消')
           setStatus('生成中', '这一版特效超出了范围被切，加大留白重做（第 ' + attempt + ' 次）')
           if (state.motion && motionClip) {
-            const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement), room: Math.pow(0.72, attempt) }))
+            const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement), room: Math.pow(0.72, attempt), limit: attempt >= 2 ? 1536 : 1280 }))
             if (staged) {
               motionClip = staged.blob
               state.motion.canvas = staged.canvas

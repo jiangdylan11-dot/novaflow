@@ -384,7 +384,7 @@ test('a drag over a slot turns its own dashed frame green, nothing is drawn outs
 
 test('视频加特效 shows the model a grey silhouette and never the subject itself', () => {
   // 2026-11-27 对照用户的参考视频：水浪里站着原角色。模型看得到角色、或听到 character，就会把人画进特效层
-  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false, room = 1 } = {}) => {'))
+  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false, room = 1, limit = 1280 } = {}) => {'))
   assert.ok(runtime.includes('if (near < edge.length * 0.9) { flat = false; break }'), 'a busy backdrop keeps the original clip')
   assert.ok(runtime.includes("? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName"))
   const from = runtime.indexOf('  const motionPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
@@ -480,11 +480,19 @@ test('a whole skill is staged on the clip own backdrop with the widest room', ()
 test('a result cut by the frame is redone with more room, and only then faded at the edges', () => {
   // 2026-11-27 用户：「如果我要求的是不被切呢。想要完整的呢？」
   assert.ok(runtime.includes('for (let attempt = 1; attempt <= 2 && candidate.cut; attempt += 1) {'))
-  assert.ok(runtime.includes('room: Math.pow(0.72, attempt)'))
+  assert.ok(runtime.includes('room: Math.pow(0.72, attempt), limit: attempt >= 2 ? 1536 : 1280'))
   // 用户：「不能因为完整，故意把特效做小了」——重做只加留白，描述不改
   assert.ok(runtime.includes('const supplementEnglish = firstEnglish'))
   assert.ok(!runtime.includes('COMPACT_WORDS'))
   assert.ok(!runtime.includes('is compact and stays in the middle'))
   assert.ok(runtime.includes('if (candidate.cut) { candidate.frames = softenEdges(candidate.frames); candidate.faded = true }'))
   assert.ok(runtime.includes("' · 超出范围'"))
+})
+
+test('a redo grows the canvas instead of shrinking the subject', () => {
+  // 2026-11-27 用户：「不能因为完整，故意把特效做小了」
+  assert.ok(runtime.includes('const maxSide = attempt === 1 ? 1280 : attempt >= 2 ? 1536 : undefined'))
+  const workflow = readFileSync(new URL('../../renderer/aifx-restyle.workflow.js', import.meta.url), 'utf8')
+  assert.ok(workflow.includes('const MAX_ROOM_SIDE = 1536'))
+  assert.ok(workflow.includes('generationSize(options.width, options.height, options.maxSide)'))
 })
