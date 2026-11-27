@@ -535,7 +535,9 @@ test('层次: the effect crossing the subject lower half goes in front of it, th
   // 2026-11-27 用户：「我看猴子怎么一直在前面」
   // 谁在前由特效描述决定，生成区不加选项
   assert.ok(!runtime.includes('data-action="wrap"'))
-  assert.ok(runtime.includes('if (effectStaysBehind(state.supplement)) return { back: frames.slice(), cutout, front: null, frontKeyed: null }'))
+  // 2026-11-28 用户：还是一个特效，遮罩逐帧挖在这一份里，不分成两组
+  assert.ok(runtime.includes('const behind = effectStaysBehind(state.supplement)'))
+  assert.ok(runtime.includes('return { back: holed, cutout: null, front: null, frontKeyed: null }'))
   const from = runtime.indexOf('const EFFECT_WRAPS')
   const stays = new Function(runtime.slice(from, runtime.indexOf('}', runtime.indexOf('const effectStaysBehind')) + 1) + '; return effectStaysBehind')()
   assert.equal(stays('一条水龙缠绕着角色盘旋而上'), false)

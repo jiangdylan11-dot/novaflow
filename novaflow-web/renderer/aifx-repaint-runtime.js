@@ -2432,38 +2432,41 @@
     if (!state.motion || !state.motion.silhouette) {
       // 2026-11-27 用户：猴子怎么一直在前面。环绕类的特效要和角色前后穿插：
       // 特效经过主体下半身的那一段盖在主体前面（从腰线往下渐渐盖上），上半段留在身后。「全在身后」时不做。
-      if (effectStaysBehind(state.supplement)) return { back: frames.slice(), cutout, front: null, frontKeyed: null }
-      const client = CLIENT()
-      const front = [], frontKeyed = []
-      let some = false
+      // 2026-11-28 用户：「之前是一个特效啊，只不过是遮罩做顺序不太对罢了」。还是一个特效、盖在角色上面：
+      // 该在角色身后的地方，按这一帧抠出来的角色在特效里挖空（遮罩逐帧跟着动作走）。
+      // 环绕类只挖腰线以上（腰线以下的特效留着，盖在角色前面）；描述是身后 / 脚下 / 光晕这类就整个角色都挖。
+      const behind = effectStaysBehind(state.supplement)
+      const holed = []
       for (let index = 0; index < total; index += 1) {
+        const frame = frames[index]
         const mask = masks[index]
         let top = -1, bottom = -1
         for (let y = 0; y < h && top < 0; y += 1) for (let x = 0; x < w; x += 1) if (mask[y * w + x]) { top = y; break }
         for (let y = h - 1; y >= 0 && bottom < 0; y -= 1) for (let x = 0; x < w; x += 1) if (mask[y * w + x]) { bottom = y; break }
-        const frame = frames[index]
-        if (top < 0 || bottom <= top || !(frame.naturalWidth || frame.width)) { front.push(null); frontKeyed.push(null); continue }
-        const scaleY = H / h
-        const line = (top + (bottom - top) * 0.55) * scaleY, soft = Math.max(4, (bottom - top) * 0.08 * scaleY)
-        const over = make(W, H)
-        const context = over.getContext('2d')
+        if (top < 0 || bottom <= top || !(frame.naturalWidth || frame.width)) { holed.push(frame); continue }
+        const hole = make(W, H)
+        const holeContext = hole.getContext('2d')
+        holeContext.drawImage(cutout[index], 0, 0)
+        if (!behind) {
+          const scaleY = H / h
+          const line = (top + (bottom - top) * 0.55) * scaleY, soft = Math.max(4, (bottom - top) * 0.08 * scaleY)
+          holeContext.globalCompositeOperation = 'destination-in'
+          const ramp = holeContext.createLinearGradient(0, line, 0, line + soft)
+          ramp.addColorStop(0, 'rgba(0, 0, 0, 1)')
+          ramp.addColorStop(1, 'rgba(0, 0, 0, 0)')
+          holeContext.fillStyle = ramp
+          holeContext.fillRect(0, 0, W, H)
+        }
+        holeContext.globalCompositeOperation = 'source-in'
+        holeContext.fillStyle = '#000'
+        holeContext.fillRect(0, 0, W, H)
+        const out = make(W, H)
+        const context = out.getContext('2d')
         context.drawImage(frame, 0, 0, W, H)
-        // 只留主体身上、腰线以下的那一块
-        context.globalCompositeOperation = 'destination-in'
-        const ramp = context.createLinearGradient(0, line, 0, line + soft)
-        ramp.addColorStop(0, 'rgba(0, 0, 0, 0)')
-        ramp.addColorStop(1, 'rgba(0, 0, 0, 1)')
-        context.fillStyle = ramp
-        context.fillRect(0, 0, W, H)
-        context.drawImage(cutout[index], 0, 0)
-        front.push(over)
-        // 画板上用抠成透明的这一份盖上去（黑底相加盖不住主体）
-        let keyed = null
-        try { keyed = client && typeof client.keyFrameToRgba === 'function' ? client.keyFrameToRgba(over, {}) : null } catch (_) { keyed = null }
-        frontKeyed.push(keyed)
-        some = true
+        context.drawImage(hole, 0, 0)
+        holed.push(out)
       }
-      return { back: frames.slice(), cutout, front: some ? front : null, frontKeyed: some ? frontKeyed : null }
+      return { back: holed, cutout: null, front: null, frontKeyed: null }
     }
     const ring = Math.max(2, Math.round(Math.min(w, h) * 0.02))
     const reach = Math.round(Math.min(w, h) * 0.16)
