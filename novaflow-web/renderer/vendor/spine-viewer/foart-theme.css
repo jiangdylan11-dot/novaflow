@@ -59,11 +59,14 @@ button:disabled, select:disabled, input:disabled { cursor: default; opacity: .4;
 .danger-button { color: var(--danger); }
 .danger-button:hover:not(:disabled) { background: #302020; }
 .button-row { gap: 6px; margin-top: 0; }
-.drop-zone { min-height: 88px; gap: 8px; padding: 12px 6px; border: 1px dashed #454545; border-radius: 6px; background: #202020; cursor: pointer; }
-.drop-zone::before { content: '+'; color: #bdbdbd; font: 30px/1 Arial, sans-serif; }
-.drop-zone strong { color: #bdbdbd; font-size: 12px; font-weight: 400; }
+/* The upload well reads like every 工具 page's (novaflow-ui-theme 2.13): 88 tall,
+   1px #4b4b4b dash on #212121, 7px corners, a thin 18px plus over 13/500 text;
+   the mouse or a held file turns the dash #1EA672 on #262626, at once. */
+.drop-zone { display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; height: 88px; min-height: 88px; gap: 7px; padding: 0 10px; border: 1px dashed #4b4b4b; border-radius: 7px; background: #212121; cursor: pointer; transition: none; }
+.drop-zone::before { content: ''; flex: none; width: 18px; height: 18px; background: linear-gradient(#b9b9b9, #b9b9b9) center / 100% 1.5px no-repeat, linear-gradient(#b9b9b9, #b9b9b9) center / 1.5px 100% no-repeat; }
+.drop-zone strong { color: #b9b9b9; font-size: 13px; font-weight: 500; line-height: 20px; }
 .drop-zone span { display: none; }
-.drop-zone.drag-over { border-color: #1ea672; background: #1b3027; box-shadow: none; }
+.drop-zone:hover, .drop-zone.drag-over { border-color: #1ea672; background: #262626; box-shadow: none; }
 select {
   min-height: 30px;
   border-radius: 6px;

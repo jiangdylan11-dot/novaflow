@@ -42732,7 +42732,8 @@
     dropzone.style.setProperty("border-style", "dashed", "important");
     ["top", "right", "bottom", "left"].forEach((side) => dropzone.style.setProperty(`border-${side}-color`, borderColor, "important"));
     dropzone.style.setProperty("background-color", background, "important");
-    dropzone.style.setProperty("transition", "background-color 120ms ease-out, border-color 120ms ease-out", "important");
+    // No fade: the well answers the mouse at once, like 视频's 首帧 tile.
+    dropzone.style.setProperty("transition", "none", "important");
   }
 
   function applyNovaflowToolsTransparentDragChrome(node) {

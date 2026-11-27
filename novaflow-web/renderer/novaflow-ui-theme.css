@@ -2499,3 +2499,31 @@ html body .nf-as-ref[data-drop="1"]::after {
   background: rgba(38, 38, 38, 0.92) !important;
   color: #e9e9e9 !important;
 }
+
+/* 2.13 One 工具 upload well on every tool page (PNG 压缩, JPG 压缩, PNG 去黑,
+   图片格式转换, MP4 压缩, 视频格式转换, SPINE 图集转换; SPINE 查看器 matches in
+   its own page's foart-theme.css): at rest a 1px #4b4b4b dash on #212121,
+   7px corners; under the mouse it answers like 视频's 首帧 tile - the dash
+   turns #1EA672 on #262626, at once, nothing else changes (no brightening,
+   no lighter overlay, no fade). The spec-drawn wells read the two vars; the
+   repeated never-matching id lifts the rule above each tool's own id rules. */
+html body :is(.nf-mp4-upload, .nf-prb-upload, .nf-vfc-upload, .nf-saw-upload, [data-novaflow-tools-upload-zone="1"], #nf-tool-well#nf-tool-well#nf-tool-well) {
+  border-style: dashed !important;
+  border-width: 1px !important;
+  border-color: #4b4b4b;
+  border-radius: 7px !important;
+  background-color: #212121;
+  background-image: none !important;
+  filter: none !important;
+  transition: none !important;
+  cursor: pointer !important;
+}
+html body :is(.nf-mp4-upload, .nf-prb-upload, .nf-vfc-upload, .nf-saw-upload, [data-novaflow-tools-upload-zone="1"], #nf-tool-well#nf-tool-well#nf-tool-well):not(:disabled):hover {
+  --nf-dz-bd: #1ea672;
+  --nf-dz-bg: #262626;
+  border-color: #1ea672 !important;
+  background-color: #262626 !important;
+}
+html body :is(.nf-mp4-upload, .nf-prb-upload, .nf-vfc-upload, .nf-saw-upload, [data-novaflow-tools-upload-zone="1"], #nf-tool-well#nf-tool-well#nf-tool-well)::after {
+  content: none !important;
+}
