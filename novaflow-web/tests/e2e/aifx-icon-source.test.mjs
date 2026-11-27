@@ -107,7 +107,7 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(text, /leaving the screen pure black\./)
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
-  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures }) }"))
+  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures, moveAt: state.motion.moveAt, seconds: state.source.duration }) }"))
   // a style goes in with the motion (2026-11-27): words name the material, pictures are named <Picture N> and kept out of frame
   const styled = motionPrompt('a slash trail', { material: 'made of cracked blue ice.' })
   assert.ok(styled.includes('only a visual effect remains: a slash trail. Material and look of the effect: made of cracked blue ice. The effect follows'))
@@ -435,4 +435,18 @@ test('an empty slot answers the mouse the way 视频 first-frame box does: its d
   // 2026-11-27 用户：特效版块没有鼠标反馈
   assert.ok(runtime.includes('#${APP_ID} .aifx-dock .aifx-slot-add:hover::before { border-color: ${AIFX_ACCENT}; }'))
   assert.ok(runtime.includes('#${APP_ID} .aifx-dock .nf-upload-dropzone.aifx-reference-zone.aifx-material-add:hover { border-color: ${AIFX_ACCENT} !important; }'))
+})
+
+test('a skill effect is shifted so that it starts on the big move of the clip', () => {
+  // 2026-11-27 用户的红色后空翻：能量球在翻之前就升起来了。告诉模型时刻不可靠（2 次里 1 次略晚），量出来再挪
+  const from = runtime.indexOf('  const bigMoveAt = (frames) => {'), mid = runtime.indexOf('  /** 一版特效从第几帧开始亮')
+  assert.ok(from > 0 && mid > from)
+  assert.ok(runtime.includes('if (state.motion) candidate.offset = alignToMove(frames, state.motion.moveAt)'))
+  assert.ok(runtime.includes('if (state.motion && candidate.offset != null) state.motion.offset = candidate.offset'))
+  // only later, and never so far that the end of the effect falls off the clip
+  assert.ok(runtime.includes('return Math.max(0, Math.min(wanted, frames.length - 1 - span.last))'))
+  const from2 = runtime.indexOf('  const motionPrompt = '), to2 = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
+  const motionPrompt = new Function(runtime.slice(from2, to2) + '; return motionPrompt')()
+  assert.ok(motionPrompt('an orb', { moveAt: 0.55, seconds: 2.4 }).includes('the big move happens about 55 percent of the way through (around 1.3 seconds in)'))
+  assert.ok(!motionPrompt('an orb', { moveAt: 0.05 }).includes('big move happens'))
 })

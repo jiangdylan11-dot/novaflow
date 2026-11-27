@@ -2268,6 +2268,7 @@
     for (let y = 0; y < h; y += 1) if (rows[y] > counted * w * 0.004) { if (y < y0) y0 = y; y1 = y }
     // 背景杂的抠不出主体：整幅画面当主体，给模型看的还是原视频
     const frames = flat ? decoded.frames : (await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })).frames
+    const moveAt = bigMoveAt(frames)
     const box = flat && x1 >= x0 && y1 >= y0 ? { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } : { x: 0, y: 0, w, h }
     // 特效的画面：主体占「特效范围」那一份，四周留给特效；长边不超过 1280
     const share = clamp(Number(state.reach) || 0.6, 0.2, 0.9)
@@ -2290,7 +2291,67 @@
       canvas: { w: stageW, h: stageH },
       // 原视频在特效画面里的位置（占画面的比例），画板把原视频垫在这个位置
       place: { x: left / stageW, y: top / stageH, w: w * scale / stageW, h: h * scale / stageH },
+      // 大动作发生在片子的哪儿（0–1，没有明显动作时是 null）
+      moveAt,
     }
+  }
+
+  /** 一帧缩成 48×48 的亮度。 */
+  const tinyLuma = (frame, size = 48) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    context.fillStyle = '#000'
+    context.fillRect(0, 0, size, size)
+    context.drawImage(frame, 0, 0, size, size)
+    const { data } = context.getImageData(0, 0, size, size)
+    const out = new Float32Array(size * size)
+    for (let i = 0; i < out.length; i += 1) out[i] = Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2])
+    return out
+  }
+  /**
+   * 视频里大动作发生的时刻（0–1）：相邻帧差得最多的那一段，取它起头和最猛处的中点。
+   * 录屏会有重复帧（差是 0），所以每帧的「动得多少」取前后三帧里最大的。
+   */
+  const bigMoveAt = (frames) => {
+    if (!frames || frames.length < 6) return null
+    const small = frames.map((frame) => tinyLuma(frame))
+    const raw = small.map((now, index) => {
+      if (!index) return 0
+      const before = small[index - 1]
+      let sum = 0
+      for (let i = 0; i < now.length; i += 1) sum += Math.abs(now[i] - before[i])
+      return sum / now.length
+    })
+    const moved = raw.map((value, index) => Math.max(raw[index - 1] || 0, value, raw[index + 1] || 0))
+    let peak = 0
+    for (let index = 1; index < moved.length; index += 1) if (moved[index] > moved[peak]) peak = index
+    if (moved[peak] < 0.6) return null
+    let onset = peak
+    while (onset > 0 && moved[onset - 1] > moved[peak] * 0.35) onset -= 1
+    return ((onset + peak) / 2) / (frames.length - 1)
+  }
+  /** 一版特效从第几帧开始亮、到第几帧还亮着：{ first, last }，全黑时是 null。 */
+  const effectSpan = (frames) => {
+    let first = -1, last = -1
+    frames.forEach((frame, index) => {
+      const luma = tinyLuma(frame)
+      let lit = 0
+      for (let i = 0; i < luma.length; i += 1) if (luma[i] > 40) lit += 1
+      if (lit > luma.length * 0.003) { if (first < 0) first = index; last = index }
+    })
+    return first < 0 ? null : { first, last }
+  }
+  /**
+   * 特效该整体往后挪几帧，起手才落在大动作那一下上。只往后挪（特效出早了是常见的毛病），
+   * 而且尾巴不能被片尾切掉：最多挪到特效最后一帧正好落在片尾。
+   */
+  const alignToMove = (frames, moveAt) => {
+    if (moveAt == null || !frames || frames.length < 4) return 0
+    const span = effectSpan(frames)
+    if (!span) return 0
+    const wanted = Math.round(moveAt * (frames.length - 1)) - span.first
+    return Math.max(0, Math.min(wanted, frames.length - 1 - span.last))
   }
 
   const referenceColour = (image) => {
@@ -2984,6 +3045,7 @@
         motionClip = staged ? staged.blob : null
         state.motion.canvas = staged ? staged.canvas : null
         state.motion.place = staged ? staged.place : null
+        state.motion.moveAt = staged ? staged.moveAt : null
       }
       setStatus('准备运行时', '正在准备生成环境。')
       await stoppable(client.ensureRuntime({ reason: 'aifx-restyle' }))
@@ -3115,6 +3177,8 @@
         // 这一版是在哪个画面里做的：素材垫在画面的哪一块（换了「特效范围」以后老结果还按它自己的摆）
         const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null
         const candidate = { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        // 视频加特效：量出这一版特效起手的那一帧，整体挪到大动作那一下上
+        if (state.motion) candidate.offset = alignToMove(frames, state.motion.moveAt)
         state.candidates.push(candidate)
         // Show the first one the moment it lands rather than leaving the canvas
         // empty while the rest render.
@@ -3123,6 +3187,7 @@
           state.result = result
           state.resultFrames = frames
           state.playhead = 0
+          if (state.motion) state.motion.offset = candidate.offset || 0
           syncPreviewMode()
           refreshUi()
           drawPreview()
@@ -3277,6 +3342,7 @@
     state.result = candidate.result
     state.resultFrames = candidate.frames
     state.playhead = 0
+    if (state.motion && candidate.offset != null) state.motion.offset = candidate.offset
     syncPreviewMode()
     renderCandidates()
     // The strip is the memory of what was tried: picking a candidate puts its
@@ -5040,7 +5106,9 @@
     return !total || dark / total >= 0.8
   }
 
-  const motionPrompt = (english, { material = '', pictures = 0 } = {}) => {
+  const motionPrompt = (english, { material = '', pictures = 0, moveAt = null, seconds = 0 } = {}) => {
+    // 大动作发生在片子的哪儿（0–1）：量出来的，直接告诉模型，不让它一开场就放特效
+    const when = moveAt == null || !(moveAt > 0.12) ? '' : ' In <Video 1> the big move happens about ' + Math.round(moveAt * 100) + ' percent of the way through' + (seconds > 0 ? ' (around ' + (moveAt * seconds).toFixed(1) + ' seconds in)' : '') + '. Before that moment the screen is completely black with no glow, no orb and no sparks at all; the effect is released exactly at that moment and plays out after it.'
     // 话里提到「角色 / 人物 / 图标」只是在说位置：换成「那个位置」，模型听到 character 就会画一个人出来
     const say = (String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing energy trail')
       .replace(/\b(?:the|a|an|his|her|its|their)\s+(?:main\s+|moving\s+)?(?:character|hero|heroine|figure|person|player|man|woman|girl|boy|warrior|general|fighter|monster|creature|icon|symbol)(?:'s)?\b/gi, 'that spot')
@@ -5056,7 +5124,7 @@
       '',
       'retention_analysis: <Video 1>: partially_preserved - the trajectory, speed and timing of the motion, the framing and the fixed camera are kept; the character, anything it holds and the background are replaced by pure black.',
       '',
-      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn. The effect is free to cover that place, pass in front of it or burst out of its middle, exactly as the effect description says: no hole and no empty silhouette is left there, and the size of the effect is the size the description asks for (small stays small). Even at its biggest the whole effect fits inside the frame with a clear band of empty black along the top, bottom, left and right edges: nothing touches the edges of the frame and nothing is cut off by them; a huge effect still leaves that band of black. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn. The effect is free to cover that place, pass in front of it or burst out of its middle, exactly as the effect description says: no hole and no empty silhouette is left there, and the size of the effect is the size the description asks for (small stays small). Even at its biggest the whole effect fits inside the frame with a clear band of empty black along the top, bottom, left and right edges: nothing touches the edges of the frame and nothing is cut off by them; a huge effect still leaves that band of black. While <Subject 1> in <Video 1> is still, the screen stays pure black. ' + when + ' At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -5070,7 +5138,7 @@
     // 风格库 / 参考图读成的材质：一个对象带 material，或者是风格库里某一项的 id
     const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
     const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
-    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures }) }
+    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures, moveAt: state.motion.moveAt, seconds: state.source.duration }) }
   }
 
   const MODES = [
