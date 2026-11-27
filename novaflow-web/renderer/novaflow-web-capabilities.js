@@ -4789,6 +4789,18 @@
     // RGB is identical and no pixel gets more transparent - nothing can turn
     // brighter. 灵猴 red.webp (96 levels): 643 → 426 KB at 100, RGB equal.
     // A lossless page (VP8L) holds exact pixels and goes through the PNG path.
+    //
+    // One exception to "colour is kept": a page written at a much higher colour
+    // quality than this tool writes today (before 2026-11-27 a glow page that
+    // failed the margin gate at every rung shipped at Q95). Its decoded pixels
+    // are close to the source, so it runs the normal colour path as well, and
+    // that result is taken only when it is at most WEBP_RECOLOUR_GAIN of the
+    // alpha-only result (same alpha levels on both sides, so the gain is colour
+    // alone) - a page already near Q80 gains a few percent at best
+    // and keeps its colour bytes (a second lossy pass for nothing). 灵猴
+    // icon_blue_x3 (Q95, 2.38 MB): alpha only 2.29 MB, recoloured 1.27 MB; in
+    // the viewer the margin differs by 1-2 levels from the Q95 page.
+    const WEBP_RECOLOUR_GAIN = 0.8;
     function riffChunks(bytes) {
       const chunks = [];
       let at = 12;
@@ -4813,7 +4825,8 @@
     async function recompressWebpPage(codec, image, alphaQuality) {
       const original = image.bytes instanceof Uint8Array ? image.bytes : Uint8Array.from(image.bytes);
       const before = await codec.decode(original);
-      const kept = (warning) => ({ data: original, width: before.width, height: before.height, encoding: 'webp-kept', alphaQuality: null, warning });
+      const pixels = new Uint8Array(before.data);
+      const kept = (warning) => ({ data: original, width: before.width, height: before.height, pixels, encoding: 'webp-kept', alphaQuality: null, warning });
       if (image.webpKind === 'opaque') return kept(image.sourceName + '：WebP 没有透明通道，保留原文件');
       if (!roundsAlphaUp(alphaQuality)) return kept(image.sourceName + '：已是 WebP，强度 0 不再压缩，保留原文件');
       const quantized = quantizeAlphaUp(before.data, alphaLevels(alphaQuality));
@@ -4837,7 +4850,7 @@
         }
       }
       if (data.length >= original.length) return kept(image.sourceName + '：已经是这个强度或更小，保留原文件');
-      return { data, width: before.width, height: before.height, encoding: 'webp-alpha', alphaQuality, warning: '' };
+      return { data, width: before.width, height: before.height, pixels, encoding: 'webp-alpha', alphaQuality, warning: '' };
     }
 
     /** Lossy with the asked alpha levels, read back; alpha exact instead if a sample moved more than one level step or a transparent pixel stopped being transparent. */
@@ -4945,21 +4958,33 @@
           });
           continue;
         }
+        // A lossy WebP page: the alpha-only result first (colour bytes kept). A
+        // page with alpha whose Alpha mode is known then also runs the normal
+        // colour path on its decoded pixels, see WEBP_RECOLOUR_GAIN below.
+        let webpPage = null;
+        const pushWebpPage = () => {
+          if (webpPage.warning) warnings.push(webpPage.warning);
+          convertedImages.push({
+            sourceName: image.sourceName, fileName: image.outputName, format: 'webp', bytes: webpPage.data, width: webpPage.width, height: webpPage.height,
+            size: webpPage.data.length, sourceAlphaMode: image.pma === null ? 'unknown' : image.pma ? 'pma' : 'straight', pma: image.pma,
+            rgbaVerified: false, alphaVerified: true, transparentRgbVerified: false, encoding: webpPage.encoding, quality: null, alphaQuality: webpPage.alphaQuality
+          });
+        };
         if (image.webpKind && image.webpKind !== 'lossless') {
           if (!codec) codec = await loadCodec();
-          const page = await recompressWebpPage(codec, image, encodeOptions.alphaQuality);
-          if (page.warning) warnings.push(page.warning);
-          convertedImages.push({
-            sourceName: image.sourceName, fileName: image.outputName, format: 'webp', bytes: page.data, width: page.width, height: page.height,
-            size: page.data.length, sourceAlphaMode: image.pma === null ? 'unknown' : image.pma ? 'pma' : 'straight', pma: image.pma,
-            rgbaVerified: false, alphaVerified: true, transparentRgbVerified: false, encoding: page.encoding, quality: null, alphaQuality: page.alphaQuality
-          });
-          continue;
+          webpPage = await recompressWebpPage(codec, image, encodeOptions.alphaQuality);
+          if (image.webpKind !== 'alpha' || image.pma === null || encodeOptions.mode === 'lossless') { pushWebpPage(); continue; }
+          stopIfAsked();
         }
+        const warningsBefore = warnings.length;
         let width;
         let height;
         let rgba;
-        if (image.webpKind === 'lossless') {
+        if (webpPage) {
+          width = webpPage.width;
+          height = webpPage.height;
+          rgba = webpPage.pixels;
+        } else if (image.webpKind === 'lossless') {
           // Lossless WebP holds the exact pixels, like a PNG.
           if (!codec) codec = await loadCodec();
           const exact = await codec.decode(image.bytes);
@@ -4998,7 +5023,8 @@
           } else {
             let pmaLossy = null;
             if (image.pma === true && encodeOptions.mode !== 'lossless') {
-              const over = countOverAlpha(rgba);
+              // A decoded lossy page always has a little colour over its alpha (its own ringing): not a sign of a straight page.
+              const over = webpPage ? 0 : countOverAlpha(rgba);
               if (over) warnings.push(image.sourceName + '：原图含超出 Alpha 的颜色（' + over + ' 像素），不是预乘图，预乘项目里可能有杂边');
               // PMA, lossy: exact keeps the margin black; read back and bound the
               // ringing. Climb the ladder while the margin is over the limit, and
@@ -5051,6 +5077,15 @@
               if (image.pma === null) warnings.push(image.sourceName + '：atlas 未标记原图 Alpha，已无损保留 RGBA；不改变预乘状态，体积可能较大');
             }
           }
+        }
+
+        if (webpPage) {
+          if (data.length > webpPage.data.length * WEBP_RECOLOUR_GAIN) {
+            warnings.length = warningsBefore;
+            pushWebpPage();
+            continue;
+          }
+          warnings.push(image.sourceName + '：原 WebP 的颜色档位偏高，已按 Q' + quality + ' 重编颜色');
         }
 
         convertedImages.push({

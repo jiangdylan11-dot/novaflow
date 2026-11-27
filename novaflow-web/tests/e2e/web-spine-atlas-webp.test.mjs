@@ -328,6 +328,20 @@ const isWebp = (bytes) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4))
   const bad = await again(100, Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13));
   ok(!bad.ok && /不是有效的 WebP/.test(bad.error), 'a broken .webp says so: ' + bad.error);
 
+  // A page written at a much higher colour quality (the old Q95 glow pages) gets its colour re-encoded too;
+  // the Q80 page above keeps its colour bytes, because a second pass would gain next to nothing.
+  const NOISY = 160;
+  const noisyRaw = straightPage(NOISY);
+  for (let i = 0; i < noisyRaw.length; i += 4) { noisyRaw[i] = (i * 37) % 251; noisyRaw[i + 1] = (i * 91) % 239; noisyRaw[i + 2] = (i * 53) % 241; }
+  const noisyPma = premultiply(noisyRaw);
+  const noisyAtlas = MODERN_ATLAS.replace('size: 32,32', `size: ${NOISY},${NOISY}`);
+  const rich = await convert({ atlases: [{ fileName: 'fx.atlas', text: noisyAtlas }], images: [image(makePng({ width: NOISY, height: NOISY, raw: noisyPma }))], options: { preset: 'clarity', strength: 100 } });
+  equal(rich.images[0].quality >= 95, true, 'the first pass is a Q95 page');
+  const recoloured = await convert({ atlases: [{ fileName: 'fx.atlas', text: rich.atlases[0].text }], images: [{ fileName: 'fx.webp', bytes: Array.from(rich.images[0].bytes), outputFormat: 'webp', alphaMode: 'pma' }], options: { preset: 'compact', strength: 100 } });
+  equal([recoloured.ok, recoloured.images[0].encoding, recoloured.images[0].quality <= 95, recoloured.images[0].size <= rich.images[0].size * 0.8], [true, 'pma-compatible', true, true], `a Q95 WebP page is re-encoded through the colour path (${rich.images[0].size} -> ${recoloured.images[0].size}): ` + recoloured.error);
+  ok(recoloured.warnings.some((w) => /颜色档位偏高/.test(w)) && !recoloured.warnings.some((w) => /超出 Alpha/.test(w)), 'and says so, without calling its own ringing a straight page: ' + JSON.stringify(recoloured.warnings));
+  ok(['webp-alpha', 'webp-kept'].includes(re.images[0].encoding), 'while the Q80 page kept its colour bytes: ' + re.images[0].encoding);
+
   // A JPG page from an earlier conversion rides along unchanged; the slider does not touch it.
   const jpgBytes = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 16, 1, 2, 3, 0xff, 0xd9);
   const jpgAtlas = webpAtlas.replace('fx.webp', 'fx.jpg');
