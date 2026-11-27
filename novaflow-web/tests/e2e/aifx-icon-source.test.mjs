@@ -146,7 +146,7 @@ test('a generated layer can be trimmed out, stored and sent on; a picture\'s mot
   assert.match(runtime, /const trim = trimSequence\(sheets\)\s+const out = trim \? trim\.frames : sheets/)
   // names that go into a project are ASCII and never start with novaflow / nf
   assert.match(runtime, /\.replace\(\/\^\(novaflow\|nf\)\[_-\]\*\/i, ''\) \|\| 'effect'/)
-  assert.match(runtime, /editor\.receiveEffectFrames\(files, \{ name \}\)/)
+  assert.ok(runtime.includes('editor.receiveEffectFrames(files, { name, write: fresh })'))
   const editor = readFileSync(path.join(renderer, 'spine-skeleton-editor.js'), 'utf8')
   assert.match(editor, /receiveEffectFrames: async \(files, options = \{\}\) => \{/)
   assert.match(editor, /frameCardsReset\('sequence'\)\s+state\.leftOpen = 'sequence'/)
@@ -260,7 +260,7 @@ test('the input slots take drops: files and resource rows, with a highlight and 
   assert.ok(runtime.includes("light(slot.el)"))
   // only the 风格 box keeps its own file handler: bound to every dropzone, a picture dropped on 底图 was added as a 风格 as well
   assert.ok(runtime.includes("for (const dropzone of Array.from(root.querySelectorAll('[data-style-zone]'))) {"))
-  assert.ok(runtime.includes('.is-drop-target { box-shadow: 0 0 0 1px ${AIFX_ACCENT}'))
+  assert.ok(runtime.includes('.is-drop-target::after { content: ""; position: absolute; inset: 0; border: 1px dashed ${AIFX_ACCENT};'))
   // the mode whose slot took the drop decides how a video is used
   assert.ok(runtime.includes('if (state.mode !== wanted) setMode(wanted)'))
   for (const notice of ['「底图」格要一张图片', '「视频」格要一段视频或一组序列帧', '「风格」格要图片', '生成出来的特效层是黑底特效，请放到「特效换风格」里']) assert.ok(runtime.includes(notice), notice)
@@ -348,4 +348,36 @@ test('effects around the picture follow its outline: 环绕 / 法阵 / 扩散 / 
   assert.ok(runtime.includes("pick.outline = pick.route === 'lib' && !pick.user && (ai.archetype === 'frame' || OUTLINE_PICKS.includes(pick.id))"))
   assert.ok(runtime.includes('if (icon.pick.outline) return tint ? { denoise: 0.4, tint } : { denoise: 0.4, desaturate: 0 }'))
   assert.ok(runtime.includes('if (styled) return icon.pick.outline ? { denoise: 0.4 } : {}'))
+})
+
+test('the run progress and 任务中止 live in the dock second row, not on top of the board', () => {
+  // 2026-11-27 用户：「这个进度条怎么还在上面」
+  const dockRow = runtime.indexOf('<div class="aifx-dock-row aifx-dock-row2">')
+  const progress = runtime.indexOf('data-preview-progress hidden')
+  const board = runtime.indexOf('<section class="aifx-preview-wrap">')
+  assert.ok(dockRow > 0 && progress > dockRow && progress - dockRow < 200, 'progress is the first thing in the dock second row')
+  assert.ok(!runtime.slice(board, runtime.indexOf('</section>', board)).includes('data-preview-progress'), 'nothing of it is left on the board')
+  assert.ok(runtime.includes('#${APP_ID} .aifx-dock .aifx-dock-row2[data-busy="1"] > .aifx-dock-note { visibility: hidden; }'))
+})
+
+test('errors and results are said in a page notice; the line on top of the board is only the empty-state hint', () => {
+  // 2026-11-27 用户：报错的位置很奇怪，怎么在上面（压在模式页签后面读不全）
+  assert.ok(runtime.includes('<div class="aifx-notice" data-aifx-notice role="status" aria-live="polite"></div>'))
+  assert.ok(runtime.includes("put(refs.previewStatus.style, 'display', hasPixels || state.source ? 'none' : '')"))
+  assert.ok(runtime.includes("state.status === '出错了' ? 'error' : 'ok')"))
+})
+
+test('送到骨骼动画 works with no project open: one is made and the frames are written into its animation', () => {
+  // 2026-11-27 用户：点击送入骨骼动画没什么用，如何才能真正使用
+  assert.ok(runtime.includes('const fresh = !editor.loaded()'))
+  assert.ok(runtime.includes("const made = await editor.newProject(name, { operation: 'replace' })"))
+  assert.ok(runtime.includes('const done = await editor.receiveEffectFrames(files, { name, write: fresh })'))
+  const editor = readFileSync(new URL('../../renderer/spine-skeleton-editor.js', import.meta.url), 'utf8')
+  assert.ok(editor.includes("if (state.anim) { state.mode = 'animate'; state.frame = 0; await writeSequence(); written = true; refresh() }"))
+})
+
+test('a drag over a slot turns its own dashed frame green, nothing is drawn outside the slot', () => {
+  // 2026-11-27 用户：拖入绿框显示不全；各版块统一成美工那样，虚线变绿
+  assert.ok(runtime.includes('#${APP_ID} .aifx-dock .aifx-slots .is-drop-target::after { content: ""; position: absolute; inset: 0; border: 1px dashed ${AIFX_ACCENT};'))
+  assert.ok(!runtime.includes('.is-drop-target { box-shadow'))
 })

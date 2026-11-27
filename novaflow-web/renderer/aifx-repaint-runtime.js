@@ -1172,21 +1172,22 @@
       .aifx-preview-status-detail:empty { display: none; }
       /* A run's progress sits under its status line, the bar and a square stop as the other docks have. */
       .aifx-preview-status { flex-wrap: wrap; }
-      .aifx-preview-progress {
-        flex: 0 0 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 10px;
-        pointer-events: auto;
-      }
-      .aifx-preview-progress[hidden] { display: none; }
+      .aifx-notice { position: absolute; z-index: 20; left: 50%; top: 56px; transform: translateX(-50%); max-width: min(680px, calc(100% - 40px)); padding: 7px 12px; border-radius: 8px; background: rgba(28, 28, 28, 0.96); border: 1px solid #3a3a3a; color: #cfcfcf; font-size: 12px; line-height: 18px; white-space: normal; text-align: center; pointer-events: none; opacity: 0; transition: opacity 0.15s; }
+      .aifx-notice[data-show="1"] { opacity: 1; }
+      .aifx-notice[data-kind="ok"] { color: #8ff0c7; }
+      .aifx-notice[data-kind="error"] { color: #fca5a5; border-color: #5a2a2a; }
+      /* 2026-11-27 用户：进度条不该在画板顶上。和视频、美工的生成区一样：在生成区第二行，
+         文字在上、一条 1px 的线在下，「任务中止」在这一行右端；生成时它顶替那行说明，行高不变。 */
+      #${APP_ID} .aifx-dock .aifx-dock-row2 { position: relative; }
+      #${APP_ID} .aifx-dock .aifx-dock-progress { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 4px; }
+      #${APP_ID} .aifx-dock .aifx-dock-progress[hidden] { display: none; }
+      #${APP_ID} .aifx-dock .aifx-dock-row2[data-busy="1"] > .aifx-dock-note { visibility: hidden; }
+      #${APP_ID} .aifx-dock .aifx-dock-progress-head { position: relative; height: 18px; display: flex; align-items: center; padding-right: 72px; box-sizing: border-box; font-size: 11px; line-height: 15px; color: #7a7a7a; white-space: nowrap; overflow: hidden; }
       .aifx-preview-progress-track {
-        flex: 0 1 360px;
-        width: 360px;
-        height: 3px;
-        border-radius: 2px;
-        background: rgba(255, 255, 255, 0.12);
+        flex: none;
+        width: 100%;
+        height: 1px;
+        background: #2d2d2d;
         overflow: hidden;
       }
       .aifx-preview-progress-fill {
@@ -1196,13 +1197,19 @@
         transition: width 0.3s ease;
       }
       #${APP_ID} .aifx-preview-progress-cancel {
-        flex: 0 0 auto;
+        position: absolute;
+        right: 0;
+        top: 0;
         width: auto;
-        min-width: 24px;
-        height: 24px;
-        min-height: 24px;
-        padding: 0 10px;
-        font-size: 12px;
+        min-width: 18px;
+        height: 18px;
+        min-height: 18px;
+        max-height: 18px;
+        padding: 0 8px;
+        margin: 0;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 16px;
         white-space: nowrap;
         border-radius: 5px;
         border: 1px solid rgba(239, 68, 68, 0.55) !important;
@@ -1509,7 +1516,8 @@
       /* 画板背景同视频版块：一整块 #242424，不要点阵 */
       body.novaflow-aifx-open #${APP_ID}.is-open .aifx-main::before { background: #242424 !important; }
       /* 拖到格子上时亮一圈绿边（上传框和已经放了东西的格子都一样） */
-      #${APP_ID} .aifx-dock .aifx-slots .is-drop-target { box-shadow: 0 0 0 1px ${AIFX_ACCENT}, 0 0 0 3px rgba(30, 166, 114, 0.25) !important; }
+      #${APP_ID} .aifx-dock .aifx-slots .is-drop-target { position: relative; }
+      #${APP_ID} .aifx-dock .aifx-slots .is-drop-target::after { content: ""; position: absolute; inset: 0; border: 1px dashed ${AIFX_ACCENT}; border-radius: 8px; pointer-events: none; z-index: 4; box-sizing: border-box; }
       .aifx-res-card[draggable="true"] { -webkit-user-drag: element; }
       .aifx-resources {
         position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
@@ -1595,13 +1603,10 @@
           <section class="aifx-preview-wrap">
             <canvas class="aifx-preview-grid" data-preview-grid></canvas>
             <canvas class="aifx-preview-canvas" data-preview></canvas>
+            <div class="aifx-notice" data-aifx-notice role="status" aria-live="polite"></div>
             <div class="aifx-preview-status" data-preview-status data-tone="idle" role="status" aria-live="polite" aria-atomic="true">
               <span class="aifx-preview-status-title" data-preview-status-title>等待素材</span>
               <span class="aifx-preview-status-detail" data-preview-status-detail>上传一段黑底特效动画，或载入内置模板。</span>
-              <div class="aifx-preview-progress" data-preview-progress hidden>
-                <div class="aifx-preview-progress-track"><div class="aifx-preview-progress-fill" data-preview-progress-fill></div></div>
-                <button class="aifx-preview-progress-cancel" data-action="cancel-generate" type="button" title="任务中止" aria-label="任务中止">任务中止</button>
-              </div>
             </div>
           </section>
           <div class="aifx-modes" data-modes>
@@ -1646,6 +1651,10 @@
               <button class="aifx-primary" data-action="generate" type="button">生成特效</button>
             </div>
             <div class="aifx-dock-row aifx-dock-row2">
+              <div class="aifx-dock-progress" data-preview-progress hidden>
+                <div class="aifx-dock-progress-head"><span data-dock-progress-text></span><button class="aifx-preview-progress-cancel" data-action="cancel-generate" type="button" title="任务中止" aria-label="任务中止">任务中止</button></div>
+                <div class="aifx-preview-progress-track"><div class="aifx-preview-progress-fill" data-preview-progress-fill></div></div>
+              </div>
               <div class="aifx-dock-note"><span data-template-detected></span><span data-effect-type></span><span data-aifx-material-credit></span><span data-aifx-material-settlement></span></div>
               <span class="aifx-board-nudge aifx-hidden" data-board-nudge hidden>
                 <button type="button" data-board-nudge-step="-1" title="特效整体提前 1 帧">提前</button>
@@ -1830,7 +1839,22 @@
   const setStatus = (status, detail) => {
     state.status = (window.NovaFlowNeutralText || String)(status)
     state.detail = (window.NovaFlowNeutralText || String)(detail || '')
+    // 2026-11-27 用户：报错怎么在上面（压在模式页签那一行、读不全）。出错和「已…」这类结果用页面通知说，
+    // 样子和动画版块自己的通知一样；画板顶上那一行不再放任何状态、进度或报错。
+    if (state.status === '出错了' || /^已/.test(state.status) || /^已导出/.test(state.detail)) {
+      showNotice([state.status === '出错了' ? '' : state.status, state.detail.replace(/^AI 特效：/, '')].filter(Boolean).join('：') || state.status, state.status === '出错了' ? 'error' : 'ok')
+    }
     refreshUi()
+  }
+  let noticeTimer = 0
+  const showNotice = (text, kind) => {
+    const el = state.refs && state.refs.notice
+    if (!el || !text) return
+    el.textContent = text
+    el.dataset.kind = kind || ''
+    el.dataset.show = '1'
+    clearTimeout(noticeTimer)
+    noticeTimer = setTimeout(() => { el.dataset.show = '' }, kind === 'error' ? 6000 : 4000)
   }
 
   // Decode a clip into canvases once, so scrubbing and the compare view never
@@ -5056,6 +5080,7 @@
     refs.previewStatus = root.querySelector('[data-preview-status]')
     refs.previewStatusTitle = root.querySelector('[data-preview-status-title]')
     refs.previewStatusDetail = root.querySelector('[data-preview-status-detail]')
+    refs.notice = root.querySelector('[data-aifx-notice]')
     refs.previewProgress = root.querySelector('[data-preview-progress]')
     refs.previewProgressFill = root.querySelector('[data-preview-progress-fill]')
     root.querySelector('[data-action="cancel-generate"]')?.addEventListener('click', cancelGenerate)
@@ -5382,11 +5407,15 @@
       // banner: once there is something on the canvas it gets out of the way.
       const hasPixels = frameCount() > 0
       // ... except a failure: with frames on the canvas an error would otherwise never be seen.
-      put(refs.previewStatus.style, 'display', hasPixels && !state.isGenerating && statusText !== '出错了' ? 'none' : '')
+      // 只在画板还空着时用（居中的引导语）；有素材以后进度在生成区、报错走页面通知
+      put(refs.previewStatus.style, 'display', hasPixels || state.source ? 'none' : '')
       putAttr(refs.previewStatus, 'data-tone', statusText === '出错了' ? 'warning' : 'idle')
       putAttr(refs.previewStatus, 'title', [statusText, detailText].filter(Boolean).join(' · '))
     }
     put(refs.previewProgress, 'hidden', !state.isGenerating)
+    if (refs.previewProgress && refs.previewProgress.parentElement) refs.previewProgress.parentElement.setAttribute('data-busy', state.isGenerating ? '1' : '0')
+    const progressText = refs.previewProgress && refs.previewProgress.querySelector('[data-dock-progress-text]')
+    if (progressText) put(progressText, 'textContent', [statusText, detailText].filter(Boolean).join(' · '))
     if (refs.previewProgressFill) {
       put(refs.previewProgressFill.style, 'width', (clamp(Number(state.progress) || 0, 0, 1) * 100).toFixed(1) + '%')
     }
@@ -5941,10 +5970,14 @@
     const client = CLIENT()
     if (!candidate || !entry || !state.result || !client) throw new Error('AI 特效：先点开一个生成结果')
     const host = window.NovaFlowSkeletonEditor
-    const editor = host && typeof host.api === 'function' ? host.api() : null
-    if (!editor || typeof editor.receiveEffectFrames !== 'function' || !editor.loaded()) {
-      throw new Error('AI 特效：先在「动画」里打开一个骨骼工程，再把特效送过去')
+    let editor = host && typeof host.api === 'function' ? host.api() : null
+    if (!editor && host && typeof host.ready === 'function') {
+      setStatus('送到骨骼动画', '正在打开骨骼动画…')
+      editor = await host.ready()
     }
+    if (!editor || typeof editor.receiveEffectFrames !== 'function') throw new Error('AI 特效：骨骼动画没有加载出来，请刷新页面后重试')
+    // 2026-11-27 用户：点了没用（动画里没开工程就只报错）。没有工程就为这段特效新建一个，并直接写进动画，过去就能播
+    const fresh = !editor.loaded()
     const frames = state.result.frames
     const shift = state.motion ? Number(state.motion.offset) || 0 : 0
     const sheets = await sequenceSheets(frames, { transparent: true, shift, client, say: (index) => setStatus('送到骨骼动画', '正在准备序列帧 ' + (index + 1) + '/' + frames.length) })
@@ -5958,9 +5991,14 @@
     for (let index = 0; index < out.length; index += 1) {
       files.push(new File([await pngBytes(out[index])], name + '_' + String(index + 1).padStart(digits, '0') + '.png', { type: 'image/png' }))
     }
-    const done = await editor.receiveEffectFrames(files, { name })
-    setStatus('已送到骨骼动画', done.count + ' 张透明序列帧在「' + done.folder + '」，到「动画 → 序列帧添加」点写入动画。'
-      + (trim ? '画面裁到 ' + trim.w + '×' + trim.h + '，左上角在原画面的 (' + trim.x + ', ' + trim.y + ')。' : ''))
+    if (fresh) {
+      const made = await editor.newProject(name, { operation: 'replace' })
+      if (!made || !editor.loaded()) throw new Error('AI 特效：没能在骨骼动画里新建工程，请到「动画」里新建或导入一个工程后再送')
+    }
+    const done = await editor.receiveEffectFrames(files, { name, write: fresh })
+    setStatus('已送到骨骼动画', fresh
+      ? '动画里新建了工程「' + name + '」，' + done.count + ' 帧特效已经写进动画：点左侧「动画」就能播放、接着做。'
+      : done.count + ' 帧特效已放进当前工程的图片「' + done.folder + '」并勾好：点左侧「动画」，在「序列帧添加」里点「写入动画」。')
     return done
   }
 

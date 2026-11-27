@@ -15791,8 +15791,14 @@
       frameCardsReset('sequence')
       state.leftOpen = 'sequence'
       refresh()
-      status(`AI 特效送来 ${names.length} 张序列帧，已放进「${folder}」并勾好：在「序列帧添加」里点「写入动画」`, 'ok')
-      return { folder, count: names.length, names }
+      // 为这段特效新建的工程：直接写进动画，过来就能播
+      let written = false
+      if (options.write) {
+        if (!state.anim) state.anim = Object.keys(state.json.animations || {})[0] || ''
+        if (state.anim) { state.mode = 'animate'; state.frame = 0; await writeSequence(); written = true; refresh() }
+      }
+      if (!written) status(`AI 特效送来 ${names.length} 张序列帧，已放进「${folder}」并勾好：在「序列帧添加」里点「写入动画」`, 'ok')
+      return { folder, count: names.length, names, written }
     },
     /** 外壳点 iframe 外面的遮罩：编辑器里开着的下拉框关掉 */
     closeDropdown: () => ddClose(),
