@@ -2316,8 +2316,28 @@
       }
       return canvas
     })
+    // 2026-11-27 用户：镂空和帧对不太上。这段给模型看的动作以前是「实时录屏」录出来的，每帧停多久看浏览器当时忙不忙，
+    // 录出来比原视频长一截（2.44 秒录成 2.52 秒），模型按它做的特效就和原视频慢慢错开。
+    // 现在逐帧编码、每帧的时间写死：整段正好是原视频（去掉片头后）的时长。编码器不可用时才退回录屏。
+    const seconds = state.source.duration * (1 - lead)
+    const exactFps = seconds > 0 ? staged.length / seconds : fps
+    let blob = null, ext = 'webm'
+    try {
+      await loadTemplateMaker()
+      const encoder = window.NovaFlowFxMp4
+      if (encoder && await encoder.supported(stageW, stageH, exactFps)) {
+        const bytes = await encoder.encode({
+          width: stageW, height: stageH, fps: exactFps, count: staged.length,
+          frameAt: async (index) => staged[index].getContext('2d', { willReadFrequently: true }).getImageData(0, 0, stageW, stageH).data,
+        })
+        blob = new Blob([bytes], { type: 'video/mp4' })
+        ext = 'mp4'
+      }
+    } catch (error) { console.warn('[Foart aifx] exact motion clip failed, recording instead', error) }
+    if (!blob) blob = await recordClip(staged, stageW, stageH, fps)
     return {
-      blob: await recordClip(staged, stageW, stageH, fps),
+      blob,
+      ext,
       canvas: { w: stageW, h: stageH },
       // 原视频在特效画面里的位置（占画面的比例），画板把原视频垫在这个位置
       place: { x: left / stageW, y: top / stageH, w: w * scale / stageW, h: h * scale / stageH },
@@ -3046,11 +3066,12 @@
         setStatus('按部分上色素材', assignmentText(assignment))
         partsClip = await stoppable(recolouredSource(assignment))
       }
-      let motionClip = null
+      let motionClip = null, motionExt = 'webm'
       if (state.motion && !partsClip) {
         setStatus('准备动作', skillShowsSubject(state.supplement) ? '抠出主体，让模型照着它画分身。' : '把主体变成剪影，只让模型看动作。')
         const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement) }))
         motionClip = staged ? staged.blob : null
+        motionExt = staged ? staged.ext : 'webm'
         state.motion.canvas = staged ? staged.canvas : null
         state.motion.place = staged ? staged.place : null
         state.motion.lead = staged ? staged.lead : 0
@@ -3066,7 +3087,7 @@
         state.source.uploadedName = partsClip
           ? await stoppable(client.uploadFile(partsClip, 'parts-' + state.source.fileName.replace(/\.[^.]+$/, '') + '.webm'))
           : motionClip
-          ? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName.replace(/\.[^.]+$/, '') + '.webm'))
+          ? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName.replace(/\.[^.]+$/, '') + '.' + motionExt))
           : await stoppable(client.uploadFile(state.source.blob, state.source.fileName))
         state.source.uploadedParts = Boolean(partsClip || motionClip)
         if (referencePicture) {

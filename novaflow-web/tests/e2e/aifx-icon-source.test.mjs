@@ -498,3 +498,11 @@ test('the silhouette the model sees is drawn in a little, so the hole it leaves 
   assert.ok(runtime.includes("context.globalCompositeOperation = 'darken'"))
   assert.ok(runtime.includes('if (flat && !keepLook) {'))
 })
+
+test('the motion clip handed to the model is encoded frame by frame, exactly as long as the source', () => {
+  // 2026-11-27 用户：「特效的遮罩和动画的帧位置没对上…特效的遮罩先了好几帧」。实时录屏录出来的片段时长不准
+  assert.ok(runtime.includes('const exactFps = seconds > 0 ? staged.length / seconds : fps'))
+  assert.ok(runtime.includes('if (encoder && await encoder.supported(stageW, stageH, exactFps)) {'))
+  assert.ok(runtime.includes('if (!blob) blob = await recordClip(staged, stageW, stageH, fps)'), 'recording stays as the fallback')
+  assert.ok(runtime.includes("+ '.' + motionExt))"))
+})
