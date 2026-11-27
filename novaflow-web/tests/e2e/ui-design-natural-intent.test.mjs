@@ -36,6 +36,8 @@ function environment({ ui = true, references = [{id:'default-layout',role:'layou
   vm.runInContext(source('ui-design-style-reference.js'),sandbox);
   sandbox.Image = class { width=16; height=16; set src(value) { this.onload(); } };
   vm.runInContext(source('ui-design.drawing.js'),sandbox);
+  // These cases compile a planner's answer: the caller names an analysis engine (agentAnalysisEngine); a manual run has none.
+  { const real=sandbox.NovaFlowUiDesignDrawing; sandbox.NovaFlowUiDesignDrawing=Object.freeze({...real,prepare:context=>real.prepare({...context,agentAnalysisEngine:'local',getCurrentContext:context.getCurrentContext&&(()=>({...context.getCurrentContext(),agentAnalysisEngine:'local'}))})}); }
   const brand = source('novaflow-brand-runtime.js');
   vm.runInContext(brand.slice(brand.indexOf('  function resolveArtGenerateReferenceInputs('), brand.indexOf('  async function runArtGenerate(')),sandbox);
   vm.runInContext(brand.slice(brand.indexOf('  async function runArtGenerate('), brand.indexOf('  function createArtGenerateExecutionBridge()')),sandbox);

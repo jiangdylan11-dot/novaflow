@@ -79,7 +79,8 @@ test('unpublished editor drafts cannot displace a sole complete portrait UI or r
   check.equal(input.references[0].width, 576); check.equal(input.references[0].height, 1250);
   check.equal(input.structure.regions.length, 0);
   check.equal(input.preserveLayout, true);
-  const prepared = await e.drawing.prepare({ state: e.state, references: e.slots, referenceLimit: 1 });
+  // the caller names an analysis engine, so the read-and-plan step runs (a manual run has none)
+  const prepared = await e.drawing.prepare({ state: e.state, references: e.slots, referenceLimit: 1, agentAnalysisEngine: 'local' });
   check.equal(e.analyses.length, 1);
   check.equal(e.analyses[0].references.length, 1);
   check.equal(e.analyses[0].structure.regions.length, 0);

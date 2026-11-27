@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = name => readFileSync(new URL('../../renderer/' + name, import.meta.url), 'utf8');
-function environment({ ui = true, references = [{id:'default-layout',role:'layout',dataUrl:'data:image/png;base64,default-layout'}], optimize, qwen = false } = {}) {
+// analysis: the caller names an analysis engine (agentAnalysisEngine), so prepare runs the read-and-plan step these
+// cases compile; a manual run (analysis:false) draws from the user's own words.
+function environment({ ui = true, references = [{id:'default-layout',role:'layout',dataUrl:'data:image/png;base64,default-layout'}], optimize, qwen = false, analysis = true } = {}) {
   const calls = [], failures = [], builds = [], uploads = [];
   const state = { provider:'local',mode:'img2img',prompt:'设计一个角色装备界面',negativePrompt:'不要模糊',width:1280,height:720,count:2,randomSeed:false,seed:17,nsfw:false,loras:[{name:'example',strength:0.7}],samplingOverrides:{'qwen-2.1:img2img':{steps:32,cfg:3}},results:[] };
   const noop = () => {};
@@ -37,6 +39,7 @@ function environment({ ui = true, references = [{id:'default-layout',role:'layou
   vm.runInContext(source('ui-design-style-reference.js'),sandbox);
   sandbox.Image = class { width=16; height=16; set src(value) { this.onload(); } };
   vm.runInContext(source('ui-design.drawing.js'),sandbox);
+  if (analysis) { const real=sandbox.NovaFlowUiDesignDrawing; sandbox.NovaFlowUiDesignDrawing=Object.freeze({...real,prepare:context=>real.prepare({...context,agentAnalysisEngine:'local',getCurrentContext:context.getCurrentContext&&(()=>({...context.getCurrentContext(),agentAnalysisEngine:'local'}))})}); }
   const brand = source('novaflow-brand-runtime.js');
   vm.runInContext(brand.slice(brand.indexOf('  async function resolveGptDeliveredImage('),brand.indexOf('  function parseJsonOrRawText(')),sandbox);
   vm.runInContext(brand.slice(brand.indexOf('  function resolveArtGenerateReferenceInputs('), brand.indexOf('  async function runArtGenerate(')),sandbox);
@@ -555,28 +558,38 @@ test('Xiaotao online analysis override stays scoped to its UI request and leaves
  assert.equal(e.adapter.inputFor(context).engine,'local');
 });
 
-test('UI 设计 reads the references with the online analysis when no node can run the local one',async()=>{
+test('a manual interface run draws from the user words: nothing reads the references and nothing is charged',async()=>{
   const refs=[{dataUrl:'data:image/png;base64,slot',role:'reference'}];
-  const seen=[],prompts=[];
-  const e=environment({qwen:true,references:refs,optimize:async input=>{seen.push({engine:input.engine,catalog:input.uiCatalogEnabled,contract:input.foartUiContract,refs:input.references.length});prompts.push(input.prompt);return {prompt:'将旧主题全部换成十二生肖主题。',uiPlan:planFor(input.references)};}});
+  const e=environment({qwen:true,references:refs,analysis:false});
+  let asked=0;e.sandbox.electronAPI={promptAssistantGetStatus:async()=>{asked++;return {ok:true,result:{available:true}};},smartAiImageReverse:async()=>{asked++;return {ok:false};},promptAssistantReverseImagePrompt:async()=>{asked++;return {ok:false};}};
   e.state.prompt='根据 @参考图1（图1）的排版布局，重新制作一个以12生肖为主题的老虎机';e.state.width=576;e.state.height=1250;
-  e.sandbox.electronAPI={promptAssistantGetStatus:async()=>({ok:true,result:{available:false,reason:'compute-node'}})};
   const prepared=await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});
-  assert.deepEqual(seen,[{engine:'grok',catalog:false,contract:'independent-ui-v263',refs:1}],'analysis is not skipped: it goes online, off the node-bound catalogue route');
-  assert.equal(prompts[0],'根据 @参考图1的排版布局，重新制作一个以12生肖为主题的老虎机','one picture named twice is read once');
+  assert.equal(e.calls.includes('optimize'),false);assert.equal(asked,0,'no status, local or online read is asked');
   assert.match(prepared.promptSnapshot.prompt,/12生肖为主题的老虎机/);
+  assert.match(prepared.promptSnapshot.prompt,/图片是唯一布局与业务依据/);
+  assert.match(prepared.promptSnapshot.prompt,/网格的行数、列数与每行格数以布局图为准逐格对应，不增减行列/);
   assert.equal(prepared.uiPlan.layoutMode,'preserve');assert.equal(prepared.uiPlan.visualMode,'theme-redesign');
-  assert.equal(e.adapter.inputFor({state:e.state,references:refs,referenceLimit:10}).engine,'local','the stored choice is untouched');
-  e.sandbox.electronAPI.promptAssistantGetStatus=async()=>({ok:false,error:'offline'});
-  e.state.prompt='重新制作一个以12生肖为主题的老虎机，参考图1的布局';
-  await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});
-  assert.equal(seen[1].engine,'grok','an unanswered status is treated as unavailable');
-  e.sandbox.electronAPI.promptAssistantGetStatus=async()=>({ok:true,result:{available:true}});
-  e.state.prompt='重新制作一个以生肖牛为主题的老虎机，参考图1的布局';
-  await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});
-  assert.deepEqual([seen[2].engine,seen[2].catalog],['local',true],'a pool that can run the local analysis keeps it');
-  e.state.prompt='重新制作一个以生肖虎为主题的老虎机，参考图1的布局';
-  e.sandbox.electronAPI.promptAssistantGetStatus=async()=>({ok:true,result:{available:false}});
-  e.sandbox.NovaFlowUiDesignAssistantWorkflow.run=async()=>{throw new Error('积分不足');};
-  await assert.rejects(()=>e.adapter.prepare({state:e.state,references:refs,referenceLimit:10}),/积分不足/,'a failed online read is reported, never skipped');
+  await e.run();assert.deepEqual(e.failures,[]);assert.ok(e.builds.length>0,'the run goes on to generation');
+});
+
+test('图生图 takes the interface rules by itself for interface requests and layout pictures, and for nothing else',()=>{
+  const e=environment({ui:false}),ref={dataUrl:'data:image/png;base64,a'},layout={dataUrl:'data:image/png;base64,l',uiLayoutId:'L'};
+  e.sandbox.document.body.classList.contains=name=>name==='novaflow-primary-target-art';
+  const takes=(prompt,references)=>e.adapter.shouldPrepare({state:{prompt},references});
+  for(const prompt of ['根据参考图1的排版布局，重新制作一个以12生肖为主题的老虎机','给游戏做一个登录页','做一个背包 UI','参考图1的界面布局，做一个卡通风格的背包界面','这个界面换成海盗主题','整个界面重新设计成国风'])assert.equal(takes(prompt,[ref]),true,prompt);
+  // a restyle or a small edit of a screen is an ordinary edit in place, and so is anything that is not an interface
+  for(const prompt of ['把这个界面换成赛博朋克画风，内容不变','按钮改成金色','只修改界面的标题，其他不变','老虎机布局不变，只改材质为毛毡','换成白色衬衫','把背景改成雪山','改成水彩画风','人物转身看向镜头','设计一张角色海报'])assert.equal(takes(prompt,[ref]),false,prompt);
+  assert.equal(takes('换成国风',[layout]),true,'a layout picture is an interface request by itself');
+  assert.equal(takes('做一个老虎机界面',[]),false,'文生图 keeps its own route');
+});
+
+test('a manual run tells a restyle from a new theme by its wording, since no planner does',async()=>{
+  const refs=[{dataUrl:'data:image/png;base64,slot',role:'reference'}];
+  const visual=async prompt=>{const e=environment({qwen:true,references:refs,analysis:false});e.state.prompt=prompt;const p=await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});return [p.uiPlan.visualMode,p.state.uiRunIntent,p.promptSnapshot.prompt];};
+  for(const prompt of ['把这个界面换成赛博朋克画风，内容不变','整屏重做为水彩画风，保留原主题','老虎机布局不变，只改材质为毛毡','界面配色改成蓝金色']){
+    const [mode,intent,text]=await visual(prompt);assert.equal(mode,'style-transfer',prompt);assert.equal(intent,'style-transfer',prompt);assert.match(text,/保留画布内的原人物与物品身份、文案和功能/,prompt);
+  }
+  for(const prompt of ['根据参考图1的排版布局，重新制作一个以12生肖为主题的老虎机','参考图1的界面布局，做一个卡通风格的背包界面','界面换成海盗主题，画风改成像素风']){
+    const [mode,intent]=await visual(prompt);assert.equal(mode,'theme-redesign',prompt);assert.equal(intent,'redesign',prompt);
+  }
 });

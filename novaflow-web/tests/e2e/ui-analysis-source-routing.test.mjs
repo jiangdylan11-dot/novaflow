@@ -148,7 +148,7 @@ test('UI assistant dialog forwards its caller compatibility contract to the work
 test('invalid analysis contracts stop with the selected provider and never invent a conservative prompt',async()=>{
   for(const engine of ['local','grok'])for(const response of [{ok:false,error:'Qwen 2.1 UI 设计规划JSON无效，本次未提交生成'},{ok:true,prompt:'some text'},{ok:true,prompt:'some text',uiPlan:{...plan(),references:[]}}]) {
     const e=environment({assistantEngine:engine});e.state.prompt='参考布局，换成水彩风格';installAnalysis(e,response);
-    await assert.rejects(()=>e.adapter.prepare({state:e.state,references:e.refs,referenceLimit:10}),/JSON无效|规划不完整/);
+    await assert.rejects(()=>e.adapter.prepare({state:e.state,references:e.refs,referenceLimit:10,agentAnalysisEngine:engine}),/JSON无效|规划不完整/);
     assert.equal(e.calls.length,1);assert.equal(e.calls[0].provider,engine);assert.equal(e.project.settings.assistantEngine,engine);e.mounted.destroy();
   }
 });
@@ -161,9 +161,11 @@ test('analysis failure exits loading; duplicate clicks and cancellation cannot s
   // The extracted production function shares these counters with the
   // enclosing runtime; provide the same initial values in this isolated VM.
   e.context.artOwnerPreparationEpoch=0;e.context.pendingArtAgentPreparation=null;e.context.pendingArtAgentRevision=0n;vm.runInContext(s.slice(a,z),e.context);
+  // an analysis is only run for a caller that names its engine; a manual run has none
+  { const real=e.context.NovaFlowUiDesignDrawing; e.context.NovaFlowUiDesignDrawing=Object.freeze({...real,prepare:context=>real.prepare({...context,agentAnalysisEngine:'local',getCurrentContext:context.getCurrentContext&&(()=>({...context.getCurrentContext(),agentAnalysisEngine:'local'}))})}); }
   const first=e.context.runArtGenerate();await tick();await e.context.runArtGenerate();assert.equal(e.calls.length,1);
   assert.equal(e.input().engine,'local');release({ok:false,error:'Qwen 2.1 UI 设计规划JSON无效，本次未提交生成'});await first;
-  assert.equal(e.state.running,false);assert.equal(e.state.progressLabel,'分析失败，未提交生成');assert.match(e.state.error,/JSON无效/);
+  assert.equal(e.state.running,false);assert.equal(e.state.progressLabel,'准备失败，未提交生成');assert.match(e.state.error,/JSON无效/);
   const second=e.context.runArtGenerate();await tick();assert.equal(e.adapter.cancelPreparation(),true);await second;
   release({ok:true,prompt:'late response',uiPlan:plan()});await tick();assert.equal(e.state.running,false);assert.equal(e.state.progressLabel,'任务已中止');assert.equal(e.calls.length,2);e.mounted.destroy();
 });

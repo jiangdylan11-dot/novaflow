@@ -31,27 +31,22 @@
   // true while 生图 is in UI 设计 mode (the unseen 绘图 | UI pair is on UI); the page itself is one
   const isActive = () => Boolean(root.document?.body?.classList?.contains('novaflow-primary-target-art') && root.document.querySelector('[data-novaflow-art-ui-host="1"]'))
 
+  // 生图 has no UI 设计 mode: a 图生图 run that asks to make or redo an interface takes the interface
+  // rules by itself, as a style change takes the style-redraw rules. It only picks the rule set; it
+  // never refuses a run. A restyle or a small edit of a screen stays an ordinary edit in place (it
+  // keeps the content better: 2026-11-28 the interface rules redrew panels on "换成赛博朋克画风，内容不变").
+  // The unseen mode (桃子 still switches it) and a layout picture always count.
+  const INTERFACE_REQUEST = /UI|界面|老虎机|slot(?:\s+machine)?|HUD|弹窗|按钮|菜单|图标栏|操作栏|登录页/iu
+  const MAKE_REQUEST = /做|制作|设计|生成|画(?:一|1)?(?:个|张|套)|重做|重新绘制/u
   function shouldPrepare({ state, references } = {}) {
-
     if (isActive()) return true
-
     if (references?.some(ref => ref?.uiSplitContext)) return true
-
-    // The shared Drawing form can receive an explicit interface redesign.
-
-    // A character/scene edit or a style-only change keeps its original route.
-
     if (!root.document?.body?.classList.contains('novaflow-primary-target-art')) return false
-
+    if (!Array.isArray(references) || !references.some(ref => ref?.dataUrl)) return false
+    if (references.some(ref => ref?.dataUrl && ref.uiLayoutId)) return true
     const prompt = String(state?.prompt || '')
-
-    return Array.isArray(references) && references.some(ref => ref?.dataUrl)
-
-      && /(?:UI|界面|老虎机|\bslot(?:\s+machine)?\b)/iu.test(prompt)
-
-      && /布局|\blayout\b/iu.test(prompt)
-
-      && root.NovaFlowUiDesignPromptPipeline.requestsThemeRedesign?.({ prompt, generationIntent: requestIntent(prompt) }) === true
+    if (!INTERFACE_REQUEST.test(prompt) || restyleOnly(prompt) || requestIntent(prompt) !== 'redesign') return false
+    return MAKE_REQUEST.test(prompt) || root.NovaFlowUiDesignPromptPipeline.requestsThemeRedesign?.({ prompt, generationIntent: 'redesign' }) === true
 
   }
 
@@ -110,13 +105,6 @@
   }
   function analysisEngine() {
     return mounted?.store.getState().settings?.assistantEngine === 'grok' ? 'grok' : 'local'
-  }
-  // False when the pool says no node can run the local analysis, or cannot say.
-  async function localAnalysisAvailable(status) {
-    try {
-      const reply = await status({})
-      return reply?.ok !== false && reply?.result?.available === true
-    } catch { return false }
   }
   function analysisCreditTitle(engine, selected) {
     const base = engine === 'local' ? '由当前算力源的本地模型分析需求与参考图' : '手动选择在线模型分析需求与参考图'
@@ -269,9 +257,7 @@
 
         show(false)
 
-        // a layout picture is a UI 设计 reference: 生成布局图 turns that mode on
-
-        if (!isActive()) root.NovaFlowArtUiDesignMode?.set?.(true)
+        // the layout picture is a reference of 图生图; a run that carries it takes the interface rules
 
       }
 
@@ -379,15 +365,14 @@
       // UI 设计 is a 生图 mode now: its dock opens when the mode is switched on, not on entering the page.
 
       const uiMode = isActive()
-      // 布局 only feeds UI 设计 (Dylan, 2026-11-27): in 文生图 / 图生图 its row is greyed and closed.
-      if (header.disabled === uiMode) {
-        header.disabled = !uiMode
-        header.title = uiMode ? '' : '布局只在 UI 设计 中使用'
-        section.setAttribute('data-novaflow-ui-layout-disabled', uiMode ? '0' : '1')
-        header.style.setProperty('opacity', uiMode ? '1' : '0.4', 'important')
-        header.style.setProperty('cursor', uiMode ? 'pointer' : 'not-allowed', 'important')
+      // 布局 draws a layout reference for 图生图 (Dylan, 2026-11-28): its row is always available.
+      if (header.disabled) {
+        header.disabled = false
+        header.title = ''
+        section.setAttribute('data-novaflow-ui-layout-disabled', '0')
+        header.style.setProperty('opacity', '1', 'important')
+        header.style.setProperty('cursor', 'pointer', 'important')
       }
-      if (!uiMode && opened) show(false)
 
       if (uiMode && !started && drawing()) drawing().activate(drawing().state.running ? undefined : 'img2img')
 
@@ -519,6 +504,17 @@
         : /(?:风格迁移|只.{0,8}(?:风格|画风)|(?:换|更换|改变|转换|切换).{0,8}(?:画风|风格)|(?:画风|风格).{0,8}(?:改成|换成|改为)|style.?transfer)/i.test(prompt) ? 'style-transfer'
 
         : /(?:其他|其它|其余|剩余|其[他它]部分).{0,12}(?:不变|保持|保留)|(?:只|仅)(?:修改|调整|替换|更改)|\b(?:only (?:change|edit|replace)|keep .{0,24}unchanged)\b/i.test(prompt) ? 'iteration' : 'redesign' }
+
+  // A request that keeps the theme, or names only the look (画风 / 配色 / 材质 …) and no theme, is a
+  // restyle: the content stays. No planner tells a manual run this, so the wording has to.
+  // "@参考图1（图1）" names one picture twice; the edit model is told about it once.
+  const sayOnce = text => String(text || '').replace(/(@参考图[1-9][0-9]*)\s*[（(]\s*\1\s*[)）]/g, '$1')
+  function restyleOnly(prompt) {
+    const text = String(prompt || '')
+    if (/(?:保留|保持|沿用)(?:原有|原来|原|现有|当前|旧)?(?:的)?(?:主题|题材)|(?:主题|题材)[^，。；;,\r\n]{0,6}(?:不换|不变|不改)|(?:不|不要|不得)(?:更换|改变|替换|换)(?:主题|题材)/u.test(text)) return true
+    // "做一个卡通风格的背包界面" asks for a new screen in a style, not for a restyle of this one
+    return /画风|风格|换肤|换皮|配色|材质|质感|色调/u.test(text) && !/主题|题材/u.test(text) && !/(?:做|制作|设计|生成|画)(?:一|1)?(?:个|张|套)/u.test(text)
+  }
 
   function explicitLocalEdit(prompt) { return /(?:只|仅)(?:修改|调整|替换|更改)|局部(?:修改|调整|替换)|\bonly (?:change|edit|replace)\b/iu.test(prompt) }
 
@@ -761,23 +757,20 @@
 
       state.localDrawEngine = root.NovaFlowArtGenerateModels?.capabilityFor?.(state.provider, state.mode, state)?.engine || ''
 
-      // Reading the references and rewriting the request ran on a node-local model until that helper was
-      // retired (2026-11-05); a pool without it gets the same step from the online 智能 AI (one charged
-      // read, as the refusal text always promised), then the plan is compiled and drawn as before.
-      // The catalogue route needs the node helper for its first stage too, so it is left off with it.
-      // A host without the status call keeps the route it asked for.
-      // "@参考图1（图1）" names one picture twice; the rewrite must return every mention exactly once and
-      // would fail on the echo, so the analysis reads it once. The draw prompt keeps the user's text.
-      const onceEach = text => String(text || '').replace(/(@参考图[1-9][0-9]*)\s*[（(]\s*\1\s*[)）]/g, '$1')
-      const analysisStatus = root.electronAPI?.promptAssistantGetStatus
-      const online = typeof analysisStatus === 'function' && !(await alive(() => localAnalysisAvailable(analysisStatus)))
-      const result = await root.NovaFlowUiDesignPromptPipeline.run({ id: 'ui-drawing', input: online ? { ...input, engine: 'grok', uiCatalogEnabled: false, prompt: onceEach(input.prompt) } : input, signal: controller.signal, assistant: root.NovaFlowUiDesignAssistantWorkflow })
+      // A manual run draws from the user's own words under the interface rules: nothing reads the
+      // references first and nothing is charged for it (Dylan, 2026-11-28). The edit model reads the
+      // layout picture itself; reading and planning is 桃子's job, which hands over its own draft.
+      // Only a caller that names an analysis engine itself (agentAnalysisEngine) still gets the read-and-plan step.
+      const result = context.agentAnalysisEngine
+        ? await root.NovaFlowUiDesignPromptPipeline.run({ id: 'ui-drawing', input, signal: controller.signal, assistant: root.NovaFlowUiDesignAssistantWorkflow })
+        : { prompt: sayOnce(input.prompt).trim() || '根据参考图生成新的完整 UI 设计', negativePrompt: '', uiPlan: null }
 
       assertCurrent()
 
       if (input.targetEngine === 'qwen-2.1') {
 
-        const compiled = root.NovaFlowUiDesignPromptPipeline.compileQwenPlan(result, input)
+        // Without a planner the wording alone says whether a whole-screen request keeps its content.
+        const compiled = root.NovaFlowUiDesignPromptPipeline.compileQwenPlan(result, context.agentAnalysisEngine ? input : { ...input, prompt: sayOnce(input.prompt), ...(input.generationIntent === 'redesign' && restyleOnly(input.prompt) ? { generationIntent: 'style-transfer' } : {}) })
 
         const partial = !!input.editRegion && (compiled.plan.visualMode === 'partial' || compiled.plan.layoutMode === 'partial' || input.generationIntent === 'iteration')
 
@@ -819,7 +812,10 @@
         assertCurrent()
         styleSamples.show(references);
 
-        return { promptSnapshot: { prompt: compiled.prompt, negativePrompt: input.negativePrompt || result.negativePrompt || '' },
+        // No one listed the screen's facts for a manual run, so the picture is named as their source.
+        const countsFromPicture = !context.agentAnalysisEngine && compiled.plan.layoutMode === 'preserve' && compiled.plan.visualMode === 'theme-redesign' && !compiled.businessFacts.length && compiled.references.length
+          ? '网格的行数、列数与每行格数以布局图为准逐格对应，不增减行列；按钮与栏位上的文字、金额数字，除用户要求修改的以外逐字保留。' : ''
+        return { promptSnapshot: { prompt: compiled.prompt + countsFromPicture, negativePrompt: input.negativePrompt || result.negativePrompt || '' },
 
           references, sourceReferences: compiled.references, originalPrompt, optimizedPrompt: result.prompt, uiPlan: compiled.plan, analysisUiPlan:compiled.analysisPlan, uiCatalog:compiled.uiCatalog || null, nativeEdit, state, assertCurrent, store: session?.store }
 

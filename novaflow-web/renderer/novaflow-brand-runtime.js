@@ -83211,12 +83211,11 @@
   }
 
   function renderArtGenerateTopBar() {
-    // 绘图 and UI are one page: UI 设计 is the third generation mode (it reads its
-    // route from the references, so 文生图 / 图生图 are both off while it is on).
+    // 文生图 and 图生图 are the whole choice. A 图生图 run that asks for an interface takes the
+    // interface rules by itself (NovaFlowUiDesignDrawing.shouldPrepare); there is no UI 设计 mode to pick.
     return createArtEl("div", { className: "novaflow-art-generate-top" }, [
       renderArtGenerateModeButton("txt2img"),
-      renderArtGenerateModeButton("img2img"),
-      renderArtGenerateModeButton("ui")
+      renderArtGenerateModeButton("img2img")
     ]);
   }
 
@@ -83297,7 +83296,7 @@
     return createArtEl("button", {
       type: "button",
       className: "novaflow-art-generate-mode-chip",
-      "data-active": (window.NovaFlowUiDesignDrawing?.isActive?.() ? mode === "ui" : ART_GENERATE_STATE.mode === mode) ? "1" : "0",
+      "data-active": ART_GENERATE_STATE.mode === mode ? "1" : "0",
       "data-novaflow-art-generate-mode": mode,
       onpointerdown: (event) => {
         if (event.button && event.button !== 0) return;
@@ -86834,8 +86833,8 @@
     if (!options.uiPrepared && !options.drawingPrepared && (ui?.shouldPrepare?.(getCurrentContext()) ?? ui?.isActive?.())) {
       captureArtGeneratePromptSnapshot();
       ART_GENERATE_STATE.running = true;
-      setArtGenerateProgress("理解 UI 设计需求…", 0);
-      setArtGenerateStatus("理解 UI 设计需求…");
+      setArtGenerateProgress("准备生成…", 0);
+      setArtGenerateStatus("准备生成…");
       try {
         const prepared = await ui.prepare({ ...getCurrentContext(), getCurrentContext, isOwnerCurrent: ownerCurrent });
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
@@ -86844,7 +86843,7 @@
       } catch (error) {
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
         ART_GENERATE_STATE.running = false;
-        resetArtGenerateProgress(error?.name === 'AbortError' || /中止|终止/.test(String(error?.message || '')) ? '任务已中止' : '分析失败，未提交生成', 0);
+        resetArtGenerateProgress(error?.name === 'AbortError' || /中止|终止/.test(String(error?.message || '')) ? '任务已中止' : '准备失败，未提交生成', 0);
         setArtGenerateStatus(String(error?.message || error), true);
         return;
       }

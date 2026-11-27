@@ -63,7 +63,7 @@ test('actual emitted UI prepare reaches a generation-ready result using the real
   context.NovaFlowUiDesignPromptPipeline = { ...context.NovaFlowUiDesignPromptPipeline, run: async () => ({prompt: exact,
     uiCatalog: {schema:'nf.ui.structure-catalog.v1'}, uiPlan: {version:1,layoutMode:'preserve',layoutReference:1,visualMode:'theme-redesign',references:[{index:1,role:'layout'}],layoutChanges:[],preserve:[]} }) };
   const original = {id:'layout',role:'layout',dataUrl:'data:image/png;base64,YWJj'};
-  const result = await context.NovaFlowUiDesignDrawing.prepare({state:{provider:'local',mode:'img2img',prompt:'参考图1的布局，完整重做为霓虹都市主题',width:960,height:2080,nsfw:false},references:[original],referenceLimit:10});
+  const result = await context.NovaFlowUiDesignDrawing.prepare({state:{provider:'local',mode:'img2img',prompt:'参考图1的布局，完整重做为霓虹都市主题',width:960,height:2080,nsfw:false},references:[original],referenceLimit:10,agentAnalysisEngine:'local'});
   assert.equal(result.promptSnapshot.prompt, exact);
   assert.equal(result.references[0].dataUrl, original.dataUrl);
 });
