@@ -64787,6 +64787,8 @@
     bodyNodes.forEach((node) => {
       if (!(node instanceof HTMLElement)) return;
       if (node.closest('#nf-xiaotao-art-root')) return;
+      // 音频 draws its own frames (field outlines, row rules) over this section
+      if (node.closest('#novaflow-audio-studio')) return;
       if (isInsideSourceOwnedLayout(node)) return;
       if (isNovaflowTopbarOverlayElement(node) || isNovaflowModalOverlayElement(node)) return;
       if (node.getAttribute("data-novaflow-ai-prompt-frame") === "1" || isInsidePromptFrame(node)) return;

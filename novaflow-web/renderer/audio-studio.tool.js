@@ -792,6 +792,8 @@
     // not a <button>: the site's button theme clears every button's border, and this is a
     // field like the other sections' selects (1px #343434 outline)
     const trigger = el('div', 'nf-as-select' + (cls ? ' ' + cls : '')); trigger.setAttribute('role', 'combobox'); trigger.setAttribute('aria-haspopup', 'listbox'); trigger.setAttribute('aria-expanded', 'false'); trigger.tabIndex = 0;
+    // ours to draw: with the AI section under 音频 the brand runtime blanks every solid frame it finds
+    trigger.setAttribute('data-novaflow-source-layout', '1');
     const text = el('span', 'nf-as-select-text');
     trigger.appendChild(text);
     const api = {
