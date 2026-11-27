@@ -6257,9 +6257,12 @@
     const root = state.refs.root
     if (!(root instanceof HTMLElement) || !root.classList.contains('is-open')) return 0
     let fixed = 0
+    // 修了什么都记下来（window.__NovaFlowAifxShellFaults）：这个毛病本机复现不出来，线上再出现时靠它找真正的原因
+    const found = []
+    const describe = (node) => String(node.className || node.id || node.tagName).split(' ')[0]
     for (const node of [root, ...root.querySelectorAll('*')]) {
       for (const attribute of Array.from(node.attributes)) {
-        if (/^data-novaflow-ai-/.test(attribute.name)) { node.removeAttribute(attribute.name); fixed += 1 }
+        if (/^data-novaflow-ai-/.test(attribute.name)) { if (found.length < 40) found.push(describe(node) + '@' + attribute.name); node.removeAttribute(attribute.name); fixed += 1 }
       }
     }
     for (const [selector, keep] of Object.entries(SHELL_OWN_INLINE)) {
@@ -6267,6 +6270,7 @@
       if (!(node instanceof HTMLElement)) continue
       for (const property of Array.from(node.style)) {
         if (keep.some((own) => property === own || property.startsWith(own + '-') || property.startsWith('border-') && own === 'border-radius' && /radius/.test(property))) continue
+        found.push(selector + '{' + property + ':' + node.style.getPropertyValue(property) + (node.style.getPropertyPriority(property) ? ' !' + node.style.getPropertyPriority(property) : '') + '}')
         node.style.removeProperty(property)
         fixed += 1
       }
@@ -6275,10 +6279,15 @@
     if (!primaryLeaveWatch && !document.body.classList.contains('novaflow-aifx-open')) {
       document.body.classList.remove(LEAVING_CLASS)
       unfreezeShellGeometry()
+      found.push('body lacked novaflow-aifx-open: ' + document.body.className)
       document.body.classList.add('novaflow-aifx-open')
       fixed += 1
     }
-    if (fixed) console.warn('[Foart aifx] shell restored after a section switch:', fixed)
+    if (fixed) {
+      const faults = window.__NovaFlowAifxShellFaults = window.__NovaFlowAifxShellFaults || []
+      if (faults.length < 20) faults.push({ at: new Date().toISOString(), body: document.body.className, found })
+      console.warn('[Foart aifx] shell restored after a section switch:', fixed, found.join(' | '))
+    }
     return fixed
   }
   let restoreTimers = []
