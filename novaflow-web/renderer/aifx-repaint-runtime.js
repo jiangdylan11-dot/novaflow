@@ -5244,7 +5244,8 @@
     // 风格库 / 参考图读成的材质：一个对象带 material，或者是风格库里某一项的 id
     const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
     const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
-    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }
+    // 8 步：和视频版块的默认一致（2026-11-27 用户：特效还停在早期的 4 步）。整段重画的这一路 4 步细节糊，8 步边缘和细节清楚。
+    return { motionReference: state.source.uploadedName, denoise: 1, steps: 8, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }
   }
 
   const MODES = [
