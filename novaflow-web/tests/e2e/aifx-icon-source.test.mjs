@@ -107,7 +107,7 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(text, /leaving the screen pure black\./)
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
-  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: 8, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }"))
+  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }"))
   // a style goes in with the motion (2026-11-27): words name the material, pictures are named <Picture N> and kept out of frame
   const styled = motionPrompt('a slash trail', { material: 'made of cracked blue ice.' })
   assert.ok(styled.includes('only a visual effect remains: a slash trail. Material and look of the effect: made of cracked blue ice. The effect follows'))
@@ -427,7 +427,7 @@ test('the effect has a stage of its own: 范围 sets how much room surrounds the
   // video: the subject is centred in a larger stage and the workflow runs at the stage's size
   assert.ok(runtime.includes('const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share'))
   assert.ok(runtime.includes('? { width: state.motion.canvas.w, height: state.motion.canvas.h }'))
-  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
+  assert.ok(runtime.includes('cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
   assert.ok(runtime.includes("' · 超出范围'"))
 })
 
@@ -513,4 +513,19 @@ test('a video effect is laid out one frame per 1/24 s of the source, never stret
   assert.ok(runtime.includes('const total = Math.max(1, Math.round(state.source.duration * MODEL_FPS))'))
   assert.ok(runtime.includes('laid.push(from >= 0 && from < frames.length ? frames[from] : blank)'))
   assert.ok(!runtime.includes('const count = Math.round(frames.length * stageLead / (1 - stageLead))'))
+})
+
+test('on a flat backdrop the mask is cut by the software from the clip, frame by frame, and the effect is split behind / in front', () => {
+  // 2026-11-27 用户：手都快合上了，遮罩还是握着法杖的那帧——模型自己留的空不跟着角色动
+  assert.ok(runtime.includes('const splitByMask = (frames, place, backdrop) => {'))
+  assert.ok(runtime.includes('if (around[i] && !bright[i] && sides[i] >= 3) {'), 'only a hole the effect closes in on is filled')
+  assert.ok(runtime.includes('if (layers) { frames.length = 0; frames.push(...layers.back) }'))
+  assert.ok(runtime.includes("if (made && made.cutout && inRange && state.boardView !== 'effect') blit(made.cutout[at], inset, inset, boxWidth, boxHeight)"))
+  assert.ok(runtime.includes("name + '_front_'"))
+  assert.ok(runtime.includes("baseName + '_front_'"))
+})
+
+test('all three modes sample at 8 steps', () => {
+  assert.ok(runtime.includes('const AIFX_STEPS = 8'))
+  assert.equal(runtime.split('steps: AIFX_STEPS').length - 1, 3)
 })

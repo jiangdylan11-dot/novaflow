@@ -2226,6 +2226,7 @@
   const SUBJECT_IN_SKILL = /分身|幻影|化身|替身|残影|残像|复制|克隆|clone|double|doppel|afterimage|copy|copies/i
   const skillShowsSubject = (sentence) => SUBJECT_IN_SKILL.test(String(sentence || ''))
 
+  const AIFX_STEPS = 8
   /** 模型出的每一帧是按这个帧率对着动作视频的。 */
   const MODEL_FPS = 24
 
@@ -2346,7 +2347,154 @@
       place: { x: left / stageW, y: top / stageH, w: w * scale / stageW, h: h * scale / stageH },
       // 片头有几成是「动作开始之前」，没交给模型（0 = 整段都做）
       lead,
+      // 纯色底的颜色：有它软件才能逐帧抠出主体
+      backdrop: flat && back ? back.slice() : null,
     }
+  }
+
+  /**
+   * 遮罩由软件按源视频逐帧抠，不用模型自己留的空（它留的空不跟着角色动）。
+   * frames：已经按源视频时间排好的特效帧。返回三组和它一一对应的画面：
+   *   back   角色身后那层 = 特效帧 + 把「被特效围住的空」补上
+   *   cutout 抠出来的角色（透明底），画板上夹在两层中间
+   *   front  角色身前那层 = 特效里确实画在角色身上的部分（没有就是 null）
+   */
+  const splitByMask = (frames, place, backdrop) => {
+    const total = frames.length
+    const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
+    const sources = state.sourceFrames
+    if (!first || !sources.length || !place || !backdrop) return null
+    const W = first.naturalWidth || first.width, H = first.naturalHeight || first.height
+    const w = Math.max(64, W >> 1), h = Math.max(64, H >> 1), size = w * h
+    const make = (cw, ch) => { const canvas = document.createElement('canvas'); canvas.width = cw; canvas.height = ch; return canvas }
+    const small = make(w, h), smallContext = small.getContext('2d', { willReadFrequently: true })
+    // 每一帧：抠出来的角色（全尺寸）和它的小遮罩
+    const cutout = [], masks = []
+    for (let index = 0; index < total; index += 1) {
+      const source = sources[clamp(Math.round((index + 0.5) / total * sources.length - 0.5), 0, sources.length - 1)]
+      const cut = make(W, H)
+      const context = cut.getContext('2d', { willReadFrequently: true })
+      context.drawImage(source, place.x * W, place.y * H, place.w * W, place.h * H)
+      const image = context.getImageData(0, 0, W, H)
+      const { data } = image
+      for (let at = 0; at < data.length; at += 4) {
+        if (!data[at + 3]) continue
+        const far = Math.hypot(data[at] - backdrop[0], data[at + 1] - backdrop[1], data[at + 2] - backdrop[2])
+        data[at + 3] = far <= 50 ? 0 : far >= 90 ? 255 : Math.round(255 * (far - 50) / 40)
+      }
+      context.putImageData(image, 0, 0)
+      cutout.push(cut)
+      smallContext.clearRect(0, 0, w, h)
+      smallContext.drawImage(cut, 0, 0, w, h)
+      const alpha = smallContext.getImageData(0, 0, w, h).data
+      const mask = new Uint8Array(size)
+      for (let i = 0; i < size; i += 1) mask[i] = alpha[i * 4 + 3] > 127 ? 1 : 0
+      masks.push(mask)
+    }
+    // 方形膨胀 / 腐蚀（横竖各扫一遍）
+    const spread = (input, radius, grow) => {
+      const pass = (from, stride, lines, length) => {
+        const out = new Uint8Array(size)
+        for (let line = 0; line < lines; line += 1) {
+          const base = stride === 1 ? line * w : line
+          let count = 0
+          for (let i = -radius; i < length + radius; i += 1) {
+            const enter = i + radius, leave = i - radius - 1
+            if (enter < length) count += from[base + enter * stride]
+            if (leave >= 0 && leave < length) count -= from[base + leave * stride]
+            if (i < 0 || i >= length) continue
+            const span = Math.min(length - 1, i + radius) - Math.max(0, i - radius) + 1
+            out[base + i * stride] = grow ? (count > 0 ? 1 : 0) : (count === span ? 1 : 0)
+          }
+        }
+        return out
+      }
+      return pass(pass(input, 1, h, w), w, w, h)
+    }
+    const ring = Math.max(2, Math.round(Math.min(w, h) * 0.02))
+    const reach = Math.round(Math.min(w, h) * 0.16)
+    const zoneCanvas = make(w, h), zoneContext = zoneCanvas.getContext('2d')
+    const solidCanvas = make(w, h), solidContext = solidCanvas.getContext('2d')
+    const fillCanvas = make(w, h), fillContext = fillCanvas.getContext('2d')
+    const back = [], front = []
+    let frontPixels = 0
+    for (let index = 0; index < total; index += 1) {
+      const frame = frames[index]
+      smallContext.clearRect(0, 0, w, h)
+      smallContext.drawImage(frame, 0, 0, w, h)
+      const picture = smallContext.getImageData(0, 0, w, h)
+      const pixels = picture.data
+      const bright = new Uint8Array(size), solid = new Uint8Array(size)
+      let any = 0
+      for (let i = 0; i < size; i += 1) {
+        const lum = Math.max(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2])
+        bright[i] = lum > 46 ? 1 : 0
+        solid[i] = lum > 120 ? 1 : 0
+        any += solid[i]
+      }
+      if (!any) { back.push(frame); front.push(null); continue }
+      // 主体前后大约半秒里待过的地方：模型留的空就是其中某个姿势
+      const near = new Uint8Array(size)
+      for (let other = Math.max(0, index - 14); other <= Math.min(total - 1, index + 14); other += 1) {
+        const mask = masks[other]
+        for (let i = 0; i < size; i += 1) if (mask[i]) near[i] = 1
+      }
+      const around = spread(near, ring, true)
+      // 四个方向各在 reach 以内有没有实的特效：三面以上有，才算「被特效围住的空」
+      const sides = new Uint8Array(size)
+      for (let y = 0; y < h; y += 1) {
+        let last = -1e9
+        for (let x = 0; x < w; x += 1) { const i = y * w + x; if (solid[i]) last = x; if (x - last <= reach) sides[i] += 1 }
+        last = 1e9
+        for (let x = w - 1; x >= 0; x -= 1) { const i = y * w + x; if (solid[i]) last = x; if (last - x <= reach) sides[i] += 1 }
+      }
+      for (let x = 0; x < w; x += 1) {
+        let last = -1e9
+        for (let y = 0; y < h; y += 1) { const i = y * w + x; if (solid[i]) last = y; if (y - last <= reach) sides[i] += 1 }
+        last = 1e9
+        for (let y = h - 1; y >= 0; y -= 1) { const i = y * w + x; if (solid[i]) last = y; if (last - y <= reach) sides[i] += 1 }
+      }
+      const zone = zoneContext.createImageData(w, h)
+      let holes = 0
+      for (let i = 0; i < size; i += 1) {
+        if (around[i] && !bright[i] && sides[i] >= 3) { zone.data[i * 4 + 3] = 255; holes += 1 }
+      }
+      let behind = frame
+      if (holes) {
+        zoneContext.putImageData(zone, 0, 0)
+        // 用周围实的特效把空补上：只留实的像素，模糊开，再只取空的那一块
+        for (let i = 0; i < size; i += 1) pixels[i * 4 + 3] = solid[i] ? 255 : 0
+        solidContext.putImageData(picture, 0, 0)
+        fillContext.globalCompositeOperation = 'source-over'
+        fillContext.clearRect(0, 0, w, h)
+        fillContext.filter = 'blur(' + Math.max(3, Math.round(reach / 3)) + 'px)'
+        for (let pass = 0; pass < 4; pass += 1) fillContext.drawImage(solidCanvas, 0, 0)
+        fillContext.filter = 'none'
+        fillContext.globalCompositeOperation = 'destination-in'
+        fillContext.drawImage(zoneCanvas, 0, 0)
+        behind = make(W, H)
+        const context = behind.getContext('2d')
+        context.drawImage(frame, 0, 0, W, H)
+        context.drawImage(fillCanvas, 0, 0, W, H)
+      }
+      back.push(behind)
+      // 身前那层：特效里落在主体身上的实的部分（主体的边往里收一圈，免得边上压一道亮线）
+      const inside = spread(masks[index], ring, false)
+      let count = 0
+      for (let i = 0; i < size; i += 1) if (inside[i] && solid[i]) count += 1
+      if (count < size * 0.002) { front.push(null); continue }
+      frontPixels += count
+      const insideImage = zoneContext.createImageData(w, h)
+      for (let i = 0; i < size; i += 1) if (inside[i]) insideImage.data[i * 4 + 3] = 255
+      zoneContext.putImageData(insideImage, 0, 0)
+      const over = make(W, H)
+      const context = over.getContext('2d')
+      context.drawImage(frame, 0, 0, W, H)
+      context.globalCompositeOperation = 'destination-in'
+      context.drawImage(zoneCanvas, 0, 0, W, H)
+      front.push(over)
+    }
+    return { back, cutout, front: frontPixels ? front : null }
   }
 
   /** 一帧缩成 48×48 的亮度。 */
@@ -3078,6 +3226,7 @@
         state.motion.canvas = staged ? staged.canvas : null
         state.motion.place = staged ? staged.place : null
         state.motion.lead = staged ? staged.lead : 0
+        state.motion.backdrop = staged ? staged.backdrop : null
       }
       setStatus('准备运行时', '正在准备生成环境。')
       await stoppable(client.ensureRuntime({ reason: 'aifx-restyle' }))
@@ -3157,6 +3306,8 @@
           height: stageSize.height,
           maxSide,
           durationSec: stageDuration,
+          // 2026-11-27 用户：「最好都按8步来做，质量差很多」。三种模式都是 8 步（工作流自己的默认还是 4，老节点不受影响）
+          steps: AIFX_STEPS,
         }
         if (twoStep) {
           stageLabel = passLabel(1)
@@ -3201,6 +3352,7 @@
           // The clip's own length decides how many frames H3 samples and how
           // fast the result plays back, so a 0.7s effect stays a 0.7s effect.
           durationSec: stageDuration,
+          steps: AIFX_STEPS,
           seed,
           ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText, styled: Boolean(attribute) || references.length > 0 }),
           ...motionWorkflowOverrides({ english: supplementEnglish || supplementText, attribute, pictures: referencePicture ? references.length : 0 }),
@@ -3237,13 +3389,20 @@
         }
         // 这一版是在哪个画面里做的：素材垫在画面的哪一块（换了「特效范围」以后老结果还按它自己的摆）
         const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null
+        // 纯色底的视频：遮罩由软件逐帧抠。frames 换成「角色身后」那层，抠出的角色和「身前」那层另外存着
+        let layers = null
+        if (state.motion && state.motion.backdrop && place && !skillShowsSubject(state.supplement)) {
+          setStatus('生成中', '按视频逐帧抠出主体，分出身后、身前两层')
+          try { layers = splitByMask(frames, place, state.motion.backdrop) } catch (error) { console.warn('[Foart aifx] mask split failed', error) }
+          if (layers) { frames.length = 0; frames.push(...layers.back) }
+        }
         // 这一版交付时要放大几倍，主体才回到它在原视频里的大小
         const first = frames[0]
         const frameWidth = first && (first.naturalWidth || first.width)
         const deliver = state.motion && place && frameWidth && state.source.width
           ? clamp(state.source.width / (place.w * frameWidth), 1, 4)
           : 1
-        return { seed, result, frames, recipe, place, deliver, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        return { seed, result, frames, recipe, place, deliver, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, cut: state.icon || state.motion ? touchesEdge(frames) : false }
         }
         // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
         const candidate = await makeOne(0)
@@ -5257,7 +5416,7 @@
     const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
     const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
     // 8 步：和视频版块的默认一致（2026-11-27 用户：特效还停在早期的 4 步）。整段重画的这一路 4 步细节糊，8 步边缘和细节清楚。
-    return { motionReference: state.source.uploadedName, denoise: 1, steps: 8, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }
+    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }
   }
 
   const MODES = [
@@ -6115,6 +6274,16 @@
       ctx.globalCompositeOperation = 'lighter'
       blit(layer, inset, inset, boxWidth, boxHeight)
       ctx.restore()
+      // 软件抠的主体盖回特效上面（边是按这一帧抠的），再叠上画在主体身前的那层
+      const inRange = at >= 0 && at < state.resultFrames.length
+      if (made && made.cutout && inRange && state.boardView !== 'effect') blit(made.cutout[at], inset, inset, boxWidth, boxHeight)
+      const over = made && made.front && inRange ? made.front[at] : null
+      if (over) {
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        blit(over, inset, inset, boxWidth, boxHeight)
+        ctx.restore()
+      }
       return
     }
     if (state.previewMode === 'compare' && !state.icon && state.boardView !== 'effect' && state.sourceFrames.length && state.resultFrames.length) {
@@ -6276,6 +6445,30 @@
     return { frames, factor: k }
   }
 
+  /**
+   * 「身前」那层的序列：和主序列（身后那层）裁同一个框、放大同样的倍数、帧数一样，两层在游戏里叠起来位置才对得上。
+   * 没有身前层时返回 null。
+   */
+  const frontSheets = async (trim, count, { shift, client, say }) => {
+    const candidate = state.candidates[state.selectedCandidate]
+    if (!candidate || !candidate.front || !candidate.front.some(Boolean)) return null
+    const first = candidate.frames[0]
+    const blank = document.createElement('canvas')
+    blank.width = first.naturalWidth || first.width
+    blank.height = first.naturalHeight || first.height
+    const layers = candidate.front.map((frame) => frame || blank)
+    const sheets = await sequenceSheets(layers, { transparent: true, shift, client, say })
+    const cropped = sheets.slice(0, count).map((canvas) => {
+      if (!trim) return canvas
+      const cut = document.createElement('canvas')
+      cut.width = trim.w
+      cut.height = trim.h
+      cut.getContext('2d').drawImage(canvas, trim.x, trim.y, trim.w, trim.h, 0, 0, trim.w, trim.h)
+      return cut
+    })
+    return scaleSheets(cropped, deliverScale()).frames
+  }
+
   const trimSequence = (canvases) => {
     if (!canvases.length) return null
     const W = canvases[0].width, H = canvases[0].height
@@ -6378,8 +6571,18 @@
       if (!made || !editor.loaded()) throw new Error('AI 特效：没能在骨骼动画里新建工程，请到「动画」里新建或导入一个工程后再送')
     }
     const done = await editor.receiveEffectFrames(files, { name, write: fresh })
+    // 身前那层另成一组（同样的框和大小）：在骨骼动画里放在角色上面，身后那层放在角色下面
+    const over = await frontSheets(trim, out.length, { shift, client, say: (index) => setStatus('送到骨骼动画', '正在准备身前那层 ' + (index + 1)) })
+    let overDone = null
+    if (over) {
+      const overFiles = []
+      for (let index = 0; index < over.length; index += 1) {
+        overFiles.push(new File([await pngBytes(over[index])], name + '_front_' + String(index + 1).padStart(digits, '0') + '.png', { type: 'image/png' }))
+      }
+      overDone = await editor.receiveEffectFrames(overFiles, { name: name + '_front', write: fresh })
+    }
     setStatus('已送到骨骼动画', fresh
-      ? '动画里新建了工程「' + name + '」，' + done.count + ' 帧特效已经写进动画：点左侧「动画」就能播放、接着做。'
+      ? '动画里新建了工程「' + name + '」，' + done.count + ' 帧特效已经写进动画' + (overDone ? '（分身后、身前两层，角色放在两层中间）' : '') + '：点左侧「动画」就能播放、接着做。'
       : done.count + ' 帧特效已放进当前工程的图片「' + done.folder + '」并勾好：点左侧「动画」，在「序列帧添加」里点「写入动画」。')
     return done
   }
@@ -6415,8 +6618,20 @@
       const written = await api.writeBinaryFile({ dir, fileName, bytes: await pngBytes(out[index]) })
       if (written && written.ok === false) throw new Error(String(written.error || ('AI 特效：写入 ' + fileName + ' 失败')))
     }
+    let frontCount = 0
+    if (transparent && isResult) {
+      const over = await frontSheets(trim, out.length, { shift, client, say: (index) => setStatus('导出中', '正在准备身前那层 ' + (index + 1)) })
+      if (over) {
+        for (let index = 0; index < over.length; index += 1) {
+          const fileName = baseName + '_front_' + String(index + 1).padStart(digits, '0') + '.png'
+          const written = await api.writeBinaryFile({ dir, fileName, bytes: await pngBytes(over[index]) })
+          if (written && written.ok === false) throw new Error(String(written.error || ('AI 特效：写入 ' + fileName + ' 失败')))
+        }
+        frontCount = over.length
+      }
+    }
     if (trim) {
-      setStatus('完成', '已导出 ' + out.length + ' 张透明序列帧到 ' + dir + (scaled.factor > 1 ? '，已按主体原来的大小放大 ' + scaled.factor.toFixed(2) + ' 倍（' + out[0].width + '×' + out[0].height + '）' : '') + '。画面裁到 ' + trim.w + '×' + trim.h + '，左上角在原画面的 (' + trim.x + ', ' + trim.y + ')'
+      setStatus('完成', '已导出 ' + out.length + ' 张透明序列帧' + (frontCount ? '（角色身后那层）和 ' + frontCount + ' 张「_front」（角色身前那层）' : '') + '到 ' + dir + (scaled.factor > 1 ? '，已按主体原来的大小放大 ' + scaled.factor.toFixed(2) + ' 倍（' + out[0].width + '×' + out[0].height + '）' : '') + '。画面裁到 ' + trim.w + '×' + trim.h + '，左上角在原画面的 (' + trim.x + ', ' + trim.y + ')'
         + (trim.dropped ? '，去掉结尾 ' + trim.dropped + ' 张空帧' : '') + '。')
       return { canceled: false, dir, count: out.length, transparent, trim: { x: trim.x, y: trim.y, w: trim.w, h: trim.h, dropped: trim.dropped } }
     }
