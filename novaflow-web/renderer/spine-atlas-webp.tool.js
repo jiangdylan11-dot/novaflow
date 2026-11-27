@@ -8,7 +8,12 @@
   // One fixed setting (Q80): the file lands near what Spine writes itself, and
   // the converter still reads every page back and checks the transparent margin.
   const PRESET = 'compact'
-  const state = { active: false, atlases: [], images: [], selectedId: '', processing: false, exporting: false, resultAtlases: [], warnings: [] }
+  // 压缩强度 coarsens the WebP alpha only (96 levels at 0, 16 at 100); colour keeps
+  // Q80 and its white-dot check. 80 = 32 alpha levels: 灵猴 red 1.88 → 1.44 MB,
+  // the same picture over black, at most 5/255 off over white.
+  const DEFAULT_STRENGTH = 80
+  const state = { active: false, atlases: [], images: [], selectedId: '', processing: false, exporting: false, resultAtlases: [], warnings: [], strength: DEFAULT_STRENGTH }
+  let stopRequested = false
   let nativeWorkspaces = []
   let objectUrls = []
 
@@ -54,6 +59,8 @@
       .nf-saw-upload{width:220px;height:44px;border:1px dashed rgba(255,255,255,.16);border-radius:8px;background:#1b1b1b;color:#f3f3f3;cursor:pointer;font-size:12px;font-weight:400;padding:0}
       .nf-saw-controls{display:grid;gap:8px}.nf-saw-count,.nf-saw-status{font-size:11px;line-height:1.6;color:#929292}.nf-saw-status{min-height:16px;color:#bfe8d7}
       .nf-saw-alpha{display:grid;gap:6px;min-width:0;font-size:12px;color:#bfe8d7}.nf-saw-alpha span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nf-saw-alpha select{width:220px;height:34px;border:1px solid #363636;border-radius:7px;background:#242424;color:#f3f3f3;font:inherit;padding:0 8px}.nf-saw-alpha select:focus-visible{outline:none}.nf-saw-status{max-height:64px;overflow:auto;overflow-wrap:anywhere}
+      .nf-saw-strength{display:grid;gap:6px;width:220px}.nf-saw-strength span{color:#bfe8d7;font-size:12px;font-weight:400}.nf-saw-strength input{width:220px}
+      .nf-saw-stop{margin-top:12px;height:30px;padding:0 18px;border:1px solid transparent;border-radius:7px;background:#272727;color:#c5c5c5;font-size:12px;font-weight:500;cursor:pointer}.nf-saw-stop:hover:not(:disabled){background:#373737;color:#fff}.nf-saw-stop:disabled{opacity:.5;cursor:default}
       .nf-saw-actions{display:grid;grid-template-columns:220px;gap:6px}.nf-saw-btn{width:220px;height:40px;border:0;border-radius:8px;background:#1ea672;color:#effcf5;cursor:pointer;font-size:12px;font-weight:400;padding:0 12px}.nf-saw-btn.alt{height:34px;background:rgba(255,255,255,.043);color:rgba(232,239,246,.78);padding:0 10px}.nf-saw-btn:disabled{opacity:.45;cursor:default;filter:none}
       .nf-saw-list{min-height:0;overflow-y:auto;padding:0 12px 12px;display:grid;align-content:start;gap:6px}.nf-saw-item{position:relative;width:100%;min-width:0;max-width:100%;min-height:52px;height:52px;max-height:52px;display:grid;grid-template-columns:42px minmax(0,1fr);column-gap:8px;align-items:center;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:#eee;text-align:left;cursor:pointer;overflow:hidden}.nf-saw-item.has-format{grid-template-columns:42px minmax(0,1fr) 96px}.nf-saw-item.active{background:linear-gradient(90deg,rgba(30,166,114,.12),rgba(30,166,114,.02) 68%,rgba(30,166,114,0));box-shadow:inset 2px 0 0 rgba(37,188,132,.92)}
       .nf-saw-thumb{width:40px;height:40px;min-width:40px;min-height:40px;max-width:40px;max-height:40px;object-fit:contain;border-radius:6px;border:0;margin:0;background:#111}.nf-saw-fileicon{width:40px;height:40px;border-radius:6px;background:#242424;color:#bfe8d7;display:grid;place-items:center;font-size:11px}
@@ -189,6 +196,7 @@
           bytes: item.result.blob?.size || item.result.bytesOut || item.result.bytes?.length || 0,
           keptOriginal: !!item.result.keptOriginal } : null })),
       atlases: (state.resultAtlases || []).map(item => ({name: item.fileName, bytes: new TextEncoder().encode(item.text || '').length})) }),
+    settings: () => ({ strength: state.strength }),
     run: processAll, export: exportAll, addFiles,
     files: () => [...state.images.filter(item => item.result).map(item => ({ id: item.id, name: item.result.fileName || item.name, blob: item.result.blob, url: item.result.url })),...state.resultAtlases.map((item,i)=>({id:'atlas-'+i,name:item.fileName,blob:new Blob([item.text],{type:'text/plain'})}))]
   }
@@ -284,16 +292,24 @@
     const api = window.electronAPI
     if (!api?.convertSpineAtlasWebp) { alert('SPINE 转 WebP 能力未加载，请重启 Foart 后重试。'); return }
     state.processing = true
+    stopRequested = false
     revokeResults()
     render()
+    const busy = beginBusy(() => { stopRequested = true })
     try {
       state.images.forEach((item) => { item.status = '正在转换…' })
       render()
       const result = await api.convertSpineAtlasWebp({
         atlases: state.atlases.map((item) => ({ fileName: item.name, text: item.text })),
         images: state.images.map((item) => ({ fileName: item.name, bytes: item.bytes, outputFormat: item.outputFormat || 'webp', alphaMode: item.alphaMode || 'pma' })),
-        options: { preset: PRESET }
+        options: { preset: PRESET, strength: state.strength },
+        shouldStop: () => stopRequested,
+        onProgress: ({ index, total, name }) => busy.update(`${index + 1} / ${total}　${name}`)
       })
+      if (result?.stopped) {
+        state.images.forEach((item) => { item.status = '已中止' })
+        return
+      }
       if (!result?.ok) throw new Error(result?.error || '转换失败')
       const bySource = new Map((result.images || []).map((item) => [normalizeName(item.sourceName), item]))
       for (const item of state.images) {
@@ -315,9 +331,39 @@
       state.images.forEach((item) => { if (!item.result) item.status = message })
       alert(message)
     } finally {
+      busy.end()
       state.processing = false
       render()
     }
+  }
+
+  // The shared progress dialog, with a 中止 the converter checks before every
+  // page and every encode attempt (a few seconds at most).
+  function beginBusy(onStop) {
+    const dialog = window.NovaFlowExportProgressDialog
+    const token = dialog?.begin?.({ title: '正在转换 SPINE 图集', detail: '准备中…' })
+    const host = token ? document.querySelector('[data-novaflow-export-progress-owned="1"] [data-nf-dialog="panel"]') : null
+    if (host instanceof HTMLElement) {
+      const stop = document.createElement('button')
+      stop.type = 'button'
+      stop.className = 'nf-saw-stop'
+      stop.textContent = '中止'
+      stop.addEventListener('click', () => { stop.disabled = true; stop.textContent = '正在中止…'; onStop() })
+      host.appendChild(stop)
+    }
+    return {
+      update: (detail) => { if (token) dialog.update(token, { detail }) },
+      end: () => { if (token) dialog.end(token) }
+    }
+  }
+
+  function syncRangeFill(input) {
+    if (!(input instanceof HTMLInputElement)) return
+    const min = Number(input.min || 0)
+    const max = Number(input.max || 100)
+    const pct = max > min ? Math.max(0, Math.min(100, ((Number(input.value || 0) - min) / (max - min)) * 100)) : 0
+    input.setAttribute('data-novaflow-tools-range', '1')
+    input.style.setProperty('--nf-range-pct', `${pct}%`)
   }
 
   async function exportAll() {
@@ -491,6 +537,19 @@
     alphaSelect.value = selected?.alphaMode || 'pma'
     alphaSelect.addEventListener('change', () => setImageAlpha(selected?.id, alphaSelect.value))
     controls.insertBefore(alphaLabel, controls.querySelector('.nf-saw-actions'))
+    const strengthLabel = document.createElement('label')
+    strengthLabel.className = 'nf-saw-strength'
+    strengthLabel.title = '只减少 WebP 透明度的层次，颜色保持原档，不会出现白色杂边'
+    strengthLabel.innerHTML = `<span>压缩强度 ${state.strength}</span><input data-saw-strength type="range" min="0" max="100" step="10" value="${state.strength}" data-novaflow-tools-range="1" aria-label="压缩强度" ${state.processing || state.exporting ? 'disabled' : ''}>`
+    const strengthInput = strengthLabel.querySelector('input')
+    syncRangeFill(strengthInput)
+    strengthInput.addEventListener('input', () => {
+      state.strength = Math.max(0, Math.min(100, Math.round(Number(strengthInput.value) / 10) * 10))
+      syncRangeFill(strengthInput)
+      strengthLabel.querySelector('span').textContent = `压缩强度 ${state.strength}`
+    })
+    strengthInput.addEventListener('change', () => { if (state.images.some((item) => item.result)) { revokeResults(); render() } })
+    controls.insertBefore(strengthLabel, controls.querySelector('.nf-saw-actions'))
     root.querySelector('[data-saw-clear]')?.addEventListener('click', clearAll)
     root.querySelector('[data-saw-export]')?.addEventListener('click', exportAll)
     root.querySelectorAll('[data-saw-format]').forEach((button) => button.addEventListener('click', (event) => {

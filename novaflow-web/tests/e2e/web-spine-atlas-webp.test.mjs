@@ -248,6 +248,52 @@ const isWebp = (bytes) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4))
   equal([exact.ok, exact.images[0].alphaQuality, exact.images[0].alphaVerified], [true, 100, true], 'alpha that drifts past one level falls back to exact alpha: ' + exact.error);
 }
 
+// ------------------------------------------------ 压缩强度: fewer alpha levels, colour untouched
+{
+  // A bigger page with a long soft edge, so the alpha plane has many levels to give up.
+  const BIG = 96;
+  const bigPma = premultiply(straightPage(BIG));
+  const bigPng = makePng({ width: BIG, height: BIG, raw: bigPma });
+  const bigAtlas = MODERN_ATLAS.replace('size: 32,32', `size: ${BIG},${BIG}`);
+  const run = (strength, alphaMode = 'pma', png = bigPng) => convert({ atlases: [{ fileName: 'fx.atlas', text: bigAtlas }], images: [image(png, { alphaMode })], options: { preset: 'compact', strength } });
+  const none = await run(0);
+  const def = await run(80);
+  const max = await run(100);
+  const absent = await convert({ atlases: [{ fileName: 'fx.atlas', text: bigAtlas }], images: [image(bigPng)], options: { preset: 'compact' } });
+  equal([def.images[0].alphaQuality, max.images[0].alphaQuality], [72, 70], 'strength 80 / 100 is alpha_quality 72 / 70');
+  // 0 is the old setting: 96 levels within one level, else exact alpha (this soft edge drifts two).
+  ok([80, 100].includes(none.images[0].alphaQuality) && absent.images[0].alphaQuality === none.images[0].alphaQuality, 'strength 0, and no strength, keep the old alpha setting');
+  equal([def.images[0].quality, max.images[0].quality, def.images[0].encoding], [none.images[0].quality, none.images[0].quality, 'pma-compatible'], 'colour quality does not follow the slider');
+  ok(def.images[0].size <= none.images[0].size && max.images[0].size <= def.images[0].size, `stronger is not larger (${none.images[0].size} / ${def.images[0].size} / ${max.images[0].size})`);
+  const backs = await Promise.all([none, def, max].map((result) => decodeWebp(result.images[0].bytes)));
+  for (const [index, back] of backs.entries()) {
+    let spill = 0;
+    let lit = 0;
+    let drift = 0;
+    let below = 0;
+    for (let i = 0; i < bigPma.length; i += 4) {
+      if (bigPma[i + 3] === 0) { spill = Math.max(spill, back.data[i], back.data[i + 1], back.data[i + 2]); if (back.data[i + 3]) lit += 1; }
+      drift = Math.max(drift, Math.abs(back.data[i + 3] - bigPma[i + 3]));
+      if (back.data[i + 3] < bigPma[i + 3]) below += 1;
+    }
+    ok(spill <= 48 && lit === 0, `strength ${[0, 80, 100][index]}: the margin stays black and transparent (spill ${spill}, lit ${lit})`);
+    ok(drift <= [none.images[0].alphaQuality === 100 ? 0 : 1, 9, 17][index], `strength ${[0, 80, 100][index]}: alpha within one level step (drift ${drift})`);
+    // Coarser alpha is rounded up: no sample more transparent than the source, so no colour above its alpha (no glow).
+    if (index > 0) equal(below, 0, `strength ${[0, 80, 100][index]}: alpha never drops under the source`);
+  }
+  const straight = await run(80, 'straight', makePng({ width: BIG, height: BIG, raw: straightPage(BIG) }));
+  equal([straight.ok, straight.images[0].encoding, straight.images[0].alphaQuality], [true, 'spine', 72], 'a straight page takes the same alpha step: ' + straight.error);
+
+  // 中止: asked before the first page, nothing is encoded.
+  let encodes = 0;
+  const counting = { ...codec, encode: async (...args) => { encodes += 1; return codec.encode(...args); } };
+  const stopped = await boot(counting).convertSpineAtlasWebp({ atlases: [{ fileName: 'fx.atlas', text: bigAtlas }], images: [image(bigPng)], options: { preset: 'compact', strength: 80 }, shouldStop: () => true });
+  equal([stopped.ok, stopped.stopped, encodes], [false, true, 0], '中止 stops before the next encode');
+  const progress = [];
+  await convert({ atlases: [{ fileName: 'fx.atlas', text: bigAtlas }], images: [image(bigPng)], options: { preset: 'compact' }, onProgress: (step) => progress.push(`${step.index + 1}/${step.total} ${step.name}`) });
+  equal(progress, ['1/1 fx.png'], 'progress names each page');
+}
+
 // ------------------------------------------------ legacy atlas, unmarked pages, auto
 {
   const legacy = await convert({ atlases: [{ fileName: 'fx.atlas', text: LEGACY_ATLAS }], images: [image(pmaPng)], options: { preset: 'compact' } });

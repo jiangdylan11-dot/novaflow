@@ -4413,6 +4413,31 @@
     // colour quality alone, and Q70/Q80 pages showed more of them (rejected).
     const ALPHA_QUALITY = 80;
     const ALPHA_TOLERANCE = 1;
+    // 压缩强度 (the panel's slider, 0..100) trades alpha levels only: libwebp's
+    // alpha_quality 80 (96 levels) at 0 down to 70 (16 levels) at 100. Colour
+    // keeps Q80 + the margin gate below, because the white dots follow colour
+    // quality alone. Alpha is half a page or more of the file.
+    // Below 96 levels the alpha is rounded UP to even steps here
+    // (quantizeAlphaUp) and libwebp keeps those values as they are. Alpha never
+    // drops under the source, so RGB never ends up above its alpha: no added
+    // glow anywhere, fewer over-alpha pixels than the 96-level page. Over black
+    // the page shows what it showed before; over a light background a soft edge
+    // is at most one step more opaque (32 levels: 8/255). 灵猴 red (4 pages,
+    // 2026-11-27): 1.90 MB at 0, 1.45 MB at 80, 1.27 MB at 100.
+    const alphaQualityForStrength = (strength) => ALPHA_QUALITY - Math.round(clampInt(strength, 0, 0, 100) / 10);
+    // libwebp's level count for alpha_quality (src/enc/alpha_enc.c).
+    const alphaLevels = (alphaQuality) => (alphaQuality <= 70 ? 2 + Math.floor(alphaQuality / 5) : 16 + (alphaQuality - 70) * 8);
+    const roundsAlphaUp = (alphaQuality) => alphaQuality < ALPHA_QUALITY;
+    const alphaToleranceFor = (alphaQuality) => (alphaQuality >= 100 ? 0 : roundsAlphaUp(alphaQuality) ? Math.ceil(255 / (alphaLevels(alphaQuality) - 1)) : ALPHA_TOLERANCE);
+    /** A copy whose alpha sits on `levels` even steps, each sample rounded up; 0 and 255 stay. */
+    function quantizeAlphaUp(rgba, levels) {
+      const out = new Uint8Array(rgba);
+      const step = 255 / (levels - 1);
+      const table = new Uint8Array(256);
+      for (let a = 0; a < 256; a += 1) table[a] = Math.min(255, Math.round(Math.ceil(a / step - 1e-9) * step));
+      for (let i = 3; i < out.length; i += 4) out[i] = table[out[i]];
+      return out;
+    }
     // Premultiplied alpha, lossy: the same encode with `exact` on. Under PMA
     // blending a transparent pixel's RGB is ADDED to the frame, so the cleanup
     // above (which paints neighbouring colours into the margin, up to ~190
@@ -4557,6 +4582,7 @@
       if (!hasPreset && ((options && options.lossless === true) || mode === 'lossless')) return { mode: 'lossless', quality: null, jpgQuality: jpgFallback };
       return {
         mode: 'spine',
+        alphaQuality: alphaQualityForStrength(options && options.strength),
         quality: presetQuality !== null ? presetQuality : clampInt(options && options.quality, 75, 1, 100),
         jpgQuality: presetQuality !== null ? presetQuality : jpgFallback
       };
@@ -4745,18 +4771,21 @@
       }
     }
 
-    /** Lossy with 96 alpha levels, read back; alpha exact instead if a sample moved more than ALPHA_TOLERANCE. */
-    async function encodeLossyChecked(codec, image, rgba, width, height, options, quality) {
-      for (const alphaQuality of [ALPHA_QUALITY, 100]) {
-        const data = await codec.encode(rgba, width, height, options(quality, alphaQuality));
+    /** Lossy with the asked alpha levels, read back; alpha exact instead if a sample moved more than one level step or a transparent pixel stopped being transparent. */
+    async function encodeLossyChecked(codec, image, rgba, width, height, options, quality, lossyAlphaQuality = ALPHA_QUALITY) {
+      for (const alphaQuality of [lossyAlphaQuality, 100]) {
+        const up = roundsAlphaUp(alphaQuality);
+        const input = up ? quantizeAlphaUp(rgba, alphaLevels(alphaQuality)) : rgba;
+        const data = await codec.encode(input, width, height, options(quality, alphaQuality));
         if (!hasWebpSignature(data)) throw new Error(image.sourceName + '：WebP 输出无效');
         const back = await codec.decode(data);
         assertSameShape(image, back, width, height);
-        const limit = alphaQuality === 100 ? 0 : ALPHA_TOLERANCE;
+        const limit = alphaToleranceFor(alphaQuality);
         let within = true;
         for (let i = 3; i < rgba.length; i += 4) {
           const d = rgba[i] - back.data[i];
-          if (d > limit || d < -limit) { within = false; break; }
+          // Rounded up: never more transparent than the source.
+          if (d > (up ? 0 : limit) || d < -limit || (rgba[i] === 0 && back.data[i] !== 0)) { within = false; break; }
         }
         if (within) return { data, back, alphaQuality };
       }
@@ -4817,9 +4846,15 @@
 
       const convertedImages = [];
       let codec = null;
-      for (const image of imageInputs) {
-        if (!matchedSourceNames.has(normalizeName(image.sourceName))) continue;
-        if (root.NovaFlowWebBusy) root.NovaFlowWebBusy.update('spine-webp', '正在转换图集 ' + image.sourceName + '…');
+      // The panel's 中止: checked before every page and every encode attempt (one
+      // attempt is a second or two), so a stop lands within a few seconds.
+      const shouldStop = typeof (payload && payload.shouldStop) === 'function' ? payload.shouldStop : () => false;
+      const stopIfAsked = () => { if (shouldStop()) throw Object.assign(new Error('已中止'), { stopped: true }); };
+      const pagesToConvert = imageInputs.filter((image) => matchedSourceNames.has(normalizeName(image.sourceName)));
+      for (const [pageIndex, image] of pagesToConvert.entries()) {
+        stopIfAsked();
+        if (typeof (payload && payload.onProgress) === 'function') payload.onProgress({ index: pageIndex, total: pagesToConvert.length, name: image.sourceName });
+        else if (root.NovaFlowWebBusy) root.NovaFlowWebBusy.update('spine-webp', '正在转换图集 ' + image.sourceName + '…');
         if (image.outputFormat === 'jpg' && image.pma === null) {
           throw new Error(image.sourceName + '：atlas 未标记原图 Alpha，转 JPG 前请选择已预乘（PMA）或未预乘（Straight）');
         }
@@ -4843,7 +4878,7 @@
           if (width > WEBP_MAX_DIMENSION || height > WEBP_MAX_DIMENSION) throw new Error(image.sourceName + '：超过 WebP 的尺寸上限 16383');
           if (!codec) codec = await loadCodec();
           if (image.pma === false && encodeOptions.mode !== 'lossless') {
-            const straight = await encodeLossyChecked(codec, image, rgba, width, height, lossyOptions, encodeOptions.quality);
+            const straight = await encodeLossyChecked(codec, image, rgba, width, height, lossyOptions, encodeOptions.quality, encodeOptions.alphaQuality);
             data = straight.data;
             encoding = 'spine';
             quality = encodeOptions.quality;
@@ -4861,7 +4896,8 @@
               // quality, so it does not climb.
               const ladder = [encodeOptions.quality].concat(over ? [] : PMA_QUALITY_LADDER.filter((q) => q > encodeOptions.quality));
               for (const q of ladder) {
-                const attempt = await encodeLossyChecked(codec, image, rgba, width, height, pmaLossyOptions, q);
+                stopIfAsked();
+                const attempt = await encodeLossyChecked(codec, image, rgba, width, height, pmaLossyOptions, q, encodeOptions.alphaQuality);
                 const back = attempt.back;
                 let spill = 0;
                 for (let i = 0; i < rgba.length; i += 4) {
@@ -4927,12 +4963,13 @@
     }
 
     api.convertSpineAtlasWebp = async (payload) => {
-      const cue = root.NovaFlowWebBusy;
+      // A caller with its own progress dialog (the panel) passes onProgress.
+      const cue = typeof (payload && payload.onProgress) === 'function' ? null : root.NovaFlowWebBusy;
       if (cue) cue.begin('spine-webp', '正在转换图集…');
       try {
         return await convertSpineAtlasWebp(payload);
       } catch (error) {
-        return { ok: false, error: String((error && error.message) || error) };
+        return { ok: false, stopped: Boolean(error && error.stopped), error: String((error && error.message) || error) };
       } finally {
         if (cue) cue.end('spine-webp');
       }
