@@ -22,6 +22,11 @@
   // While a shown clip has no frame (seeking, still loading), the stage keeps its last picture
   // instead of painting black, for at most this long.
   const HOLD_LAST_FRAME_MS = 600;
+  // a video track's 叠加模式 (as a 动画 slot's 混合) -> the canvas operation that draws it.
+  // 正片叠底 only darkens what is already in the frame: over nothing it leaves nothing, as the
+  // export's black frame does (multiply by black stays black)
+  const BLEND_OPS = { normal: 'source-over', additive: 'lighter', screen: 'screen', multiply: 'multiply' };
+  const blendOf = (entry) => (entry.track && BLEND_OPS[entry.track.blend] ? entry.track.blend : 'normal');
 
   function mount(options) {
     const host = options.host;
@@ -40,6 +45,9 @@
     let maskEditing = null;
     let hover = null;
     const layerScratch = document.createElement('canvas');
+    // the frame's layers when a track blends: they are composed here on their own (transparent),
+    // so 相加 / 滤色 / 正片叠底 work on the clips under them and not on the board colour
+    let frameScratch = null;
     const brushRing = document.createElement('div'); brushRing.className = 'nf-ve-brush'; brushRing.hidden = true;
     const brushFeather = document.createElement('div'); brushFeather.className = 'nf-ve-brush-feather'; brushFeather.hidden = true;
     host.appendChild(brushFeather); host.appendChild(brushRing);
@@ -212,30 +220,55 @@
       // no black plate under the frame: the board looks as it does in the other sections (its own
       // backdrop colour, the thin frame outline below); export keeps its own background
       ctx.save(); ctx.beginPath(); ctx.rect(stage.originX, stage.originY, stage.width, stage.height); ctx.clip();
+      // plain frames draw straight onto the stage as before; a blending track composes the
+      // frame on its own first (the export composes it the same way, then on black)
+      const blending = active.some((entry) => entry.kind !== 'audio' && blendOf(entry) !== 'normal');
+      let fc = ctx;
+      if (blending) {
+        if (!frameScratch) frameScratch = document.createElement('canvas');
+        if (frameScratch.width !== canvas.width || frameScratch.height !== canvas.height) { frameScratch.width = canvas.width; frameScratch.height = canvas.height; }
+        fc = frameScratch.getContext('2d');
+        fc.setTransform(1, 0, 0, 1, 0, 0);
+        fc.globalCompositeOperation = 'source-over'; fc.globalAlpha = 1;
+        fc.clearRect(0, 0, canvas.width, canvas.height);
+        fc.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
       for (const entry of active) {
         if (entry.kind === 'audio') continue;
         const record = videos.get(entry.clip.id);
         if (!record || (record.isImage ? !record.hasFrame : (record.video.readyState < 2 || record.video.seeking))) continue;
         const g = geometry(entry.clip);
         const maskCanvas = entry.clip.mask && entry.clip.maskRevision > 0 ? entry.clip.mask.getCanvas() : (maskEditing && maskEditing.clipId === entry.clip.id ? maskEditing.surface.getCanvas() : null);
-        ctx.globalAlpha = entry.gain == null ? 1 : entry.gain;
-        if (maskCanvas) {
-          // the mask (white, alpha = coverage) multiplies into the layer's own alpha before it lands on the frame
+        const blend = blending ? blendOf(entry) : 'normal';
+        fc.globalAlpha = entry.gain == null ? 1 : entry.gain;
+        if (maskCanvas || blend === 'multiply') {
+          // the mask (white, alpha = coverage) multiplies into the layer's own alpha before it lands on the frame;
+          // 正片叠底 keeps only the part over what the frame already holds
           if (layerScratch.width !== canvas.width || layerScratch.height !== canvas.height) { layerScratch.width = canvas.width; layerScratch.height = canvas.height; }
           const lc = layerScratch.getContext('2d');
           lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+          lc.globalCompositeOperation = 'source-over';
           lc.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
           try { lc.drawImage(record.video, g.left, g.top, g.width, g.height); } catch (_) { /* decoder busy */ }
           lc.globalCompositeOperation = 'destination-in';
-          lc.drawImage(maskCanvas, g.left, g.top, g.width, g.height);
+          if (maskCanvas) lc.drawImage(maskCanvas, g.left, g.top, g.width, g.height);
+          if (blend === 'multiply') { lc.setTransform(1, 0, 0, 1, 0, 0); lc.drawImage(frameScratch, 0, 0); }
           lc.globalCompositeOperation = 'source-over';
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.drawImage(layerScratch, 0, 0);
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          fc.setTransform(1, 0, 0, 1, 0, 0);
+          fc.globalCompositeOperation = BLEND_OPS[blend];
+          fc.drawImage(layerScratch, 0, 0);
+          fc.setTransform(dpr, 0, 0, dpr, 0, 0);
         } else {
-          try { ctx.drawImage(record.video, g.left, g.top, g.width, g.height); } catch (_) { /* decoder busy */ }
+          fc.globalCompositeOperation = BLEND_OPS[blend];
+          try { fc.drawImage(record.video, g.left, g.top, g.width, g.height); } catch (_) { /* decoder busy */ }
         }
-        ctx.globalAlpha = 1;
+        fc.globalCompositeOperation = 'source-over';
+        fc.globalAlpha = 1;
+      }
+      if (blending) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(frameScratch, 0, 0);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
       ctx.restore();
       ctx.strokeStyle = '#3a3a3a'; ctx.lineWidth = 1; ctx.strokeRect(stage.originX - 0.5, stage.originY - 0.5, stage.width + 1, stage.height + 1);

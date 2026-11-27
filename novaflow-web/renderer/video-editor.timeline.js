@@ -6,7 +6,8 @@
 //   editor.addClip({ source, name, start, trackId })
 //   editor.play() / pause() / seek(t)
 //
-// Track = { id, name, kind, visible, mute, clips }  kind 'video' | 'audio'; tracks[0] is the TOP layer
+// Track = { id, name, kind, visible, mute, blend, clips }  kind 'video' | 'audio'; tracks[0] is the TOP layer
+//   blend      a video track's 叠加模式, as 动画's slot 混合: 'normal' | 'additive' | 'multiply' | 'screen'
 // Clip  = { id, trackId, name, source, start, offset, end, length, transform, visible }
 //   source     { kind, url, durationSec, width, height, hasAudio, peaks, blob, fileName }
 //              kind 'video' | 'audio' | 'image'; an image sits on a video track, 3 s by default,
@@ -33,6 +34,9 @@
   // a clip's speed range when its edges are dragged (as 音频编辑's stretch)
   const MIN_RATE = 0.25, MAX_RATE = 4;
   const IMAGE_DEFAULT_LEN = 3;
+  // 叠加模式: the same four choices and names as a 动画 slot's 混合
+  const BLEND_CHOICES = [['normal', '正常'], ['additive', '相加'], ['multiply', '正片叠底'], ['screen', '滤色']];
+  const blendOf = (track) => (track && BLEND_CHOICES.some(([v]) => v === track.blend) ? track.blend : 'normal');
   const IMAGE_MAX_LEN = Infinity;   // an image clip stretches as long as the track has room
   const COLORS = {
     bg: '#1d1d1d', lane: '#202020', laneAlt: '#1f1f1f', grid: '#2a2a2a',
@@ -164,7 +168,7 @@
     function addTrack(name, kind) {
       kind = kind === 'audio' ? 'audio' : 'video';
       const count = state.tracks.filter((t) => t.kind === kind).length + 1;
-      const track = { id: uid('track'), name: name || ((kind === 'audio' ? '音频轨 ' : '视频轨 ') + count), kind, visible: true, mute: false, clips: [] };
+      const track = { id: uid('track'), name: name || ((kind === 'audio' ? '音频轨 ' : '视频轨 ') + count), kind, visible: true, mute: false, ...(kind === 'video' ? { blend: 'normal' } : {}), clips: [] };
       // audio tracks sit under the video tracks
       if (kind === 'video') { const firstAudio = state.tracks.findIndex((t) => t.kind === 'audio'); if (firstAudio >= 0) state.tracks.splice(firstAudio, 0, track); else state.tracks.push(track); }
       else state.tracks.push(track);
@@ -209,7 +213,8 @@
         detach.addEventListener('click', () => { if (options.onDetachTrack) options.onDetachTrack(track); });
         const del = document.createElement('button'); del.type = 'button'; del.textContent = '×'; del.title = '删除轨道'; del.className = 'nf-tl-track-del';
         del.addEventListener('click', () => removeTrack(track.id));
-        btns.append(eye, mute, detach, del);
+        if (track.kind === 'audio') btns.append(eye, mute, detach, del);
+        else btns.append(eye, mute, detach, blendTrigger(track), del);
         row.appendChild(name); row.appendChild(btns);
         // drag the row onto another row of the same kind to reorder
         row.draggable = true;
@@ -221,6 +226,54 @@
         headerList.appendChild(row);
       });
       syncHeaderIcons();
+    }
+    // 叠加模式 dropdown in a video track's header: the product's masked menu (1px panel, a click
+    // outside or Esc closes it), the same choices as a 动画 slot's 混合
+    function blendTrigger(track) {
+      const trigger = document.createElement('button'); trigger.type = 'button'; trigger.className = 'nf-tl-track-blend'; trigger.title = '叠加模式';
+      trigger.setAttribute('aria-label', track.name + ' 叠加模式');
+      trigger.dataset.blend = blendOf(track);
+      const label = document.createElement('span'); label.textContent = BLEND_CHOICES.find(([v]) => v === blendOf(track))[1];
+      trigger.append(label, document.createElement('i'));
+      trigger.draggable = false;
+      trigger.addEventListener('click', () => openBlendMenu(trigger, track));
+      return trigger;
+    }
+    function closeBlendMenu() {
+      for (const n of document.querySelectorAll('.nf-tl-blend-overlay,.nf-tl-blend-panel')) n.remove();
+      for (const t of headerList.querySelectorAll('.nf-tl-track-blend[data-open="1"]')) t.dataset.open = '';
+      document.removeEventListener('keydown', onBlendKey, true);
+    }
+    function onBlendKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeBlendMenu(); } }
+    function openBlendMenu(trigger, track) {
+      closeBlendMenu();
+      const overlay = document.createElement('div'); overlay.className = 'nf-ve-dd-overlay nf-tl-blend-overlay';
+      const panel = document.createElement('div'); panel.className = 'nf-ve-dd-panel nf-tl-blend-panel nf-video-blend-menu';
+      for (const [value, text] of BLEND_CHOICES) {
+        const item = document.createElement('button'); item.type = 'button'; item.className = 'nf-ve-dd-item'; item.textContent = text; item.dataset.blend = value;
+        item.setAttribute('aria-label', track.name + ' 叠加模式：' + text);
+        if (value === blendOf(track)) item.dataset.selected = '1';
+        item.addEventListener('click', () => { closeBlendMenu(); setTrackBlend(track.id, value); });
+        panel.appendChild(item);
+      }
+      const r = trigger.getBoundingClientRect();
+      panel.style.left = r.left + 'px'; panel.style.minWidth = Math.max(r.width, 84) + 'px';
+      const need = BLEND_CHOICES.length * 26 + 2, win = document.defaultView || root;
+      if (win.innerHeight - r.bottom - 8 >= need) panel.style.top = (r.bottom + 2) + 'px'; else panel.style.bottom = (win.innerHeight - r.top + 2) + 'px';
+      overlay.addEventListener('click', closeBlendMenu);
+      trigger.dataset.open = '1';
+      // on the page body, so the mask covers the whole window; a dialog named for the video
+      // timeline, so 桃子 sees its choices as controls while it is open
+      panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '视频轨叠加模式');
+      document.body.append(overlay, panel);
+      document.addEventListener('keydown', onBlendKey, true);
+    }
+    function setTrackBlend(id, value) {
+      const track = trackOf(id);
+      if (!track || track.kind === 'audio' || !BLEND_CHOICES.some(([v]) => v === value) || blendOf(track) === value) return false;
+      track.blend = value;
+      renderHeaders(); draw(); changed();
+      return true;
     }
     let draggingTrack = null;
     function draggingTrackId(e) { return draggingTrack || (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('application/x-novaflow-track') ? (e.dataTransfer.getData('application/x-novaflow-track') || draggingTrack) : null); }
@@ -922,7 +975,7 @@
       };
     }
     function snapshotKey(snap) {
-      return JSON.stringify([snap.canvas, snap.tracks.map((t) => [t.id, t.name, t.kind, t.visible, t.mute,
+      return JSON.stringify([snap.canvas, snap.tracks.map((t) => [t.id, t.name, t.kind, t.visible, t.mute, blendOf(t),
         t.clips.map((c) => [c.id, c.name, c.source && c.source.url, c.start, c.offset, c.end, c.length, c.rate, c.transform, c.visible, c.fadeIn, c.fadeOut, c.audioDetached, c.maskRevision, Boolean(c.mask)])])]);
     }
     function record() {
@@ -989,7 +1042,7 @@
     const api = {
       state, host, canvas, scroller,
       addTrack, removeTrack, moveTrack, reorderTrack, addClip, removeClip, select, selectedClip, clipOf, splitAtPlayhead, duplicateSelected,
-      setTransform, setClipVisible, fitTransform, syncLength, setCanvas, setFade, fadeGain, setLength, setMask, detachAudio,
+      setTransform, setClipVisible, setTrackBlend, blendOf, fitTransform, syncLength, setCanvas, setFade, fadeGain, setLength, setMask, detachAudio,
       deleteSelected() { return deletePicked(); },
       selectAll, pickedClips, activeTrackId: () => state.activeTrack,
       play, pause, stop, toggle, seek, prevEdge, nextEdge, isPlaying: () => state.playing,
@@ -1002,7 +1055,7 @@
       undo, redo, canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0,
       commitEdit({tracksChanged=false}={}) { if(tracksChanged)renderHeaders();layout(); changed(); restartIfPlaying(); },
       clipCount: () => state.tracks.reduce((n, t) => n + t.clips.length, 0),
-      destroy() { pause(); if (resizeObserver) resizeObserver.disconnect(); document.removeEventListener('drop', onLaneDrop, true); wrap.remove(); }
+      destroy() { closeBlendMenu(); pause(); if (resizeObserver) resizeObserver.disconnect(); document.removeEventListener('drop', onLaneDrop, true); wrap.remove(); }
     };
     measureViewport();
     if (!state.tracks.length) { addTrack(null, 'video'); addTrack(null, 'video'); addTrack(null, 'audio'); select(null); }
@@ -1013,5 +1066,5 @@
     return api;
   }
 
-  root.NovaFlowVideoTimeline = { create, LANE_H, RULER_H, HEADER_W };
+  root.NovaFlowVideoTimeline = { create, LANE_H, RULER_H, HEADER_W, BLEND_CHOICES };
 })(typeof window !== 'undefined' ? window : globalThis);

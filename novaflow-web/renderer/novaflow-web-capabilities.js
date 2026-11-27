@@ -2390,6 +2390,8 @@
   // The output lands under the reserved resource-list token and in the
   // warehouse, like 视频合并's did.
   const fmt3 = (n) => Number(n).toFixed(3);
+  // a video track's 叠加模式 -> ffmpeg's blend mode for the colour planes (正常 = plain overlay)
+  const VIDEO_EDITOR_BLENDS = { additive: 'addition', screen: 'screen', multiply: 'multiply' };
   api.videoEditorExport = async (manifest) => {
     const output = (manifest && manifest.output) || {};
     const width = evenSize(Number(output.width) || 1280);
@@ -2476,7 +2478,21 @@
           srcLabel = 'rm' + i;
         }
         filters.push('[' + srcLabel + ']setpts=PTS+' + fmt3(layer.start) + '/TB' + videoFade(layer) + '[l' + i + ']');
-        filters.push('[' + last + '][l' + i + ']overlay=x=' + x + ':y=' + y + ':format=auto:eof_action=pass:enable=\'between(t,' + fmt3(layer.start) + ',' + fmt3(layer.start + layer.length) + ')\'[o' + i + ']');
+        const during = 'enable=\'between(t,' + fmt3(layer.start) + ',' + fmt3(layer.start + layer.length) + ')\'';
+        const blend = VIDEO_EDITOR_BLENDS[layer.blend];
+        if (!blend) {
+          filters.push('[' + last + '][l' + i + ']overlay=x=' + x + ':y=' + y + ':format=auto:eof_action=pass:' + during + '[o' + i + ']');
+        } else {
+          // 叠加模式 (a 动画 slot's 混合, premultiplied as the stage draws it): the layer goes on a
+          // full frame of its own - transparent and premultiplied for 相加 / 滤色, over white for
+          // 正片叠底 (frame x (colour·a + 1 - a)) - and is blended into the premultiplied frame per
+          // plane. 正片叠底 keeps the frame's alpha; 相加 / 滤色 add their own (a transparent WEBM)
+          const multiply = layer.blend === 'multiply';
+          filters.push('color=c=' + (multiply ? 'white' : 'black@0') + ':s=' + width + 'x' + height + ':r=' + fps + ':d=' + fmt3(duration) + ',format=rgba[bc' + i + ']');
+          filters.push('[bc' + i + '][l' + i + ']overlay=x=' + x + ':y=' + y + ':format=auto:eof_action=pass:' + during + (multiply ? '' : ',premultiply=inplace=1') + ',format=gbrap[bt' + i + ']');
+          filters.push('[' + last + ']premultiply=inplace=1,format=gbrap[bd' + i + ']');
+          filters.push('[bd' + i + '][bt' + i + ']blend=c0_mode=' + blend + ':c1_mode=' + blend + ':c2_mode=' + blend + ':c3_mode=' + (multiply ? 'normal' : blend) + ',unpremultiply=inplace=1,format=rgba[o' + i + ']');
+        }
         last = 'o' + i;
         if (layer.audio) { filters.push(audioChain(layer, i)); audioLabels.push('[a' + i + ']'); }
       });

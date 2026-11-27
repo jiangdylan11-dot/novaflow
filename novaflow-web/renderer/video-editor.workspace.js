@@ -153,6 +153,17 @@
     .nf-tl-track-btns button[aria-pressed="true"]:hover{background:#235242;color:#b8f0dd}
     .nf-tl-track-btns .nf-tl-track-del{margin-left:auto;font-size:13px;font-weight:400}.nf-tl-track-btns .nf-tl-track-del:hover{background:#4a2323;color:#ffb4b4}
     .nf-tl-track-btns .nf-tl-track-detach{color:#9be4cd;font-weight:400}.nf-tl-track-btns .nf-tl-track-detach:hover{border-color:#1EA672}
+    /* 叠加模式 on a video track: a small dropdown between M / ♪ and ×, the column a little wider for it */
+    .nf-tl.nf-vtl{grid-template-columns:196px minmax(0,1fr)}
+    .nf-tl-track-btns .nf-tl-track-blend{position:relative;flex:1 1 auto;width:auto;min-width:0;padding:0 16px 0 6px;font-weight:400;text-align:left;white-space:nowrap;overflow:hidden}
+    .nf-tl-track-btns .nf-tl-track-blend > span{display:block;overflow:hidden;text-overflow:ellipsis}
+    .nf-tl-track-btns .nf-tl-track-blend > i{position:absolute;right:6px;top:50%;width:5px;height:5px;margin-top:-4px;border-right:1.35px solid #9a9a9a;border-bottom:1.35px solid #9a9a9a;transform:rotate(45deg);pointer-events:none}
+    .nf-tl-track-btns .nf-tl-track-blend:not([data-blend="normal"]){color:#9be4cd}
+    .nf-tl-track-btns .nf-tl-track-blend[data-open="1"]{position:relative;z-index:2147483002;border-color:#1EA672}
+    .nf-tl-track-btns .nf-tl-track-del{margin-left:0}
+    .nf-tl-header[data-kind="audio"] .nf-tl-track-btns .nf-tl-track-del{margin-left:auto}
+    .nf-tl-blend-panel{min-width:84px}.nf-tl-blend-panel .nf-ve-dd-item{display:block;width:100%;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;font-size:12px;line-height:26px;text-align:left}
+    .nf-tl-blend-panel .nf-ve-dd-item:hover{background:rgba(255,255,255,.08)}.nf-tl-blend-panel .nf-ve-dd-item[data-selected="1"]{background:#1EA672;color:#fff}.nf-tl-blend-panel .nf-ve-dd-item[data-selected="1"]:hover{background:#22b980;color:#fff}
     .nf-tl-scroller{position:relative;overflow:auto;background:#1d1d1d}
     .nf-tl-scroller::-webkit-scrollbar{width:8px;height:8px}.nf-tl-scroller::-webkit-scrollbar-thumb{background:#3a3a3a;border-radius:4px}
     .nf-tl-content{position:relative}
@@ -904,6 +915,8 @@
             start: clip.start, offset: clip.offset, length: clip.length, rate: clip.isImage ? 1 : (Number(clip.rate) || 1),
             transform: clip.transform ? { ...clip.transform } : null,
             fadeIn: clip.fadeIn, fadeOut: clip.fadeOut,
+            // the track's 叠加模式 (正常 / 相加 / 正片叠底 / 滤色), composed as the stage shows it
+            blend: isAudio ? 'normal' : editor.blendOf(track),
             audio: Boolean(clip.source.hasAudio && !track.mute && !clip.isImage && !clip.audioDetached),
             maskPng: clip.mask && clip.maskRevision > 0 ? await maskPngBytes(clip.mask) : null,
           })
