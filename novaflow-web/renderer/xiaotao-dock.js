@@ -154,14 +154,23 @@
     const watchRuntime = () => {bind(); if (!chipRules && !booting() && root.document.getElementById('novaflow-web-compute-node-style')) {loadRules(); chipRules = true;}};
     watchRuntime(); root.setInterval(watchRuntime, 1000);
 
-    // An editor dialog's dimming mask covers only the editor frame; the same shade goes over 桃子 and the chip.
+    // An editor dialog's (or dropdown's) dimming mask covers only the editor frame; the same shade goes over 桃子 and
+    // the chip. The two halves must read as one mask: the shade follows the mask in the very frame it appears, fades
+    // or goes away (a change in the editor is answered at once, not on a timer), at the mask's own colour × opacity.
     const dockShade = sdoc.createElement('div'), chipShade = sdoc.createElement('div');
     dockShade.className = chipShade.className = 'fxd-shade';
     sdoc.body.append(dockShade, chipShade);
     const overFixedLayer = node => {for (let up = node.parentElement || node.getRootNode().host; up && up !== root.document.body; up = up.parentElement || up.getRootNode().host) if (root.getComputedStyle(up).position === 'fixed') return true; return false;};
+    // what the mask really paints: its colour's alpha times every opacity it sits under (a fading mask)
+    const painted = (color, node, own = 1) => {
+      const rgba = color.match(/[\d.]+/g); if (!rgba || rgba.length < 3) return '';
+      let alpha = (rgba.length > 3 ? Number(rgba[3]) : 1) * own;
+      for (let up = node; up && up !== root.document.documentElement; up = up.parentElement || up.getRootNode().host) alpha *= Number(root.getComputedStyle(up).opacity) || 0;
+      return alpha > 0.001 ? 'rgba(' + rgba[0] + ', ' + rgba[1] + ', ' + rgba[2] + ', ' + Math.min(1, alpha).toFixed(4) + ')' : '';
+    };
     const maskColor = () => {
       const view = root, w = view.innerWidth, h = view.innerHeight;
-      for (const dialog of root.document.querySelectorAll('dialog')) {let modal = false; try {modal = dialog.matches(':modal');} catch {} if (modal) {const backdrop = view.getComputedStyle(dialog, '::backdrop').backgroundColor; if (backdrop && !/^rgba\(0, 0, 0, 0\)$|transparent/.test(backdrop)) return backdrop;}}
+      for (const dialog of root.document.querySelectorAll('dialog')) {let modal = false; try {modal = dialog.matches(':modal');} catch {} if (modal) {const backdrop = view.getComputedStyle(dialog, '::backdrop'); if (backdrop.backgroundColor && !/^rgba\(0, 0, 0, 0\)$|transparent/.test(backdrop.backgroundColor)) return painted(backdrop.backgroundColor, root.document.body, Number(backdrop.opacity) || 0);}}
       const stack = (x, y) => root.document.elementsFromPoint(x, y).flatMap(node => node.shadowRoot ? [...node.shadowRoot.elementsFromPoint(x, y), node] : [node]);
       // what is under three points, plus every visible layer directly on the page and what it holds: a mask that
       // lets clicks through (pointer-events:none) is never under a point, but it still dims the editor
@@ -183,19 +192,42 @@
         if (style.position !== 'fixed' && !(style.position === 'absolute' && overFixedLayer(node))) continue;
         const box = node.getBoundingClientRect(); if (box.width < w * 0.95 || box.height < h * 0.95) continue;
         const rgba = style.backgroundColor.match(/[\d.]+/g); if (!rgba || rgba.length < 4 || Number(rgba[3]) < 0.2 || Number(rgba[3]) >= 1) continue;
-        return style.backgroundColor;
+        return painted(style.backgroundColor, node);
       }
       return '';
     };
+    let shown = '';
     const shade = () => {
       let color = ''; try {color = editorHost.hidden || booting() ? '' : maskColor();} catch {}
-      for (const node of [dockShade, chipShade]) {if (color) {node.setAttribute('data-on', ''); node.style.background = color;} else node.removeAttribute('data-on');}
-      if (!color) return;
-      const d = dock.getBoundingClientRect(); Object.assign(dockShade.style, {left:d.left + 'px', top:'0px', width:d.width + 'px', height:'100%'});
-      const c = runtime.getBoundingClientRect(), overlaps = c.left >= d.left;
-      chipShade.style.display = overlaps ? 'none' : ''; Object.assign(chipShade.style, {left:c.left + 'px', top:c.top + 'px', width:c.width + 'px', height:c.height + 'px'});
+      if (color) {
+        const d = dock.getBoundingClientRect(), c = runtime.getBoundingClientRect();
+        const box = [d.left, d.width, c.left >= d.left, c.left, c.top, c.width, c.height].join();
+        if (color + box === shown) return true;
+        Object.assign(dockShade.style, {background:color, left:d.left + 'px', top:'0px', width:d.width + 'px', height:'100%'});
+        Object.assign(chipShade.style, {background:color, display:c.left >= d.left ? 'none' : '', left:c.left + 'px', top:c.top + 'px', width:c.width + 'px', height:c.height + 'px'});
+        if (!shown) for (const node of [dockShade, chipShade]) node.setAttribute('data-on', '');
+        shown = color + box; return true;
+      }
+      if (shown) {for (const node of [dockShade, chipShade]) node.removeAttribute('data-on'); shown = '';}
+      return false;
     };
-    root.setInterval(shade, 250);
+    // Checked as soon as the editor's page changes (still before that change is painted), and on every frame while
+    // a mask is up so a fade or the close is followed frame by frame. Only the shell's two shades are ever written
+    // here, never the editor's document, so nothing in the editor is woken by it.
+    let checked = false, dirty = false, frame = 0;
+    const tick = () => {frame = 0; checked = false; if (dirty || shown) run();};
+    const next = () => {if (!frame) frame = root.requestAnimationFrame(tick);};
+    const run = () => {dirty = false; checked = true; if (shade()) next();};
+    const poke = () => {if (checked) {dirty = true; next();} else run();};
+    // shadow roots too: 仓库 draws its mask inside one
+    const watcher = new root.MutationObserver(poke), watched = new WeakSet();
+    const watch = node => {if (watched.has(node)) return; watched.add(node); watcher.observe(node, {subtree:true, childList:true, attributes:true, attributeFilter:['class', 'style', 'hidden', 'open']});};
+    const watchShadows = () => {for (const node of root.document.querySelectorAll('*')) if (node.shadowRoot) watch(node.shadowRoot);};
+    watch(root.document.documentElement); watchShadows();
+    for (const type of ['transitionrun', 'transitionend', 'animationstart', 'animationend']) root.document.addEventListener(type, poke, true);
+    shell.addEventListener('resize', poke);
+    root.setInterval(poke, 250); // a mask shown by a stylesheet change alone
+    root.setInterval(watchShadows, 1000);
 
     // While the editor shows its loading screen, 桃子 and the chip stay out of sight: the dock is the splash's own
     // colour, the splash is centred on the whole window, and everything fades in with the editor (its 140 ms fade).
