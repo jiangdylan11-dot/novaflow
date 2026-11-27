@@ -481,7 +481,10 @@ test('a result cut by the frame is redone with more room, and only then faded at
   // 2026-11-27 用户：「如果我要求的是不被切呢。想要完整的呢？」
   assert.ok(runtime.includes('for (let attempt = 1; attempt <= 2 && candidate.cut; attempt += 1) {'))
   assert.ok(runtime.includes('room: Math.pow(0.72, attempt)'))
-  assert.ok(runtime.includes('const supplementEnglish = attempt ? firstEnglish + COMPACT_WORDS : firstEnglish'))
+  // 用户：「不能因为完整，故意把特效做小了」——重做只加留白，描述不改
+  assert.ok(runtime.includes('const supplementEnglish = firstEnglish'))
+  assert.ok(!runtime.includes('COMPACT_WORDS'))
+  assert.ok(!runtime.includes('is compact and stays in the middle'))
   assert.ok(runtime.includes('if (candidate.cut) { candidate.frames = softenEdges(candidate.frames); candidate.faded = true }'))
   assert.ok(runtime.includes("' · 超出范围'"))
 })

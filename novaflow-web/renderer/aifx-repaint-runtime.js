@@ -3083,8 +3083,9 @@
         const seed = state.lockedSeed == null
           ? Math.floor(Math.random() * 0xffffffff)
           : (state.lockedSeed + index + attempt * 101) >>> 0
-        // 重做时告诉模型把特效收小、留在画面中间
-        const supplementEnglish = attempt ? firstEnglish + COMPACT_WORDS : firstEnglish
+        // 2026-11-27 用户：「不能因为完整，故意把特效做小了」。重做只加大画面四周的留白，描述一个字不改，
+        // 特效相对主体该多大还是多大。
+        const supplementEnglish = firstEnglish
         // 视频加特效又放了风格：分两步。第一步只按动作出特效，不给风格；第二步拿这段黑底特效去换风格。
         // 一步做（把风格和原视频一起给模型）时，模型会把风格套在角色身上，出来一个冰雕的角色，不是能单独用的特效层。
         const twoStep = Boolean(state.motion) && (Boolean(attribute) || (referencePicture && references.length > 0))
@@ -3191,8 +3192,8 @@
         const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null
         return { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }
         }
-        // 特效要完整：做出来顶到画面边缘（被切）就自动重做，最多再两次。重做时视频的主体再缩小、四周多留空间，
-        // 并让模型把特效收小。三次都被切的，边缘做成淡出，至少不留一刀切的硬边。
+        // 特效要完整：做出来顶到画面边缘（被切）就自动重做，最多再两次。重做时只给画面四周多留空间（主体在画面里占得小一些），
+        // 不要求特效变小。三次都被切的，边缘做成淡出，至少不留一刀切的硬边。
         let candidate = await makeOne(0)
         for (let attempt = 1; attempt <= 2 && candidate.cut; attempt += 1) {
           if (state.abort.signal.aborted) throw new Error('AI 特效生成已取消')
@@ -3252,7 +3253,6 @@
     }
   }
 
-  const COMPACT_WORDS = '. The whole effect is compact and stays in the middle of the frame: even at its biggest it leaves at least a quarter of the frame as empty black above it, below it and on both sides'
   /** 被切的那一版：四条边往里 7% 淡到黑（抠成透明后就是淡出），不留一刀切的硬边。 */
   const softenEdges = (frames) => {
     const done = new Map()
@@ -5206,7 +5206,7 @@
       '',
       'retention_analysis: <Video 1>: partially_preserved - the trajectory, speed and timing of the motion, the framing and the fixed camera are kept; the character, anything it holds and the background are replaced by pure black.',
       '',
-      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn. The effect is free to cover that place, pass in front of it or burst out of its middle, exactly as the effect description says: no hole and no empty silhouette is left there, and the size of the effect is the size the description asks for (small stays small). Even at its biggest the whole effect fits inside the frame with a clear band of empty black along the top, bottom, left and right edges: nothing touches the edges of the frame and nothing is cut off by them; a huge effect still leaves that band of black. While <Subject 1> in <Video 1> is still, the screen stays pure black. ' + when + ' At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn. The effect is free to cover that place, pass in front of it or burst out of its middle, exactly as the effect description says: no hole and no empty silhouette is left there, and the size of the effect is the size the description asks for (small stays small). The whole effect is drawn inside the frame: nothing is cut off by the edges of the frame. While <Subject 1> in <Video 1> is still, the screen stays pure black. ' + when + ' At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
       '',
       'overall_soundscape: Silent.',
       '',
