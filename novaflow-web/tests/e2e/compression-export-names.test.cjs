@@ -45,6 +45,14 @@ test('PNG remove-black and both MP4 routes preserve the original filename', () =
   assert.equal(webName('入场动画.MP4'),'入场动画.MP4')
 })
 
+test('image format conversion changes only the extension', () => {
+  const image = fs.readFileSync(path.join(renderer,'image-format-convert.tool.js'),'utf8')
+  const convert = vm.runInNewContext(image.match(/^  const fileStem = .+$/m)[0]+'\n'+image.match(/^  const outputName = .+$/m)[0]+'\noutputName')
+  assert.equal(convert('图标 透明.PNG','webp'),'图标 透明.webp')
+  assert.equal(convert('照片.jpeg','png'),'照片.png')
+  assert.equal(convert('a.b.webp','jpg'),'a.b.jpg')
+})
+
 test('video and Spine format conversion change only the extension', () => {
   const video = fs.readFileSync(path.join(renderer,'video-format-convert.tool.js'),'utf8')
   const convert = vm.runInNewContext(video.match(/^  const fileStem = .+$/m)[0]+'\n'+video.match(/^  const outputName = .+$/m)[0]+'\noutputName')

@@ -1745,7 +1745,7 @@
         // Otherwise an art attachment can be offered to a skeleton file input.
         const uiRequest=/\bUI\b|UI设计|UI版块|界面设计/i.test(positiveRequest);
         const specialized=uploadApi()?.effectsPanelRequest?.(message)===true||uploadApi()?.toolRequest?.(message)===true;
-        const explicitTools=/(?:工具(?:版块|板块|模块)|(?:PNG|JPG|MP4)\s*压缩|PNG\s*去黑|视频格式转换|图集.{0,8}WebP|Spine\s*查看器)/i.test(positiveRequest);
+        const explicitTools=/(?:工具(?:版块|板块|模块)|(?:PNG|JPG|MP4)\s*压缩|PNG\s*去黑|(?:视频|图片)格式转换|图集.{0,8}WebP|Spine\s*查看器)/i.test(positiveRequest);
         const explicitEffects=/AI\s*特效|特效(?:版块|板块|模块).{0,12}(?:材质|视频|风格)/i.test(positiveRequest);
         const explicitParticle=/粒子(?:特效|编辑|系统)|发射器|发射率/.test(positiveRequest);
         const requestedSurface=!intent?.discussion&&!discussionOnly(message)

@@ -168,7 +168,7 @@
   function toolRequest(message){
     const text=positiveTaskText(message);
     if(videoRequestKind(message)==='generate')return false;
-    return /压缩|去黑|图集|查看器|粒子(?:特效|编辑|系统|版块|板块|面板)|发射器|发射率|模板(?:制作|库)|风格库|格式转换|(?:转换|转为|转成).{0,8}(?:MP4|GIF|WEBM|MOV|AVI|MKV|格式)/i.test(text);
+    return /压缩|去黑|图集|查看器|粒子(?:特效|编辑|系统|版块|板块|面板)|发射器|发射率|模板(?:制作|库)|风格库|格式转换|(?:转换|转为|转成).{0,8}(?:MP4|GIF|WEBM|MOV|AVI|MKV|JPE?G|PNG|WEBP|格式)/i.test(text);
   }
   // One reading of a video request for every brain and path: 'generate' submits a video,
   // 'prompt' only writes the prompt box, '' is not about making a video.
