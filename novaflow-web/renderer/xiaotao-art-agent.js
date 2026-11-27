@@ -3773,6 +3773,14 @@
     const listen=(node,type,fn)=>{if(typeof node.addEventListener==='function')node.addEventListener(type,fn);else node['on'+type]=fn;};
     const takeFiles=list=>{if(list?.length)void controller.stageUploads(list);};
     listen(panel,'dragover',event=>{if(event?.dataTransfer)event.preventDefault?.();});
+    // While a file or a resource card is over 桃子, the input box it lands in shows the site's drop look (dash turns green).
+    let dropHoverTimer=0;
+    const dropBox=()=>panel.querySelector?.('.nf-xiaotao-input-box');
+    const carriesMedia=dt=>Array.from(dt?.types||[]).some(type=>type==='Files'||type==='application/x-novaflow-ai-generated');
+    const showDropHover=on=>{root.clearTimeout?.(dropHoverTimer);const box=dropBox();if(typeof box?.setAttribute!=='function'||typeof box.removeAttribute!=='function')return;if(on)box.setAttribute('data-nf-drop-hover','1');else box.removeAttribute('data-nf-drop-hover');};
+    listen(panel,'dragover',event=>{if(!carriesMedia(event?.dataTransfer))return;showDropHover(true);dropHoverTimer=root.setTimeout?.(()=>showDropHover(false),1000);});
+    listen(panel,'dragleave',()=>{root.clearTimeout?.(dropHoverTimer);dropHoverTimer=root.setTimeout?.(()=>showDropHover(false),120);});
+    listen(panel,'drop',()=>showDropHover(false));
     // A card dragged from the 资源列表 carries only its resource id: read the resource's own file and attach it like an upload.
     const resourceDropId=dt=>{try{if(dt?.files?.length||!Array.from(dt?.types||[]).includes('application/x-novaflow-ai-generated'))return '';return String(dt.getData('application/x-novaflow-ai-generated')||root.__nf_ai_seq_drag_id||'').trim();}catch{return String(root.__nf_ai_seq_drag_id||'').trim();}};
     const resourceFile=async id=>{

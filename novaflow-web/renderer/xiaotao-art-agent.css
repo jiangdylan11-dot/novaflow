@@ -76,6 +76,8 @@
 .nf-xiaotao-error { color:#ffd4ca; background:#4d2f2a; border-left:2px solid #df8f82; border-radius:4px; margin:0 12px 8px; padding:8px 10px; font-size:12px; white-space:pre-wrap; }
 .nf-xiaotao-compose { border-top:1px solid #3d3d3d; padding:11px 12px 12px; flex-shrink:0; }
 .nf-xiaotao-input-box { border:1px solid #555555; border-radius:8px; background:#171717; }
+/* A file or a resource card over 桃子: the site's drop look (美工 参考图), green dash on #262626. */
+.nf-xiaotao-input-box[data-nf-drop-hover] { border-style:dashed !important; border-color:#1ea672 !important; background:#262626 !important; }
 .nf-xiaotao-input-field { position:relative; }
 .nf-xiaotao-compose textarea { display:block; width:100%; box-sizing:border-box; resize:vertical; min-height:64px; max-height:140px; border:0; border-radius:8px; background:transparent; color:#eeeeee; padding:9px 10px; }
 .nf-xiaotao-compose textarea::placeholder { color:#888888; }

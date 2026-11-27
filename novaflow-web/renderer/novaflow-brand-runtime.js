@@ -34430,14 +34430,18 @@
         }
       },
       {
-        // 选择 PNG: a dashed 88-tall well.
+        // 选择 PNG: a dashed 88-tall well. Fill and edge are vars (longhands),
+        // so a file dragged over it turns the dash green like everywhere else.
         when: "body.novaflow-primary-target-tools",
         selector: '[data-novaflow-tools-upload-zone]',
         style: {
           width: "100%", height: "88px", "min-height": "88px", "max-height": "88px", padding: "20px 10px",
           display: "flex", "flex-direction": "column", "align-items": "center", "justify-content": "center", gap: "7px",
-          background: TOOLS_DROP_SURFACE, "background-color": TOOLS_DROP_SURFACE,
-          border: `1px dashed ${TOOLS_DROP_BORDER}`, "border-radius": NOVAFLOW_RECT_RADIUS_PX,
+          background: `var(--nf-dz-bg, ${TOOLS_DROP_SURFACE})`, "background-color": `var(--nf-dz-bg, ${TOOLS_DROP_SURFACE})`,
+          "border-width": "1px", "border-style": "dashed",
+          "border-top-color": `var(--nf-dz-bd, ${TOOLS_DROP_BORDER})`, "border-right-color": `var(--nf-dz-bd, ${TOOLS_DROP_BORDER})`,
+          "border-bottom-color": `var(--nf-dz-bd, ${TOOLS_DROP_BORDER})`, "border-left-color": `var(--nf-dz-bd, ${TOOLS_DROP_BORDER})`,
+          "border-radius": NOVAFLOW_RECT_RADIUS_PX,
           color: TOOLS_DROP_TEXT, "font-size": "13px", "font-weight": NOVAFLOW_MEDIUM_FONT_WEIGHT, "box-sizing": "border-box", "box-shadow": "none"
         }
       },
@@ -42696,8 +42700,18 @@
   function applyNovaflowToolsUploadDropzoneVisualState(dropzone, hoverActive = null) {
     if (!(dropzone instanceof HTMLElement)) return;
     const active = hoverActive === null ? isNovaflowToolsUploadHoverActive(dropzone) : Boolean(hoverActive);
-    const background = active ? UPLOAD_ZONE_HOVER_BACKGROUND : UPLOAD_ZONE_BACKGROUND;
-    const borderColor = active ? UPLOAD_ZONE_HOVER_BORDER : UPLOAD_ZONE_DASHED_BORDER;
+    // The well's edge and fill are the spec's vars (see 选择 PNG in the
+    // reference spec); hover and a held file only set the vars, in the 美工
+    // 参考图 colours, so the two writers never fight and restart the fade.
+    if (active) {
+      dropzone.style.setProperty("--nf-dz-bd", "#1ea672");
+      dropzone.style.setProperty("--nf-dz-bg", "#262626");
+    } else {
+      dropzone.style.removeProperty("--nf-dz-bd");
+      dropzone.style.removeProperty("--nf-dz-bg");
+    }
+    const background = `var(--nf-dz-bg, ${TOOLS_DROP_SURFACE})`;
+    const borderColor = `var(--nf-dz-bd, ${TOOLS_DROP_BORDER})`;
     normalizeNovaflowToolsUploadDropzoneContent(dropzone);
     dropzone.style.setProperty("height", `${NOVAFLOW_TOOLS_UPLOAD_ZONE_HEIGHT}px`, "important");
     dropzone.style.setProperty("min-height", `${NOVAFLOW_TOOLS_UPLOAD_ZONE_HEIGHT}px`, "important");
@@ -42714,9 +42728,9 @@
     dropzone.style.setProperty("row-gap", "0", "important");
     dropzone.style.setProperty("column-gap", "0", "important");
     dropzone.style.setProperty("overflow", "hidden", "important");
-    dropzone.style.setProperty("border", `1px dashed ${borderColor}`, "important");
-    dropzone.style.setProperty("border-color", borderColor, "important");
-    dropzone.style.setProperty("background", background, "important");
+    dropzone.style.setProperty("border-width", "1px", "important");
+    dropzone.style.setProperty("border-style", "dashed", "important");
+    ["top", "right", "bottom", "left"].forEach((side) => dropzone.style.setProperty(`border-${side}-color`, borderColor, "important"));
     dropzone.style.setProperty("background-color", background, "important");
     dropzone.style.setProperty("transition", "background-color 120ms ease-out, border-color 120ms ease-out", "important");
   }
@@ -87942,9 +87956,154 @@
     startStartupLayoutRefreshLoop();
   }
 
+  // Drag-over feedback, one look in every section (特效 keeps its own): while
+  // a file or a resource card is dragged over something that takes it, that
+  // place answers. A dashed slot is marked data-nf-drop-hover="slot" and turns
+  // its dash green on the 美工 参考图 fill. Any other drop area in full view
+  // (a resource list, a timeline) is marked "area" and gets the same green
+  // dash as a frame laid on top of the page over its edge, so no neighbouring
+  // panel or container can cover or clip a side. The look lives in
+  // novaflow-ui-theme.css.
+  let DROP_HOVER_FEEDBACK_BOUND = false;
+  function bindDropHoverFeedback() {
+    if (DROP_HOVER_FEEDBACK_BOUND || typeof window === "undefined" || typeof DragEvent === "undefined") return;
+    DROP_HOVER_FEEDBACK_BOUND = true;
+    const ATTR = "data-nf-drop-hover";
+    const FRAME_ATTR = "data-nf-drop-hover-frame";
+    const SLOT_SELECTOR = '[data-nf-upload-dropzone], .nf-upload-dropzone, [data-ais-import], .novaflow-art-generate-ref, .nf-mp4-upload, .nf-prb-upload, .nf-vfc-upload, .nf-saw-upload, [data-nf-drop-slot]';
+    const SKIP_SELECTOR = "#novaflow-aifx-mvp, [data-nf-drop-hover-skip]";
+    // Drop areas that draw their own "release to …" plate (styled alike in
+    // the theme) get no second frame.
+    const OWN_PLATE_SELECTOR = ".nf-vm-stage, .nf-as-ref";
+    let accepted = null;
+    let lit = null;
+    let frame = null;
+    let timer = 0;
+    let clearTimer = 0;
+    const carriesMedia = (event) => Array.from(event.dataTransfer?.types || []).some((type) => (
+      type === "Files" || (/^(application|text)\/(x-)?(novaflow|foart)-/.test(type) && type !== "application/x-novaflow-track")
+    ));
+    const nativePreventDefault = DragEvent.prototype.preventDefault;
+    DragEvent.prototype.preventDefault = function preventDefaultWithDropHover() {
+      if (this.type === "dragover" || this.type === "dragenter") {
+        const host = this.currentTarget;
+        // Keep the innermost element that took the drag.
+        if (host instanceof Element && (!(accepted instanceof Element) || accepted.contains(host))) accepted = host;
+        else if (!accepted) accepted = host || this.target;
+      }
+      return nativePreventDefault.call(this);
+    };
+    // A drop area is framed only when the user sees all of it: each inner
+    // corner must land on the area itself, not on a panel laid over it (a
+    // stage behind a tool, a board under the generation panel).
+    const visibleBox = (host) => {
+      const rect = host.getBoundingClientRect();
+      const left = Math.max(rect.left, 0);
+      const top = Math.max(rect.top, 0);
+      const right = Math.min(rect.right, window.innerWidth);
+      const bottom = Math.min(rect.bottom, window.innerHeight);
+      const inset = 4;
+      if (right - left < 2 * inset || bottom - top < 2 * inset) return null;
+      const sees = (x, y) => {
+        const node = document.elementFromPoint(x, y);
+        return Boolean(node) && (node === host || host.contains(node));
+      };
+      if (![[left + inset, top + inset], [right - inset, top + inset], [left + inset, bottom - inset], [right - inset, bottom - inset]].every(([x, y]) => sees(x, y))) return null;
+      return { left, top, width: right - left, height: bottom - top };
+    };
+    const showFrame = (host, box) => {
+      if (!frame || !frame.isConnected) {
+        frame = document.createElement("div");
+        frame.setAttribute(FRAME_ATTR, "1");
+        frame.setAttribute("aria-hidden", "true");
+      }
+      // Last child of the page at the top z-index: drawn over every panel.
+      const page = document.body || document.documentElement;
+      if (frame.parentNode !== page || page.lastElementChild !== frame) page.appendChild(frame);
+      const radius = getComputedStyle(host).borderTopLeftRadius;
+      frame.style.left = `${box.left}px`;
+      frame.style.top = `${box.top}px`;
+      frame.style.width = `${box.width}px`;
+      frame.style.height = `${box.height}px`;
+      frame.style.borderRadius = radius && radius !== "0px" ? radius : "8px";
+      frame.setAttribute("data-on", "1");
+    };
+    const hideFrame = () => { if (frame) frame.removeAttribute("data-on"); };
+    const reactDropHost = (node) => {
+      for (let el = node instanceof Element ? node : null; el && el !== document.body; el = el.parentElement) {
+        const key = Object.keys(el).find((name) => name.startsWith("__reactProps$"));
+        const props = key ? el[key] : null;
+        if (props && ["onDragOver", "onDrop", "onDragOverCapture", "onDropCapture"].some((name) => typeof props[name] === "function")) return el;
+      }
+      return null;
+    };
+    const isRootLike = (el) => {
+      if (!(el instanceof Element) || el === document.documentElement || el === document.body) return true;
+      const rect = el.getBoundingClientRect();
+      return rect.width * rect.height > window.innerWidth * window.innerHeight * 0.6;
+    };
+    const light = (el, kind) => {
+      if (lit === el) return;
+      if (lit) lit.removeAttribute(ATTR);
+      lit = el;
+      hideFrame();
+      if (!el) return;
+      if (kind === "slot") { el.setAttribute(ATTR, kind); return; }
+      const box = visibleBox(el);
+      if (!box) return;
+      el.setAttribute(ATTR, kind);
+      showFrame(el, box);
+    };
+    const resolve = (event, media) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || !media || !event.defaultPrevented || target.closest(SKIP_SELECTOR) || target.closest(OWN_PLATE_SELECTOR)) return null;
+      const slot = target.closest(SLOT_SELECTOR);
+      if (slot instanceof HTMLElement && slot.getAttribute("data-novaflow-ai-cutout-reference-disabled") !== "1") return [slot, "slot"];
+      let host = accepted instanceof Element && accepted.contains(target) ? accepted : null;
+      // A tool that takes a drop anywhere on its page (PNG 去黑, MP4 压缩 …)
+      // lights its one upload well, wherever the file is held.
+      if (host && host !== document.body && !Object.keys(host).some((name) => name.startsWith("__reactContainer$"))) {
+        const wells = Array.from(host.querySelectorAll(SLOT_SELECTOR)).filter((node) => node instanceof HTMLElement && node.getClientRects().length && !node.closest(SKIP_SELECTOR));
+        if (wells.length === 1) return [wells[0], "slot"];
+      }
+      if (!host || isRootLike(host)) host = reactDropHost(target);
+      if (!host || isRootLike(host) || host.closest(SKIP_SELECTOR)) return null;
+      // A stage with a tool laid inside it (视频编辑 over the 视频 board)
+      // leaves the answering to that tool's own drop places.
+      if (host.querySelector(OWN_PLATE_SELECTOR) && Array.from(host.querySelectorAll(OWN_PLATE_SELECTOR)).some((node) => !node.hidden && node.getClientRects().length)) return null;
+      return [host, getComputedStyle(host).borderTopStyle === "dashed" ? "slot" : "area"];
+    };
+    const clear = () => { light(null); };
+    window.addEventListener("dragover", (event) => {
+      accepted = null;
+      // dragover repeats every few ms while a drag is held anywhere on the
+      // page; when it stops with no dragleave (a cancelled drag), let go.
+      window.clearTimeout(clearTimer);
+      clearTimer = window.setTimeout(clear, 1000);
+      // The types are only readable during the event; the rest is read
+      // after every handler of this event has run.
+      const media = carriesMedia(event);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const found = resolve(event, media);
+        if (found) light(found[0], found[1]); else clear();
+      }, 0);
+    }, true);
+    window.addEventListener("dragleave", () => {
+      window.clearTimeout(clearTimer);
+      clearTimer = window.setTimeout(clear, 120);
+    }, true);
+    ["drop", "dragend"].forEach((type) => window.addEventListener(type, () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(clearTimer);
+      clear();
+    }, true));
+  }
+
   const run = () => {
     if (BRAND_RUNTIME_STARTED) return;
     BRAND_RUNTIME_STARTED = true;
+    bindDropHoverFeedback();
     observePrimaryExtraRail();
     installNovaflowSkeletonExportCanvasCompatibility();
     installNFAnimationPerfProbe();

@@ -2459,3 +2459,43 @@ html body .novaflow-art-generate-reference-number {
   line-height: 16px;
   pointer-events: none;
 }
+
+/* 2.12 Drag-over feedback, the 美工 参考图 look everywhere (data-nf-drop-hover
+   is set by novaflow-brand-runtime's bindDropHoverFeedback while a file or a
+   resource card is over a place that takes it). A dashed slot keeps its dash
+   and turns it green on #262626; the spec-drawn slots read the two vars. Any
+   other drop area in full view gets the same green dash as a frame laid on
+   top of the page over its edge, so no neighbour or container can clip it.
+   The never-matching #nf-drop-hover#nf-drop-hover only lifts the rule above
+   the per-tool wells' own id rules (PNG 去黑 …). */
+html body :is([data-nf-drop-hover="slot"], #nf-drop-hover#nf-drop-hover) {
+  --nf-dz-bg: #262626;
+  --nf-dz-bd: #1ea672;
+  border-color: #1ea672 !important;
+  background-color: #262626 !important;
+}
+html body [data-nf-drop-hover-frame] {
+  display: none;
+  position: fixed !important;
+  z-index: 2147483647 !important;
+  box-sizing: border-box !important;
+  border: 1px dashed #1ea672 !important;
+  background: transparent !important;
+  pointer-events: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+html body [data-nf-drop-hover-frame][data-on="1"] {
+  display: block !important;
+}
+/* The two drop areas that say what a drop does (视频编辑's 画板, 音频's
+   参照视频) keep their words but take the same green dash, flush with their
+   own edge; bindDropHoverFeedback lays no second frame over them. */
+html body .nf-vm-stage[data-drop-active="1"]::after,
+html body .nf-as-ref[data-drop="1"]::after {
+  inset: 0 !important;
+  border: 1px dashed #1ea672 !important;
+  border-radius: inherit !important;
+  background: rgba(38, 38, 38, 0.92) !important;
+  color: #e9e9e9 !important;
+}
