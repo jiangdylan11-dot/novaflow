@@ -72580,7 +72580,7 @@
     return { allowed: false, message: "\u5f53\u524d\u6a21\u5757\u6682\u65e0\u9876\u90e8\u5bfc\u51fa" };
   }
 
-  function showTopbarExportAvailabilityNotice(message) {
+  function showTopbarExportAvailabilityNotice(message, holdMs = 1800) {
     const text = String(message || "").trim();
     if (!text || !document.body) return;
     const now = Date.now();
@@ -72626,7 +72626,7 @@
       const active = document.querySelector('[data-novaflow-export-notice="1"]');
       if (active && active.parentNode) active.parentNode.removeChild(active);
       window.__NovaFlowTopbarExportNoticeTimer = 0;
-    }, 1800);
+    }, Math.max(1800, Number(holdMs) || 0));
   }
 
   window.addEventListener("novaflow:prompt-assistant-warning", (event) => {
@@ -82837,9 +82837,17 @@
     ART_GENERATE_STATE.progressStartedAt = 0;
   }
 
+  // A failed run is told in a page notice the user can read whole; the progress row under the
+  // parameters only keeps its short state (分析失败 / 准备失败 / 等待生成).
+  function showArtGenerateErrorNotice(message) {
+    const text = String(message || "").trim();
+    if (text) showTopbarExportAvailabilityNotice(text, 6000);
+  }
+
   function setArtGenerateStatus(message, isError = false) {
     ART_GENERATE_STATE.status = (window.NovaFlowNeutralText || String)(message || "");
     ART_GENERATE_STATE.error = isError ? ART_GENERATE_STATE.status : "";
+    if (isError) showArtGenerateErrorNotice(ART_GENERATE_STATE.status);
     renderArtGenerateSurfaces({ forceBottom: true });
   }
 
@@ -83656,9 +83664,7 @@
       const index = Math.max(0, Math.min(Math.max(0, total - 1), Math.round(Number(ART_GENERATE_STATE.batchIndex) || 0)));
       pct = Math.max(pct, total > 1 ? (index + floor) / total : floor);
     }
-    const label = ART_GENERATE_STATE.error
-      ? ART_GENERATE_STATE.error
-      : (running ? (ART_GENERATE_STATE.progressLabel || "\u751f\u6210\u4e2d..") : (ART_GENERATE_STATE.progressLabel || "\u7b49\u5f85\u751f\u6210"));
+    const label = running ? (ART_GENERATE_STATE.progressLabel || "\u751f\u6210\u4e2d..") : (ART_GENERATE_STATE.progressLabel || "\u7b49\u5f85\u751f\u6210");
     return { running, pct, label: (window.NovaFlowNeutralText || String)(label) };
   }
 
@@ -85109,6 +85115,7 @@
     ART_GENERATE_STATE.promptAssistantError = text;
     ART_GENERATE_STATE.error = text;
     ART_GENERATE_STATE.status = text;
+    showArtGenerateErrorNotice(text);
   }
 
   let artGeneratePromptAssistantRequest = null;
@@ -87144,7 +87151,7 @@
       // Name the image that failed; the batch is dropped before the message so it is not mapped twice.
       const failure = artGenerateBatchProgress(String(error && error.message || error || "\u751f\u6210\u5931\u8d25"), 0);
       clearArtGenerateBatch();
-      setArtGenerateProgress(failure.label, failure.pct);
+      setArtGenerateProgress("生成失败", 0);
       setArtGenerateStatus(failure.label, true);
       clearArtGenerateRunIfCurrent(runToken);
     } finally {

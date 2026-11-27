@@ -554,3 +554,22 @@ test('Xiaotao online analysis override stays scoped to its UI request and leaves
  assert.equal(e.adapter.inputFor({...context,agentAnalysisEngine:'local'}).engine,'local');
  assert.equal(e.adapter.inputFor(context).engine,'local');
 });
+
+test('UI 设计 still generates from the user words when no node can run the local analysis',async()=>{
+  const refs=[{dataUrl:'data:image/png;base64,slot',role:'reference'}];
+  const e=environment({qwen:true,references:refs});
+  e.state.prompt='根据 @参考图1（图1）的排版布局，重新制作一个以12生肖为主题的老虎机';e.state.width=576;e.state.height=1250;
+  e.sandbox.electronAPI={promptAssistantGetStatus:async()=>({ok:true,result:{available:false,reason:'compute-node'}})};
+  const prepared=await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});
+  assert.equal(e.calls.includes('optimize'),false,'the retired local analysis is not asked');
+  assert.match(prepared.promptSnapshot.prompt,/12生肖为主题的老虎机/);
+  assert.equal(prepared.uiPlan.layoutMode,'preserve');assert.equal(prepared.uiPlan.visualMode,'theme-redesign');
+  e.sandbox.electronAPI.promptAssistantGetStatus=async()=>({ok:false,error:'offline'});
+  e.state.prompt='重新制作一个以12生肖为主题的老虎机，参考图1的布局';
+  await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});
+  assert.equal(e.calls.includes('optimize'),false,'an unanswered status is treated as unavailable');
+  e.sandbox.electronAPI.promptAssistantGetStatus=async()=>({ok:true,result:{available:true}});
+  e.state.prompt='重新制作一个以生肖牛为主题的老虎机，参考图1的布局';
+  await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10});
+  assert.equal(e.calls.filter(x=>x==='optimize').length,1,'a pool that can run it still analyses first');
+});

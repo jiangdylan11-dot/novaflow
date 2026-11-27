@@ -111,6 +111,13 @@
   function analysisEngine() {
     return mounted?.store.getState().settings?.assistantEngine === 'grok' ? 'grok' : 'local'
   }
+  // False when the pool says no node can run the local analysis, or cannot say.
+  async function localAnalysisAvailable(status) {
+    try {
+      const reply = await status({})
+      return reply?.ok !== false && reply?.result?.available === true
+    } catch { return false }
+  }
   function analysisCreditTitle(engine, selected) {
     const base = engine === 'local' ? '由当前算力源的本地模型分析需求与参考图' : '手动选择在线模型分析需求与参考图'
     if (!selected) return base
@@ -754,7 +761,14 @@
 
       state.localDrawEngine = root.NovaFlowArtGenerateModels?.capabilityFor?.(state.provider, state.mode, state)?.engine || ''
 
-      const result = await root.NovaFlowUiDesignPromptPipeline.run({ id: 'ui-drawing', input, signal: controller.signal, assistant: root.NovaFlowUiDesignAssistantWorkflow })
+      // The local picture-reading helper behind 'local' analysis was retired on 2026-11-05, so most pools
+      // have no node for it. Then the user's own words go straight to the edit model, which reads the
+      // reference itself; generation never stops for a missing helper.
+      // A host without the status call keeps the analysis.
+      const analysisStatus = input.engine === 'local' ? root.electronAPI?.promptAssistantGetStatus : null
+      const result = await (typeof analysisStatus === 'function' && !(await alive(() => localAnalysisAvailable(analysisStatus)))
+        ? { prompt: input.prompt.trim() || '根据参考图生成新的完整 UI 设计', negativePrompt: '', uiPlan: null }
+        : root.NovaFlowUiDesignPromptPipeline.run({ id: 'ui-drawing', input, signal: controller.signal, assistant: root.NovaFlowUiDesignAssistantWorkflow }))
 
       assertCurrent()
 
