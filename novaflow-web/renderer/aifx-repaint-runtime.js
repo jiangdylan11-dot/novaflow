@@ -2259,16 +2259,12 @@
           const level = far <= 50 ? 0 : far >= 90 ? 150 : Math.round(150 * (far - 50) / 40)
           if (level) filled += 1
           if (level === 150) { columns[x] += 1; rows[y] += 1 }
-          if (keepLook) {
-            // 留着角色自己的颜色，只把背景抠成黑
-            const keep = level / 150
-            data[at] = Math.round(data[at] * keep)
-            data[at + 1] = Math.round(data[at + 1] * keep)
-            data[at + 2] = Math.round(data[at + 2] * keep)
-          } else {
+          // 整套技能（keepLook）：这一帧原样留着，角色和它原来的纯色底都在。
+          // 抠到黑底给模型看时，「换成黑底、去掉原角色」对它来说没什么可改的，原角色就常常留在结果里（2 次里 1 次）。
+          if (!keepLook) {
             data[at] = data[at + 1] = data[at + 2] = level
+            data[at + 3] = 255
           }
-          data[at + 3] = 255
         }
       }
       // 第一帧里主体占不到千分之五或占了大半：不是「纯色底上一个主体」，不做
@@ -2289,7 +2285,8 @@
     if (lead) frames.splice(0, head)
     const box = flat && x1 >= x0 && y1 >= y0 ? { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } : { x: 0, y: 0, w, h }
     // 特效的画面：主体占「特效范围」那一份，四周留给特效；长边不超过 1280
-    const share = clamp(Number(state.reach) || 0.6, 0.2, 0.9)
+    // 整套技能里分身要跳、要飞：至少按「很宽」留空间
+    const share = Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9), keepLook ? 0.28 : 1)
     const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share
     const scale = clamp(1280 / Math.max(rawW, rawH), 0.25, Math.max(1, 640 / Math.max(rawW, rawH)))
     const stageW = Math.max(256, Math.round(rawW * scale / 16) * 16), stageH = Math.max(256, Math.round(rawH * scale / 16) * 16)
@@ -2299,7 +2296,8 @@
       canvas.width = stageW
       canvas.height = stageH
       const context = canvas.getContext('2d')
-      context.fillStyle = '#000'
+      // 整套技能：四周留的空间用视频自己的底色铺满，看上去是一整块纯色底上站着角色
+      context.fillStyle = keepLook && flat && back ? 'rgb(' + back[0] + ',' + back[1] + ',' + back[2] + ')' : '#000'
       context.fillRect(0, 0, stageW, stageH)
       context.drawImage(frame, left, top, w * scale, h * scale)
       return canvas

@@ -470,3 +470,9 @@ test('a skill that shows the character itself (分身 …) is generated whole, w
   assert.ok(runtime.includes('motionSilhouette({ keepLook: skillShowsSubject(state.supplement) })'))
   assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures })'))
 })
+
+test('a whole skill is staged on the clip own backdrop with the widest room', () => {
+  // 抠到黑底给模型看时原角色常留在结果里；分身要跳要飞，「宽」还会顶到上边
+  assert.ok(runtime.includes("context.fillStyle = keepLook && flat && back ? 'rgb(' + back[0] + ',' + back[1] + ',' + back[2] + ')' : '#000'"))
+  assert.ok(runtime.includes('const share = Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9), keepLook ? 0.28 : 1)'))
+})
