@@ -4349,8 +4349,8 @@
     const P = `[data-panel-id="${SETUP_PANEL_ID}"]`
     // the 动画工具 group's own look (motion-calculation.tool.js), row for row
     panel.innerHTML = `<style>
-      ${P}{border-bottom:1px solid #272727;padding:3px 0}
-      ${P} .nf-panel-header{width:100%;height:46px;padding:0 7px;display:flex;align-items:center;justify-content:space-between;text-align:left;background:transparent;color:#d4d4d4;border:0;border-radius:7px;font:inherit;font-weight:500;cursor:pointer}
+      ${P}{border-bottom:1px solid #272727;padding:6px 0 7px}
+      ${P} .nf-panel-header{width:100%;height:40px;padding:0 12px;display:flex;align-items:center;justify-content:space-between;text-align:left;background:transparent;color:#eaeaea;border:0;border-radius:7px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
       ${P} .nf-panel-header:hover{background:#222}
       ${P} .nf-panel-header .nf-setup-chevron{width:12px;font-size:12px;opacity:.7;text-align:center}
       ${P} .nf-setup-tools{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;padding:5px 7px 17px;box-sizing:border-box}

@@ -14250,13 +14250,14 @@
         alignItems: 'stretch',
         justifyContent: 'flex-start',
         gap: '0',
-        minHeight: '46px',
+        minHeight: '40px',
         margin: '0',
         marginBottom: '0',
         borderRadius: '0',
         borderBottom: '1px solid #272727',
-        paddingTop: section === splitDrawingControlSections[0] ? '0' : '3px',
-        paddingBottom: '3px'
+        // the left rows' space, as every section: 7 above the first row, 6 above the others, 7 below
+        paddingTop: section === splitDrawingControlSections[0] ? '7px' : '6px',
+        paddingBottom: '7px'
       })
     }, [
       h('button', {
@@ -14419,9 +14420,10 @@
         setImportantStyleIfChanged(header, 'max-height', SPLIT_LEFT_PANEL_ACCORDION_TOKENS.headerHeight)
         setImportantStyleIfChanged(header, 'padding', SPLIT_LEFT_PANEL_ACCORDION_TOKENS.headerPadding)
         setImportantStyleIfChanged(header, 'border', '0')
-        setImportantStyleIfChanged(header, 'border-radius', '6px') // the cards' header radius, open or not: a square one made its hover fill a hard rectangle
-        setImportantStyleIfChanged(header, 'background', SPLIT_LEFT_PANEL_ACCORDION_TOKENS.headerBackground)
-        setImportantStyleIfChanged(header, 'background-color', SPLIT_LEFT_PANEL_ACCORDION_TOKENS.headerBackground)
+        setImportantStyleIfChanged(header, 'border-radius', SPLIT_LEFT_PANEL_ACCORDION_TOKENS.headerRadius || '7px') // the left rows' radius, open or not: a square one made its hover fill a hard rectangle
+        // the fill goes through the var the theme's :hover rule sets (#222, as every section's left row):
+        // a plain inline transparent left only the generic lighter overlay, a different plate from the other sections
+        setImportantStyleIfChanged(header, 'background-color', `var(--nf-card-header-bg, ${SPLIT_LEFT_PANEL_ACCORDION_TOKENS.headerBackground})`)
         setImportantStyleIfChanged(header, 'box-shadow', 'none')
         setImportantStyleIfChanged(header, 'font-size', SPLIT_LEFT_PANEL_ACCORDION_TOKENS.headerFontSize)
         setImportantStyleIfChanged(header, 'font-weight', SPLIT_LEFT_PANEL_ACCORDION_TOKENS.headerFontWeight)

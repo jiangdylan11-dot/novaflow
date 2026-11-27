@@ -47,6 +47,18 @@
   body.novaflow-primary-target-tools :is(.nf-prb-btn, .nf-mp4-btn, .nf-vfc-btn, .nf-saw-btn, [data-novaflow-tools-start-button], [data-novaflow-tools-run], [data-foart-tool-action]):hover:not(:disabled) {
     background: var(--foart-action-grey-hover) !important;
   }
+  /* 导出另存 on the four self-drawn tool pages is the same neutral button; and a tool
+     button that cannot run yet reads the same on every page (PNG / JPG 压缩's look):
+     grey text at .38, not white text at .38. */
+  body.novaflow-primary-target-tools :is(.nf-prb-top-actions, .nf-mp4-top-actions, .nf-vfc-top-actions, .nf-saw-top-actions) > button {
+    background: var(--foart-action-grey) !important; color: #eaeaea !important;
+  }
+  body.novaflow-primary-target-tools :is(.nf-prb-top-actions, .nf-mp4-top-actions, .nf-vfc-top-actions, .nf-saw-top-actions) > button:hover:not(:disabled) {
+    background: var(--foart-action-grey-hover) !important; color: #fff !important;
+  }
+  body.novaflow-primary-target-tools :is(.nf-prb-btn, .nf-mp4-btn, .nf-vfc-btn, .nf-saw-btn, .nf-prb-top-actions > button, .nf-mp4-top-actions > button, .nf-vfc-top-actions > button, .nf-saw-top-actions > button, [data-novaflow-tools-start-button], [data-novaflow-tools-clear-button], [data-novaflow-tools-run], [data-foart-tool-action]):is(:disabled, [aria-disabled="true"]) {
+    color: #969aa2 !important; opacity: .38 !important;
+  }
   .novaflow-art-export-action { background: var(--foart-generation-green) !important; color: #fff !important; }
   .novaflow-art-export-action:hover { background: var(--foart-generation-green-hover) !important; }
   :is(#ve-save, [data-novaflow-ai-sequence-save-button="1"], [data-nf-cutout-panel-action], [data-novaflow-ai-cutout-save-button="1"], [data-novaflow-ai-cutout-save-bound="1"]) { background: var(--foart-action-grey) !important; color: #eaeaea !important; }

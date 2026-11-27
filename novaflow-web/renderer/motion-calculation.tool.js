@@ -499,8 +499,8 @@
       close();panel=document.createElement('div');panel.className='nf-panel';panel.dataset.panelId='bone-motion';panel.dataset.open='0';
       panel.style.cssText='width:100%;font-size:12px';
       panel.innerHTML=`<style>
-        [data-panel-id="bone-motion"]{border-bottom:1px solid #272727;padding:3px 0}
-        [data-panel-id="bone-motion"] .nf-panel-header{width:100%;height:46px;padding:0 7px;display:flex;align-items:center;justify-content:space-between;text-align:left;background:transparent;color:#d4d4d4;border:0;border-radius:7px;font:inherit;font-weight:500;cursor:pointer}
+        [data-panel-id="bone-motion"]{border-bottom:1px solid #272727;padding:6px 0 7px}
+        [data-panel-id="bone-motion"] .nf-panel-header{width:100%;height:40px;padding:0 12px;display:flex;align-items:center;justify-content:space-between;text-align:left;background:transparent;color:#eaeaea;border:0;border-radius:7px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
         [data-panel-id="bone-motion"] .nf-panel-header:hover{background:#222}
         [data-panel-id="bone-motion"] .nf-panel-header .nf-motion-chevron{width:12px;font-size:12px;opacity:.7;text-align:center}
         [data-panel-id="bone-motion"] .nf-motion-tools{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;padding:5px 7px 17px;box-sizing:border-box}

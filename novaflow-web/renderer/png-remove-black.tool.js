@@ -330,7 +330,7 @@
     const overwriteReady = state.items.some((item) => item.result && item.filePath)
     root.innerHTML = `
       <input data-prb-file type="file" accept="image/png,.png" multiple hidden>
-      <div class="nf-prb-side">
+      <div class="nf-prb-side" data-novaflow-keep-radius="1">
         <button class="nf-prb-upload" data-prb-pick><span class="nf-tool-upload-plus" data-novaflow-plus-glyph="1" aria-hidden="true"></span><span>选择 PNG</span></button>
         <div class="nf-prb-controls"><div class="nf-prb-actions"><button class="nf-prb-btn" data-prb-run ${state.processing || !state.items.length ? 'disabled' : ''}>${state.processing ? '处理中…' : '开始去黑'}</button><button class="nf-prb-btn alt" data-prb-clear ${state.processing || !state.items.length ? 'disabled' : ''}>清空</button></div><div class="nf-prb-count">已选 ${state.items.length} 张｜完成 ${done} 张｜可导出 ${done} 张</div><div class="nf-prb-status">${state.processing ? '正在按顺序处理 PNG，请稍候…' : ''}</div></div>
         <div class="nf-prb-list">${state.items.length ? state.items.map((item) => `<div class="nf-prb-item ${item.id === selected?.id ? 'active' : ''}" data-prb-item="${item.id}" role="button" tabindex="0"><img class="nf-prb-thumb" src="${item.dataUrl}"><div class="nf-prb-item-info"><div class="nf-prb-item-name">${escapeHtml(item.name)}</div><div class="nf-prb-item-meta">${item.width} × ${item.height}</div><div class="nf-prb-item-meta nf-prb-item-status">${escapeHtml(item.status)}</div></div><button class="nf-prb-item-delete" type="button" data-prb-delete="${item.id}" aria-label="删除 ${escapeHtml(item.name)}">×</button></div>`).join('') : '<div class="nf-prb-empty">支持批量 PNG 去黑</div>'}</div>

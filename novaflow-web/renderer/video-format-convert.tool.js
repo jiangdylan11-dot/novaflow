@@ -478,7 +478,7 @@
     const active = FORMATS.find((format) => format.id === state.format) || FORMATS[0]
     root.innerHTML = `
       <input data-vfc-file type="file" accept="video/*,${INPUT_EXTENSIONS.join(',')}" multiple hidden>
-      <div class="nf-vfc-side">
+      <div class="nf-vfc-side" data-novaflow-keep-radius="1">
         <div class="nf-vfc-formats">${FORMATS.map((format) => `<button class="nf-vfc-format ${format.id === state.format ? 'active' : ''}" data-vfc-format="${format.id}" ${state.processing ? 'disabled' : ''}>${format.label}</button>`).join('')}</div>
         <button class="nf-vfc-upload" data-vfc-pick><span class="nf-tool-upload-plus" data-novaflow-plus-glyph="1" aria-hidden="true"></span><span>选择视频</span></button>
         <div class="nf-vfc-controls">

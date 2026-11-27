@@ -480,7 +480,7 @@
     const planNote = plan.zone === 'danger' ? '已进入高压缩区。' : plan.zone === 'warning' ? '已进入中高压缩区。' : '当前更偏保真。'
     root.innerHTML = `
       <input data-mp4-file type="file" accept="video/mp4,.mp4" multiple hidden>
-      <div class="nf-mp4-side">
+      <div class="nf-mp4-side" data-novaflow-keep-radius="1">
         <button class="nf-mp4-upload" data-mp4-pick><span class="nf-tool-upload-plus" data-novaflow-plus-glyph="1" aria-hidden="true"></span><span>选择 MP4</span></button>
         <div class="nf-mp4-controls">
           <label class="nf-mp4-strength"><span>压缩强度 ${plan.strength}</span><input data-mp4-strength data-novaflow-tools-range="1" type="range" min="0" max="100" value="${plan.strength}" ${state.processing ? 'disabled' : ''}></label>

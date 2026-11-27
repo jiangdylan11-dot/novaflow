@@ -2293,15 +2293,31 @@
   // AI 序列动画's 模式选择 / 视频处理 are the same groups as every other page's
   // left column (animation-spline.html): a 46 header on a 53 pitch, 7 in,
   // with the icon on a 24 plate. They had been 29-tall filled bars.
-  const AI_ANIMATION_GROUP_HEADER_HEIGHT = 46;
+  // Every section's left column rows (动画 / 视频 / 音频 / 美工 groups) take the
+  // 特效 / 工具 list's measured numbers (user 2026-11-27: one size everywhere):
+  // a 172x40 row, 7 radius, 0 12 padding, 13/500 #eaeaea label, #222 hover
+  // plate on the row itself; 7 under each row a 1px #272727 rule, 6 more to
+  // the next row (a 54 pitch), the first row 7 below the column top.
+  const LEFT_ROW_HEIGHT = 40;
+  const LEFT_ROW_RADIUS_PX = "7px";
+  const LEFT_ROW_PAD_X = 12;
+  const LEFT_ROW_FONT_SIZE = "13px";
+  const LEFT_ROW_TITLE_COLOR = "#eaeaea";
+  const LEFT_ROW_SPACE_ABOVE = 6;
+  const LEFT_ROW_SPACE_BELOW = 7;
+  const LEFT_ROW_FIRST_SPACE_ABOVE = 7;
+  const AI_ANIMATION_GROUP_HEADER_HEIGHT = LEFT_ROW_HEIGHT;
   const AI_ANIMATION_GROUP_HEADER_INSET = 7;
   const AI_ANIMATION_GROUP_ICON_PLATE = 24;
   const AI_ANIMATION_GROUP_ICON_GAP = 9;
+  // The rows' own icon inset / gap (as 动画 / 美工 / 音频): 12 in, 8 to the label.
+  const AI_ANIMATION_GROUP_ROW_INSET = LEFT_ROW_PAD_X;
+  const AI_ANIMATION_GROUP_ROW_LABEL_X = LEFT_ROW_PAD_X + 24 + 8;
   const AI_ANIMATION_GROUP_PAD_Y = 3;
   const AI_ANIMATION_GROUP_OPEN_TAIL = 17;
   const AI_ANIMATION_GROUP_RULE_COLOR = "#272727";
   const AI_ANIMATION_GROUP_HOVER_BACKGROUND = "#222222";
-  const AI_ANIMATION_GROUP_TITLE_COLOR = "#d4d4d4";
+  const AI_ANIMATION_GROUP_TITLE_COLOR = LEFT_ROW_TITLE_COLOR;
   const AI_ANIMATION_GROUP_ICON_BACKGROUND = "#292929";
   const AI_ANIMATION_GROUP_ICON_COLOR = "#bdbdbd";
   const AI_ANIMATION_GROUP_CHEVRON_COLOR = "#797979";
@@ -2317,7 +2333,7 @@
   const SECONDARY_GROUP_INSET = 4;
   const SECONDARY_GROUP_PILL_GAP = 3;
   const SECONDARY_ENTRY_RADIUS_PX = "5px";
-  const ART_DRAWING_PANEL_HEADER_HEIGHT = 46;
+  const ART_DRAWING_PANEL_HEADER_HEIGHT = LEFT_ROW_HEIGHT;
   const NOVAFLOW_TOGGLE_CARD_BUTTON_HEIGHT = 34;
   const NOVAFLOW_RIBBON_PRESET_CONTROL_HEIGHT = 30; // 飘带计算 preset row (select / name / 保存 / 添加事件): as tall as 写入动画 (user 2026-10-12: 预设栏太胖)
   const NOVAFLOW_TOGGLE_SWITCH_WIDTH = 26;
@@ -2499,11 +2515,8 @@
   const UI_NUM_FIELD_BORDER_COLOR = "#343434";
   const UI_NUM_FIELD_RADIUS_PX = "6px";
   const UI_NUM_FIELD_TEXT = "#e9e9e9";
-  // The left column's groups, measured off every *-spline.html page: no gap
-  // between them, 3 above and below each 46 header, and a 1px #272727 rule
-  // under each group - a 53 pitch the app had been getting from a 7px gap
-  // with no rule at all.
-  const LEFT_GROUP_PAD_Y = 3;
+  // The left column's groups: no gap between them, the LEFT_ROW_* space
+  // around each 40 header and a 1px #272727 rule under each group (54 pitch).
   const LEFT_GROUP_RULE_COLOR = "#272727";
   // Dropdowns: #262626 on a #343434 hairline, radius 6, #e9e9e9 text. In the
   // left column they are 32 tall at 12px; in the dock and canvas bars 28 at
@@ -2555,10 +2568,10 @@
   // inside a 218 panel.
   const PRIMARY_LEFT_CARD_INSET = 10;
   let PRIMARY_LEFT_CARD_WIDTH = PRIMARY_LEFT_PANEL_WIDTH - PRIMARY_LEFT_CARD_INSET * 2;
-  const PRIMARY_LEFT_CARD_HEADER_HEIGHT = 46;
+  const PRIMARY_LEFT_CARD_HEADER_HEIGHT = LEFT_ROW_HEIGHT;
   // The reference gives the group header a bare row and puts the only plate
   // on its icon: a 24 square, 7 in from the card edge, 8 before the label.
-  const PRIMARY_LEFT_CARD_HEADER_PAD = 7;
+  const PRIMARY_LEFT_CARD_HEADER_PAD = LEFT_ROW_PAD_X;
   const PRIMARY_LEFT_CARD_ICON_SIZE = 24;
   const PRIMARY_LEFT_CARD_ICON_BACKGROUND = "#292929";
   const PRIMARY_LEFT_CARD_ICON_RADIUS_PX = "5px";
@@ -2893,10 +2906,10 @@
       nfSetAttrIfChanged(node, "data-novaflow-canvas-bar-button", "disabled");
       return { background: CANVAS_BAR_DISABLED_BACKGROUND, color: CANVAS_BAR_DISABLED_TEXT, border: "transparent", opacity: NOVAFLOW_DISABLED_OPACITY };
     }
-    if (primary) {
-      nfSetAttrIfChanged(node, "data-novaflow-canvas-bar-button", "active");
-      return { background: UI_ACCENT, color: "#ffffff", border: DOCK_PRIMARY_BORDER, opacity: "1" };
-    }
+    // 开始压缩 / 转换为 … once it can run: the same neutral grey as the four self-drawn
+    // tool pages' run buttons (PNG 去黑, MP4 压缩 …) and as 清空 beside it. It was written
+    // green here, the one tool page family whose run button changed colour when a file was in.
+    void primary;
     nfSetAttrIfChanged(node, "data-novaflow-canvas-bar-button", "idle");
     return { background: `var(--nf-cb-hover-bg, ${UI_ICON_BUTTON_BACKGROUND})`, color: `var(--nf-cb-hover-fg, ${UI_ICON_BUTTON_TEXT})`, border: "transparent", opacity: "1" };
   }
@@ -23281,7 +23294,7 @@
         min-width: ${PRIMARY_LEFT_PANEL_WIDTH}px !important;
         max-width: ${PRIMARY_LEFT_PANEL_WIDTH}px !important;
         align-self: flex-start !important;
-        padding: ${ART_DRAWING_PANEL_HEADER_HEIGHT}px 0 0 !important;
+        padding: ${LEFT_ROW_FIRST_SPACE_ABOVE + AI_ANIMATION_GROUP_HEADER_HEIGHT}px 0 0 !important;
         overflow-x: clip !important;
         overflow-y: visible !important;
         background: transparent !important;
@@ -23390,15 +23403,15 @@
         align-items: center !important;
         justify-content: space-between !important;
         gap: ${NOVAFLOW_UNIFORM_GAP}px !important;
-        padding: 0 30px 0 ${AI_ANIMATION_GROUP_HEADER_INSET + AI_ANIMATION_GROUP_ICON_PLATE + AI_ANIMATION_GROUP_ICON_GAP}px !important;
+        padding: 0 30px 0 ${AI_ANIMATION_GROUP_ROW_LABEL_X}px !important;
         box-sizing: border-box !important;
-        border-radius: 6px !important;
+        border-radius: ${LEFT_ROW_RADIUS_PX} !important;
         border: 0 !important;
         margin: 0 !important;
         background: transparent !important;
         background-color: transparent !important;
         color: ${AI_ANIMATION_GROUP_TITLE_COLOR} !important;
-        font-size: 12px !important;
+        font-size: ${LEFT_ROW_FONT_SIZE} !important;
         font-weight: ${NOVAFLOW_MEDIUM_FONT_WEIGHT} !important;
         line-height: 1 !important;
         text-align: left !important;
@@ -23449,7 +23462,7 @@
         transform: translateY(-50%) rotate(-45deg) !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-collapse-heading][data-collapsed="1"] {
-        border-radius: 6px !important;
+        border-radius: ${LEFT_ROW_RADIUS_PX} !important;
       }
       /* 视频合并 / 视频抠图 at the group level: the 视频处理 heading and the bundle's entry
          rows are hidden, the two runtime rows take the heading's look, and the section
@@ -23460,10 +23473,12 @@
         flex-direction: column !important;
         align-items: stretch !important;
         gap: 0 !important;
-        padding-top: ${AI_ANIMATION_GROUP_PAD_Y}px !important;
+        padding-top: 0 !important;
         min-height: 0 !important;
         height: auto !important;
         max-height: none !important;
+        border-bottom: 0 !important;
+        background-image: none !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"][data-novaflow-ai-tool-headings="1"] > [data-novaflow-ai-collapse-heading="post"],
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"][data-novaflow-ai-tool-headings="1"] [data-nf-color-correction-actions="1"],
@@ -23510,15 +23525,15 @@
         height: ${AI_ANIMATION_GROUP_HEADER_HEIGHT}px !important;
         min-height: ${AI_ANIMATION_GROUP_HEADER_HEIGHT}px !important;
         max-height: ${AI_ANIMATION_GROUP_HEADER_HEIGHT}px !important;
-        margin: 0 !important;
-        padding: 0 30px 0 ${AI_ANIMATION_GROUP_HEADER_INSET + AI_ANIMATION_GROUP_ICON_PLATE + AI_ANIMATION_GROUP_ICON_GAP}px !important;
+        margin: ${LEFT_ROW_SPACE_BELOW}px 0 !important;
+        padding: 0 30px 0 ${AI_ANIMATION_GROUP_ROW_LABEL_X}px !important;
         box-sizing: border-box !important;
         border: 0 !important;
-        border-radius: 6px !important;
+        border-radius: ${LEFT_ROW_RADIUS_PX} !important;
         background: transparent !important;
         background-color: transparent !important;
         color: ${AI_ANIMATION_GROUP_TITLE_COLOR} !important;
-        font-size: 12px !important;
+        font-size: ${LEFT_ROW_FONT_SIZE} !important;
         font-weight: ${NOVAFLOW_MEDIUM_FONT_WEIGHT} !important;
         line-height: 1 !important;
         text-align: left !important;
@@ -23539,7 +23554,7 @@
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"] > [data-novaflow-ai-tool-heading]::before {
         content: "" !important;
         position: absolute !important;
-        left: ${AI_ANIMATION_GROUP_HEADER_INSET}px !important;
+        left: ${AI_ANIMATION_GROUP_ROW_INSET}px !important;
         top: 50% !important;
         width: ${AI_ANIMATION_GROUP_ICON_PLATE}px !important;
         height: ${AI_ANIMATION_GROUP_ICON_PLATE}px !important;
@@ -23561,46 +23576,37 @@
         background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%2016%2016'%20fill%3D'none'%20stroke%3D'%23bdbdbd'%20stroke-width%3D'1.3'%20stroke-linecap%3D'round'%20stroke-linejoin%3D'round'%3E%3Crect%20x%3D'2'%20y%3D'3'%20width%3D'12'%20height%3D'10'%20rx%3D'1.6'%2F%3E%3Cpath%20d%3D'M5.5%203v10M10.5%203v10M2%206.3h3.5M2%209.7h3.5M10.5%206.3H14M10.5%209.7H14'%2F%3E%3C%2Fsvg%3E") !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"] > [data-novaflow-ai-tool-heading]::after {
-        content: none !important;
+        content: "" !important;
+        display: block !important;
+        position: absolute !important;
+        inset: auto 0 -${LEFT_ROW_SPACE_BELOW + 1}px 0 !important;
+        width: auto !important;
+        height: 1px !important;
+        border-radius: 0 !important;
+        background: ${AI_ANIMATION_GROUP_RULE_COLOR} !important;
+        opacity: 1 !important;
+        filter: none !important;
+        pointer-events: none !important;
+      }
+      /* 视频编辑 / 视频抠图 / 帧编辑 are the 特效 / 工具 list's rows (2026-11-27): 40 tall,
+         7 above and below, a 1px rule 7 under each - the row's own ::after, so the
+         pitch is 54 for every row. (The 5px gap the spacing pass wrote on the section,
+         and the borders 帧编辑 carried to make up for it, had the rows 51 apart with
+         帧编辑 5 taller.) An open row's content sits between the row and its rule. */
+      body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"] > [data-novaflow-ai-tool-heading][aria-expanded="true"]::after {
         display: none !important;
       }
-      /* 视频合并 / 视频抠图 are group rows like 美工's 生图 / 编辑: 46 tall, 3 above
-         and below, a 1px rule between (they were 35 tall, 5 apart, no rule). */
-      /* The section's 5px gap and the rows' zero margins are written inline by
-         the spacing pass, so 视频抠图 carries the missing 2px above and the 3px
-         under it as clear borders; its fill stays the 46px row. */
-      body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"] > [data-novaflow-ai-tool-heading="frame-edit"] {
-        height: ${AI_ANIMATION_GROUP_HEADER_HEIGHT + AI_ANIMATION_GROUP_PAD_Y * 2 - 1}px !important;
-        min-height: ${AI_ANIMATION_GROUP_HEADER_HEIGHT + AI_ANIMATION_GROUP_PAD_Y * 2 - 1}px !important;
-        max-height: ${AI_ANIMATION_GROUP_HEADER_HEIGHT + AI_ANIMATION_GROUP_PAD_Y * 2 - 1}px !important;
-        border-top: ${AI_ANIMATION_GROUP_PAD_Y * 2 + 1 - 5}px solid transparent !important;
-        border-bottom: ${AI_ANIMATION_GROUP_PAD_Y}px solid transparent !important;
-        background-clip: padding-box !important;
-      }
-      /* Those borders stay clear on hover too: the generic button hover tinted
-         them 20% white, a rim above and below the row. */
-      html body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"] > [data-novaflow-ai-tool-heading="frame-edit"]:is(:hover, :focus, :focus-visible, :active) {
+      html body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"] > [data-novaflow-ai-tool-heading]:is(:hover, :active) {
+        filter: none !important;
         border-color: transparent !important;
-        border-top-color: transparent !important;
-        border-bottom-color: transparent !important;
-        background-clip: padding-box !important;
       }
-      /* The rule between the two rows is a 1px stripe of the section's own
-         background (the row button's ::after never painted): 3 under 视频合并's
-         46px row, which starts 3 below the section's top border. While 视频合并
-         is open its panel sits there instead. */
-      body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"][data-novaflow-ai-tool-headings="1"]:has(> [data-novaflow-ai-tool-heading="video-merge"][aria-expanded="false"]) {
-        background-image: linear-gradient(#272727, #272727) !important;
-        background-repeat: no-repeat !important;
-        background-size: 100% 1px !important;
-        background-position: 0 ${AI_ANIMATION_GROUP_PAD_Y + AI_ANIMATION_GROUP_HEADER_HEIGHT + AI_ANIMATION_GROUP_PAD_Y}px !important;
+      /* The first of them follows 视频生成's own rule (the section's top border): 6 under it. */
+      body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"] > [data-novaflow-ai-tool-heading="video-merge"] {
+        margin-top: ${LEFT_ROW_SPACE_ABOVE}px !important;
       }
-      /* A second rule under 视频抠图 (a plain 46px row now that 帧编辑 is the last row),
-         while its own content is not sitting there. */
-      body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"][data-novaflow-ai-tool-headings="1"]:has(> [data-novaflow-ai-tool-heading="video-merge"][aria-expanded="false"]):has(> [data-novaflow-ai-tool-heading="ai-cutout"][aria-expanded="false"]) {
-        background-image: linear-gradient(#272727, #272727), linear-gradient(#272727, #272727) !important;
-        background-size: 100% 1px, 100% 1px !important;
-        background-position: 0 ${AI_ANIMATION_GROUP_PAD_Y + AI_ANIMATION_GROUP_HEADER_HEIGHT + AI_ANIMATION_GROUP_PAD_Y}px, 0 ${AI_ANIMATION_GROUP_PAD_Y + AI_ANIMATION_GROUP_HEADER_HEIGHT + AI_ANIMATION_GROUP_PAD_Y + 5 + AI_ANIMATION_GROUP_HEADER_HEIGHT}px !important;
+      /* 视频生成 is the column's first row: 7 below the column top, as 特效 / 工具. */
+      body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-collapse-heading="mode"] {
+        top: ${LEFT_ROW_FIRST_SPACE_ABOVE}px !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-post-section="1"] > [data-novaflow-ai-tool-heading] > [data-novaflow-ai-tool-heading-chevron] {
         display: block !important;
@@ -23634,9 +23640,9 @@
         color: rgba(238, 244, 252, 0.54) !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-mode-section="1"][data-novaflow-ai-mode-collapsed="1"] {
-        padding-top: ${AI_ANIMATION_GROUP_HEADER_HEIGHT}px !important;
+        padding-top: ${LEFT_ROW_FIRST_SPACE_ABOVE + AI_ANIMATION_GROUP_HEADER_HEIGHT}px !important;
         padding-bottom: 0 !important;
-        min-height: ${AI_ANIMATION_GROUP_HEADER_HEIGHT}px !important;
+        min-height: ${LEFT_ROW_FIRST_SPACE_ABOVE + AI_ANIMATION_GROUP_HEADER_HEIGHT}px !important;
         height: auto !important;
         max-height: none !important;
         overflow: visible !important;
@@ -23661,7 +23667,7 @@
         display: block !important;
         position: relative !important;
         top: auto !important;
-        margin-top: ${AI_ANIMATION_GROUP_PAD_Y}px !important;
+        margin-top: ${LEFT_ROW_SPACE_BELOW}px !important;
         z-index: 2 !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-mode-switch="1"] {
@@ -23722,7 +23728,7 @@
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-mode-section="1"] [data-novaflow-ai-post-section="1"] {
         position: relative !important;
         isolation: isolate !important;
-        margin-top: ${AI_ANIMATION_GROUP_PAD_Y}px !important;
+        margin-top: ${LEFT_ROW_SPACE_BELOW}px !important;
         margin-left: 0 !important;
         margin-right: 0 !important;
         width: 100% !important;
@@ -23778,12 +23784,12 @@
         box-sizing: border-box !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-collapse-heading="mode"] {
-        padding-left: ${AI_ANIMATION_GROUP_HEADER_INSET + AI_ANIMATION_GROUP_ICON_PLATE + AI_ANIMATION_GROUP_ICON_GAP}px !important;
+        padding-left: ${AI_ANIMATION_GROUP_ROW_LABEL_X}px !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-collapse-heading="mode"]::before {
         content: "\\f1de" !important;
         position: absolute !important;
-        left: ${AI_ANIMATION_GROUP_HEADER_INSET}px !important;
+        left: ${AI_ANIMATION_GROUP_ROW_INSET}px !important;
         top: 50% !important;
         width: ${AI_ANIMATION_GROUP_ICON_PLATE}px !important;
         height: ${AI_ANIMATION_GROUP_ICON_PLATE}px !important;
@@ -23801,12 +23807,12 @@
         pointer-events: none !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-collapse-heading="post"] {
-        padding-left: ${AI_ANIMATION_GROUP_HEADER_INSET + AI_ANIMATION_GROUP_ICON_PLATE + AI_ANIMATION_GROUP_ICON_GAP}px !important;
+        padding-left: ${AI_ANIMATION_GROUP_ROW_LABEL_X}px !important;
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-collapse-heading="post"]::before {
         content: "\\f0ad" !important;
         position: absolute !important;
-        left: ${AI_ANIMATION_GROUP_HEADER_INSET}px !important;
+        left: ${AI_ANIMATION_GROUP_ROW_INSET}px !important;
         top: 50% !important;
         width: ${AI_ANIMATION_GROUP_ICON_PLATE}px !important;
         height: ${AI_ANIMATION_GROUP_ICON_PLATE}px !important;
@@ -30152,7 +30158,7 @@
       }
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-collapse-heading]:not([data-collapsed="1"]),
       body.novaflow-ai-animation-section-layers.novaflow-ai-bottom-workspace-active [data-novaflow-ai-collapse-heading][data-collapsed="1"] {
-        border-radius: 6px !important;
+        border-radius: ${LEFT_ROW_RADIUS_PX} !important;
       }
       /* The entry geometry guard no longer hides the stage: its layout is final
          from the first frame at every width (checked 1400, 1000 and 700 wide),
@@ -31303,15 +31309,16 @@
         nfSetStyleIfChanged(header, "background-color", "var(--nf-card-header-bg, transparent)", "important");
         nfSetStyleIfChanged(header, "height", `${PRIMARY_LEFT_CARD_HEADER_HEIGHT}px`, "important");
         nfSetStyleIfChanged(header, "min-height", `${PRIMARY_LEFT_CARD_HEADER_HEIGHT}px`, "important");
-        nfSetStyleIfChanged(header, "font-size", "12px", "important");
+        nfSetStyleIfChanged(header, "max-height", `${PRIMARY_LEFT_CARD_HEADER_HEIGHT}px`, "important");
+        nfSetStyleIfChanged(header, "font-size", LEFT_ROW_FONT_SIZE, "important");
         // The label is a child span, and it carries its own size.
         Array.from(header.querySelectorAll("*")).forEach((node) => {
           if (node instanceof HTMLElement) {
-            nfSetStyleIfChanged(node, "font-size", "12px", "important");
+            nfSetStyleIfChanged(node, "font-size", LEFT_ROW_FONT_SIZE, "important");
           }
         });
-        nfSetStyleIfChanged(header, "color", PRIMARY_LEFT_CARD_TITLE_COLOR, "important");
-        nfSetStyleIfChanged(header, "border-radius", "6px", "important");
+        nfSetStyleIfChanged(header, "color", LEFT_ROW_TITLE_COLOR, "important");
+        nfSetStyleIfChanged(header, "border-radius", LEFT_ROW_RADIUS_PX, "important");
         nfSetStyleIfChanged(header, "padding", `0 ${PRIMARY_LEFT_CARD_HEADER_PAD}px`, "important");
         nfSetStyleIfChanged(header, "box-sizing", "border-box", "important");
         stylePrimaryLeftCardHeaderIcon(header);
@@ -33240,6 +33247,8 @@
       const isGapLayout = display.includes("flex") || display.includes("grid");
       const children = Array.from(container.children).filter(isVisibleRhythmChild);
       children.forEach((child, index) => {
+        // 视频编辑 / 视频抠图 / 帧编辑 carry the left rows' own space (LEFT_ROW_*).
+        if (child.hasAttribute("data-novaflow-ai-tool-heading")) return;
         nfAnimationPerfRunVisualRhythmStep("writeStyle", () => {
           child.style.setProperty("margin-bottom", "0", "important");
         });
@@ -33358,6 +33367,16 @@
           });
           return;
         }
+        if (container.matches('[data-novaflow-ai-post-section="1"][data-novaflow-ai-tool-headings="1"]')) {
+          // Its rows are spaced by their own margins; a 5px gap here made them
+          // 51 apart instead of the column's 54.
+          nfAnimationPerfRunVisualRhythmStep("writeStyle", () => {
+            container.style.setProperty("gap", "0", "important");
+            container.style.setProperty("row-gap", "0", "important");
+            container.style.setProperty("column-gap", "0", "important");
+          });
+          return;
+        }
         if (
           document.body &&
           document.body.classList.contains("novaflow-primary-target-art") &&
@@ -33425,7 +33444,7 @@
       if (!(modeSection instanceof HTMLElement)) return;
       const modeCollapsed = modeSection.getAttribute("data-novaflow-ai-mode-collapsed") === "1";
       nfAnimationPerfRunVisualRhythmStep("writeStyle", () => {
-        modeSection.style.setProperty("padding-top", `${AI_ANIMATION_GROUP_HEADER_HEIGHT}px`, "important");
+        modeSection.style.setProperty("padding-top", `${LEFT_ROW_FIRST_SPACE_ABOVE + AI_ANIMATION_GROUP_HEADER_HEIGHT}px`, "important");
         modeSection.style.setProperty("padding-left", "0", "important");
         modeSection.style.setProperty("padding-right", "0", "important");
       });
@@ -33433,13 +33452,13 @@
         nfAnimationPerfRunVisualRhythmStep("writeStyle", () => {
           modeSection.style.setProperty("height", "auto", "important");
           modeSection.style.setProperty("max-height", "none", "important");
-          modeSection.style.setProperty("min-height", `${AI_ANIMATION_GROUP_HEADER_HEIGHT}px`, "important");
+          modeSection.style.setProperty("min-height", `${LEFT_ROW_FIRST_SPACE_ABOVE + AI_ANIMATION_GROUP_HEADER_HEIGHT}px`, "important");
           modeSection.style.setProperty("overflow", "visible", "important");
         });
       }
       nfAnimationPerfRunVisualRhythmStep("writeStyle", () => {
-        // 3 under a closed 模式选择; an open one ends on its body's 17 first.
-        postSection.style.setProperty("margin-top", `${modeCollapsed ? AI_ANIMATION_GROUP_PAD_Y : AI_ANIMATION_GROUP_PAD_Y + AI_ANIMATION_GROUP_OPEN_TAIL}px`, "important");
+        // 7 under a closed 视频生成 (the rule then sits where 工具's does); an open one ends on its body's 17 first.
+        postSection.style.setProperty("margin-top", `${modeCollapsed ? LEFT_ROW_SPACE_BELOW : LEFT_ROW_SPACE_BELOW + AI_ANIMATION_GROUP_OPEN_TAIL}px`, "important");
         postSection.style.setProperty("margin-left", "0", "important");
         postSection.style.setProperty("margin-right", "0", "important");
       });
@@ -33480,7 +33499,7 @@
           });
           return {
             margin: "0",
-            padding: first ? `0 0 ${LEFT_GROUP_PAD_Y}px` : `${LEFT_GROUP_PAD_Y}px 0`,
+            padding: `${first ? LEFT_ROW_FIRST_SPACE_ABOVE : LEFT_ROW_SPACE_ABOVE}px 0 ${LEFT_ROW_SPACE_BELOW}px`,
             border: "0",
             "border-bottom": `1px solid ${LEFT_GROUP_RULE_COLOR}`,
             "border-radius": "0",
@@ -33496,9 +33515,9 @@
         style: { gap: "0", "row-gap": "0" }
       },
       {
-        // The group header (the reference's summary): 46 tall, radius 6.
+        // The group header: the 特效 / 工具 row, 40 tall, radius 7.
         selector: '[data-novaflow-editor-panel="1"] > :first-child',
-        style: { "border-radius": "6px" }
+        style: { "border-radius": LEFT_ROW_RADIUS_PX }
       },
       {
         selector: "select",
@@ -33966,9 +33985,9 @@
         when: "body.novaflow-primary-target-art",
         selector: "[data-novaflow-spine-split-control-category-toggle]",
         style: {
-          "font-size": "12px",
+          "font-size": LEFT_ROW_FONT_SIZE,
           "font-weight": NOVAFLOW_MEDIUM_FONT_WEIGHT,
-          color: PRIMARY_LEFT_CARD_TITLE_COLOR
+          color: LEFT_ROW_TITLE_COLOR
         }
       },
       {
@@ -34079,7 +34098,7 @@
       {
         when: "body.novaflow-ai-animation-section-layers",
         selector: "[data-novaflow-ai-collapse-heading]",
-        style: { "border-radius": "6px" }
+        style: { "border-radius": LEFT_ROW_RADIUS_PX }
       },
       {
         // The resource panel: a 57 head over a #2B2B2B rule (title, count,
@@ -34408,7 +34427,7 @@
         selector: '[data-novaflow-tools-mode-row]',
         style: {
           display: "flex", "flex-direction": "row", gap: "3px", padding: "3px", height: "37px", "min-height": "37px", "max-height": "37px",
-          width: "100%", "box-sizing": "border-box", "margin-bottom": "14px",
+          width: "100%", "box-sizing": "border-box", "margin-bottom": "0",
           background: TOOLS_TABS_SURFACE, "background-color": TOOLS_TABS_SURFACE,
           border: `1px solid ${TOOLS_TABS_BORDER}`, "border-radius": "8px"
         }
@@ -34453,7 +34472,7 @@
       {
         when: "body.novaflow-primary-target-tools",
         selector: '[data-novaflow-tools-left-panel] label > span',
-        style: { "font-size": "11px", color: TOOLS_RANGE_LABEL_TEXT, "margin-top": "6px" }
+        style: { "font-size": "11px", color: TOOLS_RANGE_LABEL_TEXT, "margin-top": "0" }
       },
       {
         when: "body.novaflow-primary-target-tools",
@@ -35239,10 +35258,10 @@
         }
       },
       {
-        // Every left card's header is 46 from its first frame; drawn 29 and
+        // Every left card's header is the column row (40) from its first frame; drawn 29 and
         // corrected a pass later, a group jumped when opened (飘带计算).
         selector: '[data-novaflow-editor-panel="1"] > .nf-panel-header',
-        style: { height: "46px", "min-height": "46px", "max-height": "46px", "box-sizing": "border-box" }
+        style: { height: `${LEFT_ROW_HEIGHT}px`, "min-height": `${LEFT_ROW_HEIGHT}px`, "max-height": `${LEFT_ROW_HEIGHT}px`, "box-sizing": "border-box" }
       },
       {
         // 事件's row: the same 12 inset as the other switch cards, so the
@@ -35354,17 +35373,17 @@
         style: { flex: "1 1 auto", "min-width": "0", "font-size": "12px", "font-weight": NOVAFLOW_MEDIUM_FONT_WEIGHT, color: "inherit", "line-height": "18px", margin: "0" }
       },
       {
-        // 美工's groups keep their 3 above and below after being opened and
-        // closed (the split runtime cleared it, and the rows closed up).
+        // 美工's groups keep the column row's space (LEFT_ROW_*) after being
+        // opened and closed (the split runtime cleared it, and the rows closed up).
         when: "body.novaflow-primary-target-art",
         // 布局 is one of these groups too: it kept 3 or lost it depending on which group was opened last.
         selector: "[data-novaflow-spine-split-control-category], [data-novaflow-ui-layout-section]",
-        // The first group starts flush, as every other page's does (its
-        // title at the list's top, not 3 lower - 绘图 <-> UI jumped by it).
+        // The first group starts 7 down, as every other page's does (绘图 <-> UI
+        // jumped when it differed).
         style: (node) => {
           // 布局 sits among them as a group of its own: the group after it is not "first".
           const first = !(node.previousElementSibling && node.previousElementSibling.matches('[data-novaflow-spine-split-control-category], [data-novaflow-ui-layout-section]'));
-          return { "padding-top": first ? "0" : "3px", "padding-bottom": "3px", "margin-top": "0", "margin-bottom": "0" };
+          return { "padding-top": `${first ? LEFT_ROW_FIRST_SPACE_ABOVE : LEFT_ROW_SPACE_ABOVE}px`, "padding-bottom": `${LEFT_ROW_SPACE_BELOW}px`, "margin-top": "0", "margin-bottom": "0" };
         }
       },
       {
@@ -38168,11 +38187,12 @@
         if (!(panel instanceof HTMLElement) || !isVisible(panel)) return;
         const header = nfAnimationPerfRunVisualRhythmStep("queryCandidates", () => panel.querySelector(":scope > .nf-panel-header"));
         if (header instanceof HTMLElement) {
+          // A left-column group header is the column's row (LEFT_ROW_*), as in 特效 / 工具.
           setImportantStyles(header, {
-            height: `${PARTICLE_DENSITY_PANEL_HEADER_HEIGHT}px`,
-            "min-height": `${PARTICLE_DENSITY_PANEL_HEADER_HEIGHT}px`,
-            "max-height": `${PARTICLE_DENSITY_PANEL_HEADER_HEIGHT}px`,
-            padding: `0 ${PARTICLE_DENSITY_PANEL_BODY_PADDING_X}px`
+            height: `${LEFT_ROW_HEIGHT}px`,
+            "min-height": `${LEFT_ROW_HEIGHT}px`,
+            "max-height": `${LEFT_ROW_HEIGHT}px`,
+            padding: `0 ${LEFT_ROW_PAD_X}px`
           });
         }
         const body = nfAnimationPerfRunVisualRhythmStep("queryCandidates", () => panel.querySelector(":scope > .nf-panel-body"));

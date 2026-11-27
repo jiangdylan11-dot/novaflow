@@ -559,14 +559,14 @@
       #${ROOT_ID} .nf-as-mode button:hover{background:#373737!important;color:#fff!important}
       #${ROOT_ID} .nf-as-mode button[aria-pressed="true"]{background:#1c4136!important;color:#9be4cd!important;box-shadow:none!important}
       .nf-as-mode.nf-as-mode-kind{margin:0 0 4px}
-      /* rows: the animation section's collapse headings - icon plate and chevron are pseudo elements */
+      /* rows: the 特效 / 工具 list's numbers (2026-11-27) - a 40 row, 7 under it a 1px rule, 6 more to the
+         next row, the first row 7 below the column top; icon plate and chevron are pseudo elements */
       .nf-as-rows{display:flex;flex-direction:column;gap:0}
-      .nf-as-row{padding:3px 0;border-bottom:1px solid #272727}
-      .nf-as-rows > .nf-as-row:last-child,.nf-as-rows-tools > .nf-as-row:last-child{border-bottom:0}
+      .nf-as-row{padding:6px 0 7px;border-bottom:1px solid #272727}
+      .nf-as-rows > .nf-as-row:first-child{padding-top:7px}
       .nf-as-rows-tools{margin:0;padding:0;border:0;display:flex;flex-direction:column;gap:0}
-      .nf-as-row-head{position:relative;display:flex;align-items:center;width:100%;height:46px;padding:0 30px 0 40px;border:0;border-radius:7px;background:transparent;color:#d4d4d4;font-size:12px;font-weight:400;line-height:12px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .nf-as-row[data-key="generate"] .nf-as-row-head{font-weight:500;letter-spacing:.18px;border-radius:6px}
-      .nf-as-row-head::before{content:"";position:absolute;left:7px;top:11px;width:24px;height:24px;border-radius:5px;background:#292929 var(--nf-as-row-icon) center / 14px 14px no-repeat}
+      .nf-as-row-head{position:relative;display:flex;align-items:center;width:100%;height:40px;padding:0 30px 0 44px;border:0;border-radius:7px;background:transparent;color:#eaeaea;font-size:13px;font-weight:500;line-height:13px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .nf-as-row-head::before{content:"";position:absolute;left:12px;top:8px;width:24px;height:24px;border-radius:5px;background:#292929 var(--nf-as-row-icon) center / 14px 14px no-repeat}
       .nf-as-row-head::after{content:"";position:absolute;right:12px;top:50%;width:7px;height:7px;border-right:1px solid #797979;border-bottom:1px solid #797979;transform:translateY(-3.5px) rotate(-45deg)}
       .nf-as-row[data-open="1"] .nf-as-row-head::after{transform:translateY(-3.5px) rotate(45deg)}
       .nf-as-row-head:hover{background:#222222}
@@ -1109,7 +1109,7 @@
     node.dataset.key = key;
     const head = el('button', 'nf-as-row-head', title); head.type = 'button';
     head.style.setProperty('--nf-as-row-icon', icon);
-    imp(head, { 'font-size': '12px', 'font-weight': key === 'generate' ? '500' : '400', 'line-height': '12px', 'box-shadow': 'none' });
+    imp(head, { 'font-size': '13px', 'font-weight': '500', 'line-height': '13px', 'box-shadow': 'none' });
     head.addEventListener('click', () => { state.open = state.open === key ? '' : key; renderRows(); layout(); });
     const body = el('div', 'nf-as-row-body');
     node.appendChild(head); node.appendChild(body);

@@ -12,9 +12,12 @@
     // and only :hover gets a fill. The ICON keeps a small plate of its own.
     panelGap: '0px',
     radius: '0px',
-    headerHeight: '46px',
-    // 7 each side: the reference summary's icon sits 7 in from the card.
-    headerPadding: '0 7px',
+    // The 特效 / 工具 list's row (2026-11-27, one row size in every section):
+    // 40 tall, 12 in each side, radius 7, 13/500 #eaeaea, #222 under the mouse.
+    headerHeight: '40px',
+    headerPadding: '0 12px',
+    headerRadius: '7px',
+    headerColor: '#eaeaea',
     headerBackground: 'transparent',
     headerHoverBackground: '#222222',
     panelBorderBottom: '1px solid #272727',
@@ -22,7 +25,7 @@
     iconPlateRadius: '5px',
     iconPlateSize: '24px',
     iconPlatePadding: '0',
-    headerFontSize: '12px',
+    headerFontSize: '13px',
     headerFontWeight: '500',
     headerGap: '8px',
     titleMaxWidth: 'calc(100% - 20px)',
@@ -70,10 +73,10 @@
       maxHeight: TOKENS.headerHeight,
       padding: TOKENS.headerPadding,
       border: '0',
-      borderRadius: TOKENS.radius,
+      borderRadius: TOKENS.headerRadius,
       background: TOKENS.headerBackground,
       backgroundColor: TOKENS.headerBackground,
-      color: '#d4d4d4',
+      color: TOKENS.headerColor,
       cursor: 'pointer',
       fontSize: TOKENS.headerFontSize,
       fontWeight: TOKENS.headerFontWeight,
