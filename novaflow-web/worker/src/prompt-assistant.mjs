@@ -881,7 +881,7 @@ export function createPromptAssistant({ worker, comfyUrls = [], logger, pythonPa
       return qwenBusinessReady()===true && fileDigest(cfg.serviceScript)===expectedBridgeService
         && fileDigest(join(moduleDir,'flash_adapter.py'))===expectedBridgeAdapter
         && fileDigest(join(moduleDir,'qwen21_prompt_policy.py'))==='9646f627a48c07066989d6086f2904c7ac469c89e8f60826240df61fc4379b4b'
-        && fileDigest(fileURLToPath(new URL('./local-model-selection.mjs',import.meta.url)))==='b4ae5e46438b8c704aff6e26281d1c522deb5dae32a04c993db1cc648a94111f';
+        && fileDigest(fileURLToPath(new URL('./local-model-selection.mjs',import.meta.url)))==='4304643062482d01a0046544a610c1bd373cda43ec3dd7b8fac592b86289a365';
     } catch { return false; }
   };
   const qwenImageReady=()=>{try{return qwenNativeReady()===true && fileDigest(join(dirname(config().serviceScript),'prompt_assistant','qwen21_image_edit.py'))==='8798c6f3830a0597fb6d16ce2c5e341e0a925bd4e69a68eed666fa147cf15f2f';}catch{return false;}};
