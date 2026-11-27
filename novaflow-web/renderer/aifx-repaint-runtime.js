@@ -2226,6 +2226,9 @@
   const SUBJECT_IN_SKILL = /分身|幻影|化身|替身|残影|残像|复制|克隆|clone|double|doppel|afterimage|copy|copies/i
   const skillShowsSubject = (sentence) => SUBJECT_IN_SKILL.test(String(sentence || ''))
 
+  /** 模型出的每一帧是按这个帧率对着动作视频的。 */
+  const MODEL_FPS = 24
+
   const motionSilhouette = async ({ keepLook = false, room = 1, limit = 1280 } = {}) => {
     const fps = SEQUENCE_FPS
     const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
@@ -3211,8 +3214,10 @@
           frames.push(await client.loadImage(url))
           setProgress(0.9 + 0.1 * frames.length / Math.max(1, result.frames.length))
         }
-        if (stageLead > 0 && frames.length) {
-          // 片头没做特效的那一段补成空帧：这一版在时间轴上就和原视频一样长，起手落在动作上
+        if (state.motion && frames.length) {
+          // 2026-11-27 用户：遮罩错帧。模型只出固定档位的帧数（22 / 39 / 56 / 73），每一帧对应动作视频里按 24 帧/秒数的那一帧；
+          // 以前把这些帧拉伸到和原视频一样长来放（2.44 秒的片子拉慢 4%，1.49 秒的拉快 9%），越往后错得越多。
+          // 现在按真实时间一帧对一帧：整段排成「原视频时长 × 24」帧，片头没做的那段和模型没出到的尾巴是空帧，多出来的帧不要。
           const first = frames[0]
           const blank = document.createElement('canvas')
           blank.width = first.naturalWidth || first.width
@@ -3220,8 +3225,15 @@
           const fill = blank.getContext('2d')
           fill.fillStyle = '#000'
           fill.fillRect(0, 0, blank.width, blank.height)
-          const count = Math.round(frames.length * stageLead / (1 - stageLead))
-          frames.unshift(...Array.from({ length: count }, () => blank))
+          const total = Math.max(1, Math.round(state.source.duration * MODEL_FPS))
+          const head = Math.min(total, Math.round(state.source.duration * stageLead * MODEL_FPS))
+          const laid = []
+          for (let index = 0; index < total; index += 1) {
+            const from = index - head
+            laid.push(from >= 0 && from < frames.length ? frames[from] : blank)
+          }
+          frames.length = 0
+          frames.push(...laid)
         }
         // 这一版是在哪个画面里做的：素材垫在画面的哪一块（换了「特效范围」以后老结果还按它自己的摆）
         const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null

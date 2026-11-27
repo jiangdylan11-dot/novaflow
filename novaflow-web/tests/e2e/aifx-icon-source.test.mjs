@@ -443,7 +443,7 @@ test('a skill effect is made only for the part of the clip from the big move on,
   assert.ok(runtime.includes('const lead = head >= frames.length * 0.15 && frames.length - head >= 8 ? head / frames.length : 0'))
   assert.ok(runtime.includes('const stageDuration = state.source.duration * (1 - stageLead)'))
   // the part before the move comes back as blank frames, so the result is as long as the clip
-  assert.ok(runtime.includes('const count = Math.round(frames.length * stageLead / (1 - stageLead))'))
+  assert.ok(runtime.includes('const head = Math.min(total, Math.round(state.source.duration * stageLead * MODEL_FPS))'))
   assert.ok(!runtime.includes('alignToMove'))
   const from = runtime.indexOf('  /** 一帧缩成 48×48 的亮度。 */'), to = runtime.indexOf('  const referenceColour = (image) => {')
   assert.ok(from > 0 && to > from)
@@ -505,4 +505,12 @@ test('the motion clip handed to the model is encoded frame by frame, exactly as 
   assert.ok(runtime.includes('if (encoder && await encoder.supported(stageW, stageH, exactFps)) {'))
   assert.ok(runtime.includes('if (!blob) blob = await recordClip(staged, stageW, stageH, fps)'), 'recording stays as the fallback')
   assert.ok(runtime.includes("+ '.' + motionExt))"))
+})
+
+test('a video effect is laid out one frame per 1/24 s of the source, never stretched to its length', () => {
+  // 2026-11-27 用户：「遮罩错帧问题还是在啊」。模型只出 22 / 39 / 56 / 73 帧，每帧对应动作视频按 24 帧/秒数的那一帧
+  assert.ok(runtime.includes('const MODEL_FPS = 24'))
+  assert.ok(runtime.includes('const total = Math.max(1, Math.round(state.source.duration * MODEL_FPS))'))
+  assert.ok(runtime.includes('laid.push(from >= 0 && from < frames.length ? frames[from] : blank)'))
+  assert.ok(!runtime.includes('const count = Math.round(frames.length * stageLead / (1 - stageLead))'))
 })
