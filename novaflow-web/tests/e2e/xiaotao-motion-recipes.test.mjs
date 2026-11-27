@@ -229,7 +229,8 @@ test('effect layers stay out of what the planner is sent, effect requests count 
  const agent=await readFile(new URL('../../renderer/xiaotao-art-agent.js',import.meta.url),'utf8');
  for(const word of ['配上','特效','光效','动效','扫光','金币'])assert.ok(agent.includes('|'+word+'|'),word+' routes to the tools');
  assert.ok(agent.includes("row.action==='animation'&&row.phase==='applied'&&!!row.message"));
- assert.ok(FOART_TOOL_SYSTEM.length<34500,'the tool brief stays inside its budget: '+FOART_TOOL_SYSTEM.length);
+ // 35200 since 2026-11-28: the theme rules grew by ~560 characters (follow by default, 桃子 writes the theme out, short requests are completed).
+ assert.ok(FOART_TOOL_SYSTEM.length<35200,'the tool brief stays inside its budget: '+FOART_TOOL_SYSTEM.length);
 });
 
 test('a motion named after an existing animation goes into it; the planner context stays lean',()=>{

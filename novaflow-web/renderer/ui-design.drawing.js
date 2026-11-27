@@ -816,10 +816,24 @@
         assertCurrent()
         styleSamples.show(references);
 
-        // No one listed the screen's facts for a manual run, so the picture is named as their source.
-        const countsFromPicture = !context.agentAnalysisEngine && compiled.plan.layoutMode === 'preserve' && compiled.plan.visualMode === 'theme-redesign' && !compiled.businessFacts.length && compiled.references.length
-          ? '网格的行数、列数与每行格数以布局图为准逐格对应，不增减行列；按钮与栏位上的文字、金额数字，除用户要求修改的以外逐字保留。' : ''
-        return { promptSnapshot: { prompt: compiled.prompt + countsFromPicture, negativePrompt: input.negativePrompt || result.negativePrompt || '' },
+        // A manual re-theme of a finished screen is written the way the theme runs settled it (see
+        // FoartUiThemeSwitch.reskinFromRequest): layout kept, frames and buttons redrawn for the named
+        // theme, clean finish, and sampled with real guidance. The compiled text stays for a planner's
+        // answer, for a self-drawn layout picture (grey blocks are not a screen) and for a restyle.
+        const reskin = root.FoartUiThemeSwitch?.reskinFromRequest
+        const manualTheme = !context.agentAnalysisEngine && typeof reskin === 'function' && compiled.plan.layoutMode === 'preserve' && compiled.plan.visualMode === 'theme-redesign'
+          && compiled.references.length > 0 && !compiled.references.some(ref => ref.uiLayoutId)
+        let finalPrompt = compiled.prompt, finalNegative = input.negativePrompt || result.negativePrompt || ''
+        if (manualTheme) {
+          const many = compiled.references.length > 1
+          const said = sayOnce(input.prompt).replace(/@参考图([1-9][0-9]*)/g, (token, number) => { const at = compiled.order.indexOf(Number(number)); return at < 0 ? token : many ? `<image${at + 1}>` : '图片' })
+          finalPrompt = reskin({ request: said, image: many ? '<image1>' : '图片', roles: many ? compiled.prompt.split('。')[0] : '' })
+          finalNegative = finalNegative || root.FoartUiThemeSwitch.LOCAL_THEME_NEGATIVE || ''
+          // CFG 1 never evaluates the negative prompt and left re-themes flat; a CFG typed on the panel wins.
+          const typed = state.samplingOverrides?.['qwen-2.1-turbo:img2img']?.cfg
+          if (!(Number(typed) > 0)) state.samplingOverrides = { ...(state.samplingOverrides || {}), 'qwen-2.1-turbo:img2img': { ...(state.samplingOverrides?.['qwen-2.1-turbo:img2img'] || {}), cfg: root.FoartUiThemeSwitch.LOCAL_RESKIN_CFG || 2.5 } }
+        }
+        return { promptSnapshot: { prompt: finalPrompt, negativePrompt: finalNegative },
 
           references, sourceReferences: compiled.references, originalPrompt, optimizedPrompt: result.prompt, uiPlan: compiled.plan, analysisUiPlan:compiled.analysisPlan, uiCatalog:compiled.uiCatalog || null, nativeEdit, state, assertCurrent, store: session?.store }
 

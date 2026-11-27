@@ -73,6 +73,54 @@
     return list.map(item => ({ name: text(item?.name).slice(0, 40), description: text(item?.description).slice(0, 600) })).filter(item => item.name)
   }
 
+  // The theme a free sentence asks for ("换成海盗主题" → 海盗, "以12生肖为主题的老虎机" → 12生肖).
+  // The picture model changes people and scenery far more when the theme is named than for "新主题".
+  function themeFromRequest(request) {
+    const sentence = text(request).replace(/@参考图\d+|<image\d+>|图片|[（(][^（()）]*[)）]/g, '')
+    const named = /以\s*([^，。；,;\s]{1,16}?)\s*为主题/u.exec(sentence)
+      || /(?:换成|换为|改成|改为|变成|做成|重做为|重做成|设计成|重新设计成|重新制作成?|制作|设计|生成|做|画)(?:一个|一套|一张)?\s*([^，。；,;\s的]{1,16}?)\s*(?:风格的?)?主题/u.exec(sentence)
+      || /([^，。；,;\s的把将成为]{2,12})主题/u.exec(sentence)
+    return named ? named[1].trim() : ''
+  }
+
+  // 换皮 on the local engine, for a theme run and for a manual re-theme alike: the layout stays, every
+  // frame and button is redrawn for the theme so the outlines are visibly new, people and scenery are
+  // named as changed (the edit model keeps whatever is not), and the finish is rich and refined.
+  // "简单" in Dylan's brief (2026-11-28) is about the user: one short sentence must be enough for a
+  // high-quality picture. It is not a plainer picture; a "装饰克制" version was a misreading.
+  function reskinLines(theme, keepText) {
+    return [
+      '布局不变：画布比例、每个面板、按钮、条栏、格子、人物区、横幅和文字块的位置与大小不变，行数、列数、按钮数和重复元素数量不变；原图没有的格子、网格、物品栏和功能一律不添加。',
+      `位置不变的前提下按主题重新设计，不是简单换色：面板、边框、横幅和按钮的轮廓造型按${theme}重画（圆角、切角、异形边、包边、铆钉、雕花都可以），和原图的轮廓要看得出不同；人物区里人物的姿势、表情和取景可以适度调整。`,
+      keepText ? '所有文字和数字逐字保留，内容和位置不变，只把字体做成主题风格。' : '数字和按钮文字保留原位，标题和装饰文字可改成贴合主题的简短文字。',
+      `原图中的每一个人物都换成${theme}的人物：保持人数和位置，服装、发型、配饰和身份全部按${theme}重做，一个人物都不能保留原来的衣服。`,
+      `原图里的每一个图标和格子里的图案都重画成${theme}的物件，大小和用途不变，数量不变；字母和数字仍是同样的字母和数字，用主题材质制作；格子里不画人物头像，原图格子里的人物头像也换成主题物件。一个符号都不能保留原来的造型。`,
+      `背景整个换成${theme}的场景，不保留原图的背景建筑和景物；所有面板、边框、按钮和条栏用${theme}的材质、纹样和光线重做。画面中不能残留任何原主题的美术。`,
+      '要有创意：每个图标都设计成独特、有辨识度的主题物件，人物造型有魅力，背景有纵深和故事感，空白处加入主题特效（光粒、光带、飘落物）。',
+      '美感：整屏像一张精修过的商业宣传图——主色调统一而浓郁，背景、人物、面板三层之间明暗和冷暖拉开层次，重要元素（人物、关键数值、主按钮）最亮最醒目，边角和缝隙有细致的描金与暗部收口，没有生硬的平涂和空白。',
+      '氛围感：背景有主题场景的纵深、雾气与体积光，光源方向统一，人物有轮廓光并被环境光染色，前景飘着主题粒子（光尘、火星、雪花、花瓣等按主题选），面板和按钮带柔和的内发光，整屏有戏剧性的光影和情绪。',
+      '质感：所有金属有真实的高光、反射和錾刻纹理，宝石玉石通透带内部折射，木石布料有清晰纹理与磨损，面板有厚度、倒角和多层浮雕，按钮像可以按下去的实体，图标像立体雕刻的实物。',
+      ...QUALITY_ZH,
+    ]
+  }
+
+  // A manual 图生图 run that asks to re-theme a screen (no theme list, no function list): the layout
+  // stays, every frame and button is redrawn for the theme, with a rich and refined finish.
+  // Wording settled on real screens 2026-11-28 (a lobby and a reward panel, CFG 2.5): the old compile
+  // text grew item grids on both; naming the theme is what changes the people and the scene.
+  //   image  how the layout picture is called in the prompt ("图片" or "<image1>")
+  //   roles  the reference role line when there are several pictures
+  function reskinFromRequest({ request, image = '图片', roles = '' } = {}) {
+    const asked = text(request)
+    if (!asked) throw new Error('请写一句换主题的要求')
+    const name = themeFromRequest(asked), theme = name ? `「${name}」主题` : '用户要求的新主题'
+    return [
+      roles ? `${roles}。` : '',
+      `按用户的要求给${image}这张游戏界面整体换主题：${asked.replace(/[。.]+$/u, '')}。做成一张精致、华丽、有氛围的完整游戏界面成品图。`,
+      ...reskinLines(theme, true),
+    ].filter(Boolean).join('\n')
+  }
+
   // The instruction the picture model gets for one screen and one theme.
   // The local engine reads Chinese best and keeps people and symbols unless every one is named
   // as changed, so its wording counts them out ("every ... none left").
@@ -82,17 +130,7 @@
     if (!keepLayout) return redesignPrompt({ name, description, keepText, extra, inventory, anchored, provider, sketched, arrangement })
     if (provider === 'local') return [
       `把图1这张游戏界面整体换成「${name}」主题${description ? `：${description}` : ''}，做成一张精致、华丽、有氛围的完整游戏界面成品图。`,
-      '布局不变：画布比例、每个面板、按钮、条栏、网格、符号格、人物区、横幅和文字块的位置与大小不变，行数、列数、按钮数和重复元素数量不变。',
-      '位置不变的前提下放开重画：面板、边框和按钮的轮廓造型按主题重新设计（圆角、切角、雕花边、金属包边都可以），人物区里人物的姿势、表情、动作和取景可以适度调整得更有张力，装饰元素可以增加，画面不要像原图的简单换色。符号格里一律不画人物头像，原图格子里的人物头像也换成主题物件。',
-      keepText ? '所有文字和数字逐字保留，内容和位置不变，只把字体做成主题风格。' : '数字和按钮文字保留原位，标题和装饰文字可改成贴合主题的简短文字。',
-      `原图中的每一个人物都换成「${name}」主题的人物：保持人数、位置、姿势和取景，但服装、发型、配饰和身份全部按新主题重做，一个人物都不能保留原来的衣服。`,
-      `每一个符号格里的图案都重画成「${name}」主题的物件，字母和数字仍是同样的字母和数字但用主题材质制作，一个符号都不能保留原来的造型、颜色或发光效果。`,
-      `背景换成「${name}」场景；所有面板、边框、按钮和条栏用主题材质、纹样和光线重做，边框和底板要有层次丰富的浮雕、镶嵌和描金装饰，按钮要有厚度、高光和发光。画面中不能残留任何原主题的美术。`,
-      '要有创意：每个符号都设计成独特、有辨识度的主题物件，人物造型夸张有魅力，背景有纵深和故事感，空白处加入主题特效（光粒、光带、飘落物）。',
-      '美感：整屏像一张精修过的商业宣传图——主色调统一而浓郁，背景、人物、面板三层之间明暗和冷暖拉开层次，重要元素（人物、WIN 数值、主按钮）最亮最醒目，边角和缝隙有细致的描金与暗部收口，没有生硬的平涂和空白。',
-      '氛围感：背景有主题场景的纵深、雾气与体积光，光源方向统一，人物有轮廓光并被环境光染色，前景飘着主题粒子（光尘、火星、雪花、花瓣等按主题选），面板和按钮带柔和的内发光，整屏有戏剧性的光影和情绪。',
-      '质感：所有金属有真实的高光、反射和錾刻纹理，宝石玉石通透带内部折射，木石布料有清晰纹理与磨损，面板有厚度、倒角和多层浮雕，按钮像可以按下去的实体，符号像立体雕刻的实物。',
-      ...QUALITY_ZH,
+      ...reskinLines(`「${name}」主题`, keepText),
       anchored ? `图2是同一套「${name}」主题已完成的界面：画风、配色、材质、边框、按钮和符号设计与图2保持一致，但不采用图2的布局。` : '',
       extra ? `用户补充要求：${extra}` : '',
     ].filter(Boolean).join('\n')
@@ -115,7 +153,9 @@
   // to the picture model, so nothing of its composition, characters or poses can carry over.
   // anchored: Image 1 is a finished screen of the same theme set, for look only.
   function redesignPrompt({ name, description, keepText, extra, inventory, anchored, provider, sketched = false, arrangement = null }) {
-    const list = text(inventory)
+    // With a layout sketch the positions are in the sketch: the percent boxes are taken out of the
+    // list, or the picture model writes them into the picture ("82 19 10" under every button, 2026-11-28).
+    const list = sketched ? text(inventory).replace(/[ \t]*[［\[]\s*\d{1,3}(?:\s*[,，]\s*\d{1,3}){3}\s*[］\]]/g, '') : text(inventory)
     if (!list) throw new Error('缺少界面功能清单')
     const style = sketched ? 2 : 1
     // Grid wording only when the screen has a grid: a lobby must not grow a symbol board.
@@ -126,7 +166,7 @@
       `界面功能清单（只决定有哪些功能、数量和文字，不决定外观）：\n${list}`,
       arrangement
         ? `${arrangement.zh}清单只决定有哪些功能、数量和文字，方括号里的原图位置不用照搬；清单里的每个按钮、信息条和数值都要有，清单里没有的功能区不要添加。${hasGrid ? '网格的每行个数和行数仍按清单。' : '画面里不要出现清单之外的格子、背包格或物品网格。'}`
-        : `各区域的位置和大小按清单方括号里的原图位置；清单里的每个按钮、信息条和数值都要有，清单里没有的功能区不要添加。${hasGrid ? '网格严格按清单的每行个数和行数（横向每行几个、纵向共几行，数清楚，不多不少）。' : ''}${hasCast ? '角色直接站在背景场景里，画完整的角色立绘，角色区不加边框、不做面板，也绝不分成格子或头像框；整屏只有功能区有框。' : ''}`,
+        : `各区域的位置和大小按${sketched ? '图1草图里的区块' : '清单方括号里的原图位置'}；清单里的每个按钮、信息条和数值都要有，清单里没有的功能区不要添加。${hasGrid ? '网格严格按清单的每行个数和行数（横向每行几个、纵向共几行，数清楚，不多不少）。' : ''}${hasCast ? '角色直接站在背景场景里，画完整的角色立绘，角色区不加边框、不做面板，也绝不分成格子或头像框；整屏只有功能区有框。' : ''}`,
       keepText ? '只把清单中引号里的原文文字和数字写进画面，逐字照抄；区域名、说明和括号里的注释不要写进画面；标为“图标，无文字”的按钮只画图标。' : '数字和按钮文字按清单写；标题和装饰文字可按主题改写；区域名和注释不要写进画面。',
       '清单里标【显示】的信息条、数值框、公告栏画成嵌在面板里的扁平显示区（凹槽、铭牌或横幅），不能画成按钮；只有标【按钮】的才画成可点击、有厚度和高光的按钮；【按钮】【显示】只是类型标注，不要写进画面。',
       `整屏构图、面板与按钮造型${hasCast ? '、角色设定和姿态' : ''}全部根据「${name}」主题创作：面板和按钮是有厚度的主题异形雕刻件，不是矩形圆角块，边框和装饰结构按主题设计${hasGrid ? '；网格装进主题造型的大框体，每个格子里的符号都是独特的主题物件' : ''}；${hasCast ? '角色是为主题原创、有魅力的人物，动态姿势，' : ''}融入有纵深的主题场景。`,
@@ -192,8 +232,12 @@
       // Read boxes put each region where it is on the source; otherwise stack by share.
       const [bx, by, bw, bh] = placed ? [band.box[0] / 100 * width, band.box[1] / 100 * height, band.box[2] / 100 * width, band.box[3] / 100 * height] : [pad, y, width - pad * 2, h - gap]
       if (band.kind === 'grid') {
-        const cw = (bw - gap * (band.cols + 1)) / band.cols, ch = (bh - gap * (band.rows + 1)) / band.rows
-        for (let r = 0; r < band.rows; r++) for (let c = 0; c < band.cols; c++) add(`符号格 ${r + 1}-${c + 1}`, `符号盘第 ${r + 1} 行第 ${c + 1} 个符号`, bx + gap + c * (cw + gap), by + gap + r * (ch + gap), cw, ch)
+        // Cells stay near square and sit in the middle of their region: one row of five drawn as five
+        // tall strips came back as three rows of cells (2026-11-28).
+        const fullW = (bw - gap * (band.cols + 1)) / band.cols, fullH = (bh - gap * (band.rows + 1)) / band.rows
+        const cw = Math.min(fullW, fullH * 1.35), ch = Math.min(fullH, fullW * 1.35)
+        const ox = bx + (bw - (band.cols * cw + (band.cols + 1) * gap)) / 2, oy = by + (bh - (band.rows * ch + (band.rows + 1) * gap)) / 2
+        for (let r = 0; r < band.rows; r++) for (let c = 0; c < band.cols; c++) add(`符号格 ${r + 1}-${c + 1}`, `符号盘第 ${r + 1} 行第 ${c + 1} 个符号`, ox + gap + c * (cw + gap), oy + gap + r * (ch + gap), cw, ch)
       } else if (band.kind === 'row') {
         const cw = (bw - gap * (band.cols - 1)) / band.cols
         for (let c = 0; c < band.cols; c++) add(`${band.label} ${c + 1}`, `${band.label}从左到右第 ${c + 1} 个：${itemPurpose(band.items[c])}`, bx + c * (cw + gap), by, cw, bh)
@@ -430,5 +474,5 @@
     return await new Promise((resolve, reject) => { const reader = new root.FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob) })
   }
 
-  root.FoartUiThemeSwitch = Object.freeze({ DEFAULT_THEMES, ARRANGEMENTS, themeLines, buildPrompt, outputSize, sketchPlan, sketchBlocks, drawSketch, readInventory, runBatch })
+  root.FoartUiThemeSwitch = Object.freeze({ DEFAULT_THEMES, ARRANGEMENTS, themeLines, buildPrompt, themeFromRequest, reskinFromRequest, LOCAL_RESKIN_CFG, LOCAL_THEME_NEGATIVE, outputSize, sketchPlan, sketchBlocks, drawSketch, readInventory, runBatch })
 })(typeof window !== 'undefined' ? window : globalThis)

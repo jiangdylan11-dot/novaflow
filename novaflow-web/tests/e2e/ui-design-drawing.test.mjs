@@ -567,7 +567,6 @@ test('a manual interface run draws from the user words: nothing reads the refere
   assert.equal(e.calls.includes('optimize'),false);assert.equal(asked,0,'no status, local or online read is asked');
   assert.match(prepared.promptSnapshot.prompt,/12生肖为主题的老虎机/);
   assert.match(prepared.promptSnapshot.prompt,/图片是唯一布局与业务依据/);
-  assert.match(prepared.promptSnapshot.prompt,/网格的行数、列数与每行格数以布局图为准逐格对应，不增减行列/);
   assert.equal(prepared.uiPlan.layoutMode,'preserve');assert.equal(prepared.uiPlan.visualMode,'theme-redesign');
   await e.run();assert.deepEqual(e.failures,[]);assert.ok(e.builds.length>0,'the run goes on to generation');
 });
@@ -592,4 +591,30 @@ test('a manual run tells a restyle from a new theme by its wording, since no pla
   for(const prompt of ['根据参考图1的排版布局，重新制作一个以12生肖为主题的老虎机','参考图1的界面布局，做一个卡通风格的背包界面','界面换成海盗主题，画风改成像素风']){
     const [mode,intent]=await visual(prompt);assert.equal(mode,'theme-redesign',prompt);assert.equal(intent,'redesign',prompt);
   }
+});
+
+test('a manual re-theme of a screen is written as the settled reskin: named theme, layout kept, real guidance',async()=>{
+  const refs=[{dataUrl:'data:image/png;base64,slot',role:'reference'}];
+  const make=()=>{const e=environment({qwen:true,references:refs,analysis:false});e.sandbox.localStorage={getItem:()=>null,setItem(){}};vm.runInContext(source('ui-design-theme-switch.js'),e.sandbox);return e;};
+  const e=make();e.state.prompt='根据 @参考图1（图1）的排版布局，重新制作一个以12生肖为主题的老虎机';delete e.state.samplingOverrides;e.state.negativePrompt='';
+  const p=await e.adapter.prepare({state:e.state,references:refs,referenceLimit:10}),text=p.promptSnapshot.prompt;
+  assert.match(text,/^按用户的要求给图片这张游戏界面整体换主题：根据 图片的排版布局，重新制作一个以12生肖为主题的老虎机。/);
+  assert.match(text,/布局不变：[^\n]*原图没有的格子、网格、物品栏和功能一律不添加/);
+  assert.match(text,/轮廓造型按「12生肖」主题重画[^\n]*和原图的轮廓要看得出不同/);
+  assert.match(text,/背景整个换成「12生肖」主题的场景/);assert.match(text,/美感：整屏像一张精修过的商业宣传图/);
+  assert.doesNotMatch(text,/@参考图|玩法拓扑|装饰克制/);
+  assert.equal(p.promptSnapshot.negativePrompt,e.sandbox.FoartUiThemeSwitch.LOCAL_THEME_NEGATIVE);
+  assert.equal(p.state.samplingOverrides['qwen-2.1-turbo:img2img'].cfg,2.5);
+  assert.equal(p.uiPlan.visualMode,'theme-redesign');assert.equal(p.state.uiRunIntent,'redesign');assert.equal(p.state.uiPreserveLayout,true);
+  // what the user typed on the panel wins: their negative prompt and their CFG
+  const typed=make();typed.state.prompt='把这个界面换成海盗主题';typed.state.negativePrompt='不要骷髅';typed.state.samplingOverrides={'qwen-2.1-turbo:img2img':{cfg:4}};
+  const q=await typed.adapter.prepare({state:typed.state,references:refs,referenceLimit:10});
+  assert.equal(q.promptSnapshot.negativePrompt,'不要骷髅');assert.equal(q.state.samplingOverrides['qwen-2.1-turbo:img2img'].cfg,4);assert.match(q.promptSnapshot.prompt,/「海盗」主题/);
+  // a restyle and a self-drawn layout picture keep the compiled text
+  const restyle=make();restyle.state.prompt='把这个界面换成赛博朋克画风，内容不变';
+  assert.doesNotMatch((await restyle.adapter.prepare({state:restyle.state,references:refs,referenceLimit:10})).promptSnapshot.prompt,/整体换主题/);
+  const two=[{dataUrl:'data:image/png;base64,screen',role:'layout'},{dataUrl:'data:image/png;base64,style',role:'style'}];
+  const multi=make();multi.state.prompt='@参考图1的界面布局，用@参考图2的画风，做一个海盗主题的背包界面';
+  const m=(await multi.adapter.prepare({state:multi.state,references:two,referenceLimit:10})).promptSnapshot.prompt;
+  assert.match(m,/^<image1>是唯一布局与业务依据；<image2>是风格来源[^\n]*。\n按用户的要求给<image1>这张游戏界面整体换主题：<image1>的界面布局，用<image2>的画风，做一个海盗主题的背包界面。/);
 });

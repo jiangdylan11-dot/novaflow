@@ -126,3 +126,24 @@ test('theme lines are the user\'s own words: one theme per line, first clause na
   // The left panel is gone: the module only serves 小桃 and the prompt/batch helpers.
   assert.equal(typeof api.mount, 'undefined');
 });
+
+test('a sketched redesign carries no percent boxes into the prompt, and one row of cells is drawn as one row', () => {
+  const inventory = '标题横幅：“胜利”［30,6,40,16］【显示】\n奖励面板：横向每行5个、纵向共1行的物品格［14,20,70,62］【显示】\n按钮：“确定”［52,80,16,10］【按钮】';
+  const sketched = api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', inventory, sketched: true });
+  assert.doesNotMatch(sketched, /［|\d+\s*[,，]\s*\d+\s*[,，]\s*\d+/, 'the picture model wrote the boxes into the picture');
+  assert.match(sketched, /各区域的位置和大小按图1草图里的区块/);
+  assert.match(sketched, /标题横幅：“胜利”【显示】/);
+  assert.match(api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', inventory }), /［30,6,40,16］/, 'without a sketch the boxes are the positions');
+  const cells = api.sketchBlocks(api.sketchPlan(inventory), 1280, 720).filter(block => /^符号格/.test(block.name));
+  assert.equal(cells.length, 5);
+  for (const cell of cells) assert.ok(cell.height <= cell.width * 1.36 && cell.width <= cell.height * 1.36, `${cell.width}x${cell.height} is a strip, not a cell`);
+  assert.ok(new Set(cells.map(cell => cell.y)).size === 1 && cells[0].y > 720 * 0.2, 'the row sits inside its region');
+});
+
+test('a manual re-theme names the theme it finds in the sentence and keeps the rich finish', () => {
+  for (const [sentence, name] of [['把这个界面换成海盗主题', '海盗'], ['根据 图片的排版布局，重新制作一个以12生肖为主题的老虎机', '12生肖'], ['<image1>的界面布局，用<image2>的画风，做一个海盗主题的背包界面', '海盗'], ['参考布局，换成迪士尼风格，白雪公主主题的老虎机', '白雪公主'], ['整个界面重新设计成国风', '']]) assert.equal(api.themeFromRequest(sentence), name, sentence);
+  const prompt = api.reskinFromRequest({ request: '把这个界面换成海盗主题' });
+  assert.match(prompt, /轮廓造型按「海盗」主题重画/);assert.match(prompt, /原图没有的格子、网格、物品栏和功能一律不添加/);
+  assert.match(prompt, /美感：整屏像一张精修过的商业宣传图/);assert.doesNotMatch(prompt, /装饰克制/);
+  assert.match(api.reskinFromRequest({ request: '整个界面重新设计成国风' }), /用户要求的新主题/);
+});

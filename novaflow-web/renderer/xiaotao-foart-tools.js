@@ -697,7 +697,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         screens.push({id:'ui-theme-current',name:result?.name||ref?.name||'界面.png',dataUrl});
       }
       const themes=theme.themeLines(op.theme);if(!themes.length)fail('请写出要换的主题');
-      const layout=['reskin','follow','free'].includes(op.layout)?op.layout:'reskin';
+      // A theme change redesigns the parts for the theme (Dylan 2026-11-28: 只换材质不算换主题); 只换皮 is asked for by name.
+      const layout=['reskin','follow','free'].includes(op.layout)?op.layout:'follow';
       onStatus('正在按主题重画界面…');
       const outcome=await theme.runBatch({screens,themes,keepText:op.keepText!==false,keepLayout:layout==='reskin',variety:false,useSketch:layout!=='free',note:String(op.note||''),signal:signal||new root.AbortController().signal,onProgress:onStatus});
       if(!outcome.done)fail(outcome.error||'主题切换未生成图片');
