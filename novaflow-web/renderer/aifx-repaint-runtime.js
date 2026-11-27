@@ -2303,6 +2303,17 @@
       context.fillStyle = keepLook && flat && back ? 'rgb(' + back[0] + ',' + back[1] + ',' + back[2] + ')' : '#000'
       context.fillRect(0, 0, stageW, stageH)
       context.drawImage(frame, left, top, w * scale, h * scale)
+      if (flat && !keepLook) {
+        // 2026-11-27 用户：角色周围的挖空不准（特效叠回去，角色边上露出一圈底）。模型会绕着剪影给主体留空，
+        // 留的空总比剪影大一圈。所以给它看的剪影往里收一圈（约画面短边的 1.2%）：它留的空就比角色小，
+        // 叠回去角色正好把空盖住。做法：剪影朝八个方向各挪一点、取最暗的。
+        const thin = Math.max(2, Math.round(Math.min(stageW, stageH) * 0.012))
+        context.globalCompositeOperation = 'darken'
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) {
+          context.drawImage(frame, left + dx * thin, top + dy * thin, w * scale, h * scale)
+        }
+        context.globalCompositeOperation = 'source-over'
+      }
       return canvas
     })
     return {
