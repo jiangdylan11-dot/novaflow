@@ -1438,8 +1438,9 @@
       #${APP_ID} .aifx-dock .aifx-slot-add { order: -2; flex: none; width: 87px; height: 59px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; position: relative; border-radius: 8px; background: #202020; color: #adadad; cursor: pointer; box-sizing: border-box; }
       /* 虚线框画在伪元素上：站里的规则会把这类可点元素自己的描边去掉 */
       #${APP_ID} .aifx-dock .aifx-slot-add:not(.aifx-material-add)::before { content: ""; position: absolute; inset: 0; border: 1px dashed #4f4f4f; border-radius: 8px; pointer-events: none; }
-      #${APP_ID} .aifx-dock .aifx-slot-add:hover::before { border-color: #6a6a6a; }
-      #${APP_ID} .aifx-dock .aifx-slot-add:hover { border-color: #6a6a6a; color: #fff; }
+      /* 2026-11-27 用户：特效格子没有鼠标反馈。照视频版块「首帧」格子量的：鼠标放上去只有虚线变绿（#1EA672），字和加号不变 */
+      #${APP_ID} .aifx-dock .aifx-slot-add:hover::before { border-color: ${AIFX_ACCENT}; }
+      #${APP_ID} .aifx-dock .nf-upload-dropzone.aifx-reference-zone.aifx-material-add:hover { border-color: ${AIFX_ACCENT} !important; }
       /* 两种上传框（素材、参考图）是同一个样子：细加号 + 11 号灰字，同视频版块；共用上传框自带的图标和标题在这里不显示 */
       /* 加号照视频版块量的：12×12 的细十字，下面 2 像素是 11 号字（行高 18）。自己用两根线画，不放「+」字——
          放了字站里会把它换成更大的加号图标，就和视频版块不一样了。 */
@@ -1454,8 +1455,6 @@
       #${APP_ID} .aifx-dock .aifx-material-add > .nf-upload-dropzone__icon, #${APP_ID} .aifx-dock .aifx-material-add > .nf-upload-dropzone__title { display: none !important; }
       #${APP_ID} .aifx-dock .aifx-material-add { display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; gap: 2px !important; }
       #${APP_ID} .aifx-dock .aifx-material-add[hidden] { display: none !important; }
-      #${APP_ID} .aifx-dock .aifx-material-add:hover .aifx-slot-name { color: #fff; }
-      #${APP_ID} .aifx-dock .aifx-material-add:hover .aifx-slot-plus { background: linear-gradient(#fff, #fff) center / 100% 1px no-repeat, linear-gradient(#fff, #fff) center / 1px 100% no-repeat !important; }
       /* 格子统一一个尺寸 87×59（同视频版块的首帧格子）：素材、参考图、上传框都一样大 */
       #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile { width: 87px; height: 59px; }
       /* 参考图只在「图片加特效」「特效换风格」里用；提醒文字并进上面那行状态，不另占一行把输入框挤小 */

@@ -430,3 +430,9 @@ test('the effect has a stage of its own: 范围 sets how much room surrounds the
   assert.ok(runtime.includes('const candidate = { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
   assert.ok(runtime.includes("' · 顶边'"))
 })
+
+test('an empty slot answers the mouse the way 视频 first-frame box does: its dashed frame turns green', () => {
+  // 2026-11-27 用户：特效版块没有鼠标反馈
+  assert.ok(runtime.includes('#${APP_ID} .aifx-dock .aifx-slot-add:hover::before { border-color: ${AIFX_ACCENT}; }'))
+  assert.ok(runtime.includes('#${APP_ID} .aifx-dock .nf-upload-dropzone.aifx-reference-zone.aifx-material-add:hover { border-color: ${AIFX_ACCENT} !important; }'))
+})
