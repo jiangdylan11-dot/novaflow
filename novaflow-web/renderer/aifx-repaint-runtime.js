@@ -4189,9 +4189,15 @@
   // 挑动作是一张对照表（一句话里说到的意思 → 效果库里的动作），挑中的名字写在上传区下面，可以手动换；
   // 没对上任何一条 = 直接画。元素（火 / 冰 / 雷 / 水）只在「击中 / 爆炸」这类里换成对应的动作。
   const ICON_INTENTS = [
+    // 2026-11-27 用户：特效要和图标有关系、沿着图标轮廓来，比如在图标周围循环环绕的光、法阵、扩散光效
+    { words: /环绕|围绕|绕着|绕圈|转圈|围着|orbit|around/i, pick: 'holy-twin' },
+    { words: /法阵|魔法阵|magic circle/i, pick: 'magic' },
+    { words: /扩散|脉冲|光潮|光波|一圈圈|spread|pulse/i, pick: 'holy-tide' },
+    { words: /光晕|灵气|气场|外溢|aura/i, pick: 'aura' },
     { words: /击中|受击|命中|打中|被打|被砍|被击|伤害|挨打|hit|impact/i, pick: 'ragburst', fire: 'fibreburst', ice: 'iceburst', bolt: 'thunderburst', water: 'splash' },
     { words: /爆炸|炸开|炸裂|爆裂|爆破|explo|blast/i, pick: 'firebomb', ice: 'iceburst', bolt: 'thunderburst', water: 'splash' },
-    { words: /升级|强化|进阶|升星|level|upgrade/i, pick: 'raysup' },
+    { words: /升级|强化|进阶|升星|level|upgrade/i, pick: 'holy-tide' },
+    { words: /迸射|光芒往上|往上喷/i, pick: 'raysup' },
     { words: /光柱|柱子/i, pick: 'softpillar' },
     { words: /消散|消失|化掉|销毁|vanish|disappear/i, pick: 'disperse' },
     { words: /冻|冰封|结冰|freeze|frozen/i, pick: 'freeze' },
@@ -4207,6 +4213,7 @@
   ]
   const ICON_ELEMENTS = [['fire', /火|焰|炎|燃|fire|flame/i], ['ice', /冰|霜|雪|寒|ice|frost/i], ['bolt', /雷|电|lightning|thunder/i], ['water', /水|浪|潮|water/i]]
   const ICON_DRAW = 'draw'
+  const OUTLINE_PICKS = ['holy-twin', 'holy-tide', 'pulse', 'shine', 'innerflow']
 
   // --- 资源列表 ---------------------------------------------------------------
   // 素材（图 / 黑底特效动画）一条一条留在右侧；每条下面是用它生成出来的特效层。
@@ -4484,6 +4491,8 @@
       const named = (text) => String(text || '').replace(/custom-shaped border/g, plate + ' border').replace(/custom-shaped/g, plate + ' plate')
       state.customShape = { archetype: state.shapeArchetype, shape: named(ai.shape), plainShape: named(ai.plainShape || ai.shape) }
     }
+    // 沿着图标轮廓走的那些（环绕、法阵、扩散、光晕、描边…）：生成时重画得轻，轮廓才还是这张图标的
+    pick.outline = pick.route === 'lib' && !pick.user && (ai.archetype === 'frame' || OUTLINE_PICKS.includes(pick.id))
     icon.pick = pick
     icon.builtKey = key
     refreshUi()
@@ -4995,10 +5004,11 @@
       // 跟图标主色走的那种：垫底直接刷成这个颜色，重画放轻。力度大时模型会把光挪位置
       //（光芒迸射的光根跑到画面最底边、被边缘切掉），放轻了位置跟着摆好的动作走，颜色靠垫底带出来
       // 话里自己点了颜色（金色的光芒）也一样：垫底刷成说的那个颜色
-      if (styled) return {}
+      if (styled) return icon.pick.outline ? { denoise: 0.4 } : {}
       const said = NAMED_TINTS.find(([words]) => words.test(String(state.supplement || '')))
       const hue = HUE_NAMES.indexOf(iconColourWords(state.supplement).replace(/^, glowing in vivid | light$/g, ''))
       const tint = said ? said[1] : hue >= 0 ? HUE_TINTS[hue] : ''
+      if (icon.pick.outline) return tint ? { denoise: 0.4, tint } : { denoise: 0.4, desaturate: 0 }
       return tint ? { denoise: 0.55, tint } : {}
     }
     if (!promptOnly) return { denoise: 0.85 }

@@ -39,7 +39,10 @@ test('a sentence picks a library motion; the element changes which one', () => {
   assert.deepEqual(pick.pickIconMotion('被冰系技能击中'), { route: 'lib', id: 'iceburst' })
   assert.deepEqual(pick.pickIconMotion('被雷电击中'), { route: 'lib', id: 'thunderburst' })
   assert.deepEqual(pick.pickIconMotion('受击'), { route: 'lib', id: 'ragburst' })
-  assert.deepEqual(pick.pickIconMotion('图标升级了'), { route: 'lib', id: 'raysup' })
+  assert.deepEqual(pick.pickIconMotion('图标升级了'), { route: 'lib', id: 'holy-tide' })
+  assert.deepEqual(pick.pickIconMotion('光芒往上迸射'), { route: 'lib', id: 'raysup' })
+  assert.deepEqual(pick.pickIconMotion('在图标周围循环环绕的光，类似法阵和扩散光效'), { route: 'lib', id: 'holy-twin' })
+  assert.deepEqual(pick.pickIconMotion('金色法阵'), { route: 'lib', id: 'magic' })
   assert.deepEqual(pick.pickIconMotion('图标被冻住'), { route: 'lib', id: 'freeze' })
 })
 
@@ -337,4 +340,12 @@ test('a coloured picture run paints the init and redraws lightly, so the motion 
   assert.ok(runtime.includes('return tint ? { denoise: 0.55, tint } : {}'))
   const fx = readFileSync(new URL('../../renderer/aifx-template-maker.fx.js', import.meta.url), 'utf8')
   assert.ok(fx.includes('The whole fan, its root included, stays inside the frame'))
+})
+
+test('effects around the picture follow its outline: 环绕 / 法阵 / 扩散 / 光晕 pick outline effects and redraw lightly', () => {
+  // 2026-11-27 用户：特效和图标没关系，轮廓也没沿着图标来；要图标周围循环环绕的光、法阵、扩散光效
+  for (const line of ["pick: 'holy-twin' },", "pick: 'magic' },", "pick: 'aura' },"]) assert.ok(runtime.includes(line), line)
+  assert.ok(runtime.includes("pick.outline = pick.route === 'lib' && !pick.user && (ai.archetype === 'frame' || OUTLINE_PICKS.includes(pick.id))"))
+  assert.ok(runtime.includes('if (icon.pick.outline) return tint ? { denoise: 0.4, tint } : { denoise: 0.4, desaturate: 0 }'))
+  assert.ok(runtime.includes('if (styled) return icon.pick.outline ? { denoise: 0.4 } : {}'))
 })
