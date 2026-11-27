@@ -107,7 +107,7 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(text, /leaving the screen pure black\./)
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
-  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }"))
+  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : motionPrompt(english, { material, pictures }) }"))
   // a style goes in with the motion (2026-11-27): words name the material, pictures are named <Picture N> and kept out of frame
   const styled = motionPrompt('a slash trail', { material: 'made of cracked blue ice.' })
   assert.ok(styled.includes('only a visual effect remains: a slash trail. Material and look of the effect: made of cracked blue ice. The effect follows'))
@@ -427,7 +427,7 @@ test('the effect has a stage of its own: 范围 sets how much room surrounds the
   // video: the subject is centred in a larger stage and the workflow runs at the stage's size
   assert.ok(runtime.includes('const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share'))
   assert.ok(runtime.includes('? { width: state.motion.canvas.w, height: state.motion.canvas.h }'))
-  assert.ok(runtime.includes('frontKeyed: layers ? layers.frontKeyed || null : null, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
+  assert.ok(runtime.includes('frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
   assert.ok(runtime.includes("' · 超出范围'"))
 })
 
@@ -468,7 +468,7 @@ test('a skill that shows the character itself (分身 …) is generated whole, w
   assert.ok(text.includes('is an exact copy of <Subject 1>'))
   // the model is shown the character itself, keyed onto black, not a grey silhouette
   assert.ok(runtime.includes('motionSilhouette({ keepLook: skillShowsSubject(state.supplement) })'))
-  assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures })'))
+  assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : motionPrompt(english, { material, pictures })'))
 })
 
 test('a whole skill is staged on the clip own backdrop with the widest room', () => {
@@ -492,12 +492,30 @@ test('one generation per result: made small with room, delivered at the subject 
   assert.ok(runtime.includes('if (candidate.cut) { candidate.frames = softenEdges(candidate.frames); candidate.faded = true }'))
 })
 
-test('the model is shown a small dot at the subject, not its silhouette, so the effect has no hole', () => {
-  // 2026-11-27 用户：手都快合上了，遮罩还是握着法杖的那帧；补空也补不干净。模型照着剪影挖空，所以不给它看剪影
-  assert.ok(runtime.includes("marks.push(solidCount ? { x: sumX / solidCount, y: sumY / solidCount, r: Math.max(4, (bottom - top + 1) * 0.09) } : null)"))
-  assert.ok(runtime.includes('context.arc(left + mark.x * scale, top + mark.y * scale, mark.r * scale, 0, Math.PI * 2)'))
-  assert.ok(runtime.includes('if (!state.motion || !state.motion.silhouette) {'))
-  assert.ok(!runtime.includes("context.globalCompositeOperation = 'darken'"))
+test('on a flat backdrop the model is shown the real character and keeps it; the software takes it back out frame by frame', () => {
+  // 2026-11-28 用户：V18 效果比较好，没那么多镂空；只要帧对得上，有点不干净也没问题，反正都是盖在上面的
+  // shown on black in its own colours, no grey silhouette and no dot
+  assert.ok(runtime.includes('data[at] = Math.round(data[at] * keep)'))
+  assert.ok(!runtime.includes('context.arc(left + mark.x * scale, top + mark.y * scale, mark.r * scale, 0, Math.PI * 2)'))
+  assert.ok(runtime.includes('shown: flat && !keepLook ? staged : null,'))
+  // the prompt keeps the character and asks for real depth
+  const from = runtime.indexOf('  const keepPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
+  const keepPrompt = new Function(runtime.slice(from, to) + '; return keepPrompt')()
+  const text = keepPrompt('a water dragon coils around the character')
+  assert.ok(text.includes('<Subject 1> is kept exactly as it is'))
+  assert.ok(text.includes('the parts of it that pass behind <Subject 1> are hidden by <Subject 1>, and the parts that pass in front of <Subject 1> cover it'))
+  assert.ok(text.includes('a water dragon coils around the character'))
+  for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
+  // afterwards: each frame is matched to the source frame its character shows, the character is cut out, the frame is put at that time
+  assert.ok(runtime.includes('const liftEffect = (frames, shown) => {'))
+  assert.ok(runtime.includes('try { timed = liftEffect(frames, state.motion.shown) }'))
+  assert.ok(runtime.includes('if (sure[k] > 0.45 && match[k] >= last) { anchors.push(k); last = match[k] }'))
+  assert.ok(runtime.includes('if (body[i] && !(solid[i] && differ[i])) { hole.data[i * 4 + 3] = 255; any = true }'))
+  // the cut has a soft edge
+  assert.ok(runtime.includes("context.filter = 'blur(' + Math.max(2, Math.round(W * 0.004)) + 'px)'"))
+  // one effect: no separate front layer, and the board lays the keyed effect over the source so what covers the character covers it
+  assert.ok(runtime.includes('frontKeyed: layers ? layers.frontKeyed || null : overlay'))
+  assert.ok(runtime.includes('if (!lifted && state.motion && state.motion.backdrop && place && !skillShowsSubject(state.supplement)) {'))
 })
 
 test('the motion clip handed to the model is encoded frame by frame, exactly as long as the source', () => {
@@ -512,7 +530,7 @@ test('a video effect is laid out one frame per 1/24 s of the source, never stret
   // 2026-11-27 用户：「遮罩错帧问题还是在啊」。模型只出 22 / 39 / 56 / 73 帧，每帧对应动作视频按 24 帧/秒数的那一帧
   assert.ok(runtime.includes('const MODEL_FPS = 24'))
   assert.ok(runtime.includes('const total = Math.max(1, Math.round(state.source.duration * MODEL_FPS))'))
-  assert.ok(runtime.includes('laid.push(from >= 0 && from < frames.length ? frames[from] : blank)'))
+  assert.ok(runtime.includes('const frame = timed ? (from >= 0 && from < timed.length ? timed[from] : null) : (from >= 0 && from < frames.length ? frames[from] : null)'))
   assert.ok(!runtime.includes('const count = Math.round(frames.length * stageLead / (1 - stageLead))'))
 })
 

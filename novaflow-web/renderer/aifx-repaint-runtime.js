@@ -2283,7 +2283,11 @@
           // 整套技能（keepLook）：这一帧原样留着，角色和它原来的纯色底都在。
           // 抠到黑底给模型看时，「换成黑底、去掉原角色」对它来说没什么可改的，原角色就常常留在结果里（2 次里 1 次）。
           if (!keepLook) {
-            data[at] = data[at + 1] = data[at + 2] = level
+            // 主体留着自己的颜色，背景抠成黑：模型照着真角色画前后遮挡，软件事后再把角色去掉（liftEffect）
+            const keep = level / 150
+            data[at] = Math.round(data[at] * keep)
+            data[at + 1] = Math.round(data[at + 1] * keep)
+            data[at + 2] = Math.round(data[at + 2] * keep)
             data[at + 3] = 255
           }
         }
@@ -2326,20 +2330,6 @@
       context.fillStyle = keepLook && flat && back ? 'rgb(' + back[0] + ',' + back[1] + ',' + back[2] + ')' : '#000'
       context.fillRect(0, 0, stageW, stageH)
       context.drawImage(frame, left, top, w * scale, h * scale)
-      if (flat && !keepLook) {
-        // 2026-11-27 用户：手都合上了，特效里留的空还是握法杖的姿势。模型看到完整的剪影就照着它把特效挖掉一块，
-        // 而且挖的那块不跟着角色动，事后怎么补都补不干净。所以不给它看剪影了，只在主体中心标一个小灰点：
-        // 它知道特效该在哪儿、什么时候动，出来的特效是完整的一层、没有空；主体由软件逐帧抠出来盖在上面。
-        const mark = marks[index]
-        context.fillStyle = '#000'
-        context.fillRect(0, 0, stageW, stageH)
-        if (mark) {
-          context.fillStyle = 'rgb(150, 150, 150)'
-          context.beginPath()
-          context.arc(left + mark.x * scale, top + mark.y * scale, mark.r * scale, 0, Math.PI * 2)
-          context.fill()
-        }
-      }
       return canvas
     })
     // 2026-11-27 用户：镂空和帧对不太上。这段给模型看的动作以前是「实时录屏」录出来的，每帧停多久看浏览器当时忙不忙，
@@ -2371,7 +2361,135 @@
       lead,
       // 纯色底的颜色：有它软件才能逐帧抠出主体
       backdrop: flat && back ? back.slice() : null,
+      // 给模型看的那些帧（黑底上的真角色）：事后拿它认出模型画的角色、把角色去掉
+      shown: flat && !keepLook ? staged : null,
     }
+  }
+
+  /**
+   * 模型是照着真角色画的：角色还在画面里，特效绕着它，谁挡谁是模型画出来的。这里把角色去掉，只留特效。
+   * frames：模型出的帧（按它自己的顺序）；shown：给模型看的帧（黑底上的角色，一帧 1/24 秒）。
+   * 模型画的角色不一定和原视频同步（结尾常常停在一个姿势不动），所以每一帧先认出它对应 shown 里的哪一帧，
+   * 按那一帧去掉角色，再把这帧特效摆到那个时间。返回按 shown 的时间排好的特效帧（没有的时刻是 null）。
+   * 角色身上那些细的残留（轮廓线、尾巴尖）一并去掉；成块的、和角色不一样的才算特效。
+   */
+  const liftEffect = (frames, shown) => {
+    const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
+    if (!first || !shown || !shown.length) return null
+    const W = first.naturalWidth || first.width, H = first.naturalHeight || first.height
+    const w = Math.max(48, Math.round(W / 2)), h = Math.max(48, Math.round(H / 2)), size = w * h
+    const qw = Math.max(24, Math.round(W / 4)), qh = Math.max(24, Math.round(H / 4)), qsize = qw * qh
+    const make = (cw, ch) => { const canvas = document.createElement('canvas'); canvas.width = cw; canvas.height = ch; return canvas }
+    const read = (image, cw, ch) => {
+      const context = make(cw, ch).getContext('2d', { willReadFrequently: true })
+      context.imageSmoothingEnabled = true
+      context.imageSmoothingQuality = 'high'
+      context.drawImage(image, 0, 0, cw, ch)
+      return context.getImageData(0, 0, cw, ch).data
+    }
+    // 方形膨胀 / 腐蚀
+    const spread = (input, cw, ch, radius, grow) => {
+      const pass = (from, horizontal) => {
+        const out = new Uint8Array(cw * ch)
+        const lines = horizontal ? ch : cw, length = horizontal ? cw : ch
+        for (let line = 0; line < lines; line += 1) {
+          let count = 0
+          for (let i = -radius; i < length + radius; i += 1) {
+            const enter = i + radius, leave = i - radius - 1
+            if (enter < length) count += from[horizontal ? line * cw + enter : enter * cw + line]
+            if (leave >= 0 && leave < length) count -= from[horizontal ? line * cw + leave : leave * cw + line]
+            if (i < 0 || i >= length) continue
+            const span = Math.min(length - 1, i + radius) - Math.max(0, i - radius) + 1
+            out[horizontal ? line * cw + i : i * cw + line] = grow ? (count > 0 ? 1 : 0) : (count === span ? 1 : 0)
+          }
+        }
+        return out
+      }
+      return pass(pass(input, true), false)
+    }
+    const maskOf = (data, count) => {
+      const mask = new Uint8Array(count)
+      for (let i = 0; i < count; i += 1) mask[i] = Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]) > 14 ? 1 : 0
+      return mask
+    }
+    const shownSmall = shown.map((canvas) => read(canvas, qw, qh))
+    const shownMask = shownSmall.map((data) => maskOf(data, qsize))
+    const shownArea = shownMask.map((mask) => { let n = 0; for (let i = 0; i < qsize; i += 1) n += mask[i]; return n })
+    // 1. 每一帧里模型画的角色，对应给它看的哪一帧
+    const match = [], sure = []
+    for (let k = 0; k < frames.length; k += 1) {
+      const data = read(frames[k], qw, qh)
+      let best = -1, bestScore = 0
+      for (let j = Math.max(0, k - 16); j < Math.min(shown.length, k + 5); j += 1) {
+        if (shownArea[j] < 12) continue
+        const other = shownSmall[j], mask = shownMask[j]
+        let same = 0
+        for (let i = 0; i < qsize; i += 1) {
+          if (!mask[i]) continue
+          const at = i * 4
+          const far = Math.abs(data[at] - other[at]) + Math.abs(data[at + 1] - other[at + 1]) + Math.abs(data[at + 2] - other[at + 2])
+          if (far < 90) same += 1
+        }
+        const score = same / shownArea[j] - Math.abs(j - k) * 0.002
+        if (score > bestScore) { bestScore = score; best = j }
+      }
+      match.push(best)
+      sure.push(bestScore)
+    }
+    // 2. 认得准的留着（时间只往前走），认不准的（角色被特效盖住大半）按前后两头插出来
+    const anchors = []
+    let last = -1
+    for (let k = 0; k < frames.length; k += 1) {
+      if (sure[k] > 0.45 && match[k] >= last) { anchors.push(k); last = match[k] }
+    }
+    const timeOf = frames.map((_, k) => {
+      if (!anchors.length) return Math.min(shown.length - 1, k)
+      let before = null, after = null
+      for (const anchor of anchors) { if (anchor <= k) before = anchor; else if (after == null) after = anchor }
+      if (before == null) return match[after]
+      if (after == null || before === k) return before === k ? match[k] : Math.min(shown.length - 1, match[before] + (k - before))
+      return Math.round(match[before] + (match[after] - match[before]) * (k - before) / (after - before))
+    })
+    // 3. 按对应的那一帧把角色去掉
+    const holeCanvas = make(w, h), holeContext = holeCanvas.getContext('2d')
+    const lifted = frames.map((frame, k) => {
+      const j = clamp(timeOf[k], 0, shown.length - 1)
+      const mine = read(frame, w, h), other = read(shown[j], w, h)
+      const body = spread(maskOf(other, size), w, h, Math.max(2, Math.round(w * 0.012)), true)
+      const differ = new Uint8Array(size)
+      for (let i = 0; i < size; i += 1) {
+        const at = i * 4
+        differ[i] = Math.hypot(mine[at] - other[at], mine[at + 1] - other[at + 1], mine[at + 2] - other[at + 2]) > 70 ? 1 : 0
+      }
+      // 成块的才算特效：先腐蚀掉细的，再长回来（只在本来就不一样的地方长）
+      const core = Math.max(2, Math.round(w * 0.009))
+      const solid = spread(spread(differ, w, h, core, false), w, h, core + 1, true)
+      const hole = holeContext.createImageData(w, h)
+      let any = false
+      for (let i = 0; i < size; i += 1) {
+        if (body[i] && !(solid[i] && differ[i])) { hole.data[i * 4 + 3] = 255; any = true }
+      }
+      if (!any) return frame
+      holeContext.putImageData(hole, 0, 0)
+      const out = make(W, H)
+      const context = out.getContext('2d')
+      context.drawImage(frame, 0, 0, W, H)
+      context.imageSmoothingEnabled = true
+      context.imageSmoothingQuality = 'high'
+      // 2026-11-28 用户：遮罩羽化掉、不要硬边。挖的边软几个像素：边上那圈角色的颜色淡出去，叠加模式下不会加亮一道边
+      context.filter = 'blur(' + Math.max(2, Math.round(W * 0.004)) + 'px)'
+      context.drawImage(holeCanvas, 0, 0, W, H)
+      context.filter = 'none'
+      return out
+    })
+    // 4. 每一帧特效摆到它的角色对应的那个时间
+    const laid = []
+    for (let t = 0; t < shown.length; t += 1) {
+      let pick = -1
+      for (let k = 0; k < frames.length; k += 1) if (timeOf[k] >= t) { pick = k; break }
+      laid.push(pick >= 0 ? lifted[pick] : null)
+    }
+    return laid
   }
 
   /**
@@ -3322,6 +3440,7 @@
         state.motion.place = staged ? staged.place : null
         state.motion.lead = staged ? staged.lead : 0
         state.motion.backdrop = staged ? staged.backdrop : null
+        state.motion.shown = staged ? staged.shown : null
       }
       setStatus('准备运行时', '正在准备生成环境。')
       await stoppable(client.ensureRuntime({ reason: 'aifx-restyle' }))
@@ -3457,6 +3576,7 @@
         if (!twoStep) setProgress(0.03)
         const result = await runPass(workflow, twoStep ? 0.5 : 0.05, 0.9)
         const frames = []
+        let lifted = false
         for (const url of result.frames) {
           frames.push(await client.loadImage(url))
           setProgress(0.9 + 0.1 * frames.length / Math.max(1, result.frames.length))
@@ -3474,10 +3594,18 @@
           fill.fillRect(0, 0, blank.width, blank.height)
           const total = Math.max(1, Math.round(state.source.duration * MODEL_FPS))
           const head = Math.min(total, Math.round(state.source.duration * stageLead * MODEL_FPS))
+          // 模型是照着真角色画的（纯色底、不是分身技能）：先把角色去掉，并按角色的姿势把每一帧对回源视频的时间
+          let timed = null
+          if (state.motion.shown && !skillShowsSubject(state.supplement)) {
+            setStatus('生成中', '逐帧对回源视频，把角色从特效里去掉')
+            try { timed = liftEffect(frames, state.motion.shown) } catch (error) { console.warn('[Foart aifx] lift failed', error) }
+          }
+          lifted = Boolean(timed)
           const laid = []
           for (let index = 0; index < total; index += 1) {
             const from = index - head
-            laid.push(from >= 0 && from < frames.length ? frames[from] : blank)
+            const frame = timed ? (from >= 0 && from < timed.length ? timed[from] : null) : (from >= 0 && from < frames.length ? frames[from] : null)
+            laid.push(frame || blank)
           }
           frames.length = 0
           frames.push(...laid)
@@ -3486,7 +3614,8 @@
         const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null
         // 纯色底的视频：遮罩由软件逐帧抠。frames 换成「角色身后」那层，抠出的角色和「身前」那层另外存着
         let layers = null
-        if (state.motion && state.motion.backdrop && place && !skillShowsSubject(state.supplement)) {
+        // 已经由 liftEffect 去掉角色的不用再抠；它没做成的（出错）才退回按源视频抠主体
+        if (!lifted && state.motion && state.motion.backdrop && place && !skillShowsSubject(state.supplement)) {
           setStatus('生成中', '按视频逐帧抠出主体，分出身后、身前两层')
           try { layers = splitByMask(frames, place, state.motion.backdrop) } catch (error) { console.warn('[Foart aifx] mask split failed', error) }
           if (layers) { frames.length = 0; frames.push(...layers.back) }
@@ -3497,7 +3626,22 @@
         const deliver = state.motion && place && frameWidth && state.source.width
           ? clamp(state.source.width / (place.w * frameWidth), 1, 4)
           : 1
-        return { seed, result, frames, recipe, place, deliver, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : null, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        // 角色已经从特效里去掉的这一路：画板对比时把抠成透明的特效直接盖在源视频上，
+        // 盖住角色的地方就真的盖住（黑底相加的话角色会透出来），和拿去游戏里用的样子一致
+        let overlay = null
+        if (lifted) {
+          const seen = new Map()
+          overlay = frames.map((frame) => {
+            if (!seen.has(frame)) {
+              let keyed = null
+              try { keyed = typeof client.keyFrameToRgba === 'function' ? client.keyFrameToRgba(frame, {}) : null } catch (_) { keyed = null }
+              seen.set(frame, keyed)
+            }
+            return seen.get(frame)
+          })
+          if (!overlay.some(Boolean)) overlay = null
+        }
+        return { seed, result, frames, recipe, place, deliver, lifted, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }
         }
         // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
         const candidate = await makeOne(0)
@@ -5504,6 +5648,31 @@
     ].join('\n')
   }
 
+  /**
+   * 纯色底上的角色：角色原样留着，只加特效。谁挡谁由模型画（绕到身后的被角色挡住，绕到身前的盖住角色），
+   * 所以描述里写的「绕着 / 盖住 / 在身后」都直接照做，不用软件去猜。
+   */
+  const keepPrompt = (english, { material = '', pictures = 0 } = {}) => {
+    const say = String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing energy effect around the character'
+    const names = Array.from({ length: Math.max(0, Math.min(4, pictures)) }, (_, index) => '<Picture ' + (index + 1) + '>')
+    const look = names.length
+      ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
+      : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
+    return [
+      'subject_definitions: (<Subject 1> is the character or object in <Video 1>, together with whatever it holds.)',
+      '',
+      'summary: [video editing] The target video is an edited version of <Video 1>. <Subject 1> is kept exactly as it is, with the same look, the same position, the same size and the same motion frame by frame, on the same pure flat black background. A visual effect is added: ' + say + '.' + look + ' The effect has real depth around <Subject 1>: the parts of it that pass behind <Subject 1> are hidden by <Subject 1>, and the parts that pass in front of <Subject 1> cover it.',
+      '',
+      'retention_analysis: <Video 1>: fully_preserved - <Subject 1>, its look, its motion and its timing, the framing, the fixed camera and the pure black background are kept; only the visual effect is added.',
+      '',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. <Subject 1> stays where it is and performs exactly the same motion as in <Video 1>, at the same speed, until the last frame. In time with its move the effect plays out: ' + say + '.' + look + ' The effect is loose VFX matter (energy, light, water, fire, sparks, shards, smoke) and is never a second copy of <Subject 1>. The effect is compact and stays in the middle of the frame: even at its biggest it leaves at least a fifth of the frame as empty black above it, below it and on both sides, and nothing is cut off by the edges of the frame. When the effect is over it breaks up and clears, and only <Subject 1> remains on the pure black screen.',
+      '',
+      'overall_soundscape: Silent.',
+      '',
+      'non_diegetic_music: N/A',
+    ].join('\n')
+  }
+
   /** 动作视频：原视频既是底也是动作参考，整段重画（denoise 1），不上色不去色。 */
   const motionWorkflowOverrides = ({ english, attribute = '', pictures = 0 }) => {
     if (!state.motion || !state.source) return {}
@@ -5511,7 +5680,7 @@
     const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
     const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
     // 8 步：和视频版块的默认一致（2026-11-27 用户：特效还停在早期的 4 步）。整段重画的这一路 4 步细节糊，8 步边缘和细节清楚。
-    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }
+    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : motionPrompt(english, { material, pictures }) }
   }
 
   const MODES = [
