@@ -2268,7 +2268,12 @@
     for (let y = 0; y < h; y += 1) if (rows[y] > counted * w * 0.004) { if (y < y0) y0 = y; y1 = y }
     // 背景杂的抠不出主体：整幅画面当主体，给模型看的还是原视频
     const frames = flat ? decoded.frames : (await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })).frames
-    const moveAt = bigMoveAt(frames)
+    // 大动作之前人物站着不动的那一段不给模型：给了它就一开场放特效（后空翻之前能量球已经升起来了）。
+    // 特效只按「动作开始前两帧 → 片尾」这一段做，做完在前面补空帧放回原来的时刻，起手对得上、结尾也不丢。
+    const moveFrame = bigMoveAt(frames)
+    const head = moveFrame == null ? 0 : Math.max(0, moveFrame - 2)
+    const lead = head >= frames.length * 0.15 && frames.length - head >= 8 ? head / frames.length : 0
+    if (lead) frames.splice(0, head)
     const box = flat && x1 >= x0 && y1 >= y0 ? { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } : { x: 0, y: 0, w, h }
     // 特效的画面：主体占「特效范围」那一份，四周留给特效；长边不超过 1280
     const share = clamp(Number(state.reach) || 0.6, 0.2, 0.9)
@@ -2291,8 +2296,8 @@
       canvas: { w: stageW, h: stageH },
       // 原视频在特效画面里的位置（占画面的比例），画板把原视频垫在这个位置
       place: { x: left / stageW, y: top / stageH, w: w * scale / stageW, h: h * scale / stageH },
-      // 大动作发生在片子的哪儿（0–1，没有明显动作时是 null）
-      moveAt,
+      // 片头有几成是「动作开始之前」，没交给模型（0 = 整段都做）
+      lead,
     }
   }
 
@@ -2310,7 +2315,7 @@
     return out
   }
   /**
-   * 视频里大动作发生的时刻（0–1）：相邻帧差得最多的那一段，取它起头和最猛处的中点。
+   * 视频里大动作从第几帧开始（没有明显动作时是 null）：相邻帧差得最多的那一段的起头。
    * 录屏会有重复帧（差是 0），所以每帧的「动得多少」取前后三帧里最大的。
    */
   const bigMoveAt = (frames) => {
@@ -2329,29 +2334,7 @@
     if (moved[peak] < 0.6) return null
     let onset = peak
     while (onset > 0 && moved[onset - 1] > moved[peak] * 0.35) onset -= 1
-    return ((onset + peak) / 2) / (frames.length - 1)
-  }
-  /** 一版特效从第几帧开始亮、到第几帧还亮着：{ first, last }，全黑时是 null。 */
-  const effectSpan = (frames) => {
-    let first = -1, last = -1
-    frames.forEach((frame, index) => {
-      const luma = tinyLuma(frame)
-      let lit = 0
-      for (let i = 0; i < luma.length; i += 1) if (luma[i] > 40) lit += 1
-      if (lit > luma.length * 0.003) { if (first < 0) first = index; last = index }
-    })
-    return first < 0 ? null : { first, last }
-  }
-  /**
-   * 特效该整体往后挪几帧，起手才落在大动作那一下上。只往后挪（特效出早了是常见的毛病），
-   * 而且尾巴不能被片尾切掉：最多挪到特效最后一帧正好落在片尾。
-   */
-  const alignToMove = (frames, moveAt) => {
-    if (moveAt == null || !frames || frames.length < 4) return 0
-    const span = effectSpan(frames)
-    if (!span) return 0
-    const wanted = Math.round(moveAt * (frames.length - 1)) - span.first
-    return Math.max(0, Math.min(wanted, frames.length - 1 - span.last))
+    return onset
   }
 
   const referenceColour = (image) => {
@@ -3045,7 +3028,7 @@
         motionClip = staged ? staged.blob : null
         state.motion.canvas = staged ? staged.canvas : null
         state.motion.place = staged ? staged.place : null
-        state.motion.moveAt = staged ? staged.moveAt : null
+        state.motion.lead = staged ? staged.lead : 0
       }
       setStatus('准备运行时', '正在准备生成环境。')
       await stoppable(client.ensureRuntime({ reason: 'aifx-restyle' }))
@@ -3110,6 +3093,8 @@
         const stageSize = state.motion && state.motion.canvas
           ? { width: state.motion.canvas.w, height: state.motion.canvas.h }
           : { width: state.source.width, height: state.source.height }
+        const stageLead = state.motion ? Number(state.motion.lead) || 0 : 0
+        const stageDuration = state.source.duration * (1 - stageLead)
         const common = {
           supplement: supplementText,
           supplementEnglish,
@@ -3117,7 +3102,7 @@
           lifecycleClause: currentLifecycleClause(),
           width: stageSize.width,
           height: stageSize.height,
-          durationSec: state.source.duration,
+          durationSec: stageDuration,
         }
         if (twoStep) {
           stageLabel = passLabel(1)
@@ -3160,7 +3145,7 @@
           height: stageSize.height,
           // The clip's own length decides how many frames H3 samples and how
           // fast the result plays back, so a 0.7s effect stays a 0.7s effect.
-          durationSec: state.source.duration,
+          durationSec: stageDuration,
           seed,
           ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText, styled: Boolean(attribute) || references.length > 0 }),
           ...motionWorkflowOverrides({ english: supplementEnglish || supplementText, attribute, pictures: referencePicture ? references.length : 0 }),
@@ -3174,11 +3159,22 @@
           frames.push(await client.loadImage(url))
           setProgress(0.9 + 0.1 * frames.length / Math.max(1, result.frames.length))
         }
+        if (stageLead > 0 && frames.length) {
+          // 片头没做特效的那一段补成空帧：这一版在时间轴上就和原视频一样长，起手落在动作上
+          const first = frames[0]
+          const blank = document.createElement('canvas')
+          blank.width = first.naturalWidth || first.width
+          blank.height = first.naturalHeight || first.height
+          const fill = blank.getContext('2d')
+          fill.fillStyle = '#000'
+          fill.fillRect(0, 0, blank.width, blank.height)
+          const count = Math.round(frames.length * stageLead / (1 - stageLead))
+          frames.unshift(...Array.from({ length: count }, () => blank))
+        }
         // 这一版是在哪个画面里做的：素材垫在画面的哪一块（换了「特效范围」以后老结果还按它自己的摆）
         const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null
         const candidate = { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }
-        // 视频加特效：量出这一版特效起手的那一帧，整体挪到大动作那一下上
-        if (state.motion) candidate.offset = alignToMove(frames, state.motion.moveAt)
+
         state.candidates.push(candidate)
         // Show the first one the moment it lands rather than leaving the canvas
         // empty while the rest render.
@@ -3187,7 +3183,7 @@
           state.result = result
           state.resultFrames = frames
           state.playhead = 0
-          if (state.motion) state.motion.offset = candidate.offset || 0
+
           syncPreviewMode()
           refreshUi()
           drawPreview()
@@ -3342,7 +3338,6 @@
     state.result = candidate.result
     state.resultFrames = candidate.frames
     state.playhead = 0
-    if (state.motion && candidate.offset != null) state.motion.offset = candidate.offset
     syncPreviewMode()
     renderCandidates()
     // The strip is the memory of what was tried: picking a candidate puts its
@@ -5138,7 +5133,7 @@
     // 风格库 / 参考图读成的材质：一个对象带 material，或者是风格库里某一项的 id
     const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
     const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
-    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures, moveAt: state.motion.moveAt, seconds: state.source.duration }) }
+    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures }) }
   }
 
   const MODES = [
