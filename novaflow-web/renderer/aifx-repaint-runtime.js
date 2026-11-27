@@ -4963,7 +4963,7 @@
       '',
       'retention_analysis: <Video 1>: partially_preserved - the trajectory, speed and timing of the motion, the framing and the fixed camera are kept; the character, anything it holds and the background are replaced by pure black.',
       '',
-      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn, and the place where it stood stays empty black. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn. The effect is free to cover that place, pass in front of it or burst out of its middle, exactly as the effect description says: no hole and no empty silhouette is left there, and the size of the effect is the size the description asks for (small stays small). While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -6128,9 +6128,51 @@
     }
   }
 
+  // 2026-11-27 用户：切换版块后生成区、播放条的底色没了，底下粒子页的底栏露出来。
+  // 切走的那一瞬间特效面板还画在屏幕上，别的版块（动画 / 视频）的全局样式程序会把它当成自己的东西：
+  // 打上 data-novaflow-ai-* 标记、往元素上写行内样式；这些东西留在面板上，切回来就是错的。
+  // 每次回到特效都把面板恢复成自己的样子：清掉那些标记，生成区 / 播放条 / 画板容器上只留特效自己会写的行内样式。
+  const SHELL_OWN_INLINE = { '.aifx-dock': ['border-radius'], '.aifx-timeline': ['border-radius'], '.aifx-dock-prompt': [] }
+  const restoreShell = () => {
+    const root = state.refs.root
+    if (!(root instanceof HTMLElement) || !root.classList.contains('is-open')) return 0
+    let fixed = 0
+    for (const node of [root, ...root.querySelectorAll('*')]) {
+      for (const attribute of Array.from(node.attributes)) {
+        if (/^data-novaflow-ai-/.test(attribute.name)) { node.removeAttribute(attribute.name); fixed += 1 }
+      }
+    }
+    for (const [selector, keep] of Object.entries(SHELL_OWN_INLINE)) {
+      const node = root.querySelector(selector)
+      if (!(node instanceof HTMLElement)) continue
+      for (const property of Array.from(node.style)) {
+        if (keep.some((own) => property === own || property.startsWith(own + '-') || property.startsWith('border-') && own === 'border-radius' && /radius/.test(property))) continue
+        node.style.removeProperty(property)
+        fixed += 1
+      }
+    }
+    // 面板开着，body 上就得有 novaflow-aifx-open（底板颜色、盖住粒子页底栏都靠它），除非正在切走
+    if (!primaryLeaveWatch && !document.body.classList.contains('novaflow-aifx-open')) {
+      document.body.classList.remove(LEAVING_CLASS)
+      unfreezeShellGeometry()
+      document.body.classList.add('novaflow-aifx-open')
+      fixed += 1
+    }
+    if (fixed) console.warn('[Foart aifx] shell restored after a section switch:', fixed)
+    return fixed
+  }
+  let restoreTimers = []
+  const scheduleShellRestore = () => {
+    restoreTimers.forEach((timer) => window.clearTimeout(timer))
+    restoreShell()
+    // 别的版块的收尾会晚到：再查几次
+    restoreTimers = [120, 600, 1800, 4000].map((delay) => window.setTimeout(restoreShell, delay))
+  }
+
   const openApp = async (trigger) => {
     uiTraceCurrent('CurrentAifxRuntimePanel', { phase: 'openApp' })
     cancelScheduledHostScrollFreeze()
+    stopPrimaryLeaveWatch()
     const root = mount()
     if (!root.classList.contains('is-open')) {
       // 进入时「特效模板」默认打开，其他组收起（2026-10-16 用户）
@@ -6145,6 +6187,7 @@
     document.body.classList.add('novaflow-aifx-open')
     root.classList.add('is-open')
     scheduleHostScrollFreeze(root)
+    scheduleShellRestore()
     refreshUi()
     drawPreview()
   }
@@ -6373,5 +6416,6 @@
     applyToProject: notYet('applyToProject'),
     pureHelpers: Object.freeze({ decodeClipFrames }),
     getState: exportState,
+    restoreShell,
   }
 })()

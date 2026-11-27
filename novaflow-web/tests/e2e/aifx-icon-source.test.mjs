@@ -399,3 +399,21 @@ test('a picture sentence never hands the model the word icon; 劈 picks the bolt
   assert.ok(runtime.includes("'the target')"))
   assert.deepEqual(pick.pickIconMotion('一道闪电从上面劈中图标'), { route: 'lib', id: 'strike' })
 })
+
+test('coming back to 特效 restores the shell: foreign section marks and inline styles are cleared', () => {
+  // 2026-11-27 用户：切换版块后生成区、播放条底色没了，底下粒子页的底栏露出来
+  assert.ok(runtime.includes("const SHELL_OWN_INLINE = { '.aifx-dock': ['border-radius'], '.aifx-timeline': ['border-radius'], '.aifx-dock-prompt': [] }"))
+  assert.ok(runtime.includes('scheduleShellRestore()'))
+  assert.ok(runtime.includes("if (!primaryLeaveWatch && !document.body.classList.contains('novaflow-aifx-open')) {"))
+  const open = runtime.slice(runtime.indexOf('  const openApp = async (trigger) => {'), runtime.indexOf('  const hideApp = '))
+  assert.ok(open.includes('stopPrimaryLeaveWatch()'), 'a leave still being watched cannot hide the shell that was just reopened')
+})
+
+test('视频加特效 keeps the subject out but leaves size and placement to the description', () => {
+  // 2026-11-27 用户：不是全部变成这么大的特效；火焰把图标部分切了，假如要盖在上面、要爆开呢
+  const from = runtime.indexOf('  const motionPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
+  const text = new Function(runtime.slice(from, to) + '; return motionPrompt')()('small sparks')
+  assert.ok(text.includes('The effect is free to cover that place, pass in front of it or burst out of its middle'))
+  assert.ok(text.includes('small stays small'))
+  assert.ok(!text.includes('stays empty black'))
+})
