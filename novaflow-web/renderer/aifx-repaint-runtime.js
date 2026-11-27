@@ -2221,7 +2221,12 @@
    * 看得到角色的样子它就会把角色也画进特效层（2026-11-27 水浪里站着原角色）。
    * 只在背景是一种颜色（绿幕、纯色底）时做；背景杂的抠不干净，返回 null 用原视频。
    */
-  const motionSilhouette = async () => {
+  // 描述里要「角色本人再出现」的技能（分身、幻影、残影、替身…）：分身就是特效的一部分，要长得像角色本人，
+  // 所以给模型看角色的真样子、提示词也允许画它的复制体。其余的描述只出特效，角色不进特效层。
+  const SUBJECT_IN_SKILL = /分身|幻影|化身|替身|残影|残像|复制|克隆|clone|double|doppel|afterimage|copy|copies/i
+  const skillShowsSubject = (sentence) => SUBJECT_IN_SKILL.test(String(sentence || ''))
+
+  const motionSilhouette = async ({ keepLook = false } = {}) => {
     const fps = SEQUENCE_FPS
     const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
     if (!decoded.frames.length) return null
@@ -2254,7 +2259,15 @@
           const level = far <= 50 ? 0 : far >= 90 ? 150 : Math.round(150 * (far - 50) / 40)
           if (level) filled += 1
           if (level === 150) { columns[x] += 1; rows[y] += 1 }
-          data[at] = data[at + 1] = data[at + 2] = level
+          if (keepLook) {
+            // 留着角色自己的颜色，只把背景抠成黑
+            const keep = level / 150
+            data[at] = Math.round(data[at] * keep)
+            data[at + 1] = Math.round(data[at + 1] * keep)
+            data[at + 2] = Math.round(data[at + 2] * keep)
+          } else {
+            data[at] = data[at + 1] = data[at + 2] = level
+          }
           data[at + 3] = 255
         }
       }
@@ -3023,8 +3036,8 @@
       }
       let motionClip = null
       if (state.motion && !partsClip) {
-        setStatus('准备动作', '把主体变成剪影，只让模型看动作。')
-        const staged = await stoppable(motionSilhouette())
+        setStatus('准备动作', skillShowsSubject(state.supplement) ? '抠出主体，让模型照着它画分身。' : '把主体变成剪影，只让模型看动作。')
+        const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement) }))
         motionClip = staged ? staged.blob : null
         state.motion.canvas = staged ? staged.canvas : null
         state.motion.place = staged ? staged.place : null
@@ -4414,6 +4427,8 @@
   // 没对上任何一条 = 直接画。元素（火 / 冰 / 雷 / 水）只在「击中 / 爆炸」这类里换成对应的动作。
   const ICON_INTENTS = [
     // 2026-11-27 用户：特效要和图标有关系、沿着图标轮廓来，比如在图标周围循环环绕的光、法阵、扩散光效
+    // 烟、雾、拖尾这类效果库里没有对得上的动作（「炸开一团白烟」曾被当成爆炸，挑到了火焰爆炸）：按这句话直接画
+    { words: /烟|雾|尘|拖尾|残影|smoke|dust|trail/i, pick: 'draw' },
     { words: /劈|落雷|雷击|天雷|打下来|从天而降/i, pick: 'strike' },
     { words: /环绕|围绕|绕着|绕圈|转圈|围着|orbit|around/i, pick: 'holy-twin' },
     { words: /法阵|魔法阵|magic circle/i, pick: 'magic' },
@@ -4665,6 +4680,7 @@
     for (const intent of ICON_INTENTS) {
       if (!intent.words.test(text)) continue
       const id = (element && intent[element]) || intent.pick
+      if (id === ICON_DRAW) break
       if (has(id)) return { route: 'lib', id }
     }
     return { route: 'draw', id: 'free-draw-cloud' }
@@ -5101,6 +5117,24 @@
     return !total || dark / total >= 0.8
   }
 
+  /** 整套技能、里面有角色本人的复制体（分身这类）：原来的角色不在这一层里，分身照着它画。 */
+  const skillPrompt = (english) => {
+    const say = String(english || '').trim().replace(/[.。]+$/, '') || 'shadow clones of the character appear and burst'
+    return [
+      'subject_definitions: (<Subject 1> is the main character in <Video 1>, together with whatever it holds.)',
+      '',
+      'summary: [video editing] The target video is an edited version of <Video 1>. The background is replaced with a pure flat black screen and the original <Subject 1> is removed; what remains is its whole skill, performed in time with its move: ' + say + '. Every clone, copy, double or afterimage of <Subject 1> in it is an exact copy of <Subject 1>: the same character, the same face, body, colours, costume and proportions.',
+      '',
+      'retention_analysis: <Video 1>: partially_preserved - the look of <Subject 1> is kept for its copies, and the timing of its move and the fixed camera are kept; the original <Subject 1> and the background are replaced by pure black.',
+      '',
+      'detailed_description: The target video is in the same visual style as <Video 1>, on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no scenery. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the moment <Subject 1> makes its move, the skill plays out from the place where it stands: ' + say + '. Each copy of <Subject 1> has the same face, colours and costume as <Subject 1>. Where the copies appear and where they vanish there is a burst of thick cartoon smoke, and anything that flies trails speed streaks. When the skill is over everything clears, leaving the screen pure black. The whole skill stays inside the frame, with a band of empty black along the top, bottom, left and right edges.',
+      '',
+      'overall_soundscape: Silent.',
+      '',
+      'non_diegetic_music: N/A',
+    ].join('\n')
+  }
+
   const motionPrompt = (english, { material = '', pictures = 0, moveAt = null, seconds = 0 } = {}) => {
     // 大动作发生在片子的哪儿（0–1）：量出来的，直接告诉模型，不让它一开场就放特效
     const when = moveAt == null || !(moveAt > 0.12) ? '' : ' In <Video 1> the big move happens about ' + Math.round(moveAt * 100) + ' percent of the way through' + (seconds > 0 ? ' (around ' + (moveAt * seconds).toFixed(1) + ' seconds in)' : '') + '. Before that moment the screen is completely black with no glow, no orb and no sparks at all; the effect is released exactly at that moment and plays out after it.'
@@ -5133,7 +5167,7 @@
     // 风格库 / 参考图读成的材质：一个对象带 material，或者是风格库里某一项的 id
     const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
     const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
-    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures }) }
+    return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }
   }
 
   const MODES = [

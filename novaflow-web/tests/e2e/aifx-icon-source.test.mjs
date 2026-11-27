@@ -25,7 +25,7 @@ test('every motion the table names exists in the effect library and is offered',
   for (const intent of pick.ICON_INTENTS) {
     for (const key of ['pick', 'fire', 'ice', 'bolt', 'water']) {
       const id = intent[key]
-      if (!id) continue
+      if (!id || id === pick.ICON_DRAW) continue   // 'draw' = no library motion: the sentence is drawn directly
       let effect = null
       try { effect = FX.effectOf(id) } catch { effect = null }
       if (!effect || effect.id !== id || effect.retired || effect.needsBase) missing.push(id)
@@ -107,7 +107,7 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(text, /leaving the screen pure black\./)
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
-  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: motionPrompt(english, { material, pictures }) }"))
+  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures }) }"))
   // a style goes in with the motion (2026-11-27): words name the material, pictures are named <Picture N> and kept out of frame
   const styled = motionPrompt('a slash trail', { material: 'made of cracked blue ice.' })
   assert.ok(styled.includes('only a visual effect remains: a slash trail. Material and look of the effect: made of cracked blue ice. The effect follows'))
@@ -384,7 +384,7 @@ test('a drag over a slot turns its own dashed frame green, nothing is drawn outs
 
 test('视频加特效 shows the model a grey silhouette and never the subject itself', () => {
   // 2026-11-27 对照用户的参考视频：水浪里站着原角色。模型看得到角色、或听到 character，就会把人画进特效层
-  assert.ok(runtime.includes('const motionSilhouette = async () => {'))
+  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false } = {}) => {'))
   assert.ok(runtime.includes('if (near < edge.length * 0.9) { flat = false; break }'), 'a busy backdrop keeps the original clip')
   assert.ok(runtime.includes("? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName"))
   const from = runtime.indexOf('  const motionPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
@@ -447,4 +447,26 @@ test('a skill effect is made only for the part of the clip from the big move on,
   assert.ok(!runtime.includes('alignToMove'))
   const from = runtime.indexOf('  /** 一帧缩成 48×48 的亮度。 */'), to = runtime.indexOf('  const referenceColour = (image) => {')
   assert.ok(from > 0 && to > from)
+})
+
+test('smoke, dust and trails are drawn from the sentence, not mistaken for an explosion', () => {
+  // 2026-11-27 照用户的技能视频做零件：「结印时身上炸开一团白色卡通烟」挑到了火焰爆炸
+  assert.deepEqual(pick.pickIconMotion('结印时身上炸开一团白色卡通烟'), { route: 'draw', id: 'free-draw-cloud' })
+  assert.deepEqual(pick.pickIconMotion('向上飞的两道白色速度拖尾'), { route: 'draw', id: 'free-draw-cloud' })
+  assert.deepEqual(pick.pickIconMotion('火球击中图标后爆炸'), { route: 'lib', id: 'fibreburst' })
+})
+
+test('a skill that shows the character itself (分身 …) is generated whole, with the character copies in it', () => {
+  // 2026-11-27 用户：「这个猴子就应该是特效。我现在要的就是一整套技能」
+  const from = runtime.indexOf('  const SUBJECT_IN_SKILL = '), to = runtime.indexOf('  const motionSilhouette = async')
+  const skillShowsSubject = new Function(runtime.slice(from, to) + '; return skillShowsSubject')()
+  assert.equal(skillShowsSubject('双手结印，施展影分身，影分身朝上一个点飞，爆开'), true)
+  assert.equal(skillShowsSubject('后空翻朝上丢一个绿色能量球'), false)
+  const a = runtime.indexOf('  const skillPrompt = (english) => {'), b = runtime.indexOf('  const motionPrompt = ')
+  const text = new Function(runtime.slice(a, b) + '; return skillPrompt')()('shadow clones fly up and burst')
+  assert.ok(text.includes('the original <Subject 1> is removed; what remains is its whole skill'))
+  assert.ok(text.includes('is an exact copy of <Subject 1>'))
+  // the model is shown the character itself, keyed onto black, not a grey silhouette
+  assert.ok(runtime.includes('motionSilhouette({ keepLook: skillShowsSubject(state.supplement) })'))
+  assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : motionPrompt(english, { material, pictures })'))
 })
