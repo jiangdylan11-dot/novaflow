@@ -2226,7 +2226,7 @@
   const SUBJECT_IN_SKILL = /分身|幻影|化身|替身|残影|残像|复制|克隆|clone|double|doppel|afterimage|copy|copies/i
   const skillShowsSubject = (sentence) => SUBJECT_IN_SKILL.test(String(sentence || ''))
 
-  const motionSilhouette = async ({ keepLook = false } = {}) => {
+  const motionSilhouette = async ({ keepLook = false, room = 1 } = {}) => {
     const fps = SEQUENCE_FPS
     const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
     if (!decoded.frames.length) return null
@@ -2286,7 +2286,8 @@
     const box = flat && x1 >= x0 && y1 >= y0 ? { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } : { x: 0, y: 0, w, h }
     // 特效的画面：主体占「特效范围」那一份，四周留给特效；长边不超过 1280
     // 整套技能里分身要跳、要飞：至少按「很宽」留空间
-    const share = Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9), keepLook ? 0.28 : 1)
+    // room < 1：上一版被切了，重做时主体再缩小一些，四周多留空间
+    const share = clamp(Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9), keepLook ? 0.28 : 1) * room, 0.14, 0.9)
     const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share
     const scale = clamp(1280 / Math.max(rawW, rawH), 0.25, Math.max(1, 640 / Math.max(rawW, rawH)))
     const stageW = Math.max(256, Math.round(rawW * scale / 16) * 16), stageH = Math.max(256, Math.round(rawH * scale / 16) * 16)
@@ -3071,15 +3072,19 @@
       // another style or wording adds to the row, and each candidate carries
       // the recipe that made it so clicking it puts that recipe back.
       const recipe = snapshotRecipe()
+      const firstEnglish = supplementEnglish
       stageSpan = 1 / total
       for (let index = 0; index < total; index += 1) {
         if (state.abort.signal.aborted) throw new Error('AI 特效生成已取消')
         stageBase = index / total
         setProgress(0.01)
         if (web && index > 0) await uploadInputs()
+        const makeOne = async (attempt) => {
         const seed = state.lockedSeed == null
           ? Math.floor(Math.random() * 0xffffffff)
-          : (state.lockedSeed + index) >>> 0
+          : (state.lockedSeed + index + attempt * 101) >>> 0
+        // 重做时告诉模型把特效收小、留在画面中间
+        const supplementEnglish = attempt ? firstEnglish + COMPACT_WORDS : firstEnglish
         // 视频加特效又放了风格：分两步。第一步只按动作出特效，不给风格；第二步拿这段黑底特效去换风格。
         // 一步做（把风格和原视频一起给模型）时，模型会把风格套在角色身上，出来一个冰雕的角色，不是能单独用的特效层。
         const twoStep = Boolean(state.motion) && (Boolean(attribute) || (referencePicture && references.length > 0))
@@ -3184,7 +3189,29 @@
         }
         // 这一版是在哪个画面里做的：素材垫在画面的哪一块（换了「特效范围」以后老结果还按它自己的摆）
         const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null
-        const candidate = { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        return { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        }
+        // 特效要完整：做出来顶到画面边缘（被切）就自动重做，最多再两次。重做时视频的主体再缩小、四周多留空间，
+        // 并让模型把特效收小。三次都被切的，边缘做成淡出，至少不留一刀切的硬边。
+        let candidate = await makeOne(0)
+        for (let attempt = 1; attempt <= 2 && candidate.cut; attempt += 1) {
+          if (state.abort.signal.aborted) throw new Error('AI 特效生成已取消')
+          setStatus('生成中', '这一版特效超出了范围被切，加大留白重做（第 ' + attempt + ' 次）')
+          if (state.motion && motionClip) {
+            const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement), room: Math.pow(0.72, attempt) }))
+            if (staged) {
+              motionClip = staged.blob
+              state.motion.canvas = staged.canvas
+              state.motion.place = staged.place
+              state.motion.lead = staged.lead
+            }
+          }
+          await uploadInputs()
+          candidate = await makeOne(attempt)
+          candidate.retried = attempt
+        }
+        if (candidate.cut) { candidate.frames = softenEdges(candidate.frames); candidate.faded = true }
+        const result = candidate.result, frames = candidate.frames
 
         state.candidates.push(candidate)
         // Show the first one the moment it lands rather than leaving the canvas
@@ -3219,12 +3246,40 @@
       // 这次做出来的里面有顶到范围边缘被切的：明说，并告诉怎么办
       const cutNow = state.candidates.filter((candidate) => candidate.cut && !candidate.cutTold)
       cutNow.forEach((candidate) => { candidate.cutTold = true })
-      if (cutNow.length) showNotice((cutNow.length > 1 ? '有 ' + cutNow.length + ' 版' : '这一版') + '特效顶到了范围边缘，被切了：把「范围」调宽，或在描述里把特效写小一点，再生成。', 'error')
+      if (cutNow.length) showNotice((cutNow.length > 1 ? '有 ' + cutNow.length + ' 版' : '这一版') + '特效超出了范围：已经自动重做两次还是超出，边缘做了淡出。想要完整的，把「范围」调宽，或在描述里把特效写小一点，再生成。', 'error')
       refreshUi()
       drawPreview()
     }
   }
 
+  const COMPACT_WORDS = '. The whole effect is compact and stays in the middle of the frame: even at its biggest it leaves at least a quarter of the frame as empty black above it, below it and on both sides'
+  /** 被切的那一版：四条边往里 7% 淡到黑（抠成透明后就是淡出），不留一刀切的硬边。 */
+  const softenEdges = (frames) => {
+    const done = new Map()
+    return frames.map((frame) => {
+      if (done.has(frame)) return done.get(frame)
+      const w = frame.naturalWidth || frame.width, h = frame.naturalHeight || frame.height
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const context = canvas.getContext('2d')
+      context.drawImage(frame, 0, 0, w, h)
+      const band = Math.round(Math.min(w, h) * 0.07)
+      const fade = (x0, y0, x1, y1, rx, ry, rw, rh) => {
+        const gradient = context.createLinearGradient(x0, y0, x1, y1)
+        gradient.addColorStop(0, 'rgba(0, 0, 0, 1)')
+        gradient.addColorStop(1, 'rgba(0, 0, 0, 0)')
+        context.fillStyle = gradient
+        context.fillRect(rx, ry, rw, rh)
+      }
+      fade(0, 0, 0, band, 0, 0, w, band)
+      fade(0, h, 0, h - band, 0, h - band, w, band)
+      fade(0, 0, band, 0, 0, 0, band, h)
+      fade(w, 0, w - band, 0, w - band, 0, band, h)
+      done.set(frame, canvas)
+      return canvas
+    })
+  }
   /**
    * 特效是不是顶到了画面边缘（也就是超出「范围」被切了）：抽几帧缩小了看最外一圈有没有成片的亮。
    * 提示词管不住模型把「巨大」画满，所以结果出来后量一下，顶边了就明说，让用户调宽范围或把特效写小。
@@ -4639,8 +4694,8 @@
         const facts = document.createElement('div')
         facts.className = 'aifx-res-meta'
         const fw = first && (first.naturalWidth || first.width), fh = first && (first.naturalHeight || first.height)
-        facts.append(kindChip('layer'), document.createTextNode((fw && fh ? fw + '×' + fh + ' · ' : '') + candidate.frames.length + ' 帧' + (candidate.cut ? ' · 顶边' : '')))
-        if (candidate.cut) facts.title = '这一版特效顶到了范围边缘，被切了：把「范围」调宽，或在描述里把特效写小一点，再生成'
+        facts.append(kindChip('layer'), document.createTextNode((fw && fh ? fw + '×' + fh + ' · ' : '') + candidate.frames.length + ' 帧' + (candidate.cut ? ' · 超出范围' : '')))
+        if (candidate.cut) facts.title = '这一版特效超出了范围：已经自动重做两次还是超出，边缘做了淡出。想要完整的，把「范围」调宽，或在描述里把特效写小一点，再生成'
 
         words.append(title, facts)
         const drop = document.createElement('button')

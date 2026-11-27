@@ -384,7 +384,7 @@ test('a drag over a slot turns its own dashed frame green, nothing is drawn outs
 
 test('视频加特效 shows the model a grey silhouette and never the subject itself', () => {
   // 2026-11-27 对照用户的参考视频：水浪里站着原角色。模型看得到角色、或听到 character，就会把人画进特效层
-  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false } = {}) => {'))
+  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false, room = 1 } = {}) => {'))
   assert.ok(runtime.includes('if (near < edge.length * 0.9) { flat = false; break }'), 'a busy backdrop keeps the original clip')
   assert.ok(runtime.includes("? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName"))
   const from = runtime.indexOf('  const motionPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
@@ -427,8 +427,8 @@ test('the effect has a stage of its own: 范围 sets how much room surrounds the
   // video: the subject is centred in a larger stage and the workflow runs at the stage's size
   assert.ok(runtime.includes('const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share'))
   assert.ok(runtime.includes('? { width: state.motion.canvas.w, height: state.motion.canvas.h }'))
-  assert.ok(runtime.includes('const candidate = { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
-  assert.ok(runtime.includes("' · 顶边'"))
+  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
+  assert.ok(runtime.includes("' · 超出范围'"))
 })
 
 test('an empty slot answers the mouse the way 视频 first-frame box does: its dashed frame turns green', () => {
@@ -474,5 +474,14 @@ test('a skill that shows the character itself (分身 …) is generated whole, w
 test('a whole skill is staged on the clip own backdrop with the widest room', () => {
   // 抠到黑底给模型看时原角色常留在结果里；分身要跳要飞，「宽」还会顶到上边
   assert.ok(runtime.includes("context.fillStyle = keepLook && flat && back ? 'rgb(' + back[0] + ',' + back[1] + ',' + back[2] + ')' : '#000'"))
-  assert.ok(runtime.includes('const share = Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9), keepLook ? 0.28 : 1)'))
+  assert.ok(runtime.includes('Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9), keepLook ? 0.28 : 1) * room'))
+})
+
+test('a result cut by the frame is redone with more room, and only then faded at the edges', () => {
+  // 2026-11-27 用户：「如果我要求的是不被切呢。想要完整的呢？」
+  assert.ok(runtime.includes('for (let attempt = 1; attempt <= 2 && candidate.cut; attempt += 1) {'))
+  assert.ok(runtime.includes('room: Math.pow(0.72, attempt)'))
+  assert.ok(runtime.includes('const supplementEnglish = attempt ? firstEnglish + COMPACT_WORDS : firstEnglish'))
+  assert.ok(runtime.includes('if (candidate.cut) { candidate.frames = softenEdges(candidate.frames); candidate.faded = true }'))
+  assert.ok(runtime.includes("' · 超出范围'"))
 })
