@@ -122,6 +122,8 @@
     // land anywhere from a clean crescent to a shapeless drip. A run produces a
     // few and the artist picks.
     candidateCount: 2,
+    // 特效范围：主体占特效画面的几分之几（0.6 = 标准）。越小四周留给特效的空间越大；超出画面的才会被切
+    reach: 0.6,
     candidates: [],
     selectedCandidate: 0,
     playhead: 0,
@@ -1407,6 +1409,8 @@
         border: 1px solid #343434; border-radius: 6px; background-color: #262626; color: #e9e9e9; font-size: 11px; font-weight: 400;
       }
       #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select.aifx-dock-count { flex: none; width: 56px; min-width: 56px; }
+      #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select.aifx-dock-reach { flex: none; width: 76px; min-width: 76px; }
+      #${APP_ID} .aifx-dock[data-mode="restyle"] [data-reach-pair] { display: none; }
       #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select:disabled { color: #7a7a7a; }
       #${APP_ID} .aifx-dock .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-seed-lock[data-action="lock-seed"] {
         height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 400;
@@ -1638,6 +1642,12 @@
                 <span class="aifx-dock-label">数量</span>
                 <select class="aifx-select aifx-dock-count" data-action="candidates" title="一次生成几个，各自成为资源列表里的一条">
                   <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
+                </select>
+              </span>
+              <span class="aifx-dock-pair" data-reach-pair>
+                <span class="aifx-dock-label" title="特效能做多大：主体四周留给特效的空间。特效超出这个范围才会被切；要冲出画面的效果选「很宽」">范围</span>
+                <select class="aifx-select aifx-dock-reach" data-action="reach" title="特效能做多大：主体四周留给特效的空间。特效超出这个范围才会被切；要冲出画面的效果选「很宽」">
+                  <option value="0.8">紧贴</option><option value="0.6" selected>标准</option><option value="0.4">宽</option><option value="0.28">很宽</option>
                 </select>
               </span>
               <span class="aifx-dock-pair aifx-hidden" data-icon-row>
@@ -2217,8 +2227,13 @@
     const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
     if (!decoded.frames.length) return null
     const w = decoded.width, h = decoded.height
-    let back = null
+    let back = null, flat = true
+    // 主体在整段里占过的范围：特效的画面以它为中心留空间
+    // 按列、按行数实心的像素：零星的压缩噪点不算，一列 / 一行里够多才算主体
+    const columns = new Uint32Array(w), rows = new Uint32Array(h)
+    let counted = 0
     for (const canvas of decoded.frames) {
+      if (!flat) break
       const context = canvas.getContext('2d', { willReadFrequently: true })
       const image = context.getImageData(0, 0, w, h)
       const { data } = image
@@ -2231,21 +2246,52 @@
         const mid = (channel) => edge.map((p) => p[channel]).sort((a, b) => a - b)[edge.length >> 1]
         back = [mid(0), mid(1), mid(2)]
         const near = edge.filter((p) => Math.hypot(p[0] - back[0], p[1] - back[1], p[2] - back[2]) < 40).length
-        if (near < edge.length * 0.9) return null
+        if (near < edge.length * 0.9) { flat = false; break }
       }
       let filled = 0
-      for (let at = 0; at < data.length; at += 4) {
-        const far = Math.hypot(data[at] - back[0], data[at + 1] - back[1], data[at + 2] - back[2])
-        const level = far <= 50 ? 0 : far >= 90 ? 150 : Math.round(150 * (far - 50) / 40)
-        if (level) filled += 1
-        data[at] = data[at + 1] = data[at + 2] = level
-        data[at + 3] = 255
+      for (let y = 0, at = 0; y < h; y += 1) {
+        for (let x = 0; x < w; x += 1, at += 4) {
+          const far = Math.hypot(data[at] - back[0], data[at + 1] - back[1], data[at + 2] - back[2])
+          const level = far <= 50 ? 0 : far >= 90 ? 150 : Math.round(150 * (far - 50) / 40)
+          if (level) filled += 1
+          if (level === 150) { columns[x] += 1; rows[y] += 1 }
+          data[at] = data[at + 1] = data[at + 2] = level
+          data[at + 3] = 255
+        }
       }
       // 第一帧里主体占不到千分之五或占了大半：不是「纯色底上一个主体」，不做
-      if (canvas === decoded.frames[0] && (filled < w * h * 0.005 || filled > w * h * 0.85)) return null
+      if (canvas === decoded.frames[0] && (filled < w * h * 0.005 || filled > w * h * 0.85)) { flat = false; break }
       context.putImageData(image, 0, 0)
+      counted += 1
     }
-    return recordClip(decoded.frames, w, h, fps)
+    let x0 = w, y0 = h, x1 = -1, y1 = -1
+    for (let x = 0; x < w; x += 1) if (columns[x] > counted * h * 0.004) { if (x < x0) x0 = x; x1 = x }
+    for (let y = 0; y < h; y += 1) if (rows[y] > counted * w * 0.004) { if (y < y0) y0 = y; y1 = y }
+    // 背景杂的抠不出主体：整幅画面当主体，给模型看的还是原视频
+    const frames = flat ? decoded.frames : (await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })).frames
+    const box = flat && x1 >= x0 && y1 >= y0 ? { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } : { x: 0, y: 0, w, h }
+    // 特效的画面：主体占「特效范围」那一份，四周留给特效；长边不超过 1280
+    const share = clamp(Number(state.reach) || 0.6, 0.2, 0.9)
+    const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share
+    const scale = clamp(1280 / Math.max(rawW, rawH), 0.25, Math.max(1, 640 / Math.max(rawW, rawH)))
+    const stageW = Math.max(256, Math.round(rawW * scale / 16) * 16), stageH = Math.max(256, Math.round(rawH * scale / 16) * 16)
+    const left = stageW / 2 - (box.x + box.w / 2) * scale, top = stageH / 2 - (box.y + box.h / 2) * scale
+    const staged = frames.map((frame) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = stageW
+      canvas.height = stageH
+      const context = canvas.getContext('2d')
+      context.fillStyle = '#000'
+      context.fillRect(0, 0, stageW, stageH)
+      context.drawImage(frame, left, top, w * scale, h * scale)
+      return canvas
+    })
+    return {
+      blob: await recordClip(staged, stageW, stageH, fps),
+      canvas: { w: stageW, h: stageH },
+      // 原视频在特效画面里的位置（占画面的比例），画板把原视频垫在这个位置
+      place: { x: left / stageW, y: top / stageH, w: w * scale / stageW, h: h * scale / stageH },
+    }
   }
 
   const referenceColour = (image) => {
@@ -2935,7 +2981,10 @@
       let motionClip = null
       if (state.motion && !partsClip) {
         setStatus('准备动作', '把主体变成剪影，只让模型看动作。')
-        motionClip = await stoppable(motionSilhouette())
+        const staged = await stoppable(motionSilhouette())
+        motionClip = staged ? staged.blob : null
+        state.motion.canvas = staged ? staged.canvas : null
+        state.motion.place = staged ? staged.place : null
       }
       setStatus('准备运行时', '正在准备生成环境。')
       await stoppable(client.ensureRuntime({ reason: 'aifx-restyle' }))
@@ -2996,13 +3045,17 @@
             },
           }))
         }
+        // 视频加特效的画面是为特效另摆的（主体居中、四周留空间），不是原视频的大小
+        const stageSize = state.motion && state.motion.canvas
+          ? { width: state.motion.canvas.w, height: state.motion.canvas.h }
+          : { width: state.source.width, height: state.source.height }
         const common = {
           supplement: supplementText,
           supplementEnglish,
           lifecycle: state.lifecycle,
           lifecycleClause: currentLifecycleClause(),
-          width: state.source.width,
-          height: state.source.height,
+          width: stageSize.width,
+          height: stageSize.height,
           durationSec: state.source.duration,
         }
         if (twoStep) {
@@ -3042,8 +3095,8 @@
           lifecycle: state.lifecycle,
           lifecycleClause: currentLifecycleClause(),
           strength: currentStrength(),
-          width: state.source.width,
-          height: state.source.height,
+          width: stageSize.width,
+          height: stageSize.height,
           // The clip's own length decides how many frames H3 samples and how
           // fast the result plays back, so a 0.7s effect stays a 0.7s effect.
           durationSec: state.source.duration,
@@ -3060,7 +3113,9 @@
           frames.push(await client.loadImage(url))
           setProgress(0.9 + 0.1 * frames.length / Math.max(1, result.frames.length))
         }
-        const candidate = { seed, result, frames, recipe }
+        // 这一版是在哪个画面里做的：素材垫在画面的哪一块（换了「特效范围」以后老结果还按它自己的摆）
+        const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null
+        const candidate = { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }
         state.candidates.push(candidate)
         // Show the first one the moment it lands rather than leaving the canvas
         // empty while the rest render.
@@ -3090,9 +3145,44 @@
       state.abort = null
       if (stopped) setStatus('已中止', '')
       else setStatusFromState()
+      // 这次做出来的里面有顶到范围边缘被切的：明说，并告诉怎么办
+      const cutNow = state.candidates.filter((candidate) => candidate.cut && !candidate.cutTold)
+      cutNow.forEach((candidate) => { candidate.cutTold = true })
+      if (cutNow.length) showNotice((cutNow.length > 1 ? '有 ' + cutNow.length + ' 版' : '这一版') + '特效顶到了范围边缘，被切了：把「范围」调宽，或在描述里把特效写小一点，再生成。', 'error')
       refreshUi()
       drawPreview()
     }
+  }
+
+  /**
+   * 特效是不是顶到了画面边缘（也就是超出「范围」被切了）：抽几帧缩小了看最外一圈有没有成片的亮。
+   * 提示词管不住模型把「巨大」画满，所以结果出来后量一下，顶边了就明说，让用户调宽范围或把特效写小。
+   */
+  const touchesEdge = (frames) => {
+    if (!frames || !frames.length) return false
+    const size = 96
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    const picks = [0.3, 0.45, 0.6, 0.75].map((along) => frames[Math.min(frames.length - 1, Math.round(along * (frames.length - 1)))])
+    for (const frame of picks) {
+      if (!frame) continue
+      context.fillStyle = '#000'
+      context.fillRect(0, 0, size, size)
+      context.drawImage(frame, 0, 0, size, size)
+      const { data } = context.getImageData(0, 0, size, size)
+      let lit = 0
+      const bright = (x, y) => { const at = (y * size + x) * 4; return Math.max(data[at], data[at + 1], data[at + 2]) > 70 }
+      for (let i = 0; i < size; i += 1) {
+        if (bright(i, 0)) lit += 1
+        if (bright(i, size - 1)) lit += 1
+        if (bright(0, i)) lit += 1
+        if (bright(size - 1, i)) lit += 1
+      }
+      // 一圈 384 个点里有 6% 以上是亮的：不是零星火星，是特效本体压在边上
+      if (lit > size * 4 * 0.06) return true
+    }
+    return false
   }
 
   // Every candidate is a fresh random seed, so a result the artist likes can
@@ -4476,7 +4566,9 @@
         const facts = document.createElement('div')
         facts.className = 'aifx-res-meta'
         const fw = first && (first.naturalWidth || first.width), fh = first && (first.naturalHeight || first.height)
-        facts.append(kindChip('layer'), document.createTextNode((fw && fh ? fw + '×' + fh + ' · ' : '') + candidate.frames.length + ' 帧'))
+        facts.append(kindChip('layer'), document.createTextNode((fw && fh ? fw + '×' + fh + ' · ' : '') + candidate.frames.length + ' 帧' + (candidate.cut ? ' · 顶边' : '')))
+        if (candidate.cut) facts.title = '这一版特效顶到了范围边缘，被切了：把「范围」调宽，或在描述里把特效写小一点，再生成'
+
         words.append(title, facts)
         const drop = document.createElement('button')
         drop.type = 'button'
@@ -4533,10 +4625,12 @@
 
   /** 图标在 640×640 画板里的位置（和模板制作里「底图大小 0.6」一样），预览里把图标垫在特效下面用。 */
   const ICON_BASE_SCALE = 0.6
+  const REACH_CHOICES = [[0.8, '紧贴'], [0.6, '标准'], [0.4, '宽'], [0.28, '很宽']]
+  const reachShare = () => clamp(Number(state.reach) || ICON_BASE_SCALE, 0.2, 0.9)
   const iconPlacement = () => {
     const icon = state.icon
     if (!icon) return null
-    const fit = Math.min(640 / icon.w, 640 / icon.h) * ICON_BASE_SCALE
+    const fit = Math.min(640 / icon.w, 640 / icon.h) * reachShare()
     const w = icon.w * fit, h = icon.h * fit
     return { x: (640 - w) / 2 / 640, y: (640 - h) / 2 / 640, w: w / 640, h: h / 640 }
   }
@@ -4551,7 +4645,7 @@
     const own = icon.choice === ICON_TUNED || icon.choice === ICON_USER
     const tuned = own ? icon.cache[icon.choice] : null
     const pick = tuned ? { route: 'lib', id: tuned.id, tuned: true, user: icon.choice === ICON_USER } : pickIconMotion(state.supplement, own ? '' : icon.choice)
-    const key = tuned ? icon.choice : pick.route + ':' + pick.id
+    const key = (tuned ? icon.choice : pick.route + ':' + pick.id) + '@' + reachShare()
     if (icon.builtKey === key && state.source) return
     // 同一张图同一个动作做过一次就留着：在资源列表里切回来不用再等
     const made = icon.cache[key] || (icon.cache[key] = await buildIconTemplate(icon, pick))
@@ -4597,7 +4691,7 @@
     const project = FX.defaultProject()
     const fx = FX.effectOf(pick.id)
     Object.assign(project, { effect: pick.id, params: FX.effectDefaults(pick.id), lifecycle: fx.lifecycle })
-    project.base = { w: icon.w, h: icon.h, scale: ICON_BASE_SCALE, opacity: 1 }
+    project.base = { w: icon.w, h: icon.h, scale: reachShare(), opacity: 1 }
     project.shape = { ...project.shape, kind: 'trace' }
     project.corner = 0
     // 出来的要是只含特效的一层：把底图打碎 / 化开的那几种在这里只按形状发光，不把图标本身画进去
@@ -4963,7 +5057,7 @@
       '',
       'retention_analysis: <Video 1>: partially_preserved - the trajectory, speed and timing of the motion, the framing and the fixed camera are kept; the character, anything it holds and the background are replaced by pure black.',
       '',
-      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn. The effect is free to cover that place, pass in front of it or burst out of its middle, exactly as the effect description says: no hole and no empty silhouette is left there, and the size of the effect is the size the description asks for (small stays small). While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn. The effect is free to cover that place, pass in front of it or burst out of its middle, exactly as the effect description says: no hole and no empty silhouette is left there, and the size of the effect is the size the description asks for (small stays small). Even at its biggest the whole effect fits inside the frame with a clear band of empty black along the top, bottom, left and right edges: nothing touches the edges of the frame and nothing is cut off by them; a huge effect still leaves that band of black. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -5402,6 +5496,14 @@
       state.candidateCount = Number(refs.candidateCount.value) || 1
       refreshUi()
     })
+    refs.reach = root.querySelector('[data-action="reach"]')
+    refs.reach?.addEventListener('change', guard(async () => {
+      state.reach = Number(refs.reach.value) || ICON_BASE_SCALE
+      // 图片：垫底的动作按新范围重摆一遍，画板上马上看得到主体变小 / 变大
+      if (state.icon && !state.isGenerating) await ensureIconTemplate()
+      refreshUi()
+      drawPreview()
+    }))
     refs.timeline?.addEventListener('input', () => {
       stopPlayback()
       state.playhead = Number(refs.timeline.value) || 0
@@ -5805,7 +5907,24 @@
       const along = total > 1 ? state.playhead / (total - 1) : 0
       const at = Math.round(along * (state.resultFrames.length - 1)) - (Number(state.motion.offset) || 0)
       const layer = at >= 0 && at < state.resultFrames.length ? state.resultFrames[at] : null
-      if (state.boardView !== 'effect') blit(pickFrame(state.sourceFrames), inset, inset, boxWidth, boxHeight)
+      const made = state.candidates[state.selectedCandidate]
+      const stage = state.resultFrames[0]
+      const stageWidth = stage && (stage.naturalWidth || stage.width), stageHeight = stage && (stage.naturalHeight || stage.height)
+      if (made && made.place && stageWidth && stageHeight) {
+        // 特效有自己的画面：原视频垫在这一版当时摆的位置上，出了特效画面的部分不画
+        const fit = Math.min(boxWidth / stageWidth, boxHeight / stageHeight)
+        const drawWidth = stageWidth * fit, drawHeight = stageHeight * fit
+        const left = inset + (boxWidth - drawWidth) / 2, top = inset + (boxHeight - drawHeight) / 2
+        const under = pickFrame(state.sourceFrames)
+        if (state.boardView !== 'effect' && under) {
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(left, top, drawWidth, drawHeight)
+          ctx.clip()
+          ctx.drawImage(under, left + made.place.x * drawWidth, top + made.place.y * drawHeight, made.place.w * drawWidth, made.place.h * drawHeight)
+          ctx.restore()
+        }
+      } else if (state.boardView !== 'effect') blit(pickFrame(state.sourceFrames), inset, inset, boxWidth, boxHeight)
       ctx.save()
       ctx.globalCompositeOperation = 'lighter'
       blit(layer, inset, inset, boxWidth, boxHeight)
@@ -5825,7 +5944,8 @@
       ? state.sourceFrames
       : (state.resultFrames.length ? state.resultFrames : state.sourceFrames)
     // 素材是一张图：把图标垫在下面、特效按相加叠上去，看得出特效落在图标的哪里（导出的仍然只有特效那一层）
-    const place = iconPlacement()
+    const shown = state.previewMode !== 'template' && state.resultFrames.length ? state.candidates[state.selectedCandidate] : null
+    const place = (shown && shown.place) || iconPlacement()
     const sample = pickFrame(frames)
     if (place && state.icon && state.icon.image && sample && state.boardView !== 'effect') {
       const frameWidth = sample.naturalWidth || sample.width, frameHeight = sample.naturalHeight || sample.height

@@ -385,7 +385,7 @@ test('a drag over a slot turns its own dashed frame green, nothing is drawn outs
 test('视频加特效 shows the model a grey silhouette and never the subject itself', () => {
   // 2026-11-27 对照用户的参考视频：水浪里站着原角色。模型看得到角色、或听到 character，就会把人画进特效层
   assert.ok(runtime.includes('const motionSilhouette = async () => {'))
-  assert.ok(runtime.includes('if (near < edge.length * 0.9) return null'), 'a busy backdrop keeps the original clip')
+  assert.ok(runtime.includes('if (near < edge.length * 0.9) { flat = false; break }'), 'a busy backdrop keeps the original clip')
   assert.ok(runtime.includes("? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName"))
   const from = runtime.indexOf('  const motionPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
   const motionPrompt = new Function(runtime.slice(from, to) + '; return motionPrompt')()
@@ -416,4 +416,17 @@ test('视频加特效 keeps the subject out but leaves size and placement to the
   assert.ok(text.includes('The effect is free to cover that place, pass in front of it or burst out of its middle'))
   assert.ok(text.includes('small stays small'))
   assert.ok(!text.includes('stays empty black'))
+})
+
+test('the effect has a stage of its own: 范围 sets how much room surrounds the subject, results that hit the edge are flagged', () => {
+  // 2026-11-27 用户：特效尺寸不能根据图片来；要显示完整；加最大尺寸设置，超出了就切
+  assert.ok(runtime.includes("const REACH_CHOICES = [[0.8, '紧贴'], [0.6, '标准'], [0.4, '宽'], [0.28, '很宽']]"))
+  assert.ok(runtime.includes('data-action="reach"'))
+  assert.ok(runtime.includes('project.base = { w: icon.w, h: icon.h, scale: reachShare(), opacity: 1 }'))
+  assert.ok(runtime.includes("const key = (tuned ? icon.choice : pick.route + ':' + pick.id) + '@' + reachShare()"))
+  // video: the subject is centred in a larger stage and the workflow runs at the stage's size
+  assert.ok(runtime.includes('const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share'))
+  assert.ok(runtime.includes('? { width: state.motion.canvas.w, height: state.motion.canvas.h }'))
+  assert.ok(runtime.includes('const candidate = { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
+  assert.ok(runtime.includes("' · 顶边'"))
 })
