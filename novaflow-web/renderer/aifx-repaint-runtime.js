@@ -2286,8 +2286,9 @@
     const box = flat && x1 >= x0 && y1 >= y0 ? { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } : { x: 0, y: 0, w, h }
     // 特效的画面：主体占「特效范围」那一份，四周留给特效；长边不超过 1280
     // 整套技能里分身要跳、要飞：至少按「很宽」留空间
-    // room < 1：上一版被切了，重做时主体再缩小一些，四周多留空间
-    const share = clamp(Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9), keepLook ? 0.28 : 1) * room, 0.14, 0.9)
+    // 生成时主体在画面里只占「范围」的一半（标准 = 三成）：角色和特效都收小，四周留足空间，一次就能完整。
+    // 交付（导出 / 送骨骼动画）时再按主体原来的大小放大回去，见 deliverScale。
+    const share = clamp(Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9) * 0.5, keepLook ? 0.28 : 1) * room, 0.14, 0.9)
     const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share
     // 画面长边不超过 limit（平时 1280；重做要更大的画布时到 1536）
     const scale = clamp(limit / Math.max(rawW, rawH), 0.25, Math.max(1, 640 / Math.max(rawW, rawH)))
@@ -3084,8 +3085,6 @@
         const seed = state.lockedSeed == null
           ? Math.floor(Math.random() * 0xffffffff)
           : (state.lockedSeed + index + attempt * 101) >>> 0
-        // 2026-11-27 用户：「不能因为完整，故意把特效做小了」。重做只加大画面四周的留白，描述一个字不改，
-        // 特效相对主体该多大还是多大。
         const supplementEnglish = firstEnglish
         // 视频加特效又放了风格：分两步。第一步只按动作出特效，不给风格；第二步拿这段黑底特效去换风格。
         // 一步做（把风格和原视频一起给模型）时，模型会把风格套在角色身上，出来一个冰雕的角色，不是能单独用的特效层。
@@ -3111,9 +3110,7 @@
         const stageSize = state.motion && state.motion.canvas
           ? { width: state.motion.canvas.w, height: state.motion.canvas.h }
           : { width: state.source.width, height: state.source.height }
-        // 重做（上一版被切）：画布本身做大，主体和特效的像素大小基本不变，多出来的是四周的留白。
-        // 第一次重做长边到 1280，第二次到 1536；老的算力节点不认这个设置，就还是按 1024 出。
-        const maxSide = attempt === 1 ? 1280 : attempt >= 2 ? 1536 : undefined
+        const maxSide = undefined
         const stageLead = state.motion ? Number(state.motion.lead) || 0 : 0
         const stageDuration = state.source.duration * (1 - stageLead)
         const common = {
@@ -3196,27 +3193,16 @@
         }
         // 这一版是在哪个画面里做的：素材垫在画面的哪一块（换了「特效范围」以后老结果还按它自己的摆）
         const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null
-        return { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        // 这一版交付时要放大几倍，主体才回到它在原视频里的大小
+        const first = frames[0]
+        const frameWidth = first && (first.naturalWidth || first.width)
+        const deliver = state.motion && place && frameWidth && state.source.width
+          ? clamp(state.source.width / (place.w * frameWidth), 1, 4)
+          : 1
+        return { seed, result, frames, recipe, place, deliver, cut: state.icon || state.motion ? touchesEdge(frames) : false }
         }
-        // 特效要完整：做出来顶到画面边缘（被切）就自动重做，最多再两次。重做时只给画面四周多留空间（主体在画面里占得小一些），
-        // 不要求特效变小。三次都被切的，边缘做成淡出，至少不留一刀切的硬边。
-        let candidate = await makeOne(0)
-        for (let attempt = 1; attempt <= 2 && candidate.cut; attempt += 1) {
-          if (state.abort.signal.aborted) throw new Error('AI 特效生成已取消')
-          setStatus('生成中', '这一版特效超出了范围被切，加大留白重做（第 ' + attempt + ' 次）')
-          if (state.motion && motionClip) {
-            const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement), room: Math.pow(0.72, attempt), limit: attempt >= 2 ? 1536 : 1280 }))
-            if (staged) {
-              motionClip = staged.blob
-              state.motion.canvas = staged.canvas
-              state.motion.place = staged.place
-              state.motion.lead = staged.lead
-            }
-          }
-          await uploadInputs()
-          candidate = await makeOne(attempt)
-          candidate.retried = attempt
-        }
+        // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
+        const candidate = await makeOne(0)
         if (candidate.cut) { candidate.frames = softenEdges(candidate.frames); candidate.faded = true }
         const result = candidate.result, frames = candidate.frames
 
@@ -3253,7 +3239,7 @@
       // 这次做出来的里面有顶到范围边缘被切的：明说，并告诉怎么办
       const cutNow = state.candidates.filter((candidate) => candidate.cut && !candidate.cutTold)
       cutNow.forEach((candidate) => { candidate.cutTold = true })
-      if (cutNow.length) showNotice((cutNow.length > 1 ? '有 ' + cutNow.length + ' 版' : '这一版') + '特效超出了范围：已经自动重做两次还是超出，边缘做了淡出。想要完整的，把「范围」调宽，或在描述里把特效写小一点，再生成。', 'error')
+      if (cutNow.length) showNotice((cutNow.length > 1 ? '有 ' + cutNow.length + ' 版' : '这一版') + '特效超出了范围，边缘做了淡出。想要完整的，把「范围」调宽再生成。', 'error')
       refreshUi()
       drawPreview()
     }
@@ -4701,7 +4687,7 @@
         facts.className = 'aifx-res-meta'
         const fw = first && (first.naturalWidth || first.width), fh = first && (first.naturalHeight || first.height)
         facts.append(kindChip('layer'), document.createTextNode((fw && fh ? fw + '×' + fh + ' · ' : '') + candidate.frames.length + ' 帧' + (candidate.cut ? ' · 超出范围' : '')))
-        if (candidate.cut) facts.title = '这一版特效超出了范围：已经自动重做两次还是超出，边缘做了淡出。想要完整的，把「范围」调宽，或在描述里把特效写小一点，再生成'
+        if (candidate.cut) facts.title = '这一版特效超出了范围，边缘做了淡出。想要完整的，把「范围」调宽再生成'
 
         words.append(title, facts)
         const drop = document.createElement('button')
@@ -5186,7 +5172,7 @@
       '',
       'retention_analysis: <Video 1>: partially_preserved - the look of <Subject 1> is kept for its copies, and the timing of its move and the fixed camera are kept; the original <Subject 1> and the background are replaced by pure black.',
       '',
-      'detailed_description: The target video is in the same visual style as <Video 1>, on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no scenery. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the moment <Subject 1> makes its move, the skill plays out from the place where it stands: ' + say + '. Each copy of <Subject 1> has the same face, colours and costume as <Subject 1>. Where the copies appear and where they vanish there is a burst of thick cartoon smoke, and anything that flies trails speed streaks. When the skill is over everything clears, leaving the screen pure black. The whole skill stays inside the frame, with a band of empty black along the top, bottom, left and right edges.',
+      'detailed_description: The target video is in the same visual style as <Video 1>, on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no scenery. While <Subject 1> in <Video 1> is still, the screen stays pure black. At the moment <Subject 1> makes its move, the skill plays out from the place where it stands: ' + say + '. Each copy of <Subject 1> has the same face, colours and costume as <Subject 1>. Where the copies appear and where they vanish there is a burst of thick cartoon smoke, and anything that flies trails speed streaks. When the skill is over everything clears, leaving the screen pure black. The whole skill is compact and stays in the middle of the frame: even at its biggest it leaves at least a fifth of the frame as empty black above it, below it and on both sides, and nothing is cut off by the edges of the frame.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -5212,7 +5198,7 @@
       '',
       'retention_analysis: <Video 1>: partially_preserved - the trajectory, speed and timing of the motion, the framing and the fixed camera are kept; the character, anything it holds and the background are replaced by pure black.',
       '',
-      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn. The effect is free to cover that place, pass in front of it or burst out of its middle, exactly as the effect description says: no hole and no empty silhouette is left there, and the size of the effect is the size the description asks for (small stays small). The whole effect is drawn inside the frame: nothing is cut off by the edges of the frame. While <Subject 1> in <Video 1> is still, the screen stays pure black. ' + when + ' At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. The screen is pure black with no character, no weapon, no hands and no scenery. The effect is loose VFX matter only (energy, light, sparks, shards, smoke); it never takes the shape, outline or silhouette of <Subject 1> and is never a statue or copy of it. When the effect description mentions the character, the hero, the figure or the icon, that only says WHERE the effect is: <Subject 1> itself, its body, face, clothes and whatever it holds are never drawn. The effect is free to cover that place, pass in front of it or burst out of its middle, exactly as the effect description says: no hole and no empty silhouette is left there, and the size of the effect is the size the description asks for (small stays small). The whole effect is compact and stays in the middle of the frame: even at its biggest it leaves at least a fifth of the frame as empty black above it, below it and on both sides, and nothing is cut off by the edges of the frame. While <Subject 1> in <Video 1> is still, the screen stays pure black. ' + when + ' At the exact moment and place where <Subject 1> makes its move, the effect appears along the same path: ' + say + '.' + look + ' It peaks with the move, then breaks up and clears, leaving the screen pure black.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -6223,6 +6209,28 @@
   }
 
   /** 一组同尺寸的透明帧：所有帧共用的内容框（留 2 像素边）+ 去掉结尾的空帧。全空或已经贴边就原样返回 null。 */
+  /** 交付时的大小：生成时为了完整把角色和特效都收小了，这里按倍数放大回去（长边不超过 2048）。 */
+  const deliverScale = () => {
+    const candidate = state.candidates[state.selectedCandidate]
+    return candidate && candidate.deliver > 1.02 ? candidate.deliver : 1
+  }
+  const scaleSheets = (canvases, factor) => {
+    if (!(factor > 1.02) || !canvases.length) return { frames: canvases, factor: 1 }
+    const k = Math.min(factor, 2048 / Math.max(canvases[0].width, canvases[0].height))
+    if (!(k > 1.02)) return { frames: canvases, factor: 1 }
+    const frames = canvases.map((canvas) => {
+      const big = document.createElement('canvas')
+      big.width = Math.round(canvas.width * k)
+      big.height = Math.round(canvas.height * k)
+      const context = big.getContext('2d')
+      context.imageSmoothingEnabled = true
+      context.imageSmoothingQuality = 'high'
+      context.drawImage(canvas, 0, 0, big.width, big.height)
+      return big
+    })
+    return { frames, factor: k }
+  }
+
   const trimSequence = (canvases) => {
     if (!canvases.length) return null
     const W = canvases[0].width, H = canvases[0].height
@@ -6306,11 +6314,12 @@
     if (!editor || typeof editor.receiveEffectFrames !== 'function') throw new Error('AI 特效：骨骼动画没有加载出来，请刷新页面后重试')
     // 2026-11-27 用户：点了没用（动画里没开工程就只报错）。没有工程就为这段特效新建一个，并直接写进动画，过去就能播
     const fresh = !editor.loaded()
-    const frames = state.result.frames
+    // 画板上看到的那些帧（片头补的空帧、淡出的边都在里面），不是结果文件里原始的那几张
+    const frames = state.resultFrames.length ? state.resultFrames : state.result.frames
     const shift = state.motion ? Number(state.motion.offset) || 0 : 0
     const sheets = await sequenceSheets(frames, { transparent: true, shift, client, say: (index) => setStatus('送到骨骼动画', '正在准备序列帧 ' + (index + 1) + '/' + frames.length) })
     const trim = trimSequence(sheets)
-    const out = trim ? trim.frames : sheets
+    const out = scaleSheets(trim ? trim.frames : sheets, deliverScale()).frames
     // 进工程的名字只用英文数字，也不用 novaflow / nf 开头
     const stem = (asciiPart(String(entry.name || '').replace(/\.[a-z0-9]+$/i, '')) || 'effect').replace(/^(novaflow|nf)[_-]*/i, '') || 'effect'
     const name = stem + '_fx' + (state.selectedCandidate + 1)
@@ -6344,7 +6353,8 @@
     const total = frames.length
     const digits = Math.max(4, String(total).length)
     // 动作视频的特效层在画板上挪过几帧，导出的序列跟着挪：空出来的帧是全透明（或全黑）的
-    const shift = state.motion && state.result && frames === state.result.frames ? Number(state.motion.offset) || 0 : 0
+    const isResult = state.result && (frames === state.result.frames || frames === state.resultFrames)
+    const shift = state.motion && isResult ? Number(state.motion.offset) || 0 : 0
     // 透明背景 is the point of the panel, so it is the default; the dialog can
     // still ask for the frames as rendered, on black.
     const transparent = options.transparent !== false
@@ -6352,7 +6362,8 @@
     // 游戏里直接能用：透明序列裁掉四周没有东西的边（所有帧共用一个框，位置不乱），收尾的空帧不要。
     // 开头的空帧留着——特效是按原素材的时间对齐的，去掉就对不上了。
     const trim = transparent && options.trim !== false ? trimSequence(sheets) : null
-    const out = trim ? trim.frames : sheets
+    const scaled = scaleSheets(trim ? trim.frames : sheets, isResult ? deliverScale() : 1)
+    const out = scaled.frames
     for (let index = 0; index < out.length; index += 1) {
       setStatus('导出中', '正在写入序列帧 ' + (index + 1) + '/' + out.length)
       const fileName = baseName + '_' + String(index + 1).padStart(digits, '0') + '.png'
@@ -6360,7 +6371,7 @@
       if (written && written.ok === false) throw new Error(String(written.error || ('AI 特效：写入 ' + fileName + ' 失败')))
     }
     if (trim) {
-      setStatus('完成', '已导出 ' + out.length + ' 张透明序列帧到 ' + dir + '。画面裁到 ' + trim.w + '×' + trim.h + '，左上角在原画面的 (' + trim.x + ', ' + trim.y + ')'
+      setStatus('完成', '已导出 ' + out.length + ' 张透明序列帧到 ' + dir + (scaled.factor > 1 ? '，已按主体原来的大小放大 ' + scaled.factor.toFixed(2) + ' 倍（' + out[0].width + '×' + out[0].height + '）' : '') + '。画面裁到 ' + trim.w + '×' + trim.h + '，左上角在原画面的 (' + trim.x + ', ' + trim.y + ')'
         + (trim.dropped ? '，去掉结尾 ' + trim.dropped + ' 张空帧' : '') + '。')
       return { canceled: false, dir, count: out.length, transparent, trim: { x: trim.x, y: trim.y, w: trim.w, h: trim.h, dropped: trim.dropped } }
     }
@@ -6373,9 +6384,10 @@
   const exportTarget = () => {
     const hasResult = Boolean(state.result && Array.isArray(state.result.frames) && state.result.frames.length)
     const hasSource = Array.isArray(state.sourceFrames) && state.sourceFrames.length > 0
-    if (hasResult && state.previewMode !== 'template') return { kind: 'result', frames: state.result.frames }
+    const shown = state.resultFrames.length ? state.resultFrames : hasResult ? state.result.frames : []
+    if (hasResult && state.previewMode !== 'template') return { kind: 'result', frames: shown }
     if (hasSource) return { kind: 'source', frames: state.sourceFrames }
-    if (hasResult) return { kind: 'result', frames: state.result.frames }
+    if (hasResult) return { kind: 'result', frames: shown }
     return null
   }
 

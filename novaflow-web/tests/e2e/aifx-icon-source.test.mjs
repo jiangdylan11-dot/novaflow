@@ -143,7 +143,7 @@ test('a generated layer can be trimmed out, stored and sent on; a picture\'s mot
   // export and 送到骨骼动画 share the same frames: nudged, keyed, cropped to one box, trailing empties dropped, leading kept
   assert.match(runtime, /const trim = transparent && options\.trim !== false \? trimSequence\(sheets\) : null/)
   assert.match(runtime, /const frames = canvases\.slice\(0, last \+ 1\)\.map\(/)
-  assert.match(runtime, /const trim = trimSequence\(sheets\)\s+const out = trim \? trim\.frames : sheets/)
+  assert.ok(runtime.includes('const out = scaleSheets(trim ? trim.frames : sheets, deliverScale()).frames'))
   // names that go into a project are ASCII and never start with novaflow / nf
   assert.match(runtime, /\.replace\(\/\^\(novaflow\|nf\)\[_-\]\*\/i, ''\) \|\| 'effect'/)
   assert.ok(runtime.includes('editor.receiveEffectFrames(files, { name, write: fresh })'))
@@ -427,7 +427,7 @@ test('the effect has a stage of its own: 范围 sets how much room surrounds the
   // video: the subject is centred in a larger stage and the workflow runs at the stage's size
   assert.ok(runtime.includes('const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share'))
   assert.ok(runtime.includes('? { width: state.motion.canvas.w, height: state.motion.canvas.h }'))
-  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
+  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
   assert.ok(runtime.includes("' · 超出范围'"))
 })
 
@@ -474,25 +474,20 @@ test('a skill that shows the character itself (分身 …) is generated whole, w
 test('a whole skill is staged on the clip own backdrop with the widest room', () => {
   // 抠到黑底给模型看时原角色常留在结果里；分身要跳要飞，「宽」还会顶到上边
   assert.ok(runtime.includes("context.fillStyle = keepLook && flat && back ? 'rgb(' + back[0] + ',' + back[1] + ',' + back[2] + ')' : '#000'"))
-  assert.ok(runtime.includes('Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9), keepLook ? 0.28 : 1) * room'))
+  assert.ok(runtime.includes('clamp(Number(state.reach) || 0.6, 0.2, 0.9) * 0.5, keepLook ? 0.28 : 1) * room'))
 })
 
-test('a result cut by the frame is redone with more room, and only then faded at the edges', () => {
-  // 2026-11-27 用户：「如果我要求的是不被切呢。想要完整的呢？」
-  assert.ok(runtime.includes('for (let attempt = 1; attempt <= 2 && candidate.cut; attempt += 1) {'))
-  assert.ok(runtime.includes('room: Math.pow(0.72, attempt), limit: attempt >= 2 ? 1536 : 1280'))
-  // 用户：「不能因为完整，故意把特效做小了」——重做只加留白，描述不改
-  assert.ok(runtime.includes('const supplementEnglish = firstEnglish'))
-  assert.ok(!runtime.includes('COMPACT_WORDS'))
-  assert.ok(!runtime.includes('is compact and stays in the middle'))
+
+
+test('one generation per result: made small with room, delivered at the subject own size', () => {
+  // 2026-11-27 用户：「做2次是不是太废时间了」「先缩小，后期给验收的时候需要拉回正常大小」
+  assert.ok(!runtime.includes('for (let attempt = 1;'), 'no automatic redo')
+  assert.ok(runtime.includes('const candidate = await makeOne(0)'))
+  assert.ok(runtime.includes("clamp(Number(state.reach) || 0.6, 0.2, 0.9) * 0.5, keepLook ? 0.28 : 1) * room"))
+  assert.ok(runtime.includes('? clamp(state.source.width / (place.w * frameWidth), 1, 4)'))
+  assert.ok(runtime.includes('const out = scaleSheets(trim ? trim.frames : sheets, deliverScale()).frames'))
+  assert.ok(runtime.includes('const scaled = scaleSheets(trim ? trim.frames : sheets, isResult ? deliverScale() : 1)'))
+  // what is exported is what the board shows (lead frames, faded edges), not the raw result urls
+  assert.ok(runtime.includes('const shown = state.resultFrames.length ? state.resultFrames : hasResult ? state.result.frames : []'))
   assert.ok(runtime.includes('if (candidate.cut) { candidate.frames = softenEdges(candidate.frames); candidate.faded = true }'))
-  assert.ok(runtime.includes("' · 超出范围'"))
-})
-
-test('a redo grows the canvas instead of shrinking the subject', () => {
-  // 2026-11-27 用户：「不能因为完整，故意把特效做小了」
-  assert.ok(runtime.includes('const maxSide = attempt === 1 ? 1280 : attempt >= 2 ? 1536 : undefined'))
-  const workflow = readFileSync(new URL('../../renderer/aifx-restyle.workflow.js', import.meta.url), 'utf8')
-  assert.ok(workflow.includes('const MAX_ROOM_SIDE = 1536'))
-  assert.ok(workflow.includes('generationSize(options.width, options.height, options.maxSide)'))
 })
