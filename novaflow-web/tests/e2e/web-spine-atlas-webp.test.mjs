@@ -292,6 +292,41 @@ const isWebp = (bytes) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4))
   const progress = [];
   await convert({ atlases: [{ fileName: 'fx.atlas', text: bigAtlas }], images: [image(bigPng)], options: { preset: 'compact' }, onProgress: (step) => progress.push(`${step.index + 1}/${step.total} ${step.name}`) });
   equal(progress, ['1/1 fx.png'], 'progress names each page');
+
+  // An earlier result dragged back in (atlas + .webp): only the alpha plane is rebuilt.
+  const webpAtlas = none.atlases[0].text;
+  ok(webpAtlas.includes('\nfx.webp\n'), 'the first pass names fx.webp');
+  const earlier = none.images[0].bytes;
+  const again = (strength, bytes = earlier) => convert({ atlases: [{ fileName: 'fx.atlas', text: webpAtlas }], images: [{ fileName: 'fx.webp', bytes: Array.from(bytes), outputFormat: 'jpg', alphaMode: 'pma' }], options: { preset: 'compact', strength } });
+  const re = await again(100);
+  equal([re.ok, re.images.length, re.images[0].fileName, re.images[0].format], [true, 1, 'fx.webp', 'webp'], 'a WebP page converts again and stays fx.webp (JPG is not offered for it): ' + re.error);
+  ok(['webp-alpha', 'webp-kept'].includes(re.images[0].encoding), 'alpha rebuilt, or the file kept: ' + re.images[0].encoding);
+  equal(re.atlases[0].text, webpAtlas, 'the atlas text is unchanged (same page name, pma untouched)');
+  ok(re.images[0].size <= earlier.length, 'never larger than what came in');
+  const was = await decodeWebp(earlier);
+  const now = await decodeWebp(re.images[0].bytes);
+  let rgbMoved = 0;
+  let thinner = 0;
+  for (let i = 0; i < was.data.length; i += 4) {
+    if (was.data[i] !== now.data[i] || was.data[i + 1] !== now.data[i + 1] || was.data[i + 2] !== now.data[i + 2]) rgbMoved += 1;
+    if (now.data[i + 3] < was.data[i + 3]) thinner += 1;
+  }
+  equal([rgbMoved, thinner], [0, 0], 'colour is byte-identical and no pixel got more transparent');
+  if (re.images[0].encoding === 'webp-alpha') ok(re.images[0].size < earlier.length && re.images[0].alphaQuality === 70, 'smaller, at 16 alpha levels');
+  const zero = await again(0);
+  equal([zero.images[0].encoding, Buffer.compare(Buffer.from(zero.images[0].bytes), Buffer.from(earlier))], ['webp-kept', 0], 'strength 0 keeps the WebP as it is');
+  const losslessWebp = await codec.encode(bigPma, BIG, BIG, { quality: 100, target_size: 0, target_PSNR: 0, method: 4, sns_strength: 50, filter_strength: 60, filter_sharpness: 0, filter_type: 1, partitions: 0, segments: 4, pass: 1, show_compressed: 0, preprocessing: 0, autofilter: 0, partition_limit: 0, alpha_compression: 1, alpha_filtering: 1, alpha_quality: 100, lossless: 1, exact: 1, image_hint: 0, emulate_jpeg_size: 0, thread_level: 0, low_memory: 0, near_lossless: 100, use_delta_palette: 0, use_sharp_yuv: 0 });
+  const fromLossless = await again(100, losslessWebp);
+  equal([fromLossless.ok, fromLossless.images[0].encoding], [true, 'pma-compatible'], 'a lossless WebP holds exact pixels and takes the PNG path: ' + fromLossless.error);
+  const bad = await again(100, Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13));
+  ok(!bad.ok && /不是有效的 WebP/.test(bad.error), 'a broken .webp says so: ' + bad.error);
+
+  // A JPG page from an earlier conversion rides along unchanged; the slider does not touch it.
+  const jpgBytes = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 16, 1, 2, 3, 0xff, 0xd9);
+  const jpgAtlas = webpAtlas.replace('fx.webp', 'fx.jpg');
+  const mixed = await convert({ atlases: [{ fileName: 'fx.atlas', text: jpgAtlas }], images: [{ fileName: 'fx.jpg', bytes: Array.from(jpgBytes), outputFormat: 'webp', alphaMode: 'pma' }], options: { preset: 'compact', strength: 100 } });
+  equal([mixed.ok, mixed.images[0].fileName, mixed.images[0].format, mixed.images[0].encoding, Buffer.compare(Buffer.from(mixed.images[0].bytes), Buffer.from(jpgBytes))], [true, 'fx.jpg', 'jpg', 'jpg-kept', 0], 'a JPG page is kept byte for byte: ' + mixed.error);
+  equal(mixed.atlases[0].text, jpgAtlas, 'and its atlas line is unchanged');
 }
 
 // ------------------------------------------------ legacy atlas, unmarked pages, auto

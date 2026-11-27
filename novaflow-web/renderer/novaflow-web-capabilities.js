@@ -4541,7 +4541,7 @@
       for (const page of atlasPages(lines).reverse()) {
         const line = lines[page.index];
         const original = page.name;
-        if (!/\.png$/i.test(original)) continue;
+        if (!/\.(png|webp|jpe?g)$/i.test(original)) continue;
         referencedPngNames.add(normalizeName(original));
         const nextName = pngNameToOutputName.get(normalizeName(original));
         if (!nextName) continue;
@@ -4771,6 +4771,66 @@
       }
     }
 
+    // ---- a page that already is a WebP ---------------------------------------
+    // Dragging an earlier result back in (atlas + .webp) re-compresses it with the
+    // current 压缩强度. A lossy page's colour (the VP8 chunk) is copied byte for
+    // byte: encoding it again would stack a second round of VP8 ringing on the
+    // first, and that ringing is the white dot. Only the alpha plane (ALPH) is
+    // rebuilt, rounded UP to the slider's levels like a PNG page, so the decoded
+    // RGB is identical and no pixel gets more transparent - nothing can turn
+    // brighter. 灵猴 red.webp (96 levels): 643 → 426 KB at 100, RGB equal.
+    // A lossless page (VP8L) holds exact pixels and goes through the PNG path.
+    function riffChunks(bytes) {
+      const chunks = [];
+      let at = 12;
+      while (at + 8 <= bytes.length) {
+        const id = String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+        const size = (bytes[at + 4] | (bytes[at + 5] << 8) | (bytes[at + 6] << 16) | (bytes[at + 7] << 24)) >>> 0;
+        const end = at + 8 + size + (size & 1);
+        if (at + 8 + size > bytes.length) throw new Error('WebP 文件不完整');
+        chunks.push({ id, start: at, end: Math.min(end, bytes.length) });
+        at = end;
+      }
+      return chunks;
+    }
+    function webpPageKind(bytes, sourceName) {
+      if (!hasWebpSignature(bytes)) throw new Error(sourceName + '：不是有效的 WebP 文件');
+      const ids = riffChunks(bytes).map((chunk) => chunk.id);
+      if (ids.includes('ANIM')) throw new Error(sourceName + '：动图 WebP 不能作为图集');
+      if (ids.includes('VP8L')) return 'lossless';
+      if (!ids.includes('VP8 ')) throw new Error(sourceName + '：WebP 缺少图像数据');
+      return ids.includes('ALPH') ? 'alpha' : 'opaque';
+    }
+    async function recompressWebpPage(codec, image, alphaQuality) {
+      const original = image.bytes instanceof Uint8Array ? image.bytes : Uint8Array.from(image.bytes);
+      const before = await codec.decode(original);
+      const kept = (warning) => ({ data: original, width: before.width, height: before.height, encoding: 'webp-kept', alphaQuality: null, warning });
+      if (image.webpKind === 'opaque') return kept(image.sourceName + '：WebP 没有透明通道，保留原文件');
+      if (!roundsAlphaUp(alphaQuality)) return kept(image.sourceName + '：已是 WebP，强度 0 不再压缩，保留原文件');
+      const quantized = quantizeAlphaUp(before.data, alphaLevels(alphaQuality));
+      const donor = await codec.encode(quantized, before.width, before.height, Object.assign({}, WEBP_DEFAULT_OPTIONS, {
+        quality: 10, method: 6, exact: 1, alpha_quality: alphaQuality, alpha_compression: 1
+      }));
+      const alph = riffChunks(donor).find((chunk) => chunk.id === 'ALPH');
+      if (!alph) return kept(image.sourceName + '：透明通道重压失败，保留原文件');
+      const parts = riffChunks(original).map((chunk) => (chunk.id === 'ALPH' ? donor.subarray(alph.start, alph.end) : original.subarray(chunk.start, chunk.end)));
+      const body = parts.reduce((sum, part) => sum + part.length, 4);
+      const data = new Uint8Array(8 + body);
+      data.set(original.subarray(0, 12));
+      data[4] = body & 255; data[5] = (body >>> 8) & 255; data[6] = (body >>> 16) & 255; data[7] = (body >>> 24) & 255;
+      let at = 12;
+      for (const part of parts) { data.set(part, at); at += part.length; }
+      const after = await codec.decode(data);
+      assertSameShape(image, after, before.width, before.height);
+      for (let i = 0; i < quantized.length; i += 4) {
+        if (after.data[i] !== before.data[i] || after.data[i + 1] !== before.data[i + 1] || after.data[i + 2] !== before.data[i + 2] || after.data[i + 3] !== quantized[i + 3]) {
+          return kept(image.sourceName + '：透明通道重压校验未通过，保留原文件');
+        }
+      }
+      if (data.length >= original.length) return kept(image.sourceName + '：已经是这个强度或更小，保留原文件');
+      return { data, width: before.width, height: before.height, encoding: 'webp-alpha', alphaQuality, warning: '' };
+    }
+
     /** Lossy with the asked alpha levels, read back; alpha exact instead if a sample moved more than one level step or a transparent pixel stopped being transparent. */
     async function encodeLossyChecked(codec, image, rgba, width, height, options, quality, lossyAlphaQuality = ALPHA_QUALITY) {
       for (const alphaQuality of [lossyAlphaQuality, 100]) {
@@ -4805,12 +4865,20 @@
       const outputPma = new Map();
       for (const image of rawImages) {
         const sourceName = sanitizeFileName(image && image.fileName) || 'atlas.png';
-        if (!/\.png$/i.test(sourceName)) continue;
+        if (!/\.(png|webp|jpe?g)$/i.test(sourceName)) continue;
         const bytes = readImageBytes(image, sourceName);
-        const outputFormat = normalizeOutputFormat(image.outputFormat || image.format || image.targetFormat);
-        const outputName = outputFileNameForFormat(sourceName, outputFormat);
+        // A page that already is a WebP (an earlier conversion, dragged back in)
+        // stays a WebP: see recompressWebpPage. A JPG page has nothing left to
+        // gain without a second lossy pass, so it is kept as it is - it rides
+        // along so a set with JPG and WebP pages converts in one go.
+        const isJpgSource = /\.jpe?g$/i.test(sourceName);
+        if (isJpgSource && !(bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)) throw new Error(sourceName + '：不是有效的 JPG 文件');
+        const webpKind = /\.webp$/i.test(sourceName) ? webpPageKind(bytes, sourceName) : null;
+        const outputFormat = isJpgSource ? 'jpg' : webpKind ? 'webp' : normalizeOutputFormat(image.outputFormat || image.format || image.targetFormat);
+        const outputName = isJpgSource ? sourceName : outputFileNameForFormat(sourceName, outputFormat);
         const key = normalizeName(sourceName);
         if (pngNameToOutputName.has(key)) throw new Error('PNG 文件名重复：' + sourceName);
+        if (Array.from(pngNameToOutputName.values()).some((name) => normalizeName(name) === normalizeName(outputName))) throw new Error('同名的 PNG 和 WebP 只能上传一个：' + outputName);
         const alphaMode = image.alphaMode || 'auto';
         if (!['auto', 'straight', 'pma'].includes(alphaMode)) throw new Error('Alpha 设置无效：' + sourceName);
         const pageModes = new Set(pages.filter((page) => normalizeName(page.name) === key).map((page) => page.pma));
@@ -4818,11 +4886,12 @@
         const pma = alphaMode === 'auto'
           ? (pageModes.has(null) || !pageModes.size ? null : pageModes.has(true))
           : alphaMode === 'pma';
-        if (alphaMode !== 'auto' || outputFormat === 'jpg') outputPma.set(key, outputFormat === 'webp' && pma);
-        imageInputs.push({ sourceName, bytes, outputName, outputFormat, pma });
+        // A lossy WebP keeps its colour bytes, so its pma flag stays whatever the atlas says.
+        if ((alphaMode !== 'auto' || outputFormat === 'jpg') && !isJpgSource && (!webpKind || webpKind === 'lossless')) outputPma.set(key, outputFormat === 'webp' && pma);
+        imageInputs.push({ sourceName, bytes, outputName, outputFormat, pma, webpKind, isJpgSource });
         pngNameToOutputName.set(key, outputName);
       }
-      if (!imageInputs.length) throw new Error('请上传 .png 格式的 Spine 图集');
+      if (!imageInputs.length) throw new Error('请上传 atlas 引用的图集图片（PNG / WebP / JPG）');
 
       const warnings = [];
       const convertedAtlases = [];
@@ -4858,9 +4927,42 @@
         if (image.outputFormat === 'jpg' && image.pma === null) {
           throw new Error(image.sourceName + '：atlas 未标记原图 Alpha，转 JPG 前请选择已预乘（PMA）或未预乘（Straight）');
         }
-        const png = await decodeAtlasPage(image);
-        const { width, height } = png.header;
-        const rgba = pngToRgba(png);
+        if (image.isJpgSource) {
+          warnings.push(image.sourceName + '：已是 JPG，保留原文件');
+          convertedImages.push({
+            sourceName: image.sourceName, fileName: image.outputName, format: 'jpg', bytes: image.bytes, width: null, height: null,
+            size: image.bytes.length, sourceAlphaMode: 'unknown', pma: false, rgbaVerified: false, alphaVerified: false,
+            transparentRgbVerified: false, encoding: 'jpg-kept', quality: null, alphaQuality: null
+          });
+          continue;
+        }
+        if (image.webpKind && image.webpKind !== 'lossless') {
+          if (!codec) codec = await loadCodec();
+          const page = await recompressWebpPage(codec, image, encodeOptions.alphaQuality);
+          if (page.warning) warnings.push(page.warning);
+          convertedImages.push({
+            sourceName: image.sourceName, fileName: image.outputName, format: 'webp', bytes: page.data, width: page.width, height: page.height,
+            size: page.data.length, sourceAlphaMode: image.pma === null ? 'unknown' : image.pma ? 'pma' : 'straight', pma: image.pma,
+            rgbaVerified: false, alphaVerified: true, transparentRgbVerified: false, encoding: page.encoding, quality: null, alphaQuality: page.alphaQuality
+          });
+          continue;
+        }
+        let width;
+        let height;
+        let rgba;
+        if (image.webpKind === 'lossless') {
+          // Lossless WebP holds the exact pixels, like a PNG.
+          if (!codec) codec = await loadCodec();
+          const exact = await codec.decode(image.bytes);
+          width = exact.width;
+          height = exact.height;
+          rgba = new Uint8Array(exact.data);
+        } else {
+          const png = await decodeAtlasPage(image);
+          width = png.header.width;
+          height = png.header.height;
+          rgba = pngToRgba(png);
+        }
         let data;
         let encoding;
         let quality = null;

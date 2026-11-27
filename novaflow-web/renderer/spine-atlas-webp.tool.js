@@ -59,7 +59,7 @@
       .nf-saw-upload{width:220px;height:44px;border:1px dashed rgba(255,255,255,.16);border-radius:8px;background:#1b1b1b;color:#f3f3f3;cursor:pointer;font-size:12px;font-weight:400;padding:0}
       .nf-saw-controls{display:grid;gap:8px}.nf-saw-count,.nf-saw-status{font-size:11px;line-height:1.6;color:#929292}.nf-saw-status{min-height:16px;color:#bfe8d7}
       .nf-saw-alpha{display:grid;gap:6px;min-width:0;font-size:12px;color:#bfe8d7}.nf-saw-alpha span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nf-saw-alpha select{width:220px;height:34px;border:1px solid #363636;border-radius:7px;background:#242424;color:#f3f3f3;font:inherit;padding:0 8px}.nf-saw-alpha select:focus-visible{outline:none}.nf-saw-status{max-height:64px;overflow:auto;overflow-wrap:anywhere}
-      .nf-saw-strength{display:grid;gap:6px;width:220px}.nf-saw-strength span{color:#bfe8d7;font-size:12px;font-weight:400}.nf-saw-strength input{width:220px}
+      .nf-saw-strength{display:grid;gap:6px;width:220px}.nf-saw-strength span{color:#bfe8d7;font-size:12px;font-weight:400}.nf-saw-strength input{width:220px}.nf-saw-strength-note{color:#929292;font-size:11px;line-height:1.5}
       .nf-saw-stop{margin-top:12px;height:30px;padding:0 18px;border:1px solid transparent;border-radius:7px;background:#272727;color:#c5c5c5;font-size:12px;font-weight:500;cursor:pointer}.nf-saw-stop:hover:not(:disabled){background:#373737;color:#fff}.nf-saw-stop:disabled{opacity:.5;cursor:default}
       .nf-saw-actions{display:grid;grid-template-columns:220px;gap:6px}.nf-saw-btn{width:220px;height:40px;border:0;border-radius:8px;background:#1ea672;color:#effcf5;cursor:pointer;font-size:12px;font-weight:400;padding:0 12px}.nf-saw-btn.alt{height:34px;background:rgba(255,255,255,.043);color:rgba(232,239,246,.78);padding:0 10px}.nf-saw-btn:disabled{opacity:.45;cursor:default;filter:none}
       .nf-saw-list{min-height:0;overflow-y:auto;padding:0 12px 12px;display:grid;align-content:start;gap:6px}.nf-saw-item{position:relative;width:100%;min-width:0;max-width:100%;min-height:52px;height:52px;max-height:52px;display:grid;grid-template-columns:42px minmax(0,1fr);column-gap:8px;align-items:center;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:#eee;text-align:left;cursor:pointer;overflow:hidden}.nf-saw-item.has-format{grid-template-columns:42px minmax(0,1fr) 96px}.nf-saw-item.active{background:linear-gradient(90deg,rgba(30,166,114,.12),rgba(30,166,114,.02) 68%,rgba(30,166,114,0));box-shadow:inset 2px 0 0 rgba(37,188,132,.92)}
@@ -253,13 +253,13 @@
     const dataUrl = await new Promise((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result || ''))
-      reader.onerror = () => reject(new Error('读取 PNG 失败'))
+      reader.onerror = () => reject(new Error(`读取 ${file.name} 失败`))
       reader.readAsDataURL(file)
     })
     const image = await new Promise((resolve, reject) => {
       const node = new Image()
       node.onload = () => resolve(node)
-      node.onerror = () => reject(new Error('PNG 解码失败'))
+      node.onerror = () => reject(new Error(`${file.name} 解码失败`))
       node.src = dataUrl
     })
     return { id: `${Date.now()}_${Math.random().toString(16).slice(2)}`, name: file.name, inputPath: getFilePath(file), bytes, sourceSize: file.size || bytes.length, dataUrl, width: image.naturalWidth || image.width, height: image.naturalHeight || image.height, status: '等待转换', outputFormat: 'webp', alphaMode: 'pma', result: null }
@@ -272,6 +272,8 @@
       const name = String(file.name || '')
       if (/\.atlas$/i.test(name)) state.atlases.push(await readAtlasFile(file))
       else if (file.type === 'image/png' || /\.png$/i.test(name)) state.images.push(await readPngFile(file))
+      else if (file.type === 'image/webp' || /\.webp$/i.test(name)) state.images.push({ ...(await readPngFile(file)), sourceKind: 'webp', outputFormat: 'webp' })
+      else if (file.type === 'image/jpeg' || /\.jpe?g$/i.test(name)) state.images.push({ ...(await readPngFile(file)), sourceKind: 'jpg', outputFormat: 'jpg' })
     }
     if (!state.selectedId && state.images[0]) state.selectedId = state.images[0].id
     state.resultAtlases = []
@@ -322,7 +324,10 @@
         const url = URL.createObjectURL(blob)
         objectUrls.push(url)
         item.result = { ...output, blob, url }
-        item.status = output.encoding === 'pma-compatible' ? `已转换 Q${output.quality}｜Alpha 已校验` : output.rgbaVerified ? '已转换｜RGBA 已校验' : '转换完成'
+        item.status = output.encoding === 'pma-compatible' ? `已转换 Q${output.quality}｜Alpha 已校验`
+          : output.encoding === 'webp-alpha' ? '已重压透明度｜颜色原样保留'
+          : output.encoding === 'webp-kept' || output.encoding === 'jpg-kept' ? '保留原文件'
+          : output.rgbaVerified ? '已转换｜RGBA 已校验' : '转换完成'
       }
       state.resultAtlases = Array.isArray(result.atlases) && result.atlases.length ? result.atlases : (result.atlas ? [result.atlas] : [])
       state.warnings = Array.isArray(result.warnings) ? result.warnings : []
@@ -461,7 +466,7 @@
 
   function setImageFormat(id, format) {
     const image = state.images.find((item) => item.id === id)
-    if (!image || state.processing || state.exporting) return
+    if (!image || state.processing || state.exporting || image.sourceKind === 'webp' || image.sourceKind === 'jpg') return
     const nextFormat = format === 'jpg' ? 'jpg' : 'webp'
     if (image.outputFormat === nextFormat) return
     image.outputFormat = nextFormat
@@ -486,6 +491,24 @@
     addFiles(event.dataTransfer?.files)
   }
 
+  // The page names an atlas refers to (Spine 3.x and 4.x: a page header is the
+  // first line after a blank one, a bare file name).
+  function atlasPageNames(text) {
+    const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r\n|\n|\r/)
+    return lines.filter((line, index) => /\.(png|webp|jpe?g)$/i.test(line.trim()) && !line.includes(':') && (index === 0 || !lines[index - 1].trim())).map((line) => line.trim())
+  }
+
+  function missingInputText() {
+    if (!state.atlases.length && !state.images.length) return ''
+    if (!state.atlases.length) return '还缺 atlas 文件：请把图集对应的 .atlas 一起拖进来'
+    const have = new Set(state.images.map((item) => normalizeName(item.name)))
+    const pages = [...new Set(state.atlases.flatMap((atlas) => atlasPageNames(atlas.text)))]
+    const absent = pages.filter((name) => !have.has(normalizeName(name)))
+    if (!state.images.length) return absent.length ? `还缺图集图片：请把 ${absent.slice(0, 4).join('、')}${absent.length > 4 ? ' 等' : ''} 一起拖进来` : '还缺图集图片：请把 atlas 引用的图集一起拖进来'
+    if (absent.length && absent.length === pages.length) return `图片和 atlas 对不上：atlas 引用的是 ${absent.slice(0, 4).join('、')}${absent.length > 4 ? ' 等' : ''}`
+    return ''
+  }
+
   function render() {
     if (!state.active) return
     let root = document.getElementById(ROOT_ID)
@@ -507,23 +530,23 @@
       && readyForOverwrite.every((item) => item.inputPath)
       && state.resultAtlases.every((atlas) => state.atlases.some((item) => normalizeName(item.name) === normalizeName(atlas.fileName) && item.inputPath))
     const canRun = state.atlases.length > 0 && state.images.length > 0 && !state.processing && !state.exporting
-    const status = state.processing ? '正在转换 SPINE 图集…' : state.warnings.join('\n') || ''
-    const resultAtlas = state.resultAtlases[0] || null
+    const missing = missingInputText()
+    const status = state.processing ? '正在转换 SPINE 图集…' : state.warnings.join('\n')
     const atlasByName = new Map(state.resultAtlases.map((atlas) => [normalizeName(atlas.fileName), atlas]))
     const selectedResultSize = getResultSize(selected)
     const selectedSourceMeta = selected ? formatBytes(selected.sourceSize) : ''
     const selectedResultDelta = formatSizeDelta(selected?.sourceSize, selectedResultSize)
     const selectedResultMeta = selected?.result ? `${formatBytes(selectedResultSize)}${selectedResultDelta ? `｜${selectedResultDelta}` : ''}` : ''
     root.innerHTML = `
-      <input data-saw-file type="file" accept=".atlas,image/png,.png" multiple hidden>
+      <input data-saw-file type="file" accept=".atlas,image/png,.png,image/webp,.webp,image/jpeg,.jpg,.jpeg" multiple hidden aria-label="选择 atlas 和图集图片">
       <div class="nf-saw-side">
-        <button class="nf-saw-upload" data-saw-pick><span class="nf-tool-upload-plus" data-novaflow-plus-glyph="1" aria-hidden="true"></span><span>选择 atlas / PNG</span></button>
-        <div class="nf-saw-controls"><div class="nf-saw-actions"><button class="nf-saw-btn" data-saw-run ${canRun ? '' : 'disabled'}>${state.processing ? '转换中…' : '开始转换'}</button><button class="nf-saw-btn alt" data-saw-clear ${state.processing || state.exporting || (!state.atlases.length && !state.images.length) ? 'disabled' : ''}>清空</button></div><div class="nf-saw-count">Atlas ${state.atlases.length} 个｜PNG ${state.images.length} 张｜完成 ${done} 张</div><div class="nf-saw-status">${escapeHtml(status)}</div></div>
-        <div class="nf-saw-list">${state.atlases.length ? state.atlases.map((atlas) => { const output = atlasByName.get(normalizeName(atlas.name)); return `<div class="nf-saw-item"><div class="nf-saw-fileicon">ATLAS</div><div class="nf-saw-item-info"><div class="nf-saw-item-name">${escapeHtml(atlas.name)}</div><div class="nf-saw-item-meta">${escapeHtml(output?.fileName || atlas.status)}</div></div></div>` }).join('') : ''}${state.images.length ? state.images.map((item) => { const outputSize = getResultSize(item); const sizeText = item.result ? `原 ${formatBytes(item.sourceSize)} → 改 ${formatBytes(outputSize)}｜${formatSizeDelta(item.sourceSize, outputSize)}` : `原 ${formatBytes(item.sourceSize)}｜${item.status}`; return `<div class="nf-saw-item has-format ${item.id === selected?.id ? 'active' : ''}" data-saw-item="${item.id}" role="button" tabindex="0"><img class="nf-saw-thumb" src="${item.dataUrl}"><div class="nf-saw-item-info"><div class="nf-saw-item-name">${escapeHtml(item.name)}</div><div class="nf-saw-item-meta">${escapeHtml(sizeText)}</div></div><div class="nf-saw-format"><button data-saw-format="${item.id}:jpg" class="${item.outputFormat === 'jpg' ? 'active' : ''}" title="输出 JPG，透明会变黑底">JPG</button><button data-saw-format="${item.id}:webp" class="${item.outputFormat !== 'jpg' ? 'active' : ''}" title="输出 WebP，保留透明">WEBP</button></div></div>` }).join('') : '<div class="nf-saw-empty">用于 PNG 图集转 JPG 和 WEBP 格式，需同时上传 atlas + PNG 图集</div>'}</div>
+        <button class="nf-saw-upload" data-saw-pick><span class="nf-tool-upload-plus" data-novaflow-plus-glyph="1" aria-hidden="true"></span><span>同时选择 atlas + 图集</span></button>
+        <div class="nf-saw-controls"><div class="nf-saw-actions"><button class="nf-saw-btn" data-saw-run ${canRun ? '' : 'disabled'}>${state.processing ? '转换中…' : '开始转换'}</button><button class="nf-saw-btn alt" data-saw-clear ${state.processing || state.exporting || (!state.atlases.length && !state.images.length) ? 'disabled' : ''}>清空</button></div><div class="nf-saw-count">Atlas ${state.atlases.length} 个｜图集 ${state.images.length} 张｜完成 ${done} 张</div><div class="nf-saw-status">${escapeHtml(status)}</div></div>
+        <div class="nf-saw-list">${state.atlases.length ? state.atlases.map((atlas) => { const output = atlasByName.get(normalizeName(atlas.name)); return `<div class="nf-saw-item"><div class="nf-saw-fileicon">ATLAS</div><div class="nf-saw-item-info"><div class="nf-saw-item-name">${escapeHtml(atlas.name)}</div><div class="nf-saw-item-meta">${escapeHtml(output?.fileName || atlas.status)}</div></div></div>` }).join('') : ''}${state.images.length ? state.images.map((item) => { const outputSize = getResultSize(item); const sizeText = item.result ? `原 ${formatBytes(item.sourceSize)} → 改 ${formatBytes(outputSize)}｜${formatSizeDelta(item.sourceSize, outputSize)}` : `原 ${formatBytes(item.sourceSize)}｜${item.status}`; return `<div class="nf-saw-item has-format ${item.id === selected?.id ? 'active' : ''}" data-saw-item="${item.id}" role="button" tabindex="0"><img class="nf-saw-thumb" src="${item.dataUrl}"><div class="nf-saw-item-info"><div class="nf-saw-item-name">${escapeHtml(item.name)}</div><div class="nf-saw-item-meta">${escapeHtml(sizeText)}</div></div><div class="nf-saw-format"><button data-saw-format="${item.id}:jpg" class="${item.outputFormat === 'jpg' ? 'active' : ''}" title="${item.sourceKind === 'webp' ? '已是 WebP，只能再压成 WebP' : item.sourceKind === 'jpg' ? '已是 JPG，保留原文件' : '输出 JPG，透明会变黑底'}" ${item.sourceKind === 'webp' ? 'disabled' : ''}>JPG</button><button data-saw-format="${item.id}:webp" class="${item.outputFormat !== 'jpg' ? 'active' : ''}" title="${item.sourceKind === 'jpg' ? '已是 JPG，保留原文件' : '输出 WebP，保留透明'}" ${item.sourceKind === 'jpg' ? 'disabled' : ''}>WEBP</button></div></div>` }).join('') : '<div class="nf-saw-empty">用于把 Spine 图集转成 JPG 或 WEBP，需同时选择 atlas + 图集；已转好的 WEBP / JPG 图集也能再拖进来</div>'}</div>
       </div>
       <div class="nf-saw-main">
-        <div class="nf-saw-panel"><div class="nf-saw-panel-head"><span>原图</span><small>${escapeHtml(selectedSourceMeta)}</small></div><div class="nf-saw-preview">${selected ? `<img src="${selected.dataUrl}">` : state.atlases[0] ? `<pre class="nf-saw-atlas">${escapeHtml(state.atlases[0].text.slice(0, 4000))}</pre>` : '<div class="nf-saw-empty">还没有文件</div>'}</div></div>
-        <div class="nf-saw-panel"><div class="nf-saw-panel-head"><span>结果图</span><small>${escapeHtml(selectedResultMeta)}</small></div><div class="nf-saw-preview">${selected?.result ? `<img src="${selected.result.url}">` : resultAtlas ? `<pre class="nf-saw-atlas">${escapeHtml(resultAtlas.text.slice(0, 4000))}</pre>` : '<div class="nf-saw-empty">等待转换结果</div>'}</div></div>
+        <div class="nf-saw-panel"><div class="nf-saw-panel-head"><span>原图</span><small>${escapeHtml(selectedSourceMeta)}</small></div><div class="nf-saw-preview">${selected ? `<img src="${selected.dataUrl}">` : `<div class="nf-saw-empty">${escapeHtml(missing || '还没有文件')}</div>`}</div></div>
+        <div class="nf-saw-panel"><div class="nf-saw-panel-head"><span>结果图</span><small>${escapeHtml(selectedResultMeta)}</small></div><div class="nf-saw-preview">${selected?.result ? `<img src="${selected.result.url}">` : '<div class="nf-saw-empty">等待转换结果</div>'}</div></div>
       </div>
       <div class="nf-saw-top-actions"><button data-saw-export ${state.exporting || !done || !state.resultAtlases.length ? 'disabled' : ''}>${state.exporting ? '导出中…' : '导出另存'}</button></div>`
     root.querySelector('[data-saw-pick]')?.addEventListener('click', () => root.querySelector('[data-saw-file]')?.click())
@@ -540,7 +563,11 @@
     const strengthLabel = document.createElement('label')
     strengthLabel.className = 'nf-saw-strength'
     strengthLabel.title = '只减少 WebP 透明度的层次，颜色保持原档，不会出现白色杂边'
-    strengthLabel.innerHTML = `<span>压缩强度 ${state.strength}</span><input data-saw-strength type="range" min="0" max="100" step="10" value="${state.strength}" data-novaflow-tools-range="1" aria-label="压缩强度" ${state.processing || state.exporting ? 'disabled' : ''}>`
+    const webpPages = state.images.filter((item) => item.outputFormat !== 'jpg').length
+    const jpgPages = state.images.length - webpPages
+    const strengthIdle = state.images.length > 0 && webpPages === 0
+    const strengthNote = !jpgPages ? '' : strengthIdle ? '全部是 JPG 页，压缩强度不起作用' : `只作用于 WEBP 页，${jpgPages} 张 JPG 页不受影响`
+    strengthLabel.innerHTML = `<span>压缩强度 ${state.strength}</span><input data-saw-strength type="range" min="0" max="100" step="10" value="${state.strength}" data-novaflow-tools-range="1" aria-label="压缩强度" ${state.processing || state.exporting || strengthIdle ? 'disabled' : ''}>${strengthNote ? `<small class="nf-saw-strength-note">${escapeHtml(strengthNote)}</small>` : ''}`
     const strengthInput = strengthLabel.querySelector('input')
     syncRangeFill(strengthInput)
     strengthInput.addEventListener('input', () => {

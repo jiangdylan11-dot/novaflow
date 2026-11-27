@@ -196,6 +196,11 @@ Spine 3.x 页面不写 `pma:` 这些规则和桌面版 `main/spine-atlas-webp-co
 green 23.5 MB → 2.32 / 2.14 / 2.04 MB，blue_free 13.8 MB → 2.64 / 2.43 / 2.31 MB；
 透明区白点峰值三档相同。对照：同一组 red 用 canvas 直接转 WebP（图片格式转换的做法）
 质量 0.8 是 2.14 MB，且预乘项目里带白边。转换中可中止（每页、每次编码前检查，约 1–2 秒停下）。
+已转好的图集可以再拖进来（atlas + WEBP / JPG）。有损 WebP 页只重建透明度块（ALPH），
+颜色块（VP8）逐字节照搬：再编一次颜色会在第一次的振铃上再叠一层，白点就是这么来的。
+解码后 RGB 与原文件完全相同、alpha 只升不降，不会更小就保留原文件；无损 WebP（VP8L）
+等于原始像素，走 PNG 那条路；JPG 页原样保留，压缩强度不作用于 JPG。灵猴 blue（11-25 转出的
+输出 2.22 MB）：强度 80 → 1.75 MB，100 → 1.60 MB；查看器同一帧黑底逐像素一致，任何底色都没有变亮的像素。
 
 导出另存走 `showDirectoryPicker`：`pickDirectory` 现在按桌面版的形状回答
 （顶层 `{ canceled, dir }`），`writeBinaryFile` 收到那个 `dir` 就直接写进
