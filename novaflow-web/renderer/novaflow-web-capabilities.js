@@ -3965,7 +3965,8 @@
   // transparent margin stays black (pmaLossyOptions). The page is read back:
   // alpha must stay within one level, and while a transparent pixel rises more
   // than PMA_TRANSPARENT_LIMIT above black the quality climbs
-  // PMA_QUALITY_LADDER; the cleanest attempt ships if none passes. A PMA page
+  // PMA_QUALITY_LADDER; if none passes, the cheapest attempt about as clean as
+  // the cleanest ships (PMA_PEAK_SLACK). A PMA page
   // never goes lossless (only options.lossless asks for that).
   // docs/LIMITATIONS.md records the numbers.
   // ---------------------------------------------------------------------------
@@ -4453,6 +4454,14 @@
     // user's rule: 永远不能触发无损，自动到最合理的档，必须没有白色杂边.
     const PMA_TRANSPARENT_LIMIT = 48;
     const PMA_QUALITY_LADDER = [80, 85, 90, 95];
+    // When no rung passes, the peak usually is not the quality's doing: a glow
+    // page keeps a bright edge pixel at every rung (灵猴 icon_blue_x3: 58 / 59 /
+    // 55 from Q80 to Q95). Shipping the lowest peak then paid Q95 - 2.38 MB
+    // against 1.37 MB at Q80 - for three levels on one pixel; in the viewer the
+    // two differ by 1-2 levels in the margin, seen only with brightness x6. So
+    // among the failing rungs the cheapest within this many levels of the
+    // lowest peak ships (Dylan 2026-11-27, compared in the viewer: 改).
+    const PMA_PEAK_SLACK = 6;
     // Exact: every RGBA byte kept, transparent pixels included. Method 4 came
     // out within a kilobyte of method 6 on real atlases at a fifth of the time.
     const LOSSLESS_OPTIONS = Object.assign({}, WEBP_DEFAULT_OPTIONS, { lossless: 1, exact: 1, quality: 100, method: 4 });
@@ -4997,6 +5006,7 @@
               // with colour under its margin carries that colour whatever the
               // quality, so it does not climb.
               const ladder = [encodeOptions.quality].concat(over ? [] : PMA_QUALITY_LADDER.filter((q) => q > encodeOptions.quality));
+              const attempts = [];
               for (const q of ladder) {
                 stopIfAsked();
                 const attempt = await encodeLossyChecked(codec, image, rgba, width, height, pmaLossyOptions, q, encodeOptions.alphaQuality);
@@ -5005,15 +5015,17 @@
                 for (let i = 0; i < rgba.length; i += 4) {
                   if (rgba[i + 3] === 0) spill = Math.max(spill, back.data[i], back.data[i + 1], back.data[i + 2]);
                 }
-                if (!pmaLossy || spill < pmaLossy.spill) pmaLossy = { data: attempt.data, quality: q, spill, alphaQuality: attempt.alphaQuality };
+                attempts.push({ data: attempt.data, quality: q, spill, alphaQuality: attempt.alphaQuality });
                 if (spill <= PMA_TRANSPARENT_LIMIT) break;
               }
-              if (pmaLossy.quality !== ladder[0]) {
-                warnings.push(image.sourceName + (pmaLossy.spill <= PMA_TRANSPARENT_LIMIT
-                  ? '：Q' + ladder[0] + ' 透明区残留超过 ' + PMA_TRANSPARENT_LIMIT + '，已改用 Q' + pmaLossy.quality + ' 并通过校验'
-                  : '：各档位透明区残留均超过 ' + PMA_TRANSPARENT_LIMIT + '，已取残留最低的 Q' + pmaLossy.quality + '（' + pmaLossy.spill + ' 级）'));
-              } else if (pmaLossy.spill > PMA_TRANSPARENT_LIMIT) {
-                warnings.push(image.sourceName + '：各档位透明区残留均超过 ' + PMA_TRANSPARENT_LIMIT + '，已取残留最低的 Q' + pmaLossy.quality + '（' + pmaLossy.spill + ' 级）');
+              const passed = attempts.find((item) => item.spill <= PMA_TRANSPARENT_LIMIT);
+              const lowest = attempts.reduce((best, item) => Math.min(best, item.spill), Infinity);
+              // Passing rung, else the cheapest rung about as clean as the cleanest (attempts run low to high).
+              pmaLossy = passed || attempts.find((item) => item.spill <= lowest + PMA_PEAK_SLACK);
+              if (passed && pmaLossy.quality !== ladder[0]) {
+                warnings.push(image.sourceName + '：Q' + ladder[0] + ' 透明区残留超过 ' + PMA_TRANSPARENT_LIMIT + '，已改用 Q' + pmaLossy.quality + ' 并通过校验');
+              } else if (!passed) {
+                warnings.push(image.sourceName + '：各档位透明区残留均超过 ' + PMA_TRANSPARENT_LIMIT + '（最低 ' + lowest + ' 级），升档没有明显改善，已取 Q' + pmaLossy.quality + '（' + pmaLossy.spill + ' 级）');
               }
             }
             if (pmaLossy) {

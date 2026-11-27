@@ -238,8 +238,15 @@ const isWebp = (bytes) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4))
   // Nothing passes: the cleanest attempt ships, never lossless.
   const hopeless = { ...spilling, decode: async (bytes) => { const image = await spilling.decode(bytes); if (bytes[bytes.length - 2] === 0xee) for (let i = 0; i < image.data.length; i += 4) if (image.data[i + 3] === 0) { image.data[i] = 200 - bytes[bytes.length - 1]; break; } return image; } };
   const kept = await boot(hopeless).convertSpineAtlasWebp({ atlases: [{ fileName: 'fx.atlas', text: MODERN_ATLAS }], images: [image(pmaPng)], options: { preset: 'compact' } });
-  equal([kept.images[0].encoding, kept.images[0].quality, kept.images[0].transparentRgbVerified], ['pma-compatible', 95, false], 'all four spill; Q95 (the lowest) ships and says the margin is unverified');
-  ok(kept.warnings.some((w) => /残留最低的 Q95/.test(w)), 'with a warning: ' + JSON.stringify(kept.warnings));
+  // Spill here is 200 - quality: 120 / 115 / 110 / 105. Q90 is within 6 levels of the lowest, Q85 is not.
+  equal([kept.images[0].encoding, kept.images[0].quality, kept.images[0].transparentRgbVerified], ['pma-compatible', 90, false], 'all four spill; the cheapest rung within 6 levels of the lowest ships and says the margin is unverified');
+  ok(kept.warnings.some((w) => /均超过 48（最低 105 级）.*已取 Q90（110 级）/.test(w)), 'with a warning: ' + JSON.stringify(kept.warnings));
+
+  // A glow page: the peak does not follow quality at all (灵猴 icon_blue_x3: 58 / 59 / 55). Climbing buys nothing, Q80 ships.
+  const flat = { ...spilling, decode: async (bytes) => { const image = await spilling.decode(bytes); if (bytes[bytes.length - 2] === 0xee) for (let i = 0; i < image.data.length; i += 4) if (image.data[i + 3] === 0) { image.data[i] = 55 + (bytes[bytes.length - 1] === 95 ? 0 : 3); break; } return image; } };
+  const glow = await boot(flat).convertSpineAtlasWebp({ atlases: [{ fileName: 'fx.atlas', text: MODERN_ATLAS }], images: [image(pmaPng)], options: { preset: 'compact' } });
+  equal([glow.images[0].quality, glow.images[0].transparentRgbVerified], [80, false], 'a peak that stays put from Q80 to Q95 ships at Q80, not Q95');
+  ok(glow.warnings.some((w) => /升档没有明显改善，已取 Q80/.test(w)), 'and says why: ' + JSON.stringify(glow.warnings));
 
   // A codec whose reduced alpha lands two levels off: the page is encoded again with alpha exact.
   const drifting = { ...codec, decode: async (bytes) => { const image = await codec.decode(bytes.subarray(0, bytes.length - 1)); if (bytes[bytes.length - 1] === 80) for (let i = 3; i < image.data.length; i += 4) if (image.data[i] > 2 && image.data[i] < 250) { image.data[i] -= 2; break; } return image; },
