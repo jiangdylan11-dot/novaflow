@@ -575,8 +575,7 @@
       .nf-as-label{font-size:11px;color:#9f9f9f}
       .nf-as-field{display:flex;flex-direction:column;gap:5px}
       .nf-as-input{height:28px;border:1px solid var(--nf-ref-soft,#343434);border-radius:var(--nf-r-control,6px);background:#262626;color:#e9e9e9;font-size:11px;padding:0 8px;width:100%}
-      .nf-as-select{display:flex;align-items:center;width:100%;height:32px;min-height:32px;border:1px solid var(--nf-ref-soft,#343434);border-radius:var(--nf-r-control,6px);background:#262626 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='rgba(238,244,252,0.68)' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") calc(100% - 10px) 50% / 10px 6px no-repeat;color:#e9e9e9;font-size:12px;font-weight:400;line-height:normal;padding:0 26px 0 10px;text-align:left}
-      .nf-as-select:hover{background-color:#2c2c2c}
+      .nf-as-select{display:flex;align-items:center;box-sizing:border-box;cursor:pointer;user-select:none;outline:0;width:100%;height:32px;min-height:32px;border:1px solid var(--nf-ref-soft,#343434);border-radius:var(--nf-r-control,6px);background:#262626 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='rgba(238,244,252,0.68)' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") calc(100% - 10px) 50% / 10px 6px no-repeat;color:#e9e9e9;font-size:12px;font-weight:400;line-height:normal;padding:0 26px 0 10px;text-align:left}
       .nf-as-select[aria-expanded="true"]{border-color:#3d3d3d}
       .nf-as-select-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .nf-as-select-inline{width:auto;min-width:72px}
@@ -790,7 +789,9 @@
   // This dropdown draws the same field and the same panel (#1b1b1b, 26px
   // rows, the selected row in green) inside the overlay instead.
   function dropdown(options, value, onChange, cls) {
-    const trigger = el('button', 'nf-as-select' + (cls ? ' ' + cls : '')); trigger.type = 'button';
+    // not a <button>: the site's button theme clears every button's border, and this is a
+    // field like the other sections' selects (1px #343434 outline)
+    const trigger = el('div', 'nf-as-select' + (cls ? ' ' + cls : '')); trigger.setAttribute('role', 'combobox'); trigger.setAttribute('aria-haspopup', 'listbox'); trigger.setAttribute('aria-expanded', 'false'); trigger.tabIndex = 0;
     const text = el('span', 'nf-as-select-text');
     trigger.appendChild(text);
     const api = {

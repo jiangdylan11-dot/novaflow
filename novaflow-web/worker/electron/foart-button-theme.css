@@ -20,6 +20,10 @@
     background: var(--foart-action-grey) !important;
     color: #eaeaea !important;
   }
+  :is(button, [role="button"])[data-foart-action="neutral"]:hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--foart-action-grey-hover) !important;
+    color: #fff !important;
+  }
   :is(button, [role="button"]):where(.primary, .fxm-primary, .fxm-btn[data-on="1"], .btn-primary, .aifx-primary, .nf-login-submit, .nf-as-tool-primary, .nf-as-go, .nf-prb-btn:not(.alt), .nf-mp4-btn:not(.alt), .nf-vfc-btn:not(.alt), .nf-saw-btn:not(.alt), [data-novaflow-generate-icon="1"], [data-foart-action="primary"], [data-novaflow-solid-green="1"], [data-novaflow-art-generate-submit="1"], [data-novaflow-export-modal-root="1"] button[style*="background: rgb(30, 166, 114)"], [data-novaflow-export-modal-root="1"] button[style*="background: #1EA672"]) {
     background: var(--foart-action-green) !important;
     color: #9be4cd !important;
