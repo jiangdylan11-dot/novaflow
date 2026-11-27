@@ -122,6 +122,8 @@
     // land anywhere from a clean crescent to a shapeless drip. A run produces a
     // few and the artist picks.
     candidateCount: 2,
+    // 前后穿插：'low' = 特效经过主体下半身的那段盖在主体前面；'none' = 特效全在主体身后
+    wrap: 'low',
     // 特效范围：主体占特效画面的几分之几（0.6 = 标准）。越小四周留给特效的空间越大；超出画面的才会被切
     reach: 0.6,
     candidates: [],
@@ -1411,6 +1413,7 @@
       #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select.aifx-dock-count { flex: none; width: 56px; min-width: 56px; }
       #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select.aifx-dock-reach { flex: none; width: 76px; min-width: 76px; }
       #${APP_ID} .aifx-dock[data-mode="restyle"] [data-reach-pair] { display: none; }
+      #${APP_ID} .aifx-dock:not([data-mode="video"]) [data-wrap-pair] { display: none; }
       #${APP_ID} .aifx-dock .aifx-dock-row select.aifx-select:disabled { color: #7a7a7a; }
       #${APP_ID} .aifx-dock .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-dock-button, #${APP_ID} .aifx-dock .aifx-dock-row2 .aifx-seed-lock[data-action="lock-seed"] {
         height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 400;
@@ -1641,6 +1644,12 @@
                 <span class="aifx-dock-label">数量</span>
                 <select class="aifx-select aifx-dock-count" data-action="candidates" title="一次生成几个，各自成为资源列表里的一条">
                   <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
+                </select>
+              </span>
+              <span class="aifx-dock-pair" data-wrap-pair>
+                <span class="aifx-dock-label" title="视频加特效：特效和角色谁在前。「环绕」= 特效经过角色下半身的那段盖在角色前面，上半段在身后；「身后」= 特效全在角色后面">层次</span>
+                <select class="aifx-select aifx-dock-reach" data-action="wrap" title="视频加特效：特效和角色谁在前。「环绕」= 特效经过角色下半身的那段盖在角色前面，上半段在身后；「身后」= 特效全在角色后面">
+                  <option value="low" selected>环绕</option><option value="none">身后</option>
                 </select>
               </span>
               <span class="aifx-dock-pair" data-reach-pair>
@@ -2418,7 +2427,42 @@
       return pass(pass(input, 1, h, w), w, w, h)
     }
     // 给模型看的是一个小点，不是剪影：特效里没有留给主体的空，整层都在主体身后，不用补、也没有「身前」那层
-    if (!state.motion || !state.motion.silhouette) return { back: frames.slice(), cutout, front: null }
+    if (!state.motion || !state.motion.silhouette) {
+      // 2026-11-27 用户：猴子怎么一直在前面。环绕类的特效要和角色前后穿插：
+      // 特效经过主体下半身的那一段盖在主体前面（从腰线往下渐渐盖上），上半段留在身后。「全在身后」时不做。
+      if (state.wrap === 'none') return { back: frames.slice(), cutout, front: null, frontKeyed: null }
+      const client = CLIENT()
+      const front = [], frontKeyed = []
+      let some = false
+      for (let index = 0; index < total; index += 1) {
+        const mask = masks[index]
+        let top = -1, bottom = -1
+        for (let y = 0; y < h && top < 0; y += 1) for (let x = 0; x < w; x += 1) if (mask[y * w + x]) { top = y; break }
+        for (let y = h - 1; y >= 0 && bottom < 0; y -= 1) for (let x = 0; x < w; x += 1) if (mask[y * w + x]) { bottom = y; break }
+        const frame = frames[index]
+        if (top < 0 || bottom <= top || !(frame.naturalWidth || frame.width)) { front.push(null); frontKeyed.push(null); continue }
+        const scaleY = H / h
+        const line = (top + (bottom - top) * 0.55) * scaleY, soft = Math.max(4, (bottom - top) * 0.08 * scaleY)
+        const over = make(W, H)
+        const context = over.getContext('2d')
+        context.drawImage(frame, 0, 0, W, H)
+        // 只留主体身上、腰线以下的那一块
+        context.globalCompositeOperation = 'destination-in'
+        const ramp = context.createLinearGradient(0, line, 0, line + soft)
+        ramp.addColorStop(0, 'rgba(0, 0, 0, 0)')
+        ramp.addColorStop(1, 'rgba(0, 0, 0, 1)')
+        context.fillStyle = ramp
+        context.fillRect(0, 0, W, H)
+        context.drawImage(cutout[index], 0, 0)
+        front.push(over)
+        // 画板上用抠成透明的这一份盖上去（黑底相加盖不住主体）
+        let keyed = null
+        try { keyed = client && typeof client.keyFrameToRgba === 'function' ? client.keyFrameToRgba(over, {}) : null } catch (_) { keyed = null }
+        frontKeyed.push(keyed)
+        some = true
+      }
+      return { back: frames.slice(), cutout, front: some ? front : null, frontKeyed: some ? frontKeyed : null }
+    }
     const ring = Math.max(2, Math.round(Math.min(w, h) * 0.02))
     const reach = Math.round(Math.min(w, h) * 0.16)
     const zoneCanvas = make(w, h), zoneContext = zoneCanvas.getContext('2d')
@@ -3410,7 +3454,7 @@
         const deliver = state.motion && place && frameWidth && state.source.width
           ? clamp(state.source.width / (place.w * frameWidth), 1, 4)
           : 1
-        return { seed, result, frames, recipe, place, deliver, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        return { seed, result, frames, recipe, place, deliver, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : null, cut: state.icon || state.motion ? touchesEdge(frames) : false }
         }
         // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
         const candidate = await makeOne(0)
@@ -5849,6 +5893,8 @@
       state.candidateCount = Number(refs.candidateCount.value) || 1
       refreshUi()
     })
+    refs.wrap = root.querySelector('[data-action="wrap"]')
+    refs.wrap?.addEventListener('change', () => { state.wrap = refs.wrap.value === 'none' ? 'none' : 'low' })
     refs.reach = root.querySelector('[data-action="reach"]')
     refs.reach?.addEventListener('change', guard(async () => {
       state.reach = Number(refs.reach.value) || ICON_BASE_SCALE
@@ -6285,7 +6331,9 @@
       // 软件抠的主体盖回特效上面（边是按这一帧抠的），再叠上画在主体身前的那层
       const inRange = at >= 0 && at < state.resultFrames.length
       if (made && made.cutout && inRange && state.boardView !== 'effect') blit(made.cutout[at], inset, inset, boxWidth, boxHeight)
-      const over = made && made.front && inRange ? made.front[at] : null
+      const keyedOver = made && made.frontKeyed && inRange && state.boardView !== 'effect' ? made.frontKeyed[at] : null
+      const over = !keyedOver && made && made.front && !made.frontKeyed && inRange ? made.front[at] : null
+      if (keyedOver) blit(keyedOver, inset, inset, boxWidth, boxHeight)
       if (over) {
         ctx.save()
         ctx.globalCompositeOperation = 'lighter'

@@ -427,7 +427,7 @@ test('the effect has a stage of its own: 范围 sets how much room surrounds the
   // video: the subject is centred in a larger stage and the workflow runs at the stage's size
   assert.ok(runtime.includes('const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share'))
   assert.ok(runtime.includes('? { width: state.motion.canvas.w, height: state.motion.canvas.h }'))
-  assert.ok(runtime.includes('cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
+  assert.ok(runtime.includes('frontKeyed: layers ? layers.frontKeyed || null : null, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
   assert.ok(runtime.includes("' · 超出范围'"))
 })
 
@@ -496,7 +496,7 @@ test('the model is shown a small dot at the subject, not its silhouette, so the 
   // 2026-11-27 用户：手都快合上了，遮罩还是握着法杖的那帧；补空也补不干净。模型照着剪影挖空，所以不给它看剪影
   assert.ok(runtime.includes("marks.push(solidCount ? { x: sumX / solidCount, y: sumY / solidCount, r: Math.max(4, (bottom - top + 1) * 0.09) } : null)"))
   assert.ok(runtime.includes('context.arc(left + mark.x * scale, top + mark.y * scale, mark.r * scale, 0, Math.PI * 2)'))
-  assert.ok(runtime.includes("if (!state.motion || !state.motion.silhouette) return { back: frames.slice(), cutout, front: null }"))
+  assert.ok(runtime.includes('if (!state.motion || !state.motion.silhouette) {'))
   assert.ok(!runtime.includes("context.globalCompositeOperation = 'darken'"))
 })
 
@@ -529,4 +529,13 @@ test('on a flat backdrop the mask is cut by the software from the clip, frame by
 test('all three modes sample at 8 steps', () => {
   assert.ok(runtime.includes('const AIFX_STEPS = 8'))
   assert.equal(runtime.split('steps: AIFX_STEPS').length - 1, 3)
+})
+
+test('层次: the effect crossing the subject lower half goes in front of it, the rest stays behind', () => {
+  // 2026-11-27 用户：「我看猴子怎么一直在前面」
+  assert.ok(runtime.includes("wrap: 'low',"))
+  assert.ok(runtime.includes('data-action="wrap"'))
+  assert.ok(runtime.includes("if (state.wrap === 'none') return { back: frames.slice(), cutout, front: null, frontKeyed: null }"))
+  assert.ok(runtime.includes('const line = (top + (bottom - top) * 0.55) * scaleY'))
+  assert.ok(runtime.includes('if (keyedOver) blit(keyedOver, inset, inset, boxWidth, boxHeight)'))
 })
