@@ -494,7 +494,7 @@ test('one generation per result: made small with room, delivered at the subject 
 
 test('the silhouette the model sees is drawn in a little, so the hole it leaves is smaller than the subject', () => {
   // 2026-11-27 用户：「这个挖空是不是不太准确」——特效叠回去，角色边上露出一圈底
-  assert.ok(runtime.includes('const thin = Math.max(2, Math.round(Math.min(stageW, stageH) * 0.012))'))
+  assert.ok(runtime.includes('const thin = Math.max(2, Math.round(Math.min(stageW, stageH) * 0.006))'))
   assert.ok(runtime.includes("context.globalCompositeOperation = 'darken'"))
   assert.ok(runtime.includes('if (flat && !keepLook) {'))
 })
