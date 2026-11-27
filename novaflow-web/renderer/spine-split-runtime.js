@@ -7372,15 +7372,97 @@
     return workflow
   }
 
+  // The upscaler only ever sees RGB: LoadImage drops the alpha, so a transparent picture came back
+  // opaque, with whatever colour hid under its transparent pixels blown up (black, or a cut-out's old
+  // background). The page keeps the alpha itself: before upload, transparent pixels take the colour
+  // of their nearest visible surroundings (pull-push fill, so nothing new leaks into the edges), and
+  // the result gets the original alpha back at its own size.
+  const IMAGE_UPSCALE_FILL_ALPHA = 8
+
+  function imageUpscaleCanvas(width, height) {
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(width))
+    canvas.height = Math.max(1, Math.round(height))
+    return canvas
+  }
+
+  async function prepareImageUpscaleSource(dataUrl) {
+    const img = await loadImage(dataUrl)
+    const width = img.naturalWidth || img.width
+    const height = img.naturalHeight || img.height
+    const base = imageUpscaleCanvas(width, height)
+    const baseCtx = base.getContext('2d', { willReadFrequently: true })
+    baseCtx.drawImage(img, 0, 0)
+    const source = baseCtx.getImageData(0, 0, width, height)
+    const px = source.data
+    let transparent = false
+    for (let i = 3; i < px.length; i += 4) {
+      if (px[i] < 255) { transparent = true; break }
+    }
+    if (!transparent) return { dataUrl, img: null }
+    // Pull: halve until one pixel (the canvas averages premultiplied colour, so empty pixels add nothing).
+    const levels = [base]
+    while (levels[levels.length - 1].width > 1 || levels[levels.length - 1].height > 1) {
+      const prev = levels[levels.length - 1]
+      const next = imageUpscaleCanvas(Math.ceil(prev.width / 2), Math.ceil(prev.height / 2))
+      const ctx = next.getContext('2d')
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(prev, 0, 0, next.width, next.height)
+      levels.push(next)
+    }
+    // Push: coarsest first, each finer level drawn over it at full size.
+    const fill = imageUpscaleCanvas(width, height)
+    const fillCtx = fill.getContext('2d', { willReadFrequently: true })
+    fillCtx.imageSmoothingEnabled = true
+    fillCtx.imageSmoothingQuality = 'high'
+    for (let i = levels.length - 1; i >= 0; i -= 1) fillCtx.drawImage(levels[i], 0, 0, width, height)
+    const filled = fillCtx.getImageData(0, 0, width, height).data
+    const out = baseCtx.createImageData(width, height)
+    const o = out.data
+    for (let i = 0; i < px.length; i += 4) {
+      const keep = px[i + 3] >= IMAGE_UPSCALE_FILL_ALPHA
+      o[i] = keep ? px[i] : filled[i]
+      o[i + 1] = keep ? px[i + 1] : filled[i + 1]
+      o[i + 2] = keep ? px[i + 2] : filled[i + 2]
+      o[i + 3] = 255
+    }
+    baseCtx.putImageData(out, 0, 0)
+    return { dataUrl: base.toDataURL('image/png'), img }
+  }
+
+  async function restoreImageUpscaleAlpha(resultDataUrl, sourceImg) {
+    if (!sourceImg) return resultDataUrl
+    const result = await loadImage(resultDataUrl)
+    const width = result.naturalWidth || result.width
+    const height = result.naturalHeight || result.height
+    const canvas = imageUpscaleCanvas(width, height)
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    ctx.drawImage(result, 0, 0)
+    const rgb = ctx.getImageData(0, 0, width, height)
+    const alphaCanvas = imageUpscaleCanvas(width, height)
+    const alphaCtx = alphaCanvas.getContext('2d', { willReadFrequently: true })
+    alphaCtx.imageSmoothingEnabled = true
+    alphaCtx.imageSmoothingQuality = 'high'
+    alphaCtx.drawImage(sourceImg, 0, 0, width, height)
+    const alpha = alphaCtx.getImageData(0, 0, width, height).data
+    const d = rgb.data
+    for (let i = 3; i < d.length; i += 4) d[i] = alpha[i]
+    ctx.putImageData(rgb, 0, 0)
+    return canvas.toDataURL('image/png')
+  }
+
   async function runSeedVr2ImageUpscale(dataUrl, fileName, options) {
     const baseUrl = await detectComfyBaseUrl()
     setSplitBusyDetail('正在检查高清放大组件...')
     const info = await comfyAllObjectInfo(baseUrl)
-    const uploadName = await uploadDataUrl(baseUrl, safeDownloadFileName(fileName || 'source.png', 'source.png'), dataUrl)
+    const prepared = await prepareImageUpscaleSource(dataUrl)
+    const uploadName = await uploadDataUrl(baseUrl, safeDownloadFileName(fileName || 'source.png', 'source.png'), prepared.dataUrl)
     const prefix = `novaflow_upscale_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`
     const workflow = buildSeedVr2ImageUpscaleWorkflow(info, uploadName, prefix, options || {})
     setSplitBusyDetail(`${options && options.targetWidth || '?'} x ${options && options.targetHeight || '?'} px`)
-    return await runWorkflowTask({ baseUrl, workflow, prefix, timeoutMs: IMAGE_UPSCALE_TIMEOUT_MS })
+    const resultDataUrl = await runWorkflowTask({ baseUrl, workflow, prefix, timeoutMs: IMAGE_UPSCALE_TIMEOUT_MS })
+    return await restoreImageUpscaleAlpha(resultDataUrl, prepared.img)
   }
 
   async function executeImageUpscaleTool() {
