@@ -134,6 +134,7 @@ function registerLicenseAdminIpc() {
   registerAdminDataWrite("admin:data:feature_credits:save", adminData.saveFeatureCreditAdmin);
   registerAdminDataList("admin:data:profit_estimate:get", adminData.getProfitEstimateSettings);
   registerAdminDataWrite("admin:data:profit_estimate:save", adminData.saveProfitEstimateSettings);
+  registerAdminDataList("admin:data:profit_summary:get", adminData.getProfitSummary);
   registerAdminDataWrite("admin:data:credit_ledger:query", adminData.queryCreditLedger);
   registerAdminDataWrite("admin:data:quota_migration:run", adminData.migrateGrokQuotaToCredits);
 

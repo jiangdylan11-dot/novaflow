@@ -1806,7 +1806,7 @@ async function loadAdminData() {
     renderProviderRuntimeConfigControls(null, null, runninghubStatus);
     syncCreditAdjustment(users, credits);
     renderDashboard({ users, credits, providers, settings, runninghubStatus, usage, workers, ledger });
-    await Promise.all([renderFeatureCreditAdmin(), loadProfitEstimateSettings()]);
+    await Promise.all([renderFeatureCreditAdmin(), loadProfitEstimateSettings(), loadProfitSummary()]);
   } catch (err) {
     const message = `Supabase Error: ${String(err?.message || err)}`;
     setAdminDataSourceStatus([{ status: "error" }]);
@@ -2408,6 +2408,7 @@ async function init() {
   $("refreshDomesticBalance")?.addEventListener("click", () => { void refreshDomesticBalance(); });
   $("saveFeatureCredits")?.addEventListener("click", () => { void saveFeatureCreditForm(); });
   $("saveProfitEstimate")?.addEventListener("click", () => { void saveProfitEstimateSettings(); });
+  bindProfitControl();
   $("queryCreditLedger")?.addEventListener("click", () => { void queryLedger(false); });
   $("exportCreditLedger")?.addEventListener("click", () => { void queryLedger(true); });
   $("runQuotaMigration")?.addEventListener("click", () => { void runQuotaMigration(); });
@@ -2570,6 +2571,7 @@ async function loadProfitEstimateSettings() {
     setIfIdle("profitUsdCny", profitEstimateSettings?.usd_cny);
     setText("profitEstimateStatus", profitReferenceUsd(profitEstimateSettings) != null ? "已读取" : "未设置");
     renderDashboardRecentActivity();
+    renderProfitControl();
     return true;
   } catch (error) {
     profitEstimateSettings = null;
@@ -2579,6 +2581,7 @@ async function loadProfitEstimateSettings() {
     setIfIdle("profitUsdCny", null);
     setText("profitEstimateStatus", String(error?.message || "读取失败"));
     renderDashboardRecentActivity();
+    renderProfitControl();
     return false;
   }
 }
@@ -2596,10 +2599,362 @@ async function saveProfitEstimateSettings() {
     profitEstimateLoadError = false;
     setText("profitEstimateStatus", "已保存");
     renderDashboardRecentActivity();
+    renderProfitControl();
+    void loadProfitSummary();
     if ($("creditLedgerDialog") && !$("creditLedgerDialog").hidden) void queryLedger(false);
   } catch (error) {
     setText("profitEstimateStatus", String(error?.message || "保存失败"));
   }
+}
+
+// ---------- 利润率：一个数推导所有价格，仪表盘显示真实流水的利润 ----------
+let featureCreditConfigState = null;
+let profitSummary = null;
+let profitSummaryError = "";
+let profitApplyBusy = false;
+
+const PROFIT_PREVIEW_LABELS = {
+  prompt_optimize: "提示词优化 / 次",
+  image_reverse: "图像反推 / 张",
+  lean_research: "UI 目录分析 / 轮",
+  gpt_image_2_5_economy: "GPT Image 2.5 图生图 / 张",
+  gpt_image_2_official: "GPT Image 2 文生图 / 张",
+  gpt_image_2_edit: "GPT Image 2 图生图 / 张",
+  nano_banana_21: "Nano Banana 2.1 / 张",
+  grok_image_official: "Grok 图像 / 张",
+  grok_image_g42: "g-4.2 / 张"
+};
+const PROFIT_QUALITY_LABELS = { low: "低", medium: "中", high: "高" };
+
+function formatRate(rate) {
+  if (rate == null || !Number.isFinite(rate)) return "—";
+  return `${(rate * 100).toFixed(1).replace(/\.0$/, "")}%`;
+}
+
+function formatMoneyUsd(value, digits = 2) {
+  if (value == null || !Number.isFinite(value)) return "—";
+  const sign = value < 0 ? "−" : "";
+  const small = value !== 0 && Math.abs(value) < 0.01;
+  return `${sign}$${Math.abs(value).toFixed(small ? 4 : digits)}`;
+}
+
+function approxCny(value) {
+  const exchange = Number(profitEstimateSettings?.usd_cny);
+  if (value == null || !Number.isFinite(value) || !(exchange > 0)) return "";
+  const sign = value < 0 ? "−" : "";
+  return `约 ${sign}¥${Math.abs(value * exchange).toFixed(2)}`;
+}
+
+function setProfitValue(id, text, negative = false) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle("minus", Boolean(negative));
+  el.title = text;
+}
+
+function setProfitMeta(id, text) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.title = text;
+}
+
+// What the form says right now. Unfilled fields fall back to the saved values.
+function profitDraft() {
+  const settings = profitEstimateSettings || {};
+  const read = (id) => {
+    const text = String($(id)?.value ?? "").trim();
+    const n = Number(text);
+    return text !== "" && Number.isFinite(n) ? n : null;
+  };
+  const perCny = read("profitCreditsPerCny"), usdCny = read("profitUsdCnySimple"), percent = read("profitTargetRate");
+  const savedPrice = FoartProfitPricing.creditPriceUsd(settings);
+  const savedPerCny = Number(settings.credit_price_cny) > 0 ? 1 / Number(settings.credit_price_cny) : null;
+  const priceTouched = perCny != null && usdCny != null && perCny > 0 && usdCny > 0
+    && !(savedPerCny != null && Math.abs(perCny - savedPerCny) < 1e-6 && Math.abs(usdCny - Number(settings.usd_cny)) < 1e-9 && savedPrice != null);
+  const priceUsd = priceTouched ? 1 / perCny / usdCny : savedPrice;
+  return {
+    perCny, usdCny, priceUsd, priceTouched,
+    rate: percent == null ? null : percent / 100,
+    rateValid: percent != null && percent >= 0 && percent <= FoartProfitPricing.MAX_RATE * 100
+  };
+}
+
+function fillProfitInputs() {
+  const settings = profitEstimateSettings || {};
+  const config = featureCreditConfigState;
+  const price = FoartProfitPricing.creditPriceUsd(settings);
+  const cny = Number(settings.credit_price_cny);
+  const round = (value, digits) => String(Math.round(value * 10 ** digits) / 10 ** digits);
+  if (cny > 0) setIfIdle("profitCreditsPerCny", round(1 / cny, 4));
+  if (Number(settings.usd_cny) > 0) setIfIdle("profitUsdCnySimple", settings.usd_cny);
+  const target = $("profitTargetRate");
+  if (!target || document.activeElement === target || target.dataset.touched === "1") return;
+  let rate = settings.target_rate;
+  if (rate == null && config && price != null) {
+    rate = FoartProfitPricing.rateFromMarkup(config.token_billing?.markup, config.credits_per_usd, price);
+  }
+  if (rate != null && Number.isFinite(rate) && rate >= 0) target.value = round(Math.min(rate, FoartProfitPricing.MAX_RATE) * 100, 1);
+}
+
+function profitPreviewRow(label, cost, now, next, rate) {
+  const tr = document.createElement("tr");
+  tr.appendChild(textCell(label));
+  tr.appendChild(textCell(cost, "num"));
+  tr.appendChild(textCell(now, "num"));
+  tr.appendChild(textCell(next, `num ${now === next ? "same" : "changed"}`));
+  tr.appendChild(textCell(rate, "num"));
+  return tr;
+}
+
+function currentRateRange(config, price) {
+  const rates = [];
+  const pricing = FoartProfitPricing;
+  const token = pricing.rateFromMarkup(config.token_billing?.markup, config.credits_per_usd, price);
+  const online = pricing.rateFromMarkup(config.xiaotao_online?.markup, config.credits_per_usd, price);
+  if (token != null) rates.push(token);
+  if (online != null) rates.push(online);
+  for (const key of Object.keys(PROFIT_PREVIEW_LABELS)) {
+    const credits = Number(config.prices?.[key]), cost = Number(config.rh_cost_usd?.[key]);
+    if (credits > 0 && cost > 0) rates.push(1 - cost / (credits * price));
+  }
+  return rates.length ? { low: Math.min(...rates), high: Math.max(...rates), token, online } : null;
+}
+
+function renderProfitControl() {
+  if (!$("profitControlPanel")) return;
+  fillProfitInputs();
+  renderProfitActual();
+  const config = featureCreditConfigState;
+  const body = $("profitPreviewBody");
+  const explain = $("profitExplain");
+  const message = (text) => {
+    if (explain) explain.textContent = text;
+    const tr = document.createElement("tr");
+    tr.appendChild(Object.assign(textCell(text), { colSpan: 5 }));
+    if (body) body.replaceChildren(tr);
+  };
+  if (!config) {
+    setProfitValue("profitRateNow", "—");
+    setProfitMeta("profitRateNowMeta", "价格还没读到");
+    message("价格还没读到，请先连接后台再刷新。");
+    return;
+  }
+  const draft = profitDraft();
+  const savedPrice = FoartProfitPricing.creditPriceUsd(profitEstimateSettings);
+  if (savedPrice != null) {
+    const range = currentRateRange(config, savedPrice);
+    if (range) {
+      // Whole-credit rounding lifts single items a little; that is still one rate.
+      const same = range.token != null && range.online != null && Math.abs(range.token - range.online) < 0.005 && range.low > range.token - 0.005;
+      setProfitValue("profitRateNow", same ? formatRate(range.token) : `${formatRate(range.low)} ~ ${formatRate(range.high)}`, range.low < 0);
+      setProfitMeta("profitRateNowMeta", same ? "所有在线功能都不低于这个数" : `图片类约 ${formatRate(range.token)}，小桃对话约 ${formatRate(range.online)}，各项还不一致`);
+    }
+  } else {
+    setProfitValue("profitRateNow", "—");
+    setProfitMeta("profitRateNowMeta", "先填右下的积分售价才能算");
+  }
+  if (draft.priceUsd == null) return message("请先填「1 元能买多少积分」和「1 美元等于多少元」，才能算利润。");
+  if (!draft.rateValid) return message("请填想要的利润率，范围 0 到 90。");
+  const plan = FoartProfitPricing.planPricing(config, { rate: draft.rate, priceUsd: draft.priceUsd });
+  if (!plan) return message("这组数字算不出价格，请检查后重填。");
+  const sold = plan.creditsPerUsd * plan.markup;
+  if (explain) {
+    explain.textContent = `按 ${formatRate(plan.rate)} 的利润率：第三方每收我们 1 美元，向用户扣 ${formatCreditAmount(Math.round(sold * 10) / 10)} 积分，`
+      + `相当于收入 ${formatMoneyUsd(sold * plan.priceUsd)}，赚 ${formatMoneyUsd(sold * plan.priceUsd - 1)}。`
+      + (plan.changes ? `保存后有 ${plan.changes} 处价格会变。` : "现在的价格已经是这个利润率，不用保存。");
+  }
+  if (!body) return;
+  const rows = [];
+  rows.push(profitPreviewRow("小桃对话和看图（按实际用量）", "每 1 美元",
+    formatCreditAmount(Math.round(plan.online.perUsdNow * 10) / 10), formatCreditAmount(Math.round(plan.online.perUsdNext * 10) / 10), formatRate(plan.rate)));
+  // Three sizes are enough to see the direction; all nine are saved.
+  const shown = new Set(["1k:medium", "2k:medium", "2k:high"]);
+  for (const item of plan.token.estimates) {
+    if (!shown.has(`${item.resolution}:${item.quality}`)) continue;
+    rows.push(profitPreviewRow(`文生图 ${item.resolution} · 质量${PROFIT_QUALITY_LABELS[item.quality] || item.quality} / 张（预估）`, "按实际费用",
+      formatCreditAmount(item.now), formatCreditAmount(item.next), item.next >= plan.token.capNext ? "到封顶，可能略低" : `约 ${formatRate(plan.rate)}`));
+  }
+  rows.push(profitPreviewRow("文生图单张最多扣", "—", formatCreditAmount(plan.token.capNow), formatCreditAmount(plan.token.capNext), "—"));
+  for (const item of plan.fixed) {
+    const label = PROFIT_PREVIEW_LABELS[item.key];
+    if (!label) continue;
+    rows.push(profitPreviewRow(label, item.costUsd == null ? "未知" : `$${item.costUsd}`,
+      formatCreditAmount(item.now), formatCreditAmount(item.next), formatRate(item.rateNext)));
+  }
+  body.replaceChildren(...rows);
+}
+
+function renderProfitActual() {
+  const summary = profitSummary;
+  const targets = [
+    ["profitRateActual", "profitRateActualMeta", "profitMonthActual", "profitMonthActualMeta"],
+    ["dashboardProfitRate", "dashboardProfitRateMeta", "dashboardProfitMonth", "dashboardProfitMonthMeta"]
+  ];
+  const fail = profitSummaryError || (!summary ? "读取中…" : !summary.hasPrice ? "还没填积分售价，算不出收入" : "");
+  for (const [rateId, rateMeta, monthId, monthMeta] of targets) {
+    if (fail) {
+      setProfitValue(rateId, "—");
+      setProfitMeta(rateMeta, fail);
+      setProfitValue(monthId, "—");
+      setProfitMeta(monthMeta, fail);
+      continue;
+    }
+    const month = summary.thisMonth;
+    setProfitValue(rateId, month.count ? formatRate(month.rate) : "—", month.rate < 0);
+    const target = profitEstimateSettings?.target_rate;
+    setProfitMeta(rateMeta, month.count
+      ? `${month.key} · ${formatNumber(month.count)} 笔${target != null ? ` · 设定 ${formatRate(target)}` : ""}`
+      : `${month.key} 还没有扣分记录`);
+    setProfitValue(monthId, month.count ? formatMoneyUsd(month.profit) : "—", month.profit < 0);
+    setProfitMeta(monthMeta, month.count
+      ? `收入 ${formatMoneyUsd(month.income)} − 成本 ${formatMoneyUsd(month.cost)}${approxCny(month.profit) ? ` · ${approxCny(month.profit)}` : ""}`
+      : "本月还没有扣分记录");
+  }
+  renderDashboardProfitHistory(fail);
+}
+
+function renderDashboardProfitHistory(fail) {
+  if (!$("dashboardProfitPanel")) return;
+  const summary = profitSummary;
+  if (fail) {
+    for (const id of ["dashboardProfitBest", "dashboardProfitWorst"]) {
+      setProfitValue(id, "—");
+      setProfitMeta(`${id}Meta`, fail);
+    }
+    setText("dashboardProfitDays", "");
+    setText("dashboardProfitNote", profitSummaryError ? "利润读取失败，请刷新。" : "");
+    return;
+  }
+  const monthMeta = (month) => `${month.key}${month.key === summary.thisMonthKey ? "（本月，未结束）" : ""} · 利润率 ${formatRate(month.rate)}`;
+  if (summary.months.length) {
+    setProfitValue("dashboardProfitBest", formatMoneyUsd(summary.bestMonth.profit), summary.bestMonth.profit < 0);
+    setProfitMeta("dashboardProfitBestMeta", monthMeta(summary.bestMonth));
+    setProfitValue("dashboardProfitWorst", formatMoneyUsd(summary.worstMonth.profit), summary.worstMonth.profit < 0);
+    setProfitMeta("dashboardProfitWorstMeta", monthMeta(summary.worstMonth));
+  } else {
+    for (const id of ["dashboardProfitBest", "dashboardProfitWorst"]) {
+      setProfitValue(id, "—");
+      setProfitMeta(`${id}Meta`, "还没有扣分记录");
+    }
+  }
+  const firstDate = summary.firstAt ? new Date(summary.firstAt) : null;
+  const first = firstDate ? `${firstDate.getFullYear()}-${String(firstDate.getMonth() + 1).padStart(2, "0")}-${String(firstDate.getDate()).padStart(2, "0")}` : "";
+  setText("dashboardProfitDays", summary.days.length
+    ? `按天看：最高 ${summary.bestDay.key} 赚 ${formatMoneyUsd(summary.bestDay.profit)}，最低 ${summary.worstDay.key} 赚 ${formatMoneyUsd(summary.worstDay.profit)}（只算有扣分的 ${summary.days.length} 天）。`
+      + `有记录以来共赚 ${formatMoneyUsd(summary.total.profit)}，利润率 ${formatRate(summary.total.rate)}。`
+    : "");
+  const perCny = Number(profitEstimateSettings?.credit_price_cny) > 0 ? Math.round(1 / Number(profitEstimateSettings.credit_price_cny) * 100) / 100 : null;
+  setText("dashboardProfitNote",
+    `口径：记录从 ${first || "—"} 开始，共 ${formatNumber(summary.counted)} 笔已扣分的在线任务；收入按现在的积分售价折算${perCny ? `（1 元 = ${perCny} 积分）` : ""}，不是实际到账金额。`
+    + `成本是记录里的第三方费用，其中一部分是按价目表估的。`
+    + (summary.missingCost ? `另有 ${summary.missingCost} 笔没有成本记录，没算进去。` : "")
+    + "赠送的积分、失败退回的任务、支付手续费、服务器和算力节点的开销都不在里面。");
+}
+
+async function loadProfitSummary() {
+  try {
+    if (typeof window.adminAPI?.getProfitSummary !== "function") throw new Error("后台版本过旧，读不到利润");
+    const response = await window.adminAPI.getProfitSummary();
+    if (!response?.ok) throw new Error(response?.error || "利润读取失败");
+    profitSummary = response.result || null;
+    profitSummaryError = "";
+  } catch (error) {
+    profitSummary = null;
+    profitSummaryError = String(error?.message || "利润读取失败");
+  }
+  renderProfitActual();
+}
+
+function hideProfitConfirm() {
+  const box = $("profitConfirm");
+  if (box) box.hidden = true;
+}
+
+// Step one: say exactly what will change and wait for the in-page confirm.
+function askApplyProfitRate() {
+  if (profitApplyBusy) return;
+  const draft = profitDraft();
+  const config = featureCreditConfigState;
+  if (!config) return setText("profitApplyStatus", "价格还没读到，请刷新后再试");
+  if (draft.priceUsd == null) return setText("profitApplyStatus", "请先填积分售价和汇率");
+  if (!draft.rateValid) return setText("profitApplyStatus", "利润率请填 0 到 90");
+  const plan = FoartProfitPricing.planPricing(config, { rate: draft.rate, priceUsd: draft.priceUsd });
+  if (!plan) return setText("profitApplyStatus", "这组数字算不出价格");
+  const saved = profitEstimateSettings?.target_rate;
+  if (!plan.changes && !draft.priceTouched && saved != null && Math.abs(saved - draft.rate) < 1e-9) {
+    hideProfitConfirm();
+    return setText("profitApplyStatus", "价格已经是这个利润率，没有要保存的");
+  }
+  setText("profitApplyStatus", "");
+  setText("profitConfirmText", plan.changes
+    ? `利润率改成 ${formatRate(plan.rate)}，有 ${plan.changes} 处价格会变（见上表绿色数字）。保存后新任务马上按新价格扣分，已经扣过的不变。`
+    : `价格不用变，只记下利润率 ${formatRate(plan.rate)} 和积分售价。`);
+  $("profitConfirm").hidden = false;
+}
+
+async function applyProfitRate() {
+  if (profitApplyBusy) return;
+  const draft = profitDraft();
+  if (draft.priceUsd == null || !draft.rateValid) return;
+  profitApplyBusy = true;
+  hideProfitConfirm();
+  const button = $("applyProfitRate");
+  if (button) button.disabled = true;
+  setText("profitApplyStatus", "保存中…");
+  try {
+    // Prices are derived from the config as it is on the server right now.
+    const fresh = await window.adminAPI.getFeatureCreditAdmin();
+    const current = fresh?.result || fresh;
+    if (fresh?.ok === false || !current?.configRevision || current?.error) throw new Error(current?.error || "读取最新价格失败，没有保存");
+    const plan = FoartProfitPricing.planPricing(current.config, { rate: draft.rate, priceUsd: draft.priceUsd });
+    if (!plan) throw new Error("这组数字算不出价格，没有保存");
+    const settings = profitEstimateSettings || {};
+    const perCny = draft.priceTouched ? draft.perCny : null;
+    const estimate = await window.adminAPI.saveProfitEstimateSettings({
+      credit_price_usd: draft.priceUsd,
+      credit_price_cny: perCny ? 1 / perCny : settings.credit_price_cny ?? "",
+      usd_cny: draft.priceTouched ? draft.usdCny : settings.usd_cny ?? "",
+      target_rate: draft.rate
+    });
+    if (!estimate?.ok) throw new Error(estimate?.error || "利润率保存失败");
+    profitEstimateSettings = estimate.result || null;
+    profitEstimateLoadError = false;
+    if (plan.changes) {
+      const saved = await window.adminAPI.saveFeatureCreditAdmin({ config_revision: current.configRevision, ...FoartProfitPricing.planToConfigPatch(plan) });
+      if (!saved?.ok) throw new Error(`利润率记下了，但价格没更新：${saved?.error || "保存失败"}`);
+    }
+    featureCreditConfigRevision = null;
+    const target = $("profitTargetRate");
+    if (target) delete target.dataset.touched;
+    await Promise.all([renderFeatureCreditAdmin(), loadProfitEstimateSettings(), loadProfitSummary()]);
+    setText("profitApplyStatus", plan.changes ? `已保存，${plan.changes} 处价格已按 ${formatRate(plan.rate)} 更新` : "已保存");
+    toast("利润率已保存");
+  } catch (error) {
+    setText("profitApplyStatus", String(error?.message || "保存失败"));
+  } finally {
+    profitApplyBusy = false;
+    if (button) button.disabled = false;
+  }
+}
+
+function bindProfitControl() {
+  for (const id of ["profitTargetRate", "profitCreditsPerCny", "profitUsdCnySimple"]) {
+    $(id)?.addEventListener("input", () => {
+      if (id === "profitTargetRate") $(id).dataset.touched = "1";
+      hideProfitConfirm();
+      setText("profitApplyStatus", "");
+      renderProfitControl();
+    });
+  }
+  $("applyProfitRate")?.addEventListener("click", askApplyProfitRate);
+  $("profitConfirmYes")?.addEventListener("click", () => { void applyProfitRate(); });
+  $("profitConfirmNo")?.addEventListener("click", hideProfitConfirm);
+  $("dashboardProfitAdjust")?.addEventListener("click", () => {
+    showModule("ai-services");
+    requestAnimationFrame(() => $("profitTargetRate")?.focus());
+  });
 }
 
 function renderFeaturePriceFields(prices) {
@@ -2638,6 +2993,8 @@ async function renderFeatureCreditAdmin() {
     if (!result?.configRevision || result?.error) throw new Error(result?.error || "积分配置版本读取失败");
     if (!featureCreditConfigRevision || !$('featureCreditPanel')?.contains(document.activeElement)) featureCreditConfigRevision = result.configRevision;
     const config = result?.config || {};
+    featureCreditConfigState = result?.config || null;
+    renderProfitControl();
     const prices = config.prices || {
       xiaotao_vision: 4, online_chat_turn: 4, prompt_optimize: 4, image_reverse: 4,
       lean_research: 14, gpt_image_2_5_economy: 20, gpt_image_2_official: 4, gpt_image_2_edit: 11, nano_banana_21: 13, grok_image_official: 8, grok_image_g42: 6, local: 0

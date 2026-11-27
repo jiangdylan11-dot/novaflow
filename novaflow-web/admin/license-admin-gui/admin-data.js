@@ -4,6 +4,7 @@ const { createHash } = require("crypto");
 const { isDeepStrictEqual } = require("util");
 const WebSocket = require("ws");
 const runningHub = require("./runninghub-provider.cjs");
+const profitPricing = require("./profit-pricing.js");
 const {
   DEFAULT_RUNNINGHUB_LLM_MODEL,
   loadFeatureCredits
@@ -3610,8 +3611,20 @@ function normalizeProfitEstimateSettings(value, strict = false) {
   return {
     credit_price_usd: profitEstimateAmount(input.credit_price_usd, "每积分美元参考售价", strict),
     credit_price_cny: profitEstimateAmount(input.credit_price_cny, "每积分参考售价", strict),
-    usd_cny: profitEstimateAmount(input.usd_cny, "美元兑人民币参考汇率", strict)
+    usd_cny: profitEstimateAmount(input.usd_cny, "美元兑人民币参考汇率", strict),
+    target_rate: profitTargetRate(input.target_rate, strict)
   };
+}
+// The profit rate the operator asked for, 0 to 0.9. It is only remembered
+// here; prices change when the derived values are saved to the price config.
+function profitTargetRate(value, strict = false) {
+  if (value == null || value === "") return null;
+  const n = typeof value === "boolean" || typeof value === "object" ? NaN : Number(value);
+  if (!Number.isFinite(n) || n < 0 || n > profitPricing.MAX_RATE) {
+    if (strict) throw new Error("利润率必须在 0% 到 90% 之间");
+    return null;
+  }
+  return n;
 }
 async function getProfitEstimateSettings() {
   const { client, error } = getAdminClient();
@@ -3630,6 +3643,7 @@ async function saveProfitEstimateSettings(payload) {
   // Older admin versions submit only CNY and the exchange rate. Their saves
   // must not erase the newer, independent USD reference price.
   if (!Object.hasOwn(payload, "credit_price_usd")) delete next.credit_price_usd;
+  if (!Object.hasOwn(payload, "target_rate")) delete next.target_rate;
   const saved = await upsertAdminSystemSetting({ key: PROFIT_ESTIMATE_SETTING, value: { ...existing, ...next } });
   if (!saved?.ok || saved.status !== "connected") throw new Error(saved?.error || "保存毛利估算参数失败");
   if (!saved.record || !saved.record.value || typeof saved.record.value !== "object") throw new Error("服务器未确认毛利估算参数，保存结果未知");
@@ -3813,7 +3827,8 @@ async function saveFeatureCreditAdmin(payload) {
     token_billing: {
       ...current.token_billing, ...tokenInput, estimate_credits: estimates
     },
-    gpt_image: { ...current.gpt_image, ...object(payload?.gpt_image) }
+    gpt_image: { ...current.gpt_image, ...object(payload?.gpt_image) },
+    xiaotao_online: { ...current.xiaotao_online, ...object(payload?.xiaotao_online) }
   });
   // Start with the raw server object. Only apply fields that this form owns;
   // unrecognised policy, snapshot, model-rate and future fields stay intact.
@@ -3844,6 +3859,18 @@ async function saveFeatureCreditAdmin(payload) {
     }
   }
   if (Object.keys(tokenInput).length) config.token_billing = token;
+  // 小桃's markup follows the profit rate. The policy lives
+  // at the top level unless this server only has the older nested copy.
+  const onlineInput = object(payload?.xiaotao_online);
+  const onlinePatch = {};
+  for (const name of ["markup"]) {
+    if (Object.hasOwn(onlineInput, name) && onlineInput[name] !== "" && onlineInput[name] != null) onlinePatch[name] = normalized.xiaotao_online[name];
+  }
+  if (Object.keys(onlinePatch).length) {
+    const nested = original.xiaotao_online == null && rawToken.xiaotao_online && typeof rawToken.xiaotao_online === "object" && !Array.isArray(rawToken.xiaotao_online);
+    if (nested) config.token_billing = { ...object(config.token_billing ?? rawToken), xiaotao_online: { ...rawToken.xiaotao_online, ...onlinePatch } };
+    else config.xiaotao_online = { ...object(original.xiaotao_online), ...onlinePatch };
+  }
   const imageInput = object(payload?.gpt_image);
   if (Object.keys(imageInput).length) {
     config.gpt_image = { ...object(original.gpt_image) };
@@ -3958,6 +3985,27 @@ async function queryCreditLedger(payload) {
   }
   const labeled = records.map((row) => ({ ...row, user_email_or_account: accounts.get(row.user_id) || row.user_id || "" }));
   return { records: labeled, csv: ledgerCsv(labeled) };
+}
+
+// Profit by month and by day from every settled ledger row. Income is the
+// credits actually charged × the current credit price; cost is the provider
+// fee stored on the same row. Nothing is estimated here beyond those two.
+async function getProfitSummary() {
+  const { collectPages } = await loadFeatureCredits();
+  const { client, error } = getAdminClient();
+  if (!client) throw new Error(error ? `后台连接失败：${String(error.message || error)}` : "后台尚未连接，无法读取利润");
+  const settings = normalizeProfitEstimateSettings(await readSettingValue(client, PROFIT_ESTIMATE_SETTING));
+  const rows = await collectPages(async ({ offset, limit }) => {
+    const { data, error: readError } = await client.from("credit_ledger")
+      .select("created_at,settled_at,feature,status,settled_credits,rh_cost_usd,rh_cost_currency")
+      .eq("status", "settled")
+      .order("created_at", { ascending: true })
+      .order("usage_key", { ascending: true })
+      .range(offset, offset + limit - 1);
+    if (readError) throw readError;
+    return data || [];
+  }, 1000);
+  return { ...profitPricing.summarizeLedgerProfit(rows, profitPricing.creditPriceUsd(settings)), settings };
 }
 
 // Two-step cloud image holds this user never closed (see runninghub-gpt-image.mjs).
@@ -4076,6 +4124,7 @@ module.exports = {
   readFeatureCreditConfig,
   saveFeatureCreditAdmin,
   getProfitEstimateSettings,
+  getProfitSummary,
   saveProfitEstimateSettings,
   queryCreditLedger,
   callFeatureCreditRpc,

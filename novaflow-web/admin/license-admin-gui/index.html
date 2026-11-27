@@ -298,6 +298,17 @@
       .providerConfigCard { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); padding: 14px 16px; }
       .providerConfigCard > .actions { margin-top: auto; }
       .topGap { margin-top: 14px; }
+      .formGrid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .profitPanel .statValue.minus, .profitPanel .metricValue.minus, .rateMinus { color: #fca5a5; }
+      .profitPanel .stat { background: var(--surface-2); }
+      .profitPanel .metricCard { background: var(--surface-2); }
+      .profitPreview td.changed { color: #7ce8b5; font-weight: 600; }
+      .profitPreview td.same { color: var(--muted); }
+      .tableViewport.profitPreviewWrap { max-height: none; overflow: visible; }
+      .profitExplain { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); font-size: 13px; line-height: 1.6; }
+      .profitConfirm { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      details.plainDetails > summary { cursor: pointer; font-size: 13px; color: var(--muted); user-select: none; }
+      details.plainDetails[open] > summary { margin-bottom: 4px; color: var(--text); }
 
       details.collapsePanel { padding: 0; }
       details.collapsePanel > summary { list-style: none; }
@@ -726,6 +737,40 @@
             </div>
             <div id="dashboardRhNotice" class="notice" hidden></div>
 
+            <section class="panel profitPanel" id="dashboardProfitPanel">
+              <div class="panelHeader">
+                <div>
+                  <div class="cardTitle">利润</div>
+                  <div class="cardHint">收入 = 用户实际被扣的积分 × 积分售价；成本 = 每笔记录里的第三方费用。按这台电脑的本地时间统计。</div>
+                </div>
+                <button id="dashboardProfitAdjust" class="btn secondary small" type="button">调整利润率</button>
+              </div>
+              <div class="metricGrid">
+                <section class="metricCard accent">
+                  <div class="metricLabel">本月利润率</div>
+                  <div id="dashboardProfitRate" class="metricValue">…</div>
+                  <div id="dashboardProfitRateMeta" class="metricMeta">读取中…</div>
+                </section>
+                <section class="metricCard">
+                  <div class="metricLabel">本月总利润</div>
+                  <div id="dashboardProfitMonth" class="metricValue">…</div>
+                  <div id="dashboardProfitMonthMeta" class="metricMeta">读取中…</div>
+                </section>
+                <section class="metricCard">
+                  <div class="metricLabel">历史最高（单月）</div>
+                  <div id="dashboardProfitBest" class="metricValue">…</div>
+                  <div id="dashboardProfitBestMeta" class="metricMeta">读取中…</div>
+                </section>
+                <section class="metricCard">
+                  <div class="metricLabel">历史最低（单月）</div>
+                  <div id="dashboardProfitWorst" class="metricValue">…</div>
+                  <div id="dashboardProfitWorstMeta" class="metricMeta">读取中…</div>
+                </section>
+              </div>
+              <div id="dashboardProfitDays" class="cardHint topGap"></div>
+              <div id="dashboardProfitNote" class="cardHint"></div>
+            </section>
+
             <div class="dashboardGrid">
               <section class="panel dashboardActivityPanel">
                 <div class="panelHeader">
@@ -814,6 +859,55 @@
                 <span id="aiServicesDataBadge" class="pill skeletonPill"></span>
               </div>
             </div>
+
+            <section class="panel profitPanel" id="profitControlPanel">
+              <div class="panelHeader">
+                <div>
+                  <div class="cardTitle">利润率</div>
+                  <div class="cardHint">只需要改「想要的利润率」。保存后，所有在线功能的扣分都按它重新计算，不用逐项填。</div>
+                </div>
+              </div>
+              <div class="statStrip three">
+                <div class="stat">
+                  <div class="statLabel">现在价格对应的利润率</div>
+                  <div id="profitRateNow" class="statValue">…</div>
+                  <div id="profitRateNowMeta" class="metricMeta">读取中…</div>
+                </div>
+                <div class="stat">
+                  <div class="statLabel">本月实际利润率</div>
+                  <div id="profitRateActual" class="statValue">…</div>
+                  <div id="profitRateActualMeta" class="metricMeta">读取中…</div>
+                </div>
+                <div class="stat">
+                  <div class="statLabel">本月总利润</div>
+                  <div id="profitMonthActual" class="statValue">…</div>
+                  <div id="profitMonthActualMeta" class="metricMeta">读取中…</div>
+                </div>
+              </div>
+              <div class="formGrid three topGap">
+                <div class="row"><div class="label">想要的利润率（%）</div><div class="field"><input id="profitTargetRate" type="number" min="0" max="90" step="1" placeholder="例如 45" /></div></div>
+                <div class="row"><div class="label">1 元能买多少积分</div><div class="field"><input id="profitCreditsPerCny" type="number" min="0" step="any" placeholder="例如 35" /></div></div>
+                <div class="row"><div class="label">1 美元等于多少元</div><div class="field"><input id="profitUsdCnySimple" type="number" min="0" step="any" placeholder="例如 6.7" /></div></div>
+              </div>
+              <div id="profitExplain" class="profitExplain">读取中…</div>
+              <div class="tableViewport profitPreviewWrap topGap">
+                <table class="dataTable profitPreview">
+                  <thead><tr><th>功能</th><th class="num">每次成本</th><th class="num">现在扣分</th><th class="num">保存后扣分</th><th class="num">保存后利润率</th></tr></thead>
+                  <tbody id="profitPreviewBody"><tr><td colspan="5">读取中…</td></tr></tbody>
+                </table>
+              </div>
+              <div class="cardHint">利润率 =（收入 − 成本）÷ 收入。扣分只会向上取整，所以每一项的利润率不会低于你填的数。本地功能不扣积分，不受影响。</div>
+              <div id="profitConfirm" class="notice warning topGap" hidden>
+                <div class="profitConfirm">
+                  <div id="profitConfirmText"></div>
+                  <div><button id="profitConfirmYes" class="btn primary" type="button">确认保存</button> <button id="profitConfirmNo" class="btn secondary" type="button">取消</button></div>
+                </div>
+              </div>
+              <div class="actions">
+                <button id="applyProfitRate" class="btn primary" type="button">保存并更新所有价格</button>
+                <span id="profitApplyStatus" class="hint"></span>
+              </div>
+            </section>
 
             <section class="panel tableCard">
               <div class="tableToolbar">
@@ -935,8 +1029,10 @@
                   <div class="field"><input id="featureCreditCny" type="number" min="0" step="0.0001" placeholder="上线前填写，默认为空" /></div>
                 </div>
               </div>
+              <details class="plainDetails topGap" id="featureCreditAdvanced">
+              <summary>逐项价格和接口路径（高级，一般不用改，改上面的利润率就行）</summary>
               <div class="formGrid topGap" id="featureCreditPrices"></div>
-              <div class="cardHint">小桃在线对话和看图按实际用量及成本估算动态结算，默认加价 1.5 倍（服务器可调整）；上面的固定价仅供备用报价，不代表实际扣分。文生图加价倍数不影响小桃。</div>
+              <div class="cardHint">小桃在线对话和看图按实际用量结算，加价跟着页面顶部的利润率走；上面两项小桃固定价只是备用报价，不代表实际扣分。</div>
               <div class="cardHint topGap">毛利按用户购买积分的参考售价和 RH 美元成本估算；无法识别赠分或历史不同售价，不含手续费、服务器及运营费用。RH 成本可能为估算，不是净利润。</div>
               <div class="formGrid topGap">
                 <div class="row"><div class="label">每积分参考售价（美元/分）</div><div class="field"><input id="profitCreditPriceUsd" type="number" min="0" step="any" placeholder="留空不计算" /></div></div>
@@ -976,6 +1072,7 @@
                 <div class="row"><div class="label">官方回退模型 ID</div><div class="field"><input id="featureCreditOfficialModel" type="text" spellcheck="false" /></div></div>
                 <div class="row"><div class="label">按量路径标记</div><div class="field"><input id="featureCreditTokenMarkers" type="text" spellcheck="false" placeholder="official-token" /></div></div>
               </div>
+              </details>
               <div class="actions">
                 <button id="saveFeatureCredits" class="btn primary" type="button">保存积分单价</button>
                 <button id="refreshDomesticBalance" class="btn" type="button">刷新国内站余额</button>
@@ -1318,6 +1415,7 @@
       </main>
     </div>
 
+    <script src="./profit-pricing.js"></script>
     <script src="./renderer.js"></script>
     <script src="./foart-button-theme.js"></script>
 

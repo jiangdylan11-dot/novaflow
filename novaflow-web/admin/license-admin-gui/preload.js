@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld("adminAPI", {
   saveFeatureCreditAdmin: (payload) => ipcRenderer.invoke("admin:data:feature_credits:save", payload),
   getProfitEstimateSettings: () => ipcRenderer.invoke("admin:data:profit_estimate:get"),
   saveProfitEstimateSettings: (payload) => ipcRenderer.invoke("admin:data:profit_estimate:save", payload),
+  getProfitSummary: () => ipcRenderer.invoke("admin:data:profit_summary:get"),
   queryCreditLedger: (payload) => ipcRenderer.invoke("admin:data:credit_ledger:query", payload),
   migrateGrokQuotaToCredits: (payload) => ipcRenderer.invoke("admin:data:quota_migration:run", payload),
   createAdminUser: (payload) => ipcRenderer.invoke("admin:data:users:create", payload),

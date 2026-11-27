@@ -18,7 +18,7 @@ test('failed refresh invalidates the prior revision and prevents stale form subm
     } },
     document: { activeElement: null, querySelectorAll: () => [] },
     $: id => id === 'featureCreditPanel' ? panel : id === 'featureCreditStatus' ? status : null,
-    renderFeaturePriceFields() {}, renderTokenEstimateFields() {}, setIfIdle() {}, renderSettingRows() {}, renderDashboardRhCard() {},
+    renderFeaturePriceFields() {}, renderProfitControl() {}, renderTokenEstimateFields() {}, setIfIdle() {}, renderSettingRows() {}, renderDashboardRhCard() {},
     formatUsdAmount: value => String(value), formatDateTime: value => String(value)
   };
   vm.runInNewContext(source.slice(first, last) + '\nthis.read = renderFeatureCreditAdmin; this.save = saveFeatureCreditForm;', context);
