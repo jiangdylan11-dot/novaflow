@@ -28,6 +28,7 @@
     if(dataUrl)lastResult={id:'native-'+(part?'layer:'+part.id:'source:'+imageIdentity(s.source)),...(part?{nativePartId:part.id}:{nativeSourceIdentity:imageIdentity(s.source)}),name:name.replace(/\.(png|jpe?g|webp)$/i,'')+(/^data:image\/jpeg/.test(dataUrl)?'.jpg':/^data:image\/webp/.test(dataUrl)?'.webp':'.png'),imageUrl:dataUrl};
     return lastResult?{id:lastResult.id,name:lastResult.name}:null;
   }
+  let psdSequence=0;
   function setUploads(files=[]){for(const key of materials.keys())if(key.startsWith('upload-'))materials.delete(key);for(const [i,item] of files.entries())materials.set('upload-'+i,{...item,id:'upload-'+i});}
   async function referenceDataUrl(item){
     const data=item?.dataUrl||item?.imageUrl;if(/^data:image\/(png|jpeg|webp);base64,/.test(data||''))return data;
@@ -47,7 +48,7 @@
     const effect=effects(),candidate=effect?.candidates?.[effect.selected];
     if(candidate?.frames&&root.NovaFlowAifxMvp.getState().result)materials.set('effect-result-'+candidate.id,{id:'effect-result-'+candidate.id,kind:'video',name:candidate.id+'.mp4',effectResultId:candidate.id});
     for(const [name,tool] of Object.entries(root.NovaFlowProductionTools||{}))for(const item of tool.files?.()||[])materials.set('tool-'+name+'-'+item.id,{...item,id:'tool-'+name+'-'+item.id,kind:/\.(atlas|json|skel)$/i.test(item.name)?'tool':/\.(png|jpe?g|webp)$/i.test(item.name)?'image':/\.(wav|mp3|flac|ogg)$/i.test(item.name)?'audio':'video'});
-    return [...materials.values()].sort((a,b)=>Number(b.id===lastToolOutput?.id)-Number(a.id===lastToolOutput?.id)).slice(0,100).map(({id,name,kind,resourceId})=>({id,name,kind,...(resourceId?{resourceId}:{})}));
+    return [...materials.values()].sort((a,b)=>Number(b.id===lastToolOutput?.id)-Number(a.id===lastToolOutput?.id)).slice(0,100).map(({id,name,kind,resourceId,summary})=>({id,name,kind,...(resourceId?{resourceId}:{}),...(summary?{summary:String(summary).slice(0,2400)}:{})}));
   }
   async function materialFile(id){
     const item=materials.get(id);if(!item)fail('素材已不存在，请重新提供');
@@ -734,6 +735,64 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         const output=await downloadFiles(files,op.fileName||'Foart-粒子'+(op.operation==='export_sequence'?'序列帧':'视频'));root.NovaFlowParticleExportAgent.close();
         return {action:'particle',operation:op.operation,phase:'completed',outputs:[output],exportSettings:actual,...metadata,message:'原生粒子导出已返回 '+files.length+' 个文件，已发起下载：'+output.name+'（'+output.bytes+' 字节）'};
       }finally{if(!retainSession&&root.NovaFlowAgentExportSession===session)root.NovaFlowAgentExportSession=null;}
+    }
+    // A Photoshop file handed to 桃子: its layers become pictures any tool can take, or layers on the 美工 board.
+    if(op.action==='psd'){
+      const psd=root.FoartPsd,item=materials.get(op.uploadId);if(!psd)fail('PSD 读取模块未加载');
+      if(!item?.file||!/\.psd$/i.test(item.name||''))fail('这不是一个 PSD 文件，请确认素材编号');
+      onStatus('正在读取 '+item.name+'…');
+      const doc=item.psd||(item.psd=await psd.read(item.file));
+      if(doc.note&&!doc.layers.length)fail(doc.note);
+      const toFile=async(canvas,name)=>{const blob=await new Promise(done=>canvas.toBlob(done,'image/png'));if(!blob)fail('图层「'+name+'」导出失败');return new root.File([blob],name.replace(/[\/:*?"<>|]+/g,'_')+'.png',{type:'image/png'});};
+      const pick=words=>{const hits=psd.find(doc,words);if(!hits.length)fail('PSD 里找不到「'+words+'」。可用的名字见素材的图层清单');
+        // one name on several layers: a group stands for its content; otherwise the planner names the id
+        const groups=hits.filter(layer=>layer.kind==='group');if(hits.length>1&&groups.length===1)return groups[0];
+        if(hits.length>1)fail('「'+words+'」对应多个图层：'+hits.slice(0,8).map(layer=>layer.id+' '+layer.path).join('；')+'。请用编号指定');return hits[0];};
+      if(op.operation==='extract'){
+        const wanted=Array.isArray(op.layers)&&op.layers.length?op.layers.map(pick):[null],outputs=[];
+        for(const layer of wanted){
+          if(signal?.aborted)fail('已停止读取 PSD');
+          const drawn=layer?await psd.render(doc,layer.id):await psd.renderWhole(doc);
+          const name=layer?layer.name:String(item.name).replace(/\.psd$/i,''),file=await toFile(drawn.canvas,name),id='tool-result-psd-'+(++psdSequence);
+          materials.set(id,{id,kind:'image',name:file.name,file});
+          outputs.push({id,name:file.name,width:drawn.canvas.width,height:drawn.canvas.height,left:drawn.left,top:drawn.top,from:layer?layer.path:'整张'});
+        }
+        return {action:'psd',operation:'extract',phase:'completed',outputs,message:'已从 '+item.name+' 取出 '+outputs.length+' 张图：'+outputs.map(o=>o.from+'（'+o.width+'×'+o.height+'）→ 素材 '+o.id).join('；')+'。这些素材可以像上传的图片一样放进任何位置'};
+      }
+      if(op.operation==='open'){
+        const bridge=root.NovaFlowSpineSplitBridge,projectFrom=root.NovaFlowUiSplitV2?.projectFrom;if(typeof bridge?.importUiLayerProject!=='function'||!projectFrom)fail('美工图层入口尚未就绪');
+        const roots=Array.isArray(op.layers)&&op.layers.length?op.layers.map(pick):null;
+        const inside=layer=>!roots||roots.some(top=>layer.id===top.id||layer.path.startsWith(top.path+'/'));
+        // bottom first, as the board stacks them; hidden layers stay out unless they were asked for by name
+        const leaves=doc.layers.filter(layer=>layer.kind==='layer'&&layer.width&&layer.height&&inside(layer)&&(layer.shown||roots?.some(top=>top.id===layer.id))).reverse();
+        if(!leaves.length)fail('这个范围里没有可见的图层');
+        if(leaves.length>120)fail('一次最多放 120 个图层，这里有 '+leaves.length+' 个；请指定其中的组');
+        await open('drawing',{signal});
+        const layers=[];
+        for(const [index,layer] of leaves.entries()){
+          if(signal?.aborted)fail('已停止读取 PSD');
+          onStatus('正在取出图层 '+(index+1)+' / '+leaves.length+'：'+layer.name);
+          const drawn=await psd.render(doc,layer.id);
+          layers.push({name:layer.name,group:layer.path.includes('/')?layer.path.slice(0,layer.path.lastIndexOf('/')):'',x:layer.left,y:layer.top,width:layer.width,height:layer.height,dataUrl:drawn.canvas.toDataURL('image/png')});
+        }
+        const result=await bridge.importUiLayerProject(projectFrom([doc.width,doc.height],layers,{psd:{name:item.name}}),{name:String(item.name).replace(/\.psd$/i,''),activate:true});
+        if(!result)fail('PSD 图层没有放进美工');
+        return {action:'psd',operation:'open',phase:'completed',layers:layers.map(layer=>layer.name),message:'已把 '+item.name+' 的 '+layers.length+' 个图层放进美工画板（'+doc.width+'×'+doc.height+'），图层名和位置与 PSD 一致'};
+      }
+      fail('PSD 操作无效');
+    }
+    // A Spine project handed to 桃子 (json + atlas + its pages, or a .skel) opens in 动画 as one more project.
+    if(op.action==='spine_open'){
+      const ids=Array.isArray(op.uploadIds)?op.uploadIds:[],files=[];
+      for(const id of ids)files.push(await materialFile(id));
+      if(!files.some(file=>/\.(?:json|skel)$/i.test(file.name)))fail('没有 Spine 工程的 .json 或 .skel 文件');
+      await open('animation',{signal});
+      const panel=root.NovaFlowAutoMeshPanel;if(typeof panel?.importPhotoshopProject!=='function')fail('动画工程导入入口尚未就绪');
+      let said='';onStatus('正在把工程导入动画…');
+      const opened=await panel.importPhotoshopProject(files,text=>{said=String(text||'');},{operation:'append'});
+      if(!opened||opened.canceled)fail(said||'工程没有导入');
+      const context=root.NovaFlowSkeletonEditor?.api?.()?.agentContext?.()||null;
+      return {action:'spine_open',phase:'completed',files:files.map(file=>file.name),context,message:'已把 Spine 工程导入动画：'+files.find(file=>/\.(?:json|skel)$/i.test(file.name)).name+(said?'（'+said+'）':'')};
     }
     if(op.action==='tool'){
       let tool=root.NovaFlowProductionTools?.[op.name],before=tool?.snapshot();if(!before?.active||before.busy)fail('请先打开对应工具并等待就绪');

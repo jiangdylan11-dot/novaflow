@@ -1326,8 +1326,33 @@
         if(retired){releasePreview(item);return false;}
         item.status = 'ready'; notify();
       }
+      await describeProjectFiles();
       return true;
       } finally {state.staging=false;notify();}
+    }
+    // A PSD or a Spine project is read where it is (nothing is uploaded): what it holds is said in the chat at once and
+    // travels with the file, so any brain can answer about it and the planner can name its layers or animations.
+    async function describeProjectFiles() {
+      const files=root.FoartXiaotaoFiles;if(typeof files?.describe!=='function')return;
+      const fresh=state.staged.filter(item=>item.status==='ready'&&item.described===undefined&&/\.(?:psd|json|atlas)$/i.test(item.name));
+      const siblings=state.staged.map(item=>item.file);
+      for(const item of fresh){
+        item.described='';
+        let read=null;try{read=await files.describe(item.file,siblings);}catch(error){read={kind:'',text:'',error:String(error?.message||error)};}
+        if(read.error){note(item.name+' 读不出来：'+read.error,true);continue;}
+        if(read.atlasPages)item.atlasPages=read.atlasPages;
+        if(!read.text)continue;
+        item.described=read.text;item.projectKind=read.kind;if(read.doc)item.psd=read.doc;
+        note('已读取 '+item.name+'：'+read.text.split('\n')[0].replace(/^PSD /,'').replace(/^Spine 工程/,'Spine 工程'));
+      }
+      // a Spine project is only whole with its atlas and the atlas's pages: say what is missing before any work starts
+      for(const item of fresh.filter(entry=>entry.projectKind==='spine')){
+        const base=item.name.replace(/\.[^.]+$/,'').toLowerCase(),atlas=state.staged.find(entry=>/\.atlas$/i.test(entry.name)&&entry.name.replace(/\.[^.]+$/,'').toLowerCase()===base);
+        const missing=atlas?(atlas.atlasPages||[]).filter(name=>!state.staged.some(entry=>entry.name.toLowerCase()===String(name).toLowerCase())):[];
+        if(!atlas)note(item.name+' 没有带同名的 .atlas：只能看结构，用不了里面的图。');
+        else if(missing.length)note(item.name+' 的图集还缺 '+missing.length+' 张图：'+missing.slice(0,6).join('、')+(missing.length>6?' …':''));
+      }
+      notify();
     }
     function releasePreview(item) {
       const url = item?.previewUrl;
@@ -1353,7 +1378,7 @@
       state.uploading=true;state.error='';state.status='正在根据需求准备素材…';notify();
       try {
       lastUploadsRequest=message;
-      lastUploads = ready.map(item => ({kind:item.kind, name:item.name, file:item.file, mimeType:item.mimeType, ...imageDimensions(item), ...(item.kind === 'image' && item.previewUrl ? {dataUrl:item.previewUrl} : {})}));
+      lastUploads = ready.map(item => ({kind:item.kind, name:item.name, file:item.file, mimeType:item.mimeType, ...(item.described?{summary:item.described,projectKind:item.projectKind}:{}), ...(item.psd?{psd:item.psd}:{}), ...imageDimensions(item), ...(item.kind === 'image' && item.previewUrl ? {dataUrl:item.previewUrl} : {})}));
       const uploads = uploadApi(); if (!uploads) {state.error = '上传模块未加载'; notify(); return false;}
       const taskText=uploads.positiveTaskText?.(message)??message;
       const nativeArtRequest=/抠图|拆图|钢笔|放大|扩图|画布|去背|姿势参考|智能补图|局部编辑|蒙版|对象替换/.test(taskText)&&!/视频|音视|音频|音效|音乐/.test(taskText);
@@ -1873,7 +1898,9 @@
         // last result or a go-ahead all end in a generation, never in a rewritten box.
         const promptOnly=/提示词|提示语|prompt/i.test(message)&&uploadApi()?.videoRequestKind?.(message)!=='generate'||forbidsGeneration(message)||/只优化|只修改提示词/.test(message);
         const resultSurface=!intent?.discussion&&!promptOnly&&['image','video','audio'].includes(intent?.surface)?intent.surface:'';
-        const wantsResult=!resultSurface?'':intent.go?'用户让你现在就开始：按页面上已有的提示词和素材直接生成，不要改写内容，也不要再询问。'
+        // A PSD or a Spine project came with the sentence: the page hint ("draw this here") would send a layer name off to be painted.
+        const projectFiles=lastUploads.filter(item=>item.summary);
+        const wantsResult=!resultSurface||projectFiles.length?'':intent.go?'用户让你现在就开始：按页面上已有的提示词和素材直接生成，不要改写内容，也不要再询问。'
           :intent.fromPage||intent.revision||intent.fromReading?'用户正停在'+({image:'绘图',video:'视频生成',audio:'音频生成'}[resultSurface])+'页面，这句话'+(intent.revision?'是对刚完成的结果提的修改':'没有点名别的功能，说的就是这个页面要出的内容')+'：直接用生成操作出结果，不要只优化提示词，也不要让用户自己点生成。'+(resultSurface==='image'?'该先问绘图线路时照常先问一次。':''):'';
         // A picture brought after a finished task starts over: the earlier turns would only lend it their scene (live: a new toy picture kept the last picture's dusk).
         const ownPictureTask=turnBroughtFiles&&!!priorTask&&!intent?.revision&&resultSurface==='image';
@@ -1981,6 +2008,7 @@
             +(/视频|首尾帧|多参|图生|文生/.test(positiveRequest)||intent?.surface==='video'?'\n视频 prompt 只写画面和动作，用户没提声音就不要写声音或音乐。（这是写提示词的要求，不要在给用户的回复里提起。）':'')
             +(pictureFacts?'\n图片实际内容（看图结果，写提示词时以此为准）：'+pictureFacts:'')
             +(wantsResult?'\n'+wantsResult:'')
+            +(projectFiles.length?'\n这次带来的是工程文件（'+projectFiles.map(item=>item.name).join('、')+'）：里面有什么见 currentFoart.uploads 里它的 summary。问内容就按 summary 直接回答；要用里面的图层或动画，按用户点到的名字去取，只取点到的，不要整个处理。':'')
             +(reading?.brief?'\n这句话的意思（已结合对话、页面和图片读过）：'+reading.brief:'')
             // Read as "use a tool / open a section": the planner otherwise took "打开绘图页面" for a picture to draw and
             // asked for a model line, then for the picture's content, and never opened the page (live 2.0.387).

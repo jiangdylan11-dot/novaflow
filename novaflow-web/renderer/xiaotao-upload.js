@@ -8,10 +8,13 @@
   // (worker/src/gateway/gateway.mjs MAX_UPLOAD_BYTES). Audio is only valid on 多参.
   const IMAGE_MAX_BYTES = 24 * 1024 * 1024;
   const MEDIA_MAX_BYTES = 64 * 1024 * 1024;
+  // A Photoshop file is read in the page (foart-psd-reader.js) and never uploaded, so only the format's own 2 GB applies.
+  const PSD_MAX_BYTES = 2 * 1024 * 1024 * 1024;
   const FORMATS = Object.freeze([
     format('atlas', 'tool', ['text/plain','application/octet-stream',''], IMAGE_MAX_BYTES, '24MB'),
     format('json', 'tool', ['application/json','text/plain',''], IMAGE_MAX_BYTES, '24MB'),
     format('skel', 'tool', ['application/octet-stream',''], IMAGE_MAX_BYTES, '24MB'),
+    format('psd', 'tool', ['image/vnd.adobe.photoshop','application/x-photoshop','application/photoshop','application/psd','image/psd','application/octet-stream',''], PSD_MAX_BYTES, '2GB'),
     format('gif', 'video', ['image/gif'], MEDIA_MAX_BYTES, '64MB'),
     format('avi', 'tool', ['video/x-msvideo','video/avi',''], MEDIA_MAX_BYTES, '64MB'),
     format('mkv', 'tool', ['video/x-matroska',''], MEDIA_MAX_BYTES, '64MB'),
@@ -80,7 +83,7 @@
     const name = String(file?.name || '未命名文件');
     const ext = extensionOf(name);
     const known = formatByExtension(ext);
-    if (!known) return {ok:false, message:`不支持 ${name}：只能上传 PNG、JPG、JPEG、WEBP、MP4、MOV、WEBM、MP3、WAV、M4A、AAC、OGG、FLAC`};
+    if (!known) return {ok:false, message:`不支持 ${name}：只能上传 PNG、JPG、JPEG、WEBP、MP4、MOV、WEBM、MP3、WAV、M4A、AAC、OGG、FLAC，以及 PSD 和 Spine 工程（JSON + ATLAS + 图集图）`};
     const mime = mimeOf(file?.type);
     if (!known.mimes.includes(mime)) return {ok:false, message:`${name} 的扩展名和文件类型不一致`};
     const size = Number(file?.size);
@@ -94,7 +97,7 @@
     const fileName = String(input?.name || '未命名文件');
     const ext = extensionOf(fileName);
     const known = formatByExtension(ext);
-    if (!known) return {ok:false, message:`不支持 ${fileName}：只能上传 PNG、JPG、JPEG、WEBP、MP4、MOV、WEBM、MP3、WAV、M4A、AAC、OGG、FLAC`};
+    if (!known) return {ok:false, message:`不支持 ${fileName}：只能上传 PNG、JPG、JPEG、WEBP、MP4、MOV、WEBM、MP3、WAV、M4A、AAC、OGG、FLAC，以及 PSD 和 Spine 工程（JSON + ATLAS + 图集图）`};
     const slot = DESTINATIONS.find(item => item.id === input?.slot);
     if (!slot) return {ok:false, message:`${fileName} 没有目标位置`};
     if (!slot.accepts.includes(known.kind)) return {ok:false, message:`${fileName} 不能放到${slot.label}`};
