@@ -662,3 +662,10 @@ test('a character skill is made WITH the character by default; without it only w
   assert.ok(!/character|hand seal|whole body/.test(said), said)
   assert.ok(said.includes('purple lightning bolts strike down on the centre and crackle over that place'))
 })
+
+test('a cut-out transparent video is read by its alpha: the frames get a key colour the character does not have', () => {
+  // 2026-11-28 用户：WEBM 抠好的视频呢？
+  assert.ok(runtime.includes('if (clear >= edge * 0.9) {'))
+  assert.ok(runtime.includes("context.globalCompositeOperation = 'destination-over'"))
+  assert.ok(runtime.includes('const key = keys[near.indexOf(Math.min(...near))]'))
+})

@@ -2251,6 +2251,33 @@
     const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
     if (!decoded.frames.length) return null
     const w = decoded.width, h = decoded.height
+    // 2026-11-28 用户：抠好的透明 WEBM 能不能当人物素材。能，而且它的透明通道就是现成的精确遮罩：
+    // 四条边都是透明的，就按透明通道认人物。做法是给每一帧垫一层人物身上没有的纯色，后面「纯色底」那套照常走，
+    // 不再把透明的地方当成黑底（黑描边、深色毛发会被当成背景）。
+    {
+      const probe = decoded.frames[0].getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data
+      let edge = 0, clear = 0
+      const see = (x, y) => { edge += 1; if (probe[(y * w + x) * 4 + 3] < 16) clear += 1 }
+      for (let x = 0; x < w; x += 4) { see(x, 0); see(x, h - 1) }
+      for (let y = 0; y < h; y += 4) { see(0, y); see(w - 1, y) }
+      if (clear >= edge * 0.9) {
+        // 挑一个离人物身上所有颜色都远的底色
+        const keys = [[0, 255, 0], [255, 0, 255], [0, 0, 255], [0, 255, 255], [255, 255, 0]]
+        const near = keys.map(() => 0)
+        for (let at = 0; at < probe.length; at += 4 * 37) {
+          if (probe[at + 3] < 200) continue
+          keys.forEach((key, index) => { if (Math.hypot(probe[at] - key[0], probe[at + 1] - key[1], probe[at + 2] - key[2]) < 120) near[index] += 1 })
+        }
+        const key = keys[near.indexOf(Math.min(...near))]
+        for (const canvas of decoded.frames) {
+          const context = canvas.getContext('2d', { willReadFrequently: true })
+          context.globalCompositeOperation = 'destination-over'
+          context.fillStyle = 'rgb(' + key[0] + ',' + key[1] + ',' + key[2] + ')'
+          context.fillRect(0, 0, w, h)
+          context.globalCompositeOperation = 'source-over'
+        }
+      }
+    }
     let back = null, flat = true
     // 主体在整段里占过的范围：特效的画面以它为中心留空间
     // 按列、按行数实心的像素：零星的压缩噪点不算，一列 / 一行里够多才算主体
@@ -5694,6 +5721,21 @@
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = size
     const g = canvas.getContext('2d', { willReadFrequently: true })
+    // 抠好的透明视频（四条边是透明的）是人物素材，不是黑底特效：透明的边垫上黑以后看着像黑底，先单独认出来
+    try {
+      g.clearRect(0, 0, size, size)
+      g.drawImage(list[0], 0, 0, size, size)
+      const first = g.getImageData(0, 0, size, size).data
+      let edge = 0, clear = 0
+      for (let y = 0; y < size; y += 1) {
+        for (let x = 0; x < size; x += 1) {
+          if (x > 1 && x < size - 2 && y > 1 && y < size - 2) continue
+          edge += 1
+          if (first[(y * size + x) * 4 + 3] < 16) clear += 1
+        }
+      }
+      if (clear >= edge * 0.9) return false
+    } catch (_) {}
     let dark = 0, total = 0
     for (let k = 0; k < Math.min(5, list.length); k += 1) {
       const frame = list[Math.round(k * (list.length - 1) / Math.max(1, Math.min(5, list.length) - 1))]
