@@ -141,3 +141,15 @@ test('the 特效 panel takes a project through its own material entry and export
   assert.match(brand, /setNovaflowAifxExportControlUnavailable\(button, context === "ai-sequence"\);/)
   assert.match(index, /<script src="\.\/aifx-spine-project\.js\?v=[^"]+"><\/script>/)
 })
+
+// Dylan 2026-11-29: the input row (底图 | 视频 | 风格) gets a 工程 slot of its own, optional, same look and drag-in
+test('the input row has an optional 工程 slot that takes a project (files, a folder, or its resource row) and can be cleared', () => {
+  assert.match(runtime, /slot\.innerHTML = '<span class="aifx-slot-plus"><\/span><span class="aifx-slot-name">工程<\/span>'/)
+  assert.match(runtime, /el\.hasAttribute\('data-project-slot'\) \? 'project'/)
+  assert.match(runtime, /if \(kind === 'project'\) \{\s*if \(!\(window\.NovaFlowAifxSpineProject && window\.NovaFlowAifxSpineProject\.isProjectFiles\(files\)\)\)/)
+  assert.match(runtime, /if \(layer \|\| entry\.kind !== 'project'\) throw new Error/)
+  assert.match(runtime, /const droppedFolder = \(transfer\) =>/)
+  assert.match(runtime, /off\.addEventListener\('click', guard\(async \(event\) => \{ if \(event\) event\.stopPropagation\(\); if \(!state\.isGenerating\) await clearSpineProject\(\) \}\)\)/)
+  // what the board plays with a project chosen is what 导出动画工程 writes
+  assert.match(runtime, /state\.resultFrames = candidate\.spinePreview/)
+})

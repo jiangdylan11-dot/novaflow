@@ -185,8 +185,8 @@
     const pictureW = input.picture ? input.picture.width : place.w * W
     const k = pictureW / Math.max(1, place.w * W)     // stage px -> picture px
     // the effect's extent over the whole clip, symmetric about the picture's centre
-    // (the brightest each spot gets over the clip; a few stray sparks far out do not stretch the canvas: the box holds
-    // 99.5% of the light, measured as light, not as pixel count)
+    // (the brightest each spot gets over the clip: every visible spark is inside - Dylan 2026-11-29: 整体特效要显示完整，
+    // 不能被切边)
     let hx = place.w * W / 2 * 1.08, hy = place.h * H / 2 * 1.08
     if (!input.whole) {
       const step = Math.max(1, Math.round(Math.min(W, H) / 256)), cols = Math.ceil(W / step), rows = Math.ceil(H / step)
@@ -197,8 +197,8 @@
       }
       const lit = []
       let total = 0
-      for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) { const v = peak[r * cols + q]; if (v > 24) { lit.push([Math.abs(q * step - cx), Math.abs(r * step - cy), v]); total += v } }
-      const reach = (axis) => { lit.sort((a, b) => a[axis] - b[axis]); let sum = 0; for (const p of lit) { sum += p[2]; if (sum >= total * 0.995) return p[axis] + step } return 0 }
+      for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) { const v = peak[r * cols + q]; if (v > 8) { lit.push([Math.abs(q * step - cx), Math.abs(r * step - cy), v]); total += v } }
+      const reach = (axis) => { lit.sort((a, b) => a[axis] - b[axis]); let sum = 0; for (const p of lit) { sum += p[2]; if (sum >= total) return p[axis] + step } return 0 }
       if (lit.length) { hx = Math.max(hx, reach(0)); hy = Math.max(hy, reach(1)) }
     }
     hx = Math.min(hx * 1.04, Math.max(cx, W - cx)); hy = Math.min(hy * 1.04, Math.max(cy, H - cy))
@@ -208,16 +208,36 @@
     const crop = { x: cx - hx, y: cy - hy, w: 2 * hx, h: 2 * hy }
     const fps = input.fps || MODEL_FPS, n = frames.length
     const period = spec.duration || (spec.keys[spec.keys.length - 1] || {}).time || 1
-    // the first frames of a generated clip are its build-up: a loop starts a little in, a one-shot at frame 0
-    let s0 = spec.loop ? Math.min(Math.round(n * 0.2), Math.max(0, n - 1 - period * fps)) : 0
-    const speed = Math.min(1, (n - 1 - s0) / Math.max(1e-6, period * fps))
-    const at = (t) => {
-      const q = s0 + t * fps * speed
-      let rgba = sample(frames, q)
-      const tail = (period * fps * speed) - t * fps * speed
-      if (spec.loop && tail < 4 && q - period * fps * speed >= 0) rgba = mix(rgba, sample(frames, q - period * fps * speed), 1 - tail / 4)
-      return rgba
+    // Every picture is ONE generated frame (the nearest one): a blend of two neighbours doubles the sparks and widens
+    // the glow, so blended and clean pictures alternated as a size jitter (Dylan 2026-11-29: 一直在放大缩小的抖).
+    // A one-shot starts at frame 0. A loop takes the window of the clip whose last frame comes back closest to its
+    // first (the first 15% of the clip is its build-up and is skipped), and only its last 2 frames fade into the start.
+    const span = period * fps
+    const speed = Math.min(1, (n - 1) / Math.max(1e-6, span))
+    const L = Math.max(1, Math.round(span * speed))
+    let s0 = 0
+    if (spec.loop) {
+      const from = Math.min(Math.round(n * 0.15), Math.max(0, n - 1 - L)), to = Math.max(from, n - 1 - L)
+      let best = Infinity
+      for (let s = from; s <= to; s++) { const d = frameDistance(frames[s], frames[s + L]); if (d < best) { best = d; s0 = s } }
     }
+    // which generated frame picture t takes (and, at a loop's seam, which one it fades into): the same for every layer.
+    // The model does not promise a clip whose end comes back to its start: the last FADE frames of the window fade
+    // into the frames just before its start, so the loop closes (the 特效 thread's mkproj at(t))
+    const FADE = 4
+    const pick = (t) => {
+      const q = Math.min(n - 1, Math.round(s0 + t * fps * speed)), tail = s0 + L - q
+      return spec.loop && tail <= FADE && tail > 0 && q - L >= 0 ? { q, other: q - L, w: 1 - tail / (FADE + 1) } : { q }
+    }
+    // a loop window whose effect keeps growing (or shrinking) is not a loop, whatever the fade: say so
+    let notLoop = false
+    if (spec.loop) {
+      const reachOf = (f) => { let far = 0; const st = Math.max(1, Math.round(W / 160)); for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) { const i = (y * W + x) * 4; if (Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]) > 60) far = Math.max(far, Math.abs(x - cx) / Math.max(1, hx) , Math.abs(y - cy) / Math.max(1, hy)) } return far }
+      const a = reachOf(frames[s0]), b = reachOf(frames[Math.min(n - 1, s0 + L)])
+      notLoop = Math.abs(b - a) > 0.12 * Math.max(a, b)
+    }
+    const takeFrom = (list) => (t) => { const p = pick(t); return p.other == null ? list[p.q].rgba : mix(list[p.q].rgba, list[p.other].rgba, p.w) }
+    const at = takeFrom(frames)
     const times = spec.names.map((name) => (spec.keys.find((key) => key.name === name) || { time: 0 }).time)
     const additive = spec.blend === 'additive'
     const out = spec.names.map((name, i) => {
@@ -226,7 +246,8 @@
       if (additive) keyBlack(rgba)
       return { name, path: spec.attachments[name].path, rgba, width: stored.width, height: stored.height }
     })
-    return { slot: slotName, spec, display, stored, frames: out, centre: { x: cx, y: cy }, crop, scale: k }
+    // stageAt(i): picture i as it was taken, at the generated stage's size (the board shows these, see previewFrames)
+    return { slot: slotName, spec, display, stored, frames: out, centre: { x: cx, y: cy }, crop, scale: k, stage: { w: W, h: H }, stageAt: (i) => at(times[i]), times, takeFrom, notLoop }
   }
   const even = (v) => Math.max(2, Math.round(v / 2) * 2)
   function readFrame(f) {
@@ -243,9 +264,15 @@
     if (t < 0.02 || a === b) return a
     return mix(a, b, t)
   }
+  // how different two frames look (every 7th pixel's light): picks the best loop window
+  function frameDistance(a, b) {
+    let sum = 0
+    for (let i = 0; i < a.rgba.length; i += 28) sum += Math.abs(a.rgba[i] - b.rgba[i]) + Math.abs(a.rgba[i + 1] - b.rgba[i + 1]) + Math.abs(a.rgba[i + 2] - b.rgba[i + 2])
+    return sum
+  }
   function mix(a, b, t) { const out = new Uint8ClampedArray(a.length); for (let i = 0; i < a.length; i++) out[i] = a[i] * (1 - t) + b[i] * t; return out }
   // area-averaged crop + resize (the output is smaller than the stage nearly always)
-  function cropScale(src, W, H, crop, ow, oh) {
+  function cropScale(src, W, H, crop, ow, oh, keepAlpha = false) {
     const out = new Uint8Array(ow * oh * 4), sx = crop.w / ow, sy = crop.h / oh
     for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) {
       const x0 = crop.x + x * sx, y0 = crop.y + y * sy
@@ -255,10 +282,13 @@
         n++
         if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue
         const i = (yy * W + xx) * 4
-        r += src[i]; g += src[i + 1]; b += src[i + 2]; a += src[i + 3]
+        // with its own alpha the colour is averaged as it shows (weighted by alpha)
+        const wa = keepAlpha ? src[i + 3] : 255
+        r += src[i] * wa; g += src[i + 1] * wa; b += src[i + 2] * wa; a += wa
       }
       const d = (y * ow + x) * 4
-      out[d] = r / n; out[d + 1] = g / n; out[d + 2] = b / n; out[d + 3] = 255
+      if (!keepAlpha) { out[d] = r / n / 255; out[d + 1] = g / n / 255; out[d + 2] = b / n / 255; out[d + 3] = 255; continue }
+      if (a > 0) { out[d] = r / a; out[d + 1] = g / a; out[d + 2] = b / a; out[d + 3] = a / n }
     }
     return out
   }
@@ -295,11 +325,77 @@
     })
     return { slot, added: true, bone: spec.bone, blend: 'additive', spec, display: built.display, stored: built.stored, frames, scale: k }
   }
+  /**
+   * A second layer of the same result (图里那层: what the effect does INSIDE the picture): its own slot <slot>_inner
+   * under the effect's slot, same bone, the same pictures picked at the same key times, the same crop. blend 'additive'
+   * = light on black (keyed like the effect), 'normal' = its own alpha. Pictures <folder><slot>_inner_NN.
+   */
+  function layerSlotFrames(project, built, layerFrames, options = {}) {
+    const suffix = options.suffix || 'inner', blend = options.blend === 'additive' ? 'additive' : 'normal'
+    const list = layerFrames.map(readFrame)
+    if (list.length < 1) return null
+    const spec = built.spec, { w: W, h: H } = built.stage
+    if (list[0].width !== W || list[0].height !== H) throw new Error('里层和特效层的尺寸不一样')
+    const take = built.takeFrom(list)
+    const folder = spec.paths[0].includes('/') ? spec.paths[0].slice(0, spec.paths[0].lastIndexOf('/') + 1) : ''
+    const slot = uniqueSlot(project, spec.slot + '_' + suffix)
+    const frames = spec.names.map((n, i) => {
+      const name = slot + '_' + String(i).padStart(2, '0')
+      let rgba = cropScale(take(built.times[i]), W, H, built.crop, built.stored.width, built.stored.height, blend === 'normal')
+      if (blend === 'additive') rgba = keyBlack(rgba)
+      return { name, path: folder + name, rgba, width: built.stored.width, height: built.stored.height }
+    })
+    return { slot, added: true, before: true, bone: spec.bone, blend, spec, display: built.display, stored: built.stored, frames, take }
+  }
   function uniqueSlot(project, name) {
     const used = new Set(project.json.slots.map((s) => s.name))
     let out = name, i = 2
     while (used.has(out)) out = name + i++
     return out
+  }
+
+  /**
+   * What the exported project plays, on the generated stage at 24 fps, so the board shows exactly that: each moment
+   * shows the picture keyed at or before it (the old project's own timing and loop), plus the 扫光 slot's light laid
+   * where the slot sits. Canvases of the stage size, light on black (the board lays them over the picture additively).
+   */
+  function previewFrames(built, sweep, inner, fps = MODEL_FPS) {
+    const spec = built.spec, keys = spec.keys.filter((k) => k.name)
+    const end = spec.loop ? spec.duration : Math.max(spec.duration, keys[keys.length - 1].time + 1 / fps)
+    const count = Math.max(1, Math.round(end * fps))
+    const { w: W, h: H } = built.stage
+    const cache = new Map(), out = [], inside = inner ? [] : null, innerCache = new Map()
+    const pictureAt = (t) => { let name = keys[0].name; for (const k of keys) if (k.time <= t + 1e-6) name = k.name; return spec.names.indexOf(name) }
+    const sweepCanvas = (i) => {
+      if (!sweep) return null
+      const f = sweep.frames[i], c = document.createElement('canvas'); c.width = f.width; c.height = f.height
+      c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(f.rgba), f.width, f.height), 0, 0)
+      return c
+    }
+    for (let j = 0; j < count; j++) {
+      const i = Math.max(0, pictureAt(j / fps))
+      if (!cache.has(i)) {
+        const c = document.createElement('canvas'); c.width = W; c.height = H
+        const g = c.getContext('2d')
+        const rgba = built.stageAt(i)
+        g.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer ? rgba : Uint8ClampedArray.from(rgba)), W, H), 0, 0)
+        const light = sweepCanvas(i)
+        if (light) { g.globalCompositeOperation = 'lighter'; g.drawImage(light, built.crop.x, built.crop.y, built.crop.w, built.crop.h); g.globalCompositeOperation = 'source-over' }
+        cache.set(i, c)
+      }
+      out.push(cache.get(i))
+      if (inner) {
+        // 图里那层 at the same picture, on the stage
+        if (!innerCache.has(i)) {
+          const c = document.createElement('canvas'); c.width = W; c.height = H
+          const rgba = inner.take(built.times[i])
+          c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer ? rgba : Uint8ClampedArray.from(rgba)), W, H), 0, 0)
+          innerCache.set(i, c)
+        }
+        inside.push(innerCache.get(i))
+      }
+    }
+    return { frames: out, inner: inside }
   }
 
   // ---- write -----------------------------------------------------------------------------------------------------
@@ -319,15 +415,16 @@
       for (const f of change.frames) replaced.set(f.path, f)
       if (change.added) {
         const spec = change.spec
+        // 图里那层 goes under the effect's slot, 扫光 over it
         const at = json.slots.findIndex((s) => s.name === spec.slot)
-        json.slots.splice(at + 1, 0, { name: change.slot, bone: change.bone, blend: change.blend })
+        json.slots.splice(change.before ? at : at + 1, 0, { name: change.slot, bone: change.bone, ...(change.blend && change.blend !== 'normal' ? { blend: change.blend } : {}) })
         const skin = skins.find((s) => s.name === 'default') || skins[0]
         skin.attachments[change.slot] = Object.fromEntries(change.frames.map((f) => [f.name, { path: f.path, width: change.display.width, height: change.display.height }]))
         const map = new Map(spec.names.map((n, i) => [n, change.frames[i].name]))
         const anim = json.animations[spec.animation]
         anim.slots = anim.slots || {}
         anim.slots[change.slot] = { attachment: spec.keys.map((key) => ({ ...(key.time ? { time: key.time } : {}), name: key.name == null ? null : map.get(key.name) || null })) }
-        sizes.push({ slot: change.slot, added: true, new: change.display })
+        sizes.push({ slot: change.slot, added: true, kind: change.before ? 'inner' : 'sweep', blend: change.blend, new: change.display })
       } else {
         for (const skin of skins) for (const [name, a] of Object.entries((skin.attachments || {})[change.slot] || {})) if (change.spec.attachments[name]) { a.width = change.display.width; a.height = change.display.height }
         sizes.push({ slot: change.slot, old: change.spec.display, new: change.display })
@@ -361,7 +458,7 @@
 
   /** One line per slot for the programmer: old → new display size. */
   function sizeReport(sizes) {
-    return sizes.map((s) => s.added ? `${s.slot}：新增扫光插槽 ${s.new.width}×${s.new.height}` : `${s.slot}：${s.old.width}×${s.old.height} → ${s.new.width}×${s.new.height}`).join('\n')
+    return sizes.map((s) => s.added ? `${s.slot}：新增${s.kind === 'inner' ? '图里那层插槽（' + (s.blend === 'additive' ? '叠加' : '正常混合') + '，在特效层下面）' : '扫光插槽'} ${s.new.width}×${s.new.height}` : `${s.slot}：${s.old.width}×${s.old.height} → ${s.new.width}×${s.new.height}`).join('\n')
   }
 
   // ---- without an old project --------------------------------------------------------------------------------------
@@ -427,12 +524,8 @@
     return 'Spine 工程 · ' + slots.length + ' 个序列 · ' + main.names.length + ' 帧 ' + main.duration.toFixed(2) + ' 秒' + (main.loop ? ' 循环' : '') + (main.blend === 'additive' ? ' 叠加' : '')
   }
 
-  /**
-   * 导出 Spine 工程 from the panel. host = { candidate, picture: {image, width, height, rgba}?, video: {width, height}?,
-   * project (old project or null), description, name, pickDirectory(), writeFile(dir, name, bytes), say(text) }.
-   * The old project's first sequence slot takes the effect; without one a fresh one-slot project is made.
-   */
-  async function exportFromPanel(host) {
+  // the project, the slot taking the effect, and the sweep slot - the same for the board and for the export
+  async function planFromPanel(host) {
     const candidate = host.candidate
     if (!candidate || !candidate.frames || !candidate.frames.length) throw new Error('先点开一个生成结果再导出 Spine 工程')
     const say = host.say || (() => {})
@@ -454,18 +547,37 @@
     } else {
       built = buildSlotFrames(project, target.slot, { frames, place: candidate.place, picture: host.picture })
     }
-    const changes = [built]
-    if (host.picture && host.picture.rgba && wantsSweep(host.description)) {
+    const inner = candidate.inner && candidate.inner.length ? layerSlotFrames(project, built, await Promise.all(candidate.inner.map((f) => host.loadFrame(f))), { blend: candidate.innerBlend }) : null
+    let sweep = null
+    // the effect already drawn on the picture (图里那层) leaves no room for a second, uncoordinated 扫光
+    if (host.picture && host.picture.rgba && wantsSweep(host.description) && !inner) {
       say('正在做扫光')
       await loadSweepCore()
-      changes.push(sweepSlotFrames(project, built, host.picture))
+      sweep = sweepSlotFrames(project, built, host.picture)
     }
-    const pick = await host.pickDirectory()
-    if (!pick || pick.canceled) return { canceled: true }
-    say('正在打包图集')
-    const result = await writeProject(project, changes, { write: (name, data) => host.writeFile(pick.dir, name, typeof data === 'string' ? new TextEncoder().encode(data) : data) })
-    return { canceled: false, dir: pick.dir, files: result.files, report: sizeReport(result.sizes), slot: built.slot, frames: built.frames.length, fresh: Boolean(project.fresh), version: project.version }
+    return { project, built, sweep, inner }
   }
 
-  return { MODEL_FPS, parseAtlas, isProjectFiles, readProject, regionRgba, sequenceSlots, buildSlotFrames, sweepSlotFrames, writeProject, sizeReport, keyBlack, defaultProject, thumbnail, describe, exportFromPanel, wantsSweep }
+  /** The board's frames for the selected result: what 导出动画工程 will write, played at 24 fps. */
+  async function previewFromPanel(host) {
+    const plan = await planFromPanel(host)
+    return previewFrames(plan.built, plan.sweep, plan.inner)
+  }
+
+  /**
+   * 导出 Spine 工程 from the panel. host = { candidate, picture: {width, height, rgba}?, video: {width, height}?,
+   * project (old project or null), description, name, version, loadFrame(frame), pickDirectory(), writeFile(dir, name,
+   * bytes), say(text) }. The old project's first additive sequence slot takes the effect; without one a fresh one-slot
+   * project is made.
+   */
+  async function exportFromPanel(host) {
+    const { project, built, sweep, inner } = await planFromPanel(host)
+    const pick = await host.pickDirectory()
+    if (!pick || pick.canceled) return { canceled: true }
+    ;(host.say || (() => {}))('正在打包图集')
+    const result = await writeProject(project, [built, inner, sweep], { write: (name, data) => host.writeFile(pick.dir, name, typeof data === 'string' ? new TextEncoder().encode(data) : data) })
+    return { canceled: false, dir: pick.dir, files: result.files, report: sizeReport(result.sizes), slot: built.slot, frames: built.frames.length, fresh: Boolean(project.fresh), version: project.version, notLoop: built.notLoop }
+  }
+
+  return { MODEL_FPS, parseAtlas, isProjectFiles, readProject, regionRgba, sequenceSlots, buildSlotFrames, sweepSlotFrames, layerSlotFrames, writeProject, sizeReport, keyBlack, previewFrames, defaultProject, thumbnail, describe, exportFromPanel, previewFromPanel, wantsSweep }
 })

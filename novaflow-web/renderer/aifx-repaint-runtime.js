@@ -3723,6 +3723,8 @@
           syncPreviewMode()
           refreshUi()
           drawPreview()
+          // 放了旧工程：一出结果画板就按工程的帧数和循环播
+          void spinePreview().catch((error) => console.warn('[Foart aifx] Spine project preview', error))
         }
         renderCandidates()
         void saveCandidateToWarehouse(candidate)
@@ -3909,6 +3911,8 @@
     if (!state.isGenerating) await restoreRecipe(candidate.recipe)
     refreshUi()
     drawPreview()
+    if (candidate.rawInner) candidate.inner = candidate.rawInner
+    await spinePreview().catch((error) => console.warn('[Foart aifx] Spine project preview', error))
   }
 
   const renderCandidates = () => {
@@ -4799,8 +4803,55 @@
         slot.after(templateSlot)
       }
     }
+    // 最后一格「工程」（选填）：旧游戏的 Spine 工程，导出动画工程时照它的插槽、帧数、时间和命名；画板也按它播
+    if (board) renderProjectSlot(board)
     put(state.refs.materialStatus, 'textContent', materialStatusText() || assignmentText(materialAssignment()))
     put(state.refs.styleZone, 'hidden', materialCount() >= MAX_MATERIALS)
+  }
+  const renderProjectSlot = (board) => {
+    const entry = state.spineProject && state.resources.includes(state.spineProject) ? state.spineProject : null
+    const key = entry ? entry.id : 'empty'
+    let slot = board.querySelector('[data-project-slot]')
+    // 最后一格：在「风格」后面
+    const last = board.querySelector('[data-style-zone]') || board.lastElementChild
+    if (slot && slot.getAttribute('data-project-slot') === key && slot.previousElementSibling === last) return
+    if (slot) slot.remove()
+    slot = document.createElement('div')
+    slot.setAttribute('data-project-slot', key)
+    if (entry) {
+      slot.className = 'aifx-material-tile aifx-project-tile'
+      slot.title = entry.name + '（' + entry.meta + '）：导出动画工程时照这个工程的插槽、帧数、时间和命名；点 × 拿掉，导出就按描述新建'
+      if (entry.thumb) slot.appendChild(entry.thumb.cloneNode ? cloneThumb(entry.thumb) : entry.thumb)
+      const label = document.createElement('div')
+      label.className = 'aifx-material-tile-label'
+      const kind = document.createElement('span')
+      kind.className = 'aifx-material-tile-index'
+      kind.append(kindChip('project'), document.createTextNode(entry.name))
+      label.appendChild(kind)
+      const off = document.createElement('button')
+      off.type = 'button'
+      off.className = 'aifx-material-remove'
+      off.textContent = '×'
+      off.title = '不照这个工程导出（它还留在右侧资源列表里）'
+      off.setAttribute('aria-label', off.title)
+      off.addEventListener('click', guard(async (event) => { if (event) event.stopPropagation(); if (!state.isGenerating) await clearSpineProject() }))
+      slot.append(label, off)
+    } else {
+      slot.setAttribute('role', 'button')
+      slot.className = 'nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add aifx-slot-add'
+      slot.setAttribute('data-nf-upload-dropzone', '1')
+      slot.title = '可以不放。放旧游戏的 Spine 工程（.json + .atlas + 图集图片一起选，或拖整个文件夹进来）：导出动画工程时照它的插槽、帧数、时间和命名'
+      slot.innerHTML = '<span class="aifx-slot-plus"></span><span class="aifx-slot-name">工程</span>'
+      slot.addEventListener('click', () => { if (!state.isGenerating) state.refs.templateInput?.click() })
+    }
+    if (last && last.parentElement === board) last.after(slot)
+    else board.appendChild(slot)
+  }
+  const cloneThumb = (thumb) => {
+    if (!(thumb instanceof HTMLCanvasElement)) return thumb.cloneNode(true)
+    const copy = thumb.cloneNode(false)
+    copy.getContext('2d').drawImage(thumb, 0, 0)
+    return copy
   }
 
   const guard = (handler) => async (event) => {
@@ -5078,6 +5129,7 @@
   }
   const removeResource = (id) => {
     if (state.isGenerating) return
+    if (state.spineProject && state.spineProject.id === id) { state.resources = state.resources.filter((entry) => entry.id !== id); clearSpineProject(); return }
     if (id === state.activeResource) { stopPlayback(); clearTemplate(); return }
     state.resources = state.resources.filter((entry) => entry.id !== id)
     refreshUi()
@@ -5534,9 +5586,9 @@
   // 底图 / 视频 / 风格三种格子都接两样东西：电脑里拖来的文件，和右侧资源列表里拖来的一条。放错类型说清楚该放哪。
   const RESOURCE_DRAG = 'application/x-foart-aifx-resource'
   const slotAt = (target) => {
-    const el = target instanceof Element ? target.closest('[data-source-slot], [data-template-slot], [data-style-zone], [data-material-tile]') : null
+    const el = target instanceof Element ? target.closest('[data-source-slot], [data-template-slot], [data-project-slot], [data-style-zone], [data-material-tile]') : null
     if (!el) return null
-    return { el, kind: el.hasAttribute('data-source-slot') ? 'source' : el.hasAttribute('data-template-slot') ? 'template' : 'style' }
+    return { el, kind: el.hasAttribute('data-source-slot') ? 'source' : el.hasAttribute('data-template-slot') ? 'template' : el.hasAttribute('data-project-slot') ? 'project' : 'style' }
   }
   const isVideoLike = (files) => {
     if (firstFileOf(files, CLIP_TYPES) || firstFileOf(files, ANIMATED_IMAGE_TYPES)) return true
@@ -5550,6 +5602,10 @@
       return adoptReferences(files)
     }
     if (kind === 'template') return adoptIconTemplateFiles(files)
+    if (kind === 'project') {
+      if (!(window.NovaFlowAifxSpineProject && window.NovaFlowAifxSpineProject.isProjectFiles(files))) throw new Error('AI 特效：「工程」格要一个 Spine 工程：.json、.atlas 和图集图片一起拖进来（或拖整个工程文件夹）')
+      return adoptSpineProject(files)
+    }
     const wanted = state.mode
     if (wanted === 'picture') {
       if (isVideoLike(files)) throw new Error('AI 特效：「底图」格要一张图片；视频请先点上面的「视频加特效」或「特效换风格」再放')
@@ -5577,6 +5633,11 @@
       if (layer || entry.kind !== 'icon') throw new Error('AI 特效：「风格」格要图片')
       return adoptReferences([entry.file])
     }
+    if (kind === 'project') {
+      if (layer || entry.kind !== 'project') throw new Error('AI 特效：「工程」格要右侧资源列表里带「工程」小标的那一行')
+      return useSpineProject(entry)
+    }
+    if (entry.kind === 'project') throw new Error('AI 特效：Spine 工程请放到最后的「工程」格')
     if (kind === 'template') {
       if (layer) return setIconUserTemplate(await layerBlob(layer), layerName())
       if (entry.kind === 'icon') throw new Error('AI 特效：「视频」格要一段特效视频，不是图片')
@@ -5595,6 +5656,18 @@
     await activateResource(entry.id)
     if (state.mode !== wanted) setMode(wanted)
     return undefined
+  }
+  // 拖进来的是一个文件夹（Spine 工程常常就是一个文件夹）：把里面的文件读出来；不是文件夹就是 null
+  const droppedFolder = (transfer) => {
+    const entries = Array.from(transfer && transfer.items || []).map((item) => (item.kind === 'file' && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null)).filter(Boolean)
+    if (!entries.some((entry) => entry.isDirectory)) return null
+    const read = async (entry) => {
+      if (entry.isFile) return [await new Promise((resolve, reject) => entry.file(resolve, reject))]
+      const reader = entry.createReader(), all = []
+      for (;;) { const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject)); if (!batch.length) break; all.push(...batch) }
+      return (await Promise.all(all.map(read))).flat()
+    }
+    return Promise.all(entries.map(read)).then((lists) => lists.flat())
   }
   const wireSlotDrops = (board) => {
     if (!board) return
@@ -5615,7 +5688,8 @@
       light(null)
       if (!slot || !carries(event) || state.isGenerating) return
       const raw = event.dataTransfer.getData(RESOURCE_DRAG)
-      const files = Array.from(event.dataTransfer.files || [])
+      const folder = droppedFolder(event.dataTransfer)
+      const files = folder ? await folder : Array.from(event.dataTransfer.files || [])
       // 风格上传框自己已经接了文件；这里只补它不认的「资源列表里拖来的一条」
       if (!raw && slot.el.hasAttribute('data-style-zone')) return
       event.preventDefault()
@@ -6113,16 +6187,11 @@
     resourcesKey = ''
     setStatus('导出 Spine 工程时照这个工程', window.NovaFlowAifxSpineProject.describe(entry.project))
     refreshUi()
+    return spinePreview()
   }
-  const exportSpineProject = async (options = {}) => {
-    const P = window.NovaFlowAifxSpineProject
-    if (!P) throw new Error('AI 特效：Spine 工程模块没有加载')
-    const candidate = state.candidates[state.selectedCandidate]
-    if (!candidate || !state.result) throw new Error('AI 特效：先点开一个生成结果再导出 Spine 工程')
-    const api = exportApi()
-    if (typeof api.pickDirectory !== 'function') throw new Error('AI 特效：导出仅支持桌面版')
+  // 导出和画板用同一份：这一版结果、新图（按原图像素，1 倍图 → 1 倍工程）、旧工程、描述
+  const spineHost = (candidate, options = {}) => {
     const icon = state.icon
-    // 图片按原图的像素算（1 倍图 → 1 倍工程）；扫光用整张原图主体
     let picture = null
     if (icon && !state.motion) {
       const w = Math.round(icon.src ? icon.src.sw : icon.image.naturalWidth), h = Math.round(icon.src ? icon.src.sh : icon.image.naturalHeight)
@@ -6131,16 +6200,58 @@
       picture = { width: w, height: h, rgba: new Uint8Array(canvas.getContext('2d').getImageData(0, 0, w, h).data.buffer) }
     }
     const project = state.spineProject && state.resources.includes(state.spineProject) ? state.spineProject.project : null
-    const result = await P.exportFromPanel({
-      candidate, picture, video: state.motion && state.source ? { width: state.source.width, height: state.source.height } : null,
+    // 图里那层（candidate.inner）在画板预览时会换成按工程时间排的那份，导出要用生成出来的原样
+    const raw = candidate && candidate.rawInner ? { ...candidate, inner: candidate.rawInner } : candidate
+    return {
+      candidate: raw, picture, video: state.motion && state.source ? { width: state.source.width, height: state.source.height } : null,
       project, description: state.supplement, name: options.name || (icon && icon.fileName) || (state.source && state.source.fileName) || 'effect', version: options.version,
       loadFrame: (frame) => (typeof frame === 'string' ? CLIENT().loadImage(frame) : frame),
+    }
+  }
+  // 选了旧工程：画板放的就是导出的工程——旧工程的帧数、关键帧时间和循环，描述里要扫光就连扫光一起（画板 = 导出）
+  const spinePreview = async () => {
+    const P = window.NovaFlowAifxSpineProject
+    const candidate = state.candidates[state.selectedCandidate]
+    if (!P || !candidate || !state.result || state.motion || !state.icon || !(state.spineProject && state.resources.includes(state.spineProject))) return
+    const key = state.spineProject.id + '|' + (P.wantsSweep(state.supplement) ? 1 : 0)
+    if (candidate.spinePreviewKey !== key) {
+      if (candidate.inner && !candidate.rawInner) candidate.rawInner = candidate.inner
+      candidate.spinePreview = await P.previewFromPanel(spineHost(candidate))
+      candidate.spinePreviewKey = key
+    }
+    if (state.candidates[state.selectedCandidate] !== candidate) return
+    // 画板按帧序号取图里那层：它跟着特效层一起换成工程的时间
+    if (candidate.spinePreview.inner) candidate.inner = candidate.spinePreview.inner
+    state.resultFrames = candidate.spinePreview.frames
+    state.playhead = 0
+    refreshUi()
+    drawPreview()
+  }
+  const clearSpineProject = async () => {
+    state.spineProject = null
+    resourcesKey = ''
+    // 画板回到这一版结果本来的样子
+    if (state.candidates[state.selectedCandidate] && state.result) await selectCandidate(state.selectedCandidate)
+    else refreshUi()
+  }
+  const exportSpineProject = async (options = {}) => {
+    const P = window.NovaFlowAifxSpineProject
+    if (!P) throw new Error('AI 特效：Spine 工程模块没有加载')
+    const candidate = state.candidates[state.selectedCandidate]
+    if (!candidate || !state.result) throw new Error('AI 特效：先点开一个生成结果再导出 Spine 工程')
+    const api = exportApi()
+    if (typeof api.pickDirectory !== 'function') throw new Error('AI 特效：导出仅支持桌面版')
+    await spinePreview()
+    const host = spineHost(candidate, options)
+    const project = host.project
+    const result = await P.exportFromPanel({
+      ...host,
       pickDirectory: () => api.pickDirectory(),
       writeFile: async (dir, fileName, bytes) => { const written = await api.writeBinaryFile({ dir, fileName, bytes }); if (written && written.ok === false) throw new Error(String(written.error || ('AI 特效：写入 ' + fileName + ' 失败'))) },
       say: (text) => setStatus('导出中', text),
     })
     if (result.canceled) return result
-    setStatus('完成', '已导出 Spine 工程（' + result.files.join('、') + '）到 ' + result.dir + '。' + (project ? '插槽、帧数、时间、命名和 Spine ' + project.version + ' 版本照「' + project.name + '」。' : 'Spine ' + result.version + '。') + '尺寸：' + result.report.split('\n').join('；'))
+    setStatus('完成', '已导出 Spine 工程（' + result.files.join('、') + '）到 ' + result.dir + '。' + (project ? '插槽、帧数、时间、命名和 Spine ' + project.version + ' 版本照「' + project.name + '」。' : 'Spine ' + result.version + '。') + '尺寸：' + result.report.split('\n').join('；') + (result.notLoop ? '。注意：这一版特效在变大或变小，不是循环，接缝处只做了淡入淡出，建议重新生成一版' : ''))
     return { canceled: false, dir: result.dir, count: result.frames, spine: true, report: result.report }
   }
 
@@ -6267,7 +6378,9 @@
         if (!event.dataTransfer?.files?.length) return
         event.preventDefault()
         if (state.isGenerating) return
-        await adoptTemplateFiles(event.dataTransfer.files)
+        // 一个 Spine 工程文件夹拖进资源列表：读出里面的文件
+        const folder = droppedFolder(event.dataTransfer), files = Array.from(event.dataTransfer.files)
+        await adoptTemplateFiles(folder ? await folder : files)
       }))
     }
     refs.library = root.querySelector('[data-library]')
