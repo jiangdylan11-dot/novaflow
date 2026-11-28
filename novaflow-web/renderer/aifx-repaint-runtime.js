@@ -5221,8 +5221,9 @@
   /** 图片加特效的画面：模型直接生成时按图的长宽来（长条的信息栏给宽画面，不然在方画面里只有一小条）。 */
   const iconStage = (icon = state.icon) => {
     if (!iconKeeps(icon)) return { w: 640, h: 640 }
+    // 只有很长的条（信息栏那种）才用宽 / 高画面；一般的按钮用方画面，上下才有地方给往上窜的火
     const aspect = icon.w / Math.max(1, icon.h)
-    return aspect >= 1.6 ? { w: 1280, h: 640 } : aspect <= 0.625 ? { w: 640, h: 1280 } : { w: 896, h: 896 }
+    return aspect >= 3 ? { w: 1280, h: 640 } : aspect <= 1 / 3 ? { w: 640, h: 1280 } : { w: 896, h: 896 }
   }
   const iconPlacement = () => {
     const icon = state.icon

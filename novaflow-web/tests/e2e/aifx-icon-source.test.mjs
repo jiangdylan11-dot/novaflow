@@ -586,7 +586,7 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   assert.ok(runtime.includes(": { route: 'keep', id: 'keep' }"))
   assert.ok(runtime.includes("if (pick.route === 'keep') return buildIconStill(icon)"))
   // the stage follows the picture: a long bar gets a wide stage
-  assert.ok(runtime.includes("return aspect >= 1.6 ? { w: 1280, h: 640 } : aspect <= 0.625 ? { w: 640, h: 1280 } : { w: 896, h: 896 }"))
+  assert.ok(runtime.includes("return aspect >= 3 ? { w: 1280, h: 640 } : aspect <= 1 / 3 ? { w: 640, h: 1280 } : { w: 896, h: 896 }"))
   const from = runtime.indexOf('  const stillPrompt = '), to = runtime.indexOf('  /** 生成时给工作流的额外设置')
   const stillPrompt = new Function('state', runtime.slice(from, to) + '; return stillPrompt')({ lifecycle: 'loop' })
   const text = stillPrompt('thin cyan flames burn along the border')
