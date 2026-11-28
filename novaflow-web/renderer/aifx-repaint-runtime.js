@@ -5234,9 +5234,17 @@
   const ICON_LAYERED = /缠|环绕|盘绕|盘旋|围绕|围着|绕着|绕身|绕圈|绕到|旋绕|穿过|穿透|前后|裹住|包住|wrap|coil|orbit|encircl|circling|winds? around|through (?:it|the)/i
   const ICON_OUTLINED = /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框|轮廓|描边|勾边|贴着?边|along (?:the|its) (?:border|edge|outline|frame|rim)|border|outline/i
   const iconNeedsPicture = (text) => { const say = String(text || ''); return ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) }
-  // 视频加特效同一条规则：默认不带角色。要带角色的两种：有前后层；或者特效得跟着角色的身体、手、武器走（不看动作跟不上）
+  // 视频加特效（人物施法）：2026-11-28 用户看了对比：「对于人物施法的，还是带角色更准确一点」。
+  // 所以默认带角色（起手、位置、前后都跟着角色）。只有两种不带：话里写明特效是盖在 / 叠加在身上的（要用叠加模式，
+  // 带角色做会留残影）；或者写明在脚下、身后的（完整的一层垫在下面，不用挖）。有前后层、要跟着身体或武器走的，照旧带角色。
   const MOTION_FOLLOWS = /跟着|跟随|随着|顺着|沿着|从(?:手|掌|指|嘴|口|眼|法杖|武器|剑|刀|弓)|手里|手上|掌心|follow|along (?:its|the|his|her) |from (?:its|the|his|her) (?:hands?|palms?|fingers?|mouth|eyes?|staff|weapon|sword|blade|bow)/i
-  const motionNeedsSubject = (text) => { const say = String(text || ''); return ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || MOTION_FOLLOWS.test(say) }
+  const MOTION_ON_BODY = /叠加|盖在|盖住|覆盖|罩住|笼罩|附在|附着|身上|全身|on (?:the|its|his|her) (?:character|hero|body|figure)|over (?:the|its|his|her) (?:whole |entire )?(?:character|hero|body|figure)|covers? (?:the|its|his|her)|additive|overlay/i
+  const motionNeedsSubject = (text) => {
+    const say = String(text || '')
+    if (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || MOTION_FOLLOWS.test(say)) return true
+    return !(MOTION_ON_BODY.test(say) || MOTION_UNDER.test(say))
+  }
+  const MOTION_UNDER = /背后|身后|后面|后方|底下|下方|下面|脚下|脚底|垫在|behind|under|beneath|below|back of|at (?:its|his|her|the) feet/i
   // 摆明在图下面 / 背后的：画板上先画特效、再把图盖上去看
   const ICON_UNDER = /背后|身后|后面|后方|底下|下方|下面|脚下|垫在|behind|under|beneath|below|back of/i
 

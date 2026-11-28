@@ -632,16 +632,21 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.ok(runtime.includes('if (shown && shown.under) {'))
 })
 
-test('a character skill is also made WITHOUT the character by default; the character is shown only for layered effects or ones that follow its body', () => {
-  // 2026-11-28 用户：人物技能也不能带是最好的，叠加在人身上的需要叠加；需要挖的遮罩一定要对得准
+test('a character skill is made WITH the character by default; without it only when the effect is said to sit on the body or under / behind it', () => {
+  // 2026-11-28 用户：人物技能叠加在人身上的需要叠加（不带角色）；看了对比又说「对于人物施法的，还是带角色更准确一点」
   const from = runtime.indexOf('  const ICON_LAYERED = '), to = runtime.indexOf('  /** 自己选了效果库动作')
   const needs = new Function(runtime.slice(from, to) + '; return motionNeedsSubject')()
-  assert.equal(needs('紫色雷电劈在角色身上'), false)
-  assert.equal(needs('脚下升起金色法阵'), false)
-  assert.equal(needs('purple lightning strikes down on the character and bursts into sparks'), false)
+  // casting: with the character
+  assert.equal(needs('施法时一团火球从手里飞出去'), true)
+  assert.equal(needs('角色结印，放出一道冲击波'), true)
   assert.equal(needs('水龙缠绕着角色盘旋而上'), true)
   assert.equal(needs('火焰跟着角色后空翻旋转'), true)
-  assert.equal(needs('从手里射出一道光'), true)
+  assert.equal(needs('雷电缠在身上'), true)
+  // on the body (additive) or under / behind it: without the character
+  assert.equal(needs('紫色雷电劈在角色身上'), false)
+  assert.equal(needs('一层金光叠加在角色上'), false)
+  assert.equal(needs('脚下升起金色法阵'), false)
+  assert.equal(needs('purple lightning strikes down on the character and crackles over its whole body'), false)
   // the bare clip is black, nothing is cut out of the result, and the prompt does not hand the character to the model
   assert.ok(runtime.includes('if (flat && bare && !keepLook) {'))
   assert.ok(runtime.includes("if (!lifted && state.motion && state.motion.backdrop && !state.motion.bare && place && !skillShowsSubject(state.supplement)) {"))
