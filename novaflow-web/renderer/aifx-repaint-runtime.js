@@ -2373,7 +2373,7 @@
    * 按那一帧去掉角色，再把这帧特效摆到那个时间。返回按 shown 的时间排好的特效帧（没有的时刻是 null）。
    * 角色身上那些细的残留（轮廓线、尾巴尖）一并去掉；成块的、和角色不一样的才算特效。
    */
-  const liftEffect = (frames, shown) => {
+  const liftEffect = (frames, shown, { relit = false } = {}) => {
     const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
     if (!first || !shown || !shown.length) return null
     const W = first.naturalWidth || first.width, H = first.naturalHeight || first.height
@@ -2459,7 +2459,16 @@
       const differ = new Uint8Array(size)
       for (let i = 0; i < size; i += 1) {
         const at = i * 4
-        differ[i] = Math.hypot(mine[at] - other[at], mine[at + 1] - other[at + 1], mine[at + 2] - other[at + 2]) > 70 ? 1 : 0
+        let apart = Math.hypot(mine[at] - other[at], mine[at + 1] - other[at + 1], mine[at + 2] - other[at + 2]) > 70
+        if (apart && relit) {
+          // 静止的图：模型常把图上的字、宝石照亮一点（同一个颜色，只是更亮）。那还是图本身，不是特效
+          const a = Math.hypot(mine[at], mine[at + 1], mine[at + 2]), b = Math.hypot(other[at], other[at + 1], other[at + 2])
+          if (b > 45 && a > b * 0.6 && a < b * 1.45) {
+            const cos = (mine[at] * other[at] + mine[at + 1] * other[at + 1] + mine[at + 2] * other[at + 2]) / (a * b)
+            if (cos > 0.975) apart = false
+          }
+        }
+        differ[i] = apart ? 1 : 0
       }
       // 成块的才算特效：先腐蚀掉细的，再长回来（只在本来就不一样的地方长）
       const core = Math.max(2, Math.round(w * 0.009))
@@ -3568,7 +3577,7 @@
           durationSec: stageDuration,
           steps: AIFX_STEPS,
           seed,
-          ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText, styled: Boolean(attribute) || references.length > 0 }),
+          ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText, styled: Boolean(attribute) || references.length > 0, attribute, pictures: referencePicture ? references.length : 0 }),
           ...motionWorkflowOverrides({ english: supplementEnglish || supplementText, attribute, pictures: referencePicture ? references.length : 0 }),
         })
         stageLabel = passLabel(2)
@@ -3580,6 +3589,20 @@
         for (const url of result.frames) {
           frames.push(await client.loadImage(url))
           setProgress(0.9 + 0.1 * frames.length / Math.max(1, result.frames.length))
+        }
+        if (state.icon && state.icon.pick && state.icon.pick.route === 'keep' && state.icon.shown && frames.length) {
+          // 模型是照着这张图画的：把图从每一帧里去掉，只留特效（图是静止的，每一帧都对着同一张）
+          setStatus('生成中', '把图从结果里去掉，只留特效')
+          try {
+            const still = state.icon.shown
+            const only = liftEffect(frames, frames.map(() => still), { relit: true })
+            if (only) {
+              const kept = only.map((frame, index) => frame || frames[index])
+              frames.length = 0
+              frames.push(...kept)
+              lifted = true
+            }
+          } catch (error) { console.warn('[Foart aifx] lift failed', error) }
         }
         if (state.motion && frames.length) {
           // 2026-11-27 用户：遮罩错帧。模型只出固定档位的帧数（22 / 39 / 56 / 73），每一帧对应动作视频里按 24 帧/秒数的那一帧；
@@ -5193,12 +5216,21 @@
   const ICON_BASE_SCALE = 0.6
   const REACH_CHOICES = [[0.8, '紧贴'], [0.6, '标准'], [0.4, '宽'], [0.28, '很宽']]
   const reachShare = () => clamp(Number(state.reach) || ICON_BASE_SCALE, 0.2, 0.9)
+  /** 自己选了效果库动作 / 放了特效视频 / 精调过的，还走老的 640 方画面；其余的由模型直接生成。 */
+  const iconKeeps = (icon) => !!icon && !icon.choice
+  /** 图片加特效的画面：模型直接生成时按图的长宽来（长条的信息栏给宽画面，不然在方画面里只有一小条）。 */
+  const iconStage = (icon = state.icon) => {
+    if (!iconKeeps(icon)) return { w: 640, h: 640 }
+    const aspect = icon.w / Math.max(1, icon.h)
+    return aspect >= 1.6 ? { w: 1280, h: 640 } : aspect <= 0.625 ? { w: 640, h: 1280 } : { w: 896, h: 896 }
+  }
   const iconPlacement = () => {
     const icon = state.icon
     if (!icon) return null
-    const fit = Math.min(640 / icon.w, 640 / icon.h) * reachShare()
+    const stage = iconStage(icon)
+    const fit = Math.min(stage.w / icon.w, stage.h / icon.h) * reachShare()
     const w = icon.w * fit, h = icon.h * fit
-    return { x: (640 - w) / 2 / 640, y: (640 - h) / 2 / 640, w: w / 640, h: h / 640 }
+    return { x: (stage.w - w) / 2 / stage.w, y: (stage.h - h) / 2 / stage.h, w: w / stage.w, h: h / stage.h }
   }
 
   /** 按现在的一句话（和手动选的动作）把内部模板做出来；一句话没变就不重做。 */
@@ -5210,12 +5242,16 @@
     // 在模板制作里精调过的动作排在前面：选它就用精调的那份，不再按一句话重挑
     const own = icon.choice === ICON_TUNED || icon.choice === ICON_USER
     const tuned = own ? icon.cache[icon.choice] : null
-    const pick = tuned ? { route: 'lib', id: tuned.id, tuned: true, user: icon.choice === ICON_USER } : pickIconMotion(state.supplement, own ? '' : icon.choice)
+    const pick = tuned ? { route: 'lib', id: tuned.id, tuned: true, user: icon.choice === ICON_USER }
+      : icon.choice ? pickIconMotion(state.supplement, icon.choice)
+      : { route: 'keep', id: 'keep' }
     const key = (tuned ? icon.choice : pick.route + ':' + pick.id) + '@' + reachShare()
     if (icon.builtKey === key && state.source) return
     // 同一张图同一个动作做过一次就留着：在资源列表里切回来不用再等
     const made = icon.cache[key] || (icon.cache[key] = await buildIconTemplate(icon, pick))
     await adoptSource(made.blob, made.name, { keepIcon: true })
+    // 模型直接生成的这一路：给它看的就是这一帧（黑底上的图），事后拿它把图从结果里去掉
+    icon.shown = pick.route === 'keep' ? made.canvas || null : null
     const ai = made.ai
     const shapes = SHAPES()
     if (ai.archetype && shapes && shapes.ARCHETYPES[ai.archetype]) { state.shapeArchetype = ai.archetype; state.shapeAuto = shapes.ARCHETYPES[ai.archetype].label }
@@ -5251,7 +5287,37 @@
     return 'irregular flat'
   }
 
+  const KEEP_FRAMES = 39
+  /** 模型直接生成时给它看的片子：这张图原样摆在黑底上，一动不动。 */
+  const buildIconStill = async (icon) => {
+    setStatus('准备图片', '把这张图摆好，交给模型照着它做特效。')
+    const stage = iconStage(icon), place = iconPlacement()
+    const canvas = document.createElement('canvas')
+    canvas.width = stage.w
+    canvas.height = stage.h
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    context.fillStyle = '#000'
+    context.fillRect(0, 0, stage.w, stage.h)
+    context.imageSmoothingEnabled = true
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(icon.cut || icon.image, place.x * stage.w, place.y * stage.h, place.w * stage.w, place.h * stage.h)
+    let blob = null
+    try {
+      const encoder = window.NovaFlowFxMp4
+      if (encoder && await encoder.supported(stage.w, stage.h, MODEL_FPS)) {
+        const pixels = context.getImageData(0, 0, stage.w, stage.h).data
+        const bytes = await encoder.encode({ width: stage.w, height: stage.h, fps: MODEL_FPS, count: KEEP_FRAMES, frameAt: async () => pixels })
+        blob = new Blob([bytes], { type: 'video/mp4' })
+      }
+    } catch (error) { console.warn('[Foart aifx] still clip failed, recording instead', error) }
+    const ext = blob ? 'mp4' : 'webm'
+    if (!blob) blob = await recordClip(Array.from({ length: KEEP_FRAMES }, () => canvas), stage.w, stage.h, MODEL_FPS)
+    const stem = asciiPart(String(icon.fileName || '').replace(/\.[a-z0-9]+$/i, '')) || 'icon'
+    return { blob, name: stem + '_still.' + ext, ai: {}, canvas }
+  }
+
   const buildIconTemplate = async (icon, pick) => {
+    if (pick.route === 'keep') return buildIconStill(icon)
     const FX = window.NovaFlowFxMaker, UI = window.NovaFlowFxMakerUI
     setStatus('准备图标的特效动作', pick.route === 'draw' ? '效果库里没有对上的，按这句话直接画。' : '按图标轮廓摆好：' + FX.effectOf(pick.id).label)
     const project = FX.defaultProject()
@@ -5671,7 +5737,7 @@
       '',
       'retention_analysis: <Video 1>: fully_preserved - <Subject 1>, its look, its motion and its timing, the framing, the fixed camera and the pure black background are kept; only the visual effect is added.',
       '',
-      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. <Subject 1> stays where it is and performs exactly the same motion as in <Video 1>, at the same speed, until the last frame. In time with its move the effect plays out: ' + say + '.' + look + ' The effect is loose VFX matter (energy, light, water, fire, sparks, shards, smoke) and is never a second copy of <Subject 1>. The effect is compact and stays in the middle of the frame: even at its biggest it leaves at least a fifth of the frame as empty black above it, below it and on both sides, and nothing is cut off by the edges of the frame. When the effect is over it breaks up and clears, and only <Subject 1> remains on the pure black screen.',
+      'detailed_description: The target video is in a 2D cel-shaded game VFX style on a pure flat black background. [Shot 1] A fixed camera. <Subject 1> stays where it is and performs exactly the same motion as in <Video 1>, at the same speed, until the last frame. In time with its move the effect plays out: ' + say + '.' + look + ' The effect is loose VFX matter (energy, light, water, fire, sparks, shards, smoke) and is never a second copy of <Subject 1>. No written text, letters, numbers or captions appear anywhere in the effect. The effect is compact and stays in the middle of the frame: even at its biggest it leaves at least a fifth of the frame as empty black above it, below it and on both sides, and nothing is cut off by the edges of the frame. When the effect is over it breaks up and clears, and only <Subject 1> remains on the pure black screen.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -5777,10 +5843,39 @@
     return icon.mainColour ? ', glowing in vivid ' + icon.mainColour + ' light' : ''
   }
 
+  /** 一张静止的图：图原样留着不动，特效加在它周围 / 身后 / 身上，谁挡谁由模型画。 */
+  const stillPrompt = (english, { material = '', pictures = 0 } = {}) => {
+    const say = String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing light effect around it'
+    const names = Array.from({ length: Math.max(0, Math.min(4, pictures)) }, (_, index) => '<Picture ' + (index + 1) + '>')
+    const look = names.length
+      ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
+      : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
+    const loop = state.lifecycle === 'loop' ? ' The effect keeps going as a seamless loop.' : ''
+    return [
+      'subject_definitions: (<Subject 1> is the game art element in <Video 1>: an icon, a button, a frame or a character.)',
+      '',
+      'summary: [video editing] The target video is an edited version of <Video 1>. <Subject 1> is kept exactly as it is, with the same look, the same position and the same size, completely still, on the same pure flat black background. A game visual effect is added to it: ' + say + '.' + look + ' The effect has real depth: the parts of it behind <Subject 1> are hidden by <Subject 1>, and the parts in front of <Subject 1> cover it.',
+      '',
+      'retention_analysis: <Video 1>: fully_preserved - <Subject 1>, its look, its position, the framing, the fixed camera and the pure black background are kept; only the visual effect is added.',
+      '',
+      'detailed_description: The target video is in a polished 2D game UI VFX style on a pure flat black background: bright, saturated, with strong glow and bloom, crisp shapes and fine detail. [Shot 1] A fixed camera. <Subject 1> does not move and does not change. The effect plays on it: ' + say + '.' + look + loop + ' The effect follows the real outline of <Subject 1> and stays close to it; nothing is cut off by the edges of the frame. No written text, letters, numbers or captions appear anywhere in the effect.',
+      '',
+      'overall_soundscape: Silent.',
+      '',
+      'non_diegetic_music: N/A',
+    ].join('\n')
+  }
+
   /** 生成时给工作流的额外设置：直接画 = 垫底只定位置和时间，画成什么听那句话，所以重画得很彻底。 */
-  const iconWorkflowOverrides = ({ promptOnly, english, styled }) => {
+  const iconWorkflowOverrides = ({ promptOnly, english, styled, attribute = '', pictures = 0 }) => {
     const icon = state.icon
     if (!icon || !icon.pick) return {}
+    if (icon.pick.route === 'keep') {
+      // 模型看着这张图直接生成：整段重画，不上色不去色，和视频加特效一样 8 步
+      const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
+      const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
+      return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: stillPrompt(english || state.supplement, { material, pictures }) }
+    }
     if (icon.pick.route !== 'draw') {
       // 贴着图形做的那几种（冰封、贴形火焰、碎裂、消散、扭曲、故障）形状就是图自己：重画得轻，轮廓才留得住；
       // 重画得轻颜色补不回来，没放风格时就留着动作自己的颜色（冰是蓝的、火是橙的），不先去色
@@ -6586,6 +6681,9 @@
         ctx.globalCompositeOperation = 'lighter'
         blit(sample, inset, inset, boxWidth, boxHeight)
         ctx.restore()
+        // 模型直接生成的：抠成透明的特效再盖一遍，盖住图的地方就真的盖住
+        const keyedAt = shown && shown.frontKeyed ? shown.frontKeyed[frames.indexOf(sample)] : null
+        if (keyedAt) blit(keyedAt, inset, inset, boxWidth, boxHeight)
         return
       }
     }

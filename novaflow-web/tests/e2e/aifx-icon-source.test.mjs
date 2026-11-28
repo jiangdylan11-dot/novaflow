@@ -513,7 +513,7 @@ test('on a flat backdrop the model is shown the real character and keeps it; the
   assert.ok(text.includes('a water dragon coils around the character'))
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // afterwards: each frame is matched to the source frame its character shows, the character is cut out, the frame is put at that time
-  assert.ok(runtime.includes('const liftEffect = (frames, shown) => {'))
+  assert.ok(runtime.includes('const liftEffect = (frames, shown, { relit = false } = {}) => {'))
   assert.ok(runtime.includes('try { timed = liftEffect(frames, state.motion.shown) }'))
   assert.ok(runtime.includes('if (sure[k] > 0.45 && match[k] >= last) { anchors.push(k); last = match[k] }'))
   assert.ok(runtime.includes('if (body[i] && !(solid[i] && differ[i])) { hole.data[i * 4 + 3] = 255; any = true }'))
@@ -552,7 +552,7 @@ test('on a flat backdrop the mask is cut by the software from the clip, frame by
 
 test('all three modes sample at 8 steps', () => {
   assert.ok(runtime.includes('const AIFX_STEPS = 8'))
-  assert.equal(runtime.split('steps: AIFX_STEPS').length - 1, 3)
+  assert.equal(runtime.split('steps: AIFX_STEPS').length - 1, 4)
 })
 
 test('层次: the effect crossing the subject lower half goes in front of it, the rest stays behind', () => {
@@ -579,4 +579,24 @@ test('层次: the effect crossing the subject lower half goes in front of it, th
   assert.equal(stays('光环绕着角色转，然后爆开'), false)
   assert.ok(runtime.includes('const line = (top + (bottom - top) * 0.55) * scaleY'))
   assert.ok(runtime.includes('if (keyedOver) blit(keyedOver, inset, inset, boxWidth, boxHeight)'))
+})
+
+test('a picture is given its effect by the model itself: the picture is kept still on black, then taken back out', () => {
+  // 2026-11-28 用户：不能直接用效果库的东西，那些全是很基础的；应该和做技能特效一样，生成更好的东西
+  assert.ok(runtime.includes(": { route: 'keep', id: 'keep' }"))
+  assert.ok(runtime.includes("if (pick.route === 'keep') return buildIconStill(icon)"))
+  // the stage follows the picture: a long bar gets a wide stage
+  assert.ok(runtime.includes("return aspect >= 1.6 ? { w: 1280, h: 640 } : aspect <= 0.625 ? { w: 640, h: 1280 } : { w: 896, h: 896 }"))
+  const from = runtime.indexOf('  const stillPrompt = '), to = runtime.indexOf('  /** 生成时给工作流的额外设置')
+  const stillPrompt = new Function('state', runtime.slice(from, to) + '; return stillPrompt')({ lifecycle: 'loop' })
+  const text = stillPrompt('thin cyan flames burn along the border')
+  assert.ok(text.includes('<Subject 1> is kept exactly as it is'))
+  assert.ok(text.includes('thin cyan flames burn along the border'))
+  assert.ok(text.includes('seamless loop'))
+  assert.ok(text.includes('No written text, letters, numbers or captions'))
+  for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
+  // full redraw at 8 steps, then the picture is cut out of every frame; a part of it that was only lit a little is still the picture
+  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: stillPrompt(english || state.supplement, { material, pictures }) }"))
+  assert.ok(runtime.includes('const only = liftEffect(frames, frames.map(() => still), { relit: true })'))
+  assert.ok(runtime.includes('if (b > 45 && a > b * 0.6 && a < b * 1.45) {'))
 })
