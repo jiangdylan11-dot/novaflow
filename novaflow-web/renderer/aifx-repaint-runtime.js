@@ -5858,7 +5858,11 @@
   const LOOP_WORDS = /循环|持续|一直|常驻|不停|loop|keeps? (?:going|turning|burning|rotating|spinning)|slowly rotat|endless|continuous/i
   /** 不带图做：黑底上只有特效，一整层。图不在画面里，只告诉模型它会摆在哪儿、多大，特效按那个位置和大小来。 */
   const barePrompt = (english, { material = '', pictures = 0, place = null } = {}) => {
-    const say = String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing light effect'
+    // 话里的「图标 / 按钮 / 角色」只是在说位置：留着模型就把它画出来（「图标中奖」画出了一枚带 $ 的大金币）。换成「中心」
+    const say = (String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing light effect')
+      .replace(/\b(?:the|a|an|its|his|her|their|this|that)\s+(?:slot\s+)?(?:icon|button|symbol|frame|bar|character|hero|figure|picture|image|logo|element|object|item)(?:'s)?\b/gi, 'the centre')
+      .replace(/图标|按钮|图形|图片|角色|人物|物体/g, '中心')
+      .replace(/^the centre (?:wins?|is hit|lights up)\s*[:,]\s*/i, '')
     const names = Array.from({ length: Math.max(0, Math.min(4, pictures)) }, (_, index) => '<Picture ' + (index + 1) + '>')
     const look = names.length
       ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
@@ -5869,10 +5873,10 @@
       : ' The effect is centred in the frame.'
     const life = state.lifecycle === 'loop' || LOOP_WORDS.test(say)
       ? ' It keeps going as a seamless loop.'
-      : ' It starts from nothing, peaks, then breaks up and clears, leaving pure black at the end.'
+      : ' It starts within the first few frames, peaks, then breaks up and clears, leaving pure black at the end.'
     return 'Game VFX element isolated on a pure solid black background. ' + say + '.' + look + where + life
       + ' The whole effect is drawn complete and filled all the way to its very centre, with a bright glowing core in the middle: there is no hole, no empty disc and no empty shape left in it. It stays inside the frame with empty black around it.'
-      + ' Static locked-off camera. No icon, no button, no frame, no character, no hands, no environment, no text, no letters, no numbers, no logo. Only the effect on solid black.'
+      + ' Static locked-off camera. No icon, no button, no frame, no character, no hands, no environment, no text, no letters, no numbers, no currency signs, no logo. Only the effect on solid black.'
       + ' Polished 2D game VFX, bright, saturated, strong glow and bloom, crisp shapes, high contrast, flat pure black background.'
   }
 

@@ -624,6 +624,9 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.ok(text.includes('golden coins burst out'))
   assert.ok(!text.includes('NOT shown') && text.includes('78 percent of the frame width'))
   assert.ok(text.includes('there is no hole, no empty disc and no empty shape left in it'))
+  // words that only say where (the icon, the button) are not handed to the model: it would draw one
+  const won = barePrompt('the icon wins: a golden flash pops in its centre and coins burst out of the icon')
+  assert.ok(!/\bicon wins\b|of the icon\b/.test(won.split(' Static locked-off camera.')[0]) && won.includes('a golden flash pops') && won.includes('burst out of the centre'))
   assert.ok(text.includes('No icon, no button, no frame, no character'))
   assert.ok(runtime.includes("if (state.icon && state.icon.pick && state.icon.pick.route === 'keep' && state.icon.shown && frames.length) {"))
   assert.ok(runtime.includes('if (shown && shown.under) {'))
