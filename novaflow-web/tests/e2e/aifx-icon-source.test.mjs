@@ -44,6 +44,10 @@ test('a sentence picks a library motion; the element changes which one', () => {
   assert.deepEqual(pick.pickIconMotion('在图标周围循环环绕的光，类似法阵和扩散光效'), { route: 'lib', id: 'holy-twin' })
   assert.deepEqual(pick.pickIconMotion('金色法阵'), { route: 'lib', id: 'magic' })
   assert.deepEqual(pick.pickIconMotion('图标被冻住'), { route: 'lib', id: 'freeze' })
+  // 2026-11-28 用户的按钮和信息栏：说了沿着边框走的，用沿边的动作
+  assert.deepEqual(pick.pickIconMotion('青色火焰沿着按钮的边框向上燃烧，循环'), { route: 'lib', id: 'edge-fire' })
+  assert.deepEqual(pick.pickIconMotion('电光沿着边框流动，迸出金色火花'), { route: 'lib', id: 'edge-bolt' })
+  assert.deepEqual(pick.pickIconMotion('一道流光沿着轮廓跑一圈'), { route: 'lib', id: 'edge-meteor' })
 })
 
 test('nothing in the library fits: the model draws it straight from the sentence', () => {

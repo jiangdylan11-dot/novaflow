@@ -4917,6 +4917,9 @@
     // 烟、雾、拖尾这类效果库里没有对得上的动作（「炸开一团白烟」曾被当成爆炸，挑到了火焰爆炸）：按这句话直接画
     { words: /烟|雾|尘|拖尾|残影|smoke|dust|trail/i, pick: 'draw' },
     { words: /劈|落雷|雷击|天雷|打下来|从天而降/i, pick: 'strike' },
+    // 2026-11-28 用户的按钮和信息栏：「火焰沿着边框烧」「电光沿着边框流动」。说了沿着边框 / 轮廓走的，
+    // 用沿边的那几种动作（整圈描边的火、沿边跑的电弧、沿边跑的流光），不落到后面的「整体燃烧」「一道电弧」
+    { words: /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框上|描边|勾边|贴着?边|along the (?:border|edge|outline|frame)/i, pick: 'edge-meteor', fire: 'edge-fire', bolt: 'edge-bolt' },
     { words: /环绕|围绕|绕着|绕圈|转圈|围着|orbit|around/i, pick: 'holy-twin' },
     { words: /法阵|魔法阵|magic circle/i, pick: 'magic' },
     { words: /扩散|脉冲|光潮|光波|一圈圈|spread|pulse/i, pick: 'holy-tide' },
@@ -4938,7 +4941,7 @@
     { words: /闪耀|闪光|金光|耀眼|flare/i, pick: 'flare' },
     { words: /中奖|选中|高亮|描边|边框|outline|select|win/i, pick: 'edge-meteor' },
   ]
-  const ICON_ELEMENTS = [['fire', /火|焰|炎|燃|fire|flame/i], ['ice', /冰|霜|雪|寒|ice|frost/i], ['bolt', /雷|电|lightning|thunder/i], ['water', /水|浪|潮|water/i]]
+  const ICON_ELEMENTS = [['fire', /火(?!花|星)|焰|炎|燃|fire|flame/i], ['ice', /冰|霜|雪|寒|ice|frost/i], ['bolt', /雷|电|lightning|thunder/i], ['water', /水|浪|潮|water/i]]
   const ICON_DRAW = 'draw'
   const OUTLINE_PICKS = ['holy-twin', 'holy-tide', 'pulse', 'shine', 'innerflow']
 
