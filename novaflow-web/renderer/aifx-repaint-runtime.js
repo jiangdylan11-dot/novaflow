@@ -5780,12 +5780,13 @@
       // 重画得轻颜色补不回来，没放风格时就留着动作自己的颜色（冰是蓝的、火是橙的），不先去色
       let hugs = false
       try { hugs = !icon.pick.user && !!window.NovaFlowFxMaker.effectOf(icon.pick.id).usesImage } catch (_) {}
-      if (hugs) return { denoise: 0.4, ...(styled ? {} : { desaturate: 0 }) }
+      // 2026-11-28 用户的按钮：要「青色火焰」，出来还是橙色。话里点了颜色就按说的颜色刷（没点才留动作自己的颜色）
+      const said = NAMED_TINTS.find(([words]) => words.test(String(state.supplement || '')))
+      if (hugs) return { denoise: 0.4, ...(styled ? {} : said ? { tint: said[1] } : { desaturate: 0 }) }
       // 跟图标主色走的那种：垫底直接刷成这个颜色，重画放轻。力度大时模型会把光挪位置
       //（光芒迸射的光根跑到画面最底边、被边缘切掉），放轻了位置跟着摆好的动作走，颜色靠垫底带出来
       // 话里自己点了颜色（金色的光芒）也一样：垫底刷成说的那个颜色
       if (styled) return icon.pick.outline ? { denoise: 0.4 } : {}
-      const said = NAMED_TINTS.find(([words]) => words.test(String(state.supplement || '')))
       const hue = HUE_NAMES.indexOf(iconColourWords(state.supplement).replace(/^, glowing in vivid | light$/g, ''))
       const tint = said ? said[1] : hue >= 0 ? HUE_TINTS[hue] : ''
       if (icon.pick.outline) return tint ? { denoise: 0.4, tint } : { denoise: 0.4, desaturate: 0 }

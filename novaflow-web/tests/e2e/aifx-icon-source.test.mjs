@@ -302,7 +302,7 @@ test('effects that hug the picture keep its outline: the silhouette is named and
   assert.ok(runtime.includes("const named = (text) => String(text || '').replace(/custom-shaped border/g, plate + ' border').replace(/custom-shaped/g, plate + ' plate')"))
   assert.ok(runtime.includes("if (fill >= 0.86) return aspect > 1.25 ? 'wide rectangular' : aspect < 0.8 ? 'tall rectangular' : 'square'"))
   assert.ok(runtime.includes('hugs = !icon.pick.user && !!window.NovaFlowFxMaker.effectOf(icon.pick.id).usesImage'))
-  assert.ok(runtime.includes('if (hugs) return { denoise: 0.4, ...(styled ? {} : { desaturate: 0 }) }'))
+  assert.ok(runtime.includes('if (hugs) return { denoise: 0.4, ...(styled ? {} : said ? { tint: said[1] } : { desaturate: 0 }) }'))
 })
 
 // 2026-11-27 第二轮测试
