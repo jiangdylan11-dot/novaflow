@@ -552,7 +552,7 @@ test('on a flat backdrop the mask is cut by the software from the clip, frame by
 
 test('all three modes sample at 8 steps', () => {
   assert.ok(runtime.includes('const AIFX_STEPS = 8'))
-  assert.equal(runtime.split('steps: AIFX_STEPS').length - 1, 4)
+  assert.equal(runtime.split('steps: AIFX_STEPS').length - 1, 5)
 })
 
 test('层次: the effect crossing the subject lower half goes in front of it, the rest stays behind', () => {
@@ -583,12 +583,12 @@ test('层次: the effect crossing the subject lower half goes in front of it, th
 
 test('a picture is given its effect by the model itself: the picture is kept still on black, then taken back out', () => {
   // 2026-11-28 用户：不能直接用效果库的东西，那些全是很基础的；应该和做技能特效一样，生成更好的东西
-  assert.ok(runtime.includes(": { route: 'keep', id: 'keep' }"))
-  assert.ok(runtime.includes("if (pick.route === 'keep') return buildIconStill(icon)"))
+  assert.ok(runtime.includes(": iconNeedsPicture(state.supplement) ? { route: 'keep', id: 'keep' } : { route: 'bare', id: 'bare' }"))
+  assert.ok(runtime.includes("if (pick.route === 'keep' || pick.route === 'bare') return buildIconStill(icon, pick.route === 'bare')"))
   // the stage follows the picture: a long bar gets a wide stage
   assert.ok(runtime.includes("return aspect >= 3 ? { w: 1280, h: 640 } : aspect <= 1 / 3 ? { w: 640, h: 1280 } : { w: 896, h: 896 }"))
   const from = runtime.indexOf('  const stillPrompt = '), to = runtime.indexOf('  /** 生成时给工作流的额外设置')
-  const stillPrompt = new Function('state', runtime.slice(from, to) + '; return stillPrompt')({ lifecycle: 'loop' })
+  const stillPrompt = new Function('state', 'const LOOP_WORDS = /loop/i;' + runtime.slice(from, to) + '; return stillPrompt')({ lifecycle: 'loop' })
   const text = stillPrompt('thin cyan flames burn along the border')
   assert.ok(text.includes('<Subject 1> is kept exactly as it is'))
   assert.ok(text.includes('thin cyan flames burn along the border'))
@@ -599,4 +599,32 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: stillPrompt(english || state.supplement, { material, pictures }) }"))
   assert.ok(runtime.includes('const only = liftEffect(frames, frames.map(() => still), { relit: true })'))
   assert.ok(runtime.includes('if (b > 45 && a > b * 0.6 && a < b * 1.45) {'))
+})
+
+test('by default a picture effect is made WITHOUT the picture: one whole layer, no cut-out; the picture is shown only for layered or outline effects', () => {
+  // 2026-11-28 用户：特效摆明在物体下方的没有挖空的必要；不能默认带物体做，叠加模式会变色；是否带物体取决于是否需要前后层
+  const from = runtime.indexOf('  const ICON_LAYERED = '), to = runtime.indexOf('  /** 自己选了效果库动作')
+  const [needs, under] = new Function(runtime.slice(from, to) + '; return [iconNeedsPicture, ICON_UNDER]')()
+  // no picture: behind / under it, bursts, covers
+  assert.equal(needs('图标背后一圈金色光芒缓缓旋转'), false)
+  assert.equal(needs('图标中奖爆开，金币迸射'), false)
+  assert.equal(needs('一层冰霜盖在图标上'), false)
+  assert.equal(needs('behind the icon a ring of golden light rays slowly rotates, with sparkles twinkling around it'), false)
+  // with the picture: front-and-back layers, or the effect runs along its own outline
+  assert.equal(needs('一条水龙缠绕着图标盘旋而上'), true)
+  assert.equal(needs('光球绕着图标转，从背后绕到前面'), true)
+  assert.equal(needs('青色火焰沿着按钮的边框向上燃烧'), true)
+  assert.equal(needs('thin cyan flames burn along the border'), true)
+  assert.ok(under.test('图标背后一圈金色光芒') && under.test('a magic circle under the icon') && !under.test('图标中奖爆开'))
+  // the bare run: black stage (the picture is not drawn), its own prompt, no lift; the board lays an under-effect below the picture
+  assert.ok(runtime.includes("if (!bare) context.drawImage(icon.cut || icon.image, place.x * stage.w, place.y * stage.h, place.w * stage.w, place.h * stage.h)"))
+  const pf = runtime.indexOf('  const barePrompt = '), pt = runtime.indexOf('  /** 一张静止的图：图原样留着不动')
+  const barePrompt = new Function('state', runtime.slice(runtime.indexOf('  const LOOP_WORDS = '), pt) + '; return barePrompt')({ lifecycle: 'once' })
+  const text = barePrompt('golden coins burst out', { place: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 } })
+  assert.ok(text.includes('golden coins burst out'))
+  assert.ok(!text.includes('NOT shown') && text.includes('78 percent of the frame width'))
+  assert.ok(text.includes('there is no hole, no empty disc and no empty shape left in it'))
+  assert.ok(text.includes('No icon, no button, no frame, no character'))
+  assert.ok(runtime.includes("if (state.icon && state.icon.pick && state.icon.pick.route === 'keep' && state.icon.shown && frames.length) {"))
+  assert.ok(runtime.includes('if (shown && shown.under) {'))
 })

@@ -3664,7 +3664,8 @@
           })
           if (!overlay.some(Boolean)) overlay = null
         }
-        return { seed, result, frames, recipe, place, deliver, lifted, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        const under = Boolean(state.icon && state.icon.pick && state.icon.pick.route === 'bare' && ICON_UNDER.test(String(state.supplement || '')))
+        return { seed, result, frames, recipe, place, deliver, lifted, under, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }
         }
         // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
         const candidate = await makeOne(0)
@@ -5216,6 +5217,15 @@
   const ICON_BASE_SCALE = 0.6
   const REACH_CHOICES = [[0.8, '紧贴'], [0.6, '标准'], [0.4, '宽'], [0.28, '很宽']]
   const reachShare = () => clamp(Number(state.reach) || ICON_BASE_SCALE, 0.2, 0.9)
+  // 图片加特效要不要让模型看着图做。默认不看：出来的是黑底上完整的一层特效，不挖，叠加模式直接能用。
+  // 只有两种情况要看着图做（做完再把图去掉）：特效和图有前后层（缠着、绕着、从背后绕到前面）；
+  // 或者特效要沿着图自己的边框 / 轮廓走（不看图不知道轮廓在哪）。
+  const ICON_LAYERED = /缠|环绕|盘绕|盘旋|围绕|围着|绕着|绕身|绕圈|绕到|旋绕|穿过|穿透|前后|裹住|包住|wrap|coil|orbit|encircl|circling|winds? around|through (?:it|the)/i
+  const ICON_OUTLINED = /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框|轮廓|描边|勾边|贴着?边|along (?:the|its) (?:border|edge|outline|frame|rim)|border|outline/i
+  const iconNeedsPicture = (text) => { const say = String(text || ''); return ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) }
+  // 摆明在图下面 / 背后的：画板上先画特效、再把图盖上去看
+  const ICON_UNDER = /背后|身后|后面|后方|底下|下方|下面|脚下|垫在|behind|under|beneath|below|back of/i
+
   /** 自己选了效果库动作 / 放了特效视频 / 精调过的，还走老的 640 方画面；其余的由模型直接生成。 */
   const iconKeeps = (icon) => !!icon && !icon.choice
   /** 图片加特效的画面：模型直接生成时按图的长宽来（长条的信息栏给宽画面，不然在方画面里只有一小条）。 */
@@ -5245,7 +5255,7 @@
     const tuned = own ? icon.cache[icon.choice] : null
     const pick = tuned ? { route: 'lib', id: tuned.id, tuned: true, user: icon.choice === ICON_USER }
       : icon.choice ? pickIconMotion(state.supplement, icon.choice)
-      : { route: 'keep', id: 'keep' }
+      : iconNeedsPicture(state.supplement) ? { route: 'keep', id: 'keep' } : { route: 'bare', id: 'bare' }
     const key = (tuned ? icon.choice : pick.route + ':' + pick.id) + '@' + reachShare()
     if (icon.builtKey === key && state.source) return
     // 同一张图同一个动作做过一次就留着：在资源列表里切回来不用再等
@@ -5290,8 +5300,8 @@
 
   const KEEP_FRAMES = 39
   /** 模型直接生成时给它看的片子：这张图原样摆在黑底上，一动不动。 */
-  const buildIconStill = async (icon) => {
-    setStatus('准备图片', '把这张图摆好，交给模型照着它做特效。')
+  const buildIconStill = async (icon, bare = false) => {
+    setStatus('准备图片', bare ? '只做特效本身：按这张图的位置和大小留好画面。' : '把这张图摆好，交给模型照着它做特效。')
     const stage = iconStage(icon), place = iconPlacement()
     const canvas = document.createElement('canvas')
     canvas.width = stage.w
@@ -5301,7 +5311,8 @@
     context.fillRect(0, 0, stage.w, stage.h)
     context.imageSmoothingEnabled = true
     context.imageSmoothingQuality = 'high'
-    context.drawImage(icon.cut || icon.image, place.x * stage.w, place.y * stage.h, place.w * stage.w, place.h * stage.h)
+    // 不带图做的：画面是全黑的，图不给模型看
+    if (!bare) context.drawImage(icon.cut || icon.image, place.x * stage.w, place.y * stage.h, place.w * stage.w, place.h * stage.h)
     let blob = null
     try {
       const encoder = window.NovaFlowFxMp4
@@ -5314,11 +5325,11 @@
     const ext = blob ? 'mp4' : 'webm'
     if (!blob) blob = await recordClip(Array.from({ length: KEEP_FRAMES }, () => canvas), stage.w, stage.h, MODEL_FPS)
     const stem = asciiPart(String(icon.fileName || '').replace(/\.[a-z0-9]+$/i, '')) || 'icon'
-    return { blob, name: stem + '_still.' + ext, ai: {}, canvas }
+    return { blob, name: stem + (bare ? '_bare.' : '_still.') + ext, ai: {}, canvas: bare ? null : canvas }
   }
 
   const buildIconTemplate = async (icon, pick) => {
-    if (pick.route === 'keep') return buildIconStill(icon)
+    if (pick.route === 'keep' || pick.route === 'bare') return buildIconStill(icon, pick.route === 'bare')
     const FX = window.NovaFlowFxMaker, UI = window.NovaFlowFxMakerUI
     setStatus('准备图标的特效动作', pick.route === 'draw' ? '效果库里没有对上的，按这句话直接画。' : '按图标轮廓摆好：' + FX.effectOf(pick.id).label)
     const project = FX.defaultProject()
@@ -5844,6 +5855,27 @@
     return icon.mainColour ? ', glowing in vivid ' + icon.mainColour + ' light' : ''
   }
 
+  const LOOP_WORDS = /循环|持续|一直|常驻|不停|loop|keeps? (?:going|turning|burning|rotating|spinning)|slowly rotat|endless|continuous/i
+  /** 不带图做：黑底上只有特效，一整层。图不在画面里，只告诉模型它会摆在哪儿、多大，特效按那个位置和大小来。 */
+  const barePrompt = (english, { material = '', pictures = 0, place = null } = {}) => {
+    const say = String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing light effect'
+    const names = Array.from({ length: Math.max(0, Math.min(4, pictures)) }, (_, index) => '<Picture ' + (index + 1) + '>')
+    const look = names.length
+      ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
+      : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
+    // 只说特效自己多大、在哪：一提「这里本来有个图标」，模型就在中间给它留一块空（背光中间空了一个圆）
+    const where = place
+      ? ' The effect is centred in the frame; its main body spans about ' + Math.round(Math.min(96, place.w * 130)) + ' percent of the frame width and ' + Math.round(Math.min(96, place.h * 130)) + ' percent of its height.'
+      : ' The effect is centred in the frame.'
+    const life = state.lifecycle === 'loop' || LOOP_WORDS.test(say)
+      ? ' It keeps going as a seamless loop.'
+      : ' It starts from nothing, peaks, then breaks up and clears, leaving pure black at the end.'
+    return 'Game VFX element isolated on a pure solid black background. ' + say + '.' + look + where + life
+      + ' The whole effect is drawn complete and filled all the way to its very centre, with a bright glowing core in the middle: there is no hole, no empty disc and no empty shape left in it. It stays inside the frame with empty black around it.'
+      + ' Static locked-off camera. No icon, no button, no frame, no character, no hands, no environment, no text, no letters, no numbers, no logo. Only the effect on solid black.'
+      + ' Polished 2D game VFX, bright, saturated, strong glow and bloom, crisp shapes, high contrast, flat pure black background.'
+  }
+
   /** 一张静止的图：图原样留着不动，特效加在它周围 / 身后 / 身上，谁挡谁由模型画。 */
   const stillPrompt = (english, { material = '', pictures = 0 } = {}) => {
     const say = String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing light effect around it'
@@ -5851,7 +5883,7 @@
     const look = names.length
       ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
       : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
-    const loop = state.lifecycle === 'loop' ? ' The effect keeps going as a seamless loop.' : ''
+    const loop = state.lifecycle === 'loop' || LOOP_WORDS.test(say) ? ' The effect keeps going as a seamless loop.' : ''
     return [
       'subject_definitions: (<Subject 1> is the game art element in <Video 1>: an icon, a button, a frame or a character.)',
       '',
@@ -5871,10 +5903,11 @@
   const iconWorkflowOverrides = ({ promptOnly, english, styled, attribute = '', pictures = 0 }) => {
     const icon = state.icon
     if (!icon || !icon.pick) return {}
-    if (icon.pick.route === 'keep') {
-      // 模型看着这张图直接生成：整段重画，不上色不去色，和视频加特效一样 8 步
+    if (icon.pick.route === 'keep' || icon.pick.route === 'bare') {
+      // 模型直接生成：整段重画，不上色不去色，和视频加特效一样 8 步
       const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
       const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
+      if (icon.pick.route === 'bare') return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: barePrompt(english || state.supplement, { material, pictures, place: iconPlacement() }) }
       return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: stillPrompt(english || state.supplement, { material, pictures }) }
     }
     if (icon.pick.route !== 'draw') {
@@ -6677,6 +6710,15 @@
         const scale = Math.min(boxWidth / frameWidth, boxHeight / frameHeight)
         const drawWidth = frameWidth * scale, drawHeight = frameHeight * scale
         const left = inset + (boxWidth - drawWidth) / 2, top = inset + (boxHeight - drawHeight) / 2
+        // 摆明在图下面的特效：先画特效，再把图盖在上面（特效是完整的一层，没有挖空）
+        if (shown && shown.under) {
+          ctx.save()
+          ctx.globalCompositeOperation = 'lighter'
+          blit(sample, inset, inset, boxWidth, boxHeight)
+          ctx.restore()
+          ctx.drawImage(state.icon.cut || state.icon.image, left + place.x * drawWidth, top + place.y * drawHeight, place.w * drawWidth, place.h * drawHeight)
+          return
+        }
         ctx.drawImage(state.icon.cut || state.icon.image, left + place.x * drawWidth, top + place.y * drawHeight, place.w * drawWidth, place.h * drawHeight)
         ctx.save()
         ctx.globalCompositeOperation = 'lighter'
