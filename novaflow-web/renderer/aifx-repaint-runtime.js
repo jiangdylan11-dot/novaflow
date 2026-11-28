@@ -2246,7 +2246,7 @@
   /** 模型出的每一帧是按这个帧率对着动作视频的。 */
   const MODEL_FPS = 24
 
-  const motionSilhouette = async ({ keepLook = false, room = 1, limit = 1280 } = {}) => {
+  const motionSilhouette = async ({ keepLook = false, bare = false, room = 1, limit = 1280 } = {}) => {
     const fps = SEQUENCE_FPS
     const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
     if (!decoded.frames.length) return null
@@ -2330,6 +2330,11 @@
       context.fillStyle = keepLook && flat && back ? 'rgb(' + back[0] + ',' + back[1] + ',' + back[2] + ')' : '#000'
       context.fillRect(0, 0, stageW, stageH)
       context.drawImage(frame, left, top, w * scale, h * scale)
+      // 不带角色做：画面是全黑的，角色不给模型看（只用它量出位置、大小和动作开始的时刻）
+      if (flat && bare && !keepLook) {
+        context.fillStyle = '#000'
+        context.fillRect(0, 0, stageW, stageH)
+      }
       return canvas
     })
     // 2026-11-27 用户：镂空和帧对不太上。这段给模型看的动作以前是「实时录屏」录出来的，每帧停多久看浏览器当时忙不忙，
@@ -2362,7 +2367,10 @@
       // 纯色底的颜色：有它软件才能逐帧抠出主体
       backdrop: flat && back ? back.slice() : null,
       // 给模型看的那些帧（黑底上的真角色）：事后拿它认出模型画的角色、把角色去掉
-      shown: flat && !keepLook ? staged : null,
+      shown: flat && !keepLook && !bare ? staged : null,
+      // 不带角色做的：黑底上只出特效。subject = 角色在这个画面里占多大（告诉模型特效该多大）
+      bare: flat && bare && !keepLook,
+      subject: { w: box.w * scale / stageW, h: box.h * scale / stageH },
     }
   }
 
@@ -3442,7 +3450,7 @@
       let motionClip = null, motionExt = 'webm'
       if (state.motion && !partsClip) {
         setStatus('准备动作', skillShowsSubject(state.supplement) ? '抠出主体，让模型照着它画分身。' : '把主体变成剪影，只让模型看动作。')
-        const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement) }))
+        const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement), bare: !motionNeedsSubject(state.supplement) }))
         motionClip = staged ? staged.blob : null
         motionExt = staged ? staged.ext : 'webm'
         state.motion.canvas = staged ? staged.canvas : null
@@ -3450,6 +3458,8 @@
         state.motion.lead = staged ? staged.lead : 0
         state.motion.backdrop = staged ? staged.backdrop : null
         state.motion.shown = staged ? staged.shown : null
+        state.motion.bare = staged ? !!staged.bare : false
+        state.motion.subject = staged ? staged.subject : null
       }
       setStatus('准备运行时', '正在准备生成环境。')
       await stoppable(client.ensureRuntime({ reason: 'aifx-restyle' }))
@@ -3638,7 +3648,8 @@
         // 纯色底的视频：遮罩由软件逐帧抠。frames 换成「角色身后」那层，抠出的角色和「身前」那层另外存着
         let layers = null
         // 已经由 liftEffect 去掉角色的不用再抠；它没做成的（出错）才退回按源视频抠主体
-        if (!lifted && state.motion && state.motion.backdrop && place && !skillShowsSubject(state.supplement)) {
+        // 不带角色做的是完整的一层，不挖
+        if (!lifted && state.motion && state.motion.backdrop && !state.motion.bare && place && !skillShowsSubject(state.supplement)) {
           setStatus('生成中', '按视频逐帧抠出主体，分出身后、身前两层')
           try { layers = splitByMask(frames, place, state.motion.backdrop) } catch (error) { console.warn('[Foart aifx] mask split failed', error) }
           if (layers) { frames.length = 0; frames.push(...layers.back) }
@@ -5223,6 +5234,9 @@
   const ICON_LAYERED = /缠|环绕|盘绕|盘旋|围绕|围着|绕着|绕身|绕圈|绕到|旋绕|穿过|穿透|前后|裹住|包住|wrap|coil|orbit|encircl|circling|winds? around|through (?:it|the)/i
   const ICON_OUTLINED = /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框|轮廓|描边|勾边|贴着?边|along (?:the|its) (?:border|edge|outline|frame|rim)|border|outline/i
   const iconNeedsPicture = (text) => { const say = String(text || ''); return ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) }
+  // 视频加特效同一条规则：默认不带角色。要带角色的两种：有前后层；或者特效得跟着角色的身体、手、武器走（不看动作跟不上）
+  const MOTION_FOLLOWS = /跟着|跟随|随着|顺着|沿着|从(?:手|掌|指|嘴|口|眼|法杖|武器|剑|刀|弓)|手里|手上|掌心|follow|along (?:its|the|his|her) |from (?:its|the|his|her) (?:hands?|palms?|fingers?|mouth|eyes?|staff|weapon|sword|blade|bow)/i
+  const motionNeedsSubject = (text) => { const say = String(text || ''); return ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || MOTION_FOLLOWS.test(say) }
   // 摆明在图下面 / 背后的：画板上先画特效、再把图盖上去看
   const ICON_UNDER = /背后|身后|后面|后方|底下|下方|下面|脚下|垫在|behind|under|beneath|below|back of/i
 
@@ -5764,7 +5778,7 @@
     const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
     const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
     // 8 步：和视频版块的默认一致（2026-11-27 用户：特效还停在早期的 4 步）。整段重画的这一路 4 步细节糊，8 步边缘和细节清楚。
-    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : motionPrompt(english, { material, pictures }) }
+    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject }) : motionPrompt(english, { material, pictures }) }
   }
 
   const MODES = [
@@ -5862,7 +5876,10 @@
     const say = (String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing light effect')
       .replace(/\b(?:the|a|an|its|his|her|their|this|that)\s+(?:slot\s+)?(?:icon|button|symbol|frame|bar|character|hero|figure|picture|image|logo|element|object|item)(?:'s)?\b/gi, 'the centre')
       .replace(/图标|按钮|图形|图片|角色|人物|物体/g, '中心')
+      .replace(/\b(?:its|his|her|their)\s+(?:whole\s+|entire\s+)?(?:body|figure|silhouette)\b/gi, 'that place')
       .replace(/^the centre (?:wins?|is hit|lights up)\s*[:,]\s*/i, '')
+      .replace(/(^|[,;]\s*)(?:as|when|while|once|after|before|the moment)\s+the centre\b[^,;]*[,;]\s*/gi, '$1')
+      .replace(/^[,;\s]+/, '')
     const names = Array.from({ length: Math.max(0, Math.min(4, pictures)) }, (_, index) => '<Picture ' + (index + 1) + '>')
     const look = names.length
       ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'

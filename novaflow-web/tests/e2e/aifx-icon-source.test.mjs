@@ -113,7 +113,7 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(text, /leaving the screen pure black\./)
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
-  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : motionPrompt(english, { material, pictures }) }"))
+  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject }) : motionPrompt(english, { material, pictures }) }"))
   // a style goes in with the motion (2026-11-27): words name the material, pictures are named <Picture N> and kept out of frame
   const styled = motionPrompt('a slash trail', { material: 'made of cracked blue ice.' })
   assert.ok(styled.includes('only a visual effect remains: a slash trail. Material and look of the effect: made of cracked blue ice. The effect follows'))
@@ -390,7 +390,7 @@ test('a drag over a slot turns its own dashed frame green, nothing is drawn outs
 
 test('视频加特效 shows the model a grey silhouette and never the subject itself', () => {
   // 2026-11-27 对照用户的参考视频：水浪里站着原角色。模型看得到角色、或听到 character，就会把人画进特效层
-  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false, room = 1, limit = 1280 } = {}) => {'))
+  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false, bare = false, room = 1, limit = 1280 } = {}) => {'))
   assert.ok(runtime.includes('if (near < edge.length * 0.9) { flat = false; break }'), 'a busy backdrop keeps the original clip')
   assert.ok(runtime.includes("? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName"))
   const from = runtime.indexOf('  const motionPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
@@ -473,8 +473,8 @@ test('a skill that shows the character itself (分身 …) is generated whole, w
   assert.ok(text.includes('the original <Subject 1> is removed; what remains is its whole skill'))
   assert.ok(text.includes('is an exact copy of <Subject 1>'))
   // the model is shown the character itself, keyed onto black, not a grey silhouette
-  assert.ok(runtime.includes('motionSilhouette({ keepLook: skillShowsSubject(state.supplement) })'))
-  assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : motionPrompt(english, { material, pictures })'))
+  assert.ok(runtime.includes('motionSilhouette({ keepLook: skillShowsSubject(state.supplement), bare: !motionNeedsSubject(state.supplement) })'))
+  assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject }) : motionPrompt(english, { material, pictures })'))
 })
 
 test('a whole skill is staged on the clip own backdrop with the widest room', () => {
@@ -503,7 +503,7 @@ test('on a flat backdrop the model is shown the real character and keeps it; the
   // shown on black in its own colours, no grey silhouette and no dot
   assert.ok(runtime.includes('data[at] = Math.round(data[at] * keep)'))
   assert.ok(!runtime.includes('context.arc(left + mark.x * scale, top + mark.y * scale, mark.r * scale, 0, Math.PI * 2)'))
-  assert.ok(runtime.includes('shown: flat && !keepLook ? staged : null,'))
+  assert.ok(runtime.includes('shown: flat && !keepLook && !bare ? staged : null,'))
   // the prompt keeps the character and asks for real depth
   const from = runtime.indexOf('  const keepPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
   const keepPrompt = new Function(runtime.slice(from, to) + '; return keepPrompt')()
@@ -521,7 +521,7 @@ test('on a flat backdrop the model is shown the real character and keeps it; the
   assert.ok(runtime.includes("context.filter = 'blur(' + Math.max(2, Math.round(W * 0.004)) + 'px)'"))
   // one effect: no separate front layer, and the board lays the keyed effect over the source so what covers the character covers it
   assert.ok(runtime.includes('frontKeyed: layers ? layers.frontKeyed || null : overlay'))
-  assert.ok(runtime.includes('if (!lifted && state.motion && state.motion.backdrop && place && !skillShowsSubject(state.supplement)) {'))
+  assert.ok(runtime.includes('if (!lifted && state.motion && state.motion.backdrop && !state.motion.bare && place && !skillShowsSubject(state.supplement)) {'))
 })
 
 test('the motion clip handed to the model is encoded frame by frame, exactly as long as the source', () => {
@@ -630,4 +630,25 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.ok(text.includes('No icon, no button, no frame, no character'))
   assert.ok(runtime.includes("if (state.icon && state.icon.pick && state.icon.pick.route === 'keep' && state.icon.shown && frames.length) {"))
   assert.ok(runtime.includes('if (shown && shown.under) {'))
+})
+
+test('a character skill is also made WITHOUT the character by default; the character is shown only for layered effects or ones that follow its body', () => {
+  // 2026-11-28 用户：人物技能也不能带是最好的，叠加在人身上的需要叠加；需要挖的遮罩一定要对得准
+  const from = runtime.indexOf('  const ICON_LAYERED = '), to = runtime.indexOf('  /** 自己选了效果库动作')
+  const needs = new Function(runtime.slice(from, to) + '; return motionNeedsSubject')()
+  assert.equal(needs('紫色雷电劈在角色身上'), false)
+  assert.equal(needs('脚下升起金色法阵'), false)
+  assert.equal(needs('purple lightning strikes down on the character and bursts into sparks'), false)
+  assert.equal(needs('水龙缠绕着角色盘旋而上'), true)
+  assert.equal(needs('火焰跟着角色后空翻旋转'), true)
+  assert.equal(needs('从手里射出一道光'), true)
+  // the bare clip is black, nothing is cut out of the result, and the prompt does not hand the character to the model
+  assert.ok(runtime.includes('if (flat && bare && !keepLook) {'))
+  assert.ok(runtime.includes("if (!lifted && state.motion && state.motion.backdrop && !state.motion.bare && place && !skillShowsSubject(state.supplement)) {"))
+  const pt = runtime.indexOf('  /** 一张静止的图：图原样留着不动')
+  const barePrompt = new Function('state', runtime.slice(runtime.indexOf('  const LOOP_WORDS = '), pt) + '; return barePrompt')({ lifecycle: 'once' })
+  const text = barePrompt('as the character makes its hand seal, purple lightning bolts strike down on the character and crackle over its whole body', { place: { w: 0.3, h: 0.3 } })
+  const said = text.split(' Static locked-off camera.')[0]
+  assert.ok(!/character|hand seal|whole body/.test(said), said)
+  assert.ok(said.includes('purple lightning bolts strike down on the centre and crackle over that place'))
 })
