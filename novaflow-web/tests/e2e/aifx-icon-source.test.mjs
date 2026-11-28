@@ -615,6 +615,7 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.equal(needs('光球绕着图标转，从背后绕到前面'), true)
   assert.equal(needs('青色火焰沿着按钮的边框向上燃烧'), true)
   assert.equal(needs('thin cyan flames burn along the border'), true)
+  assert.equal(needs('青色火焰沿着边框燃烧，通用的，不带图标'), false)
   assert.ok(under.test('图标背后一圈金色光芒') && under.test('a magic circle under the icon') && !under.test('图标中奖爆开'))
   // the bare run: black stage (the picture is not drawn), its own prompt, no lift; the board lays an under-effect below the picture
   assert.ok(runtime.includes("if (!bare) context.drawImage(icon.cut || icon.image, place.x * stage.w, place.y * stage.h, place.w * stage.w, place.h * stage.h)"))
@@ -647,6 +648,10 @@ test('a character skill is made WITH the character by default; without it only w
   assert.equal(needs('一层金光叠加在角色上'), false)
   assert.equal(needs('脚下升起金色法阵'), false)
   assert.equal(needs('purple lightning strikes down on the character and crackles over its whole body'), false)
+  // 2026-11-28 用户：有些通用特效明确说了不能带人物 —— said outright, it wins over everything else
+  assert.equal(needs('水龙缠绕盘旋而上，通用特效，不带人物'), false)
+  assert.equal(needs('施法时一团火球从手里飞出去，不要角色'), false)
+  assert.equal(needs('a fireball flies up from its hands, without the character'), false)
   // the bare clip is black, nothing is cut out of the result, and the prompt does not hand the character to the model
   assert.ok(runtime.includes('if (flat && bare && !keepLook) {'))
   assert.ok(runtime.includes("if (!lifted && state.motion && state.motion.backdrop && !state.motion.bare && place && !skillShowsSubject(state.supplement)) {"))

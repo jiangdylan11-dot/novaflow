@@ -5233,7 +5233,9 @@
   // 或者特效要沿着图自己的边框 / 轮廓走（不看图不知道轮廓在哪）。
   const ICON_LAYERED = /缠|环绕|盘绕|盘旋|围绕|围着|绕着|绕身|绕圈|绕到|旋绕|穿过|穿透|前后|裹住|包住|wrap|coil|orbit|encircl|circling|winds? around|through (?:it|the)/i
   const ICON_OUTLINED = /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框|轮廓|描边|勾边|贴着?边|along (?:the|its) (?:border|edge|outline|frame|rim)|border|outline/i
-  const iconNeedsPicture = (text) => { const say = String(text || ''); return ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) }
+  // 2026-11-28 用户：有些通用特效明确说了不能带人物。话里明说不带 / 通用的，一律不带，排在所有规则前面
+  const SAID_BARE = /不(?:能|要|用|需要?)?带(?:上)?(?:人物|角色|主体|物体|图标|按钮|图|人)|不要(?:人物|角色|主体|物体|图标|按钮)|没有(?:人物|角色)|通用|without (?:the |a |any )?(?:character|subject|icon|object|figure)|no (?:character|subject|icon|object|figure)|generic|reusable/i
+  const iconNeedsPicture = (text) => { const say = String(text || ''); return !SAID_BARE.test(say) && (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say)) }
   // 视频加特效（人物施法）：2026-11-28 用户看了对比：「对于人物施法的，还是带角色更准确一点」。
   // 所以默认带角色（起手、位置、前后都跟着角色）。只有两种不带：话里写明特效是盖在 / 叠加在身上的（要用叠加模式，
   // 带角色做会留残影）；或者写明在脚下、身后的（完整的一层垫在下面，不用挖）。有前后层、要跟着身体或武器走的，照旧带角色。
@@ -5241,6 +5243,7 @@
   const MOTION_ON_BODY = /叠加|盖在|盖住|覆盖|罩住|笼罩|附在|附着|身上|全身|on (?:the|its|his|her) (?:character|hero|body|figure)|over (?:the|its|his|her) (?:whole |entire )?(?:character|hero|body|figure)|covers? (?:the|its|his|her)|additive|overlay/i
   const motionNeedsSubject = (text) => {
     const say = String(text || '')
+    if (SAID_BARE.test(say)) return false
     if (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || MOTION_FOLLOWS.test(say)) return true
     return !(MOTION_ON_BODY.test(say) || MOTION_UNDER.test(say))
   }
@@ -5881,7 +5884,7 @@
   /** 不带图做：黑底上只有特效，一整层。图不在画面里，只告诉模型它会摆在哪儿、多大，特效按那个位置和大小来。 */
   const barePrompt = (english, { material = '', pictures = 0, place = null } = {}) => {
     // 话里的「图标 / 按钮 / 角色」只是在说位置：留着模型就把它画出来（「图标中奖」画出了一枚带 $ 的大金币）。换成「中心」
-    const say = (String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing light effect')
+    const say = (String(english || '').replace(/[，,;；。.]?\s*(?:要求|注意)?[:：]?\s*(?:不(?:能|要|用|需要?)?带(?:上)?|不要|没有)(?:人物|角色|主体|物体|图标|按钮|图|人)[^，,;；。.]*|[，,;；。.]?\s*(?:要)?通用(?:的|特效)?|,?\s*(?:with no|without (?:the |a |any )?|no )(?:character|subject|icon|object|figure)\b[^,;.]*|,?\s*(?:generic|reusable)\b/gi, '').trim().replace(/[.。]+$/, '') || 'a glowing light effect')
       .replace(/\b(?:the|a|an|its|his|her|their|this|that)\s+(?:slot\s+)?(?:icon|button|symbol|frame|bar|character|hero|figure|picture|image|logo|element|object|item)(?:'s)?\b/gi, 'the centre')
       .replace(/图标|按钮|图形|图片|角色|人物|物体/g, '中心')
       .replace(/\b(?:its|his|her|their)\s+(?:whole\s+|entire\s+)?(?:body|figure|silhouette)\b/gi, 'that place')
