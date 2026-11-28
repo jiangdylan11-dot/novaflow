@@ -594,10 +594,21 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   assert.ok(text.includes('thin cyan flames burn along the border'))
   assert.ok(text.includes('seamless loop'))
   assert.ok(text.includes('No written text, letters, numbers or captions'))
+  assert.ok(text.includes('never grows, shrinks, pulses, bounces or squashes'))
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // full redraw at 8 steps, then the picture is cut out of every frame; a part of it that was only lit a little is still the picture
   assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: stillPrompt(english || state.supplement, { material, pictures }) }"))
-  assert.ok(runtime.includes('const only = liftEffect(frames, frames.map(() => still), { relit: true })'))
+  // 2026-11-28 用户：模型一次画完，按图自己的轮廓切成里外两层，图里那层正常混合、外面那层叠加，不再判断哪块是特效
+  assert.ok(runtime.includes("const cut = splitByPicture(frames, state.icon, iconPlacement(), { still: state.icon.shown, covered: ICON_COVERED.test(String(state.supplement || '')) })"))
+  // 2026-11-28 用户：不把内容带进去 —— the inside layer keeps only the light added over the picture (additive); with its content only when the effect covers / freezes / darkens it
+  assert.ok(runtime.includes('data[at] = Math.max(0, data[at] - base[at] - 6) * k'))
+  assert.ok(runtime.includes("return { outer, inner, blend: light ? 'additive' : 'normal' }"))
+  const covered = new Function(runtime.slice(runtime.indexOf('  const ICON_COVERED = '), runtime.indexOf('  const splitByPicture = ')) + '; return ICON_COVERED')()
+  assert.ok(covered.test('冰霜把按钮冻住') && covered.test('the button turns black') && !covered.test('一道高光扫过按钮'))
+  assert.ok(runtime.includes("insideContext.globalCompositeOperation = 'destination-in'"))
+  assert.ok(runtime.includes("outsideContext.globalCompositeOperation = 'destination-out'"))
+  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, cutout:'))
+  assert.ok(runtime.includes("name + '_inner_'") && runtime.includes("baseName + '_inner_'"))
   assert.ok(runtime.includes('if (b > 45 && a > b * 0.6 && a < b * 1.45) {'))
 })
 
@@ -615,6 +626,9 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.equal(needs('光球绕着图标转，从背后绕到前面'), true)
   assert.equal(needs('青色火焰沿着按钮的边框向上燃烧'), true)
   assert.equal(needs('thin cyan flames burn along the border'), true)
+  // light that lies on the picture itself (a sweep, a highlight) needs the picture too
+  assert.equal(needs('一道高光扫过按钮'), true)
+  assert.equal(needs('a highlight sweeps across the button'), true)
   assert.equal(needs('青色火焰沿着边框燃烧，通用的，不带图标'), false)
   assert.ok(under.test('图标背后一圈金色光芒') && under.test('a magic circle under the icon') && !under.test('图标中奖爆开'))
   // the bare run: black stage (the picture is not drawn), its own prompt, no lift; the board lays an under-effect below the picture

@@ -3624,23 +3624,23 @@
         const result = await runPass(workflow, twoStep ? 0.5 : 0.05, 0.9)
         const frames = []
         let lifted = false
+        let innerLayer = null, innerBlend = 'normal'
         for (const url of result.frames) {
           frames.push(await client.loadImage(url))
           setProgress(0.9 + 0.1 * frames.length / Math.max(1, result.frames.length))
         }
         if (state.icon && state.icon.pick && state.icon.pick.route === 'keep' && state.icon.shown && frames.length) {
-          // 模型是照着这张图画的：把图从每一帧里去掉，只留特效（图是静止的，每一帧都对着同一张）
-          setStatus('生成中', '把图从结果里去掉，只留特效')
+          // 模型是照着这张图一次画完的：按图自己的轮廓切成里外两层，图里那层正常混合，图外那层叠加
+          setStatus('生成中', '按图的轮廓分成里外两层')
           try {
-            const still = state.icon.shown
-            const only = liftEffect(frames, frames.map(() => still), { relit: true })
-            if (only) {
-              const kept = only.map((frame, index) => frame || frames[index])
+            const cut = splitByPicture(frames, state.icon, iconPlacement(), { still: state.icon.shown, covered: ICON_COVERED.test(String(state.supplement || '')) })
+            if (cut) {
               frames.length = 0
-              frames.push(...kept)
-              lifted = true
+              frames.push(...cut.outer)
+              innerLayer = cut.inner
+              innerBlend = cut.blend
             }
-          } catch (error) { console.warn('[Foart aifx] lift failed', error) }
+          } catch (error) { console.warn('[Foart aifx] split failed', error) }
         }
         if (state.motion && frames.length) {
           // 2026-11-27 用户：遮罩错帧。模型只出固定档位的帧数（22 / 39 / 56 / 73），每一帧对应动作视频里按 24 帧/秒数的那一帧；
@@ -3704,7 +3704,7 @@
           if (!overlay.some(Boolean)) overlay = null
         }
         const under = Boolean(state.icon && state.icon.pick && state.icon.pick.route === 'bare' && ICON_UNDER.test(String(state.supplement || '')))
-        return { seed, result, frames, recipe, place, deliver, lifted, under, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }
         }
         // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
         const candidate = await makeOne(0)
@@ -5265,7 +5265,9 @@
   const ICON_OUTLINED = /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框|轮廓|描边|勾边|贴着?边|along (?:the|its) (?:border|edge|outline|frame|rim)|border|outline/i
   // 2026-11-28 用户：有些通用特效明确说了不能带人物。话里明说不带 / 通用的，一律不带，排在所有规则前面
   const SAID_BARE = /不(?:能|要|用|需要?)?带(?:上)?(?:人物|角色|主体|物体|图标|按钮|图|人)|不要(?:人物|角色|主体|物体|图标|按钮)|没有(?:人物|角色)|通用|without (?:the |a |any )?(?:character|subject|icon|object|figure)|no (?:character|subject|icon|object|figure)|generic|reusable/i
-  const iconNeedsPicture = (text) => { const say = String(text || ''); return !SAID_BARE.test(say) && (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say)) }
+  // 落在图本身上的（扫光、高光、流光掠过）：也要看着图做，出来切成「图里」一层
+  const ICON_ONTOP = /扫光|流光|高光|反光|光泽|掠过|划过|扫过|sweep|shine|sheen|glint|highlight|gleam/i
+  const iconNeedsPicture = (text) => { const say = String(text || ''); return !SAID_BARE.test(say) && (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || ICON_ONTOP.test(say)) }
   // 视频加特效（人物施法）：2026-11-28 用户看了对比：「对于人物施法的，还是带角色更准确一点」。
   // 所以默认带角色（起手、位置、前后都跟着角色）。只有两种不带：话里写明特效是盖在 / 叠加在身上的（要用叠加模式，
   // 带角色做会留残影）；或者写明在脚下、身后的（完整的一层垫在下面，不用挖）。有前后层、要跟着身体或武器走的，照旧带角色。
@@ -5351,6 +5353,85 @@
     if (fill >= 0.86) return aspect > 1.25 ? 'wide rectangular' : aspect < 0.8 ? 'tall rectangular' : 'square'
     if (fill >= 0.7 && aspect > 0.85 && aspect < 1.18) return 'round'
     return 'irregular flat'
+  }
+
+  /**
+   * 模型看着图一次画完的结果，按图自己的轮廓切成两层（不判断哪块是特效，所以没有挖不干净的块）：
+   *   outer 图外面那层：黑底，叠加用（光晕、火焰、粒子）
+   *   inner 图里面那层：透明底，正常混合，就是模型画的「带着高光的这张图」，边缘是图自己的轮廓
+   */
+  // 叠加只能让图变亮。话里要把图盖住、冻住、压暗的，图里那层得带着内容用正常混合
+  const ICON_COVERED = /盖住|盖在|覆盖|罩住|遮住|挡住|冻|冰封|结冰|变黑|压暗|变暗|染成|吞没|淹没|cover|engulf|encase|freez|frozen|darken|turns? (?:black|dark)/i
+  const splitByPicture = (frames, icon, place, { still = null, covered = false } = {}) => {
+    const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
+    if (!first || !icon || !place) return null
+    const W = first.naturalWidth || first.width, H = first.naturalHeight || first.height
+    const make = () => { const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H; return canvas }
+    // 图的透明通道，摆在它在画面里的位置
+    const shape = make()
+    const shapeContext = shape.getContext('2d')
+    shapeContext.imageSmoothingEnabled = true
+    shapeContext.imageSmoothingQuality = 'high'
+    shapeContext.drawImage(icon.cut || icon.image, place.x * W, place.y * H, place.w * W, place.h * H)
+    const outer = [], inner = []
+    // 只留光：每个像素取「模型画的」减「原图」（原图先取 3×3 里最亮的，字的边差一个像素不会留下一圈亮线）
+    const light = !covered && still
+    let base = null, shapeAlpha = null
+    if (light) {
+      const stillContext = make().getContext('2d', { willReadFrequently: true })
+      stillContext.drawImage(still, 0, 0, W, H)
+      const raw = stillContext.getImageData(0, 0, W, H).data
+      base = new Uint8ClampedArray(raw.length)
+      for (let y = 0; y < H; y += 1) {
+        const y0 = Math.max(0, y - 1), y1 = Math.min(H - 1, y + 1)
+        for (let x = 0; x < W; x += 1) {
+          const x0 = Math.max(0, x - 1), x1 = Math.min(W - 1, x + 1)
+          let r = 0, g = 0, b = 0
+          for (let yy = y0; yy <= y1; yy += 1) {
+            for (let xx = x0; xx <= x1; xx += 1) {
+              const at = (yy * W + xx) * 4
+              if (raw[at] > r) r = raw[at]
+              if (raw[at + 1] > g) g = raw[at + 1]
+              if (raw[at + 2] > b) b = raw[at + 2]
+            }
+          }
+          const to = (y * W + x) * 4
+          base[to] = r; base[to + 1] = g; base[to + 2] = b
+        }
+      }
+      shapeAlpha = shapeContext.getImageData(0, 0, W, H).data
+    }
+    for (const frame of frames) {
+      const inside = make()
+      const insideContext = inside.getContext('2d', { willReadFrequently: Boolean(light) })
+      insideContext.drawImage(frame, 0, 0, W, H)
+      if (light) {
+        const image = insideContext.getImageData(0, 0, W, H)
+        const data = image.data
+        for (let at = 0; at < data.length; at += 4) {
+          const k = shapeAlpha[at + 3] / 255
+          data[at] = Math.max(0, data[at] - base[at] - 6) * k
+          data[at + 1] = Math.max(0, data[at + 1] - base[at + 1] - 6) * k
+          data[at + 2] = Math.max(0, data[at + 2] - base[at + 2] - 6) * k
+          data[at + 3] = 255
+        }
+        insideContext.putImageData(image, 0, 0)
+      } else {
+        insideContext.globalCompositeOperation = 'destination-in'
+        insideContext.drawImage(shape, 0, 0)
+      }
+      inner.push(inside)
+      const outside = make()
+      const outsideContext = outside.getContext('2d')
+      outsideContext.drawImage(frame, 0, 0, W, H)
+      outsideContext.globalCompositeOperation = 'destination-out'
+      outsideContext.drawImage(shape, 0, 0)
+      outsideContext.globalCompositeOperation = 'destination-over'
+      outsideContext.fillStyle = '#000'
+      outsideContext.fillRect(0, 0, W, H)
+      outer.push(outside)
+    }
+    return { outer, inner, blend: light ? 'additive' : 'normal' }
   }
 
   const KEEP_FRAMES = 39
@@ -5945,7 +6026,7 @@
       ? ' The effect is centred in the frame; its main body spans about ' + Math.round(Math.min(96, place.w * 130)) + ' percent of the frame width and ' + Math.round(Math.min(96, place.h * 130)) + ' percent of its height.'
       : ' The effect is centred in the frame.'
     const life = state.lifecycle === 'loop' || LOOP_WORDS.test(say)
-      ? ' It keeps going as a seamless loop.'
+      ? ' It keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first.'
       : ' It starts within the first few frames, peaks, then breaks up and clears, leaving pure black at the end.'
     return 'Game VFX element isolated on a pure solid black background. ' + say + '.' + look + where + life
       + ' The whole effect is drawn complete and filled all the way to its very centre, with a bright glowing core in the middle: there is no hole, no empty disc and no empty shape left in it. It stays inside the frame with empty black around it.'
@@ -5960,7 +6041,7 @@
     const look = names.length
       ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
       : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
-    const loop = state.lifecycle === 'loop' || LOOP_WORDS.test(say) ? ' The effect keeps going as a seamless loop.' : ''
+    const loop = state.lifecycle === 'loop' || LOOP_WORDS.test(say) ? ' The effect keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first.' : ''
     return [
       'subject_definitions: (<Subject 1> is the game art element in <Video 1>: an icon, a button, a frame or a character.)',
       '',
@@ -5968,7 +6049,7 @@
       '',
       'retention_analysis: <Video 1>: fully_preserved - <Subject 1>, its look, its position, the framing, the fixed camera and the pure black background are kept; only the visual effect is added.',
       '',
-      'detailed_description: The target video is in a polished 2D game UI VFX style on a pure flat black background: bright, saturated, with strong glow and bloom, crisp shapes and fine detail. [Shot 1] A fixed camera. <Subject 1> does not move and does not change. The effect plays on it: ' + say + '.' + look + loop + ' The effect follows the real outline of <Subject 1> and stays close to it; nothing is cut off by the edges of the frame. No written text, letters, numbers or captions appear anywhere in the effect.',
+      'detailed_description: The target video is in a polished 2D game UI VFX style on a pure flat black background: bright, saturated, with strong glow and bloom, crisp shapes and fine detail. [Shot 1] A fixed camera. <Subject 1> does not move and does not change: it keeps its exact size and outline in every frame and never grows, shrinks, pulses, bounces or squashes; only the light around it and on it changes. The effect plays on it: ' + say + '.' + look + loop + ' The effect follows the real outline of <Subject 1> and stays close to it; nothing is cut off by the edges of the frame. No written text, letters, numbers or captions appear anywhere in the effect.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -6854,10 +6935,26 @@
         // 模型直接生成的：抠成透明的特效再盖一遍，盖住图的地方就真的盖住
         const keyedAt = shown && shown.frontKeyed ? shown.frontKeyed[frames.indexOf(sample)] : null
         if (keyedAt) blit(keyedAt, inset, inset, boxWidth, boxHeight)
+        // 图里那层：正常混合盖在图上
+        const innerAt = shown && shown.inner ? shown.inner[frames.indexOf(sample)] : null
+        if (innerAt) {
+          ctx.save()
+          if (shown.innerBlend === 'additive') ctx.globalCompositeOperation = 'lighter'
+          blit(innerAt, inset, inset, boxWidth, boxHeight)
+          ctx.restore()
+        }
         return
       }
     }
     blit(sample, inset, inset, boxWidth, boxHeight)
+    // 只看特效时：图里那层也叠上，看到的是完整的两层
+    const innerOnly = shown && shown.inner ? shown.inner[frames.indexOf(sample)] : null
+    if (innerOnly) {
+      ctx.save()
+      if (shown.innerBlend === 'additive') ctx.globalCompositeOperation = 'lighter'
+      blit(innerOnly, inset, inset, boxWidth, boxHeight)
+      ctx.restore()
+    }
   }
 
   // --- export ------------------------------------------------------------------
@@ -7010,6 +7107,25 @@
     return scaleSheets(cropped, deliverScale()).frames
   }
 
+  /** 图里那层（正常混合、自带透明）：按外层同一个裁切框和大小出一组，不抠黑。 */
+  const innerSheets = async (trim, count, { shift = 0, client = null } = {}) => {
+    const candidate = state.candidates[state.selectedCandidate]
+    if (!candidate || !candidate.inner || !candidate.inner.length) return null
+    // 只有光的那种是黑底的：和外层一样抠成透明再交出去
+    const layers = candidate.innerBlend === 'additive'
+      ? await sequenceSheets(candidate.inner, { transparent: true, shift, client, say: () => {} })
+      : candidate.inner
+    const cropped = layers.slice(0, count).map((canvas) => {
+      if (!trim) return canvas
+      const cut = document.createElement('canvas')
+      cut.width = trim.w
+      cut.height = trim.h
+      cut.getContext('2d').drawImage(canvas, trim.x, trim.y, trim.w, trim.h, 0, 0, trim.w, trim.h)
+      return cut
+    })
+    return scaleSheets(cropped, deliverScale()).frames
+  }
+
   const trimSequence = (canvases) => {
     if (!canvases.length) return null
     const W = canvases[0].width, H = canvases[0].height
@@ -7122,6 +7238,15 @@
       }
       overDone = await editor.receiveEffectFrames(overFiles, { name: name + '_front', write: fresh })
     }
+    // 图里那层：另成一组，正常混合，盖在图上（外面那层是叠加的）
+    const within = await innerSheets(trim, out.length, { shift, client })
+    if (within) {
+      const innerFiles = []
+      for (let index = 0; index < within.length; index += 1) {
+        innerFiles.push(new File([await pngBytes(within[index])], name + '_inner_' + String(index + 1).padStart(digits, '0') + '.png', { type: 'image/png' }))
+      }
+      await editor.receiveEffectFrames(innerFiles, { name: name + '_inner', write: fresh })
+    }
     setStatus('已送到骨骼动画', fresh
       ? '动画里新建了工程「' + name + '」，' + done.count + ' 帧特效已经写进动画' + (overDone ? '（分身后、身前两层，角色放在两层中间）' : '') + '：点左侧「动画」就能播放、接着做。'
       : done.count + ' 帧特效已放进当前工程的图片「' + done.folder + '」并勾好：点左侧「动画」，在「序列帧添加」里点「写入动画」。')
@@ -7159,7 +7284,7 @@
       const written = await api.writeBinaryFile({ dir, fileName, bytes: await pngBytes(out[index]) })
       if (written && written.ok === false) throw new Error(String(written.error || ('AI 特效：写入 ' + fileName + ' 失败')))
     }
-    let frontCount = 0
+    let frontCount = 0, innerCount = 0
     if (transparent && isResult) {
       const over = await frontSheets(trim, out.length, { shift, client, say: (index) => setStatus('导出中', '正在准备身前那层 ' + (index + 1)) })
       if (over) {
@@ -7170,9 +7295,18 @@
         }
         frontCount = over.length
       }
+      const within = await innerSheets(trim, out.length, { shift, client })
+      if (within) {
+        for (let index = 0; index < within.length; index += 1) {
+          const fileName = baseName + '_inner_' + String(index + 1).padStart(digits, '0') + '.png'
+          const written = await api.writeBinaryFile({ dir, fileName, bytes: await pngBytes(within[index]) })
+          if (written && written.ok === false) throw new Error(String(written.error || ('AI 特效：写入 ' + fileName + ' 失败')))
+        }
+        innerCount = within.length
+      }
     }
     if (trim) {
-      setStatus('完成', '已导出 ' + out.length + ' 张透明序列帧' + (frontCount ? '（角色身后那层）和 ' + frontCount + ' 张「_front」（角色身前那层）' : '') + '到 ' + dir + (scaled.factor > 1 ? '，已按主体原来的大小放大 ' + scaled.factor.toFixed(2) + ' 倍（' + out[0].width + '×' + out[0].height + '）' : '') + '。画面裁到 ' + trim.w + '×' + trim.h + '，左上角在原画面的 (' + trim.x + ', ' + trim.y + ')'
+      setStatus('完成', '已导出 ' + out.length + ' 张透明序列帧' + (frontCount ? '（角色身后那层）和 ' + frontCount + ' 张「_front」（角色身前那层）' : '') + (innerCount ? '（图外面那层，叠加用）和 ' + innerCount + ' 张「_inner」（图里面那层，' + (state.candidates[state.selectedCandidate] && state.candidates[state.selectedCandidate].innerBlend === 'additive' ? '只有光，也是叠加用' : '正常混合') + '）' : '') + '到 ' + dir + (scaled.factor > 1 ? '，已按主体原来的大小放大 ' + scaled.factor.toFixed(2) + ' 倍（' + out[0].width + '×' + out[0].height + '）' : '') + '。画面裁到 ' + trim.w + '×' + trim.h + '，左上角在原画面的 (' + trim.x + ', ' + trim.y + ')'
         + (trim.dropped ? '，去掉结尾 ' + trim.dropped + ' 张空帧' : '') + '。')
       return { canceled: false, dir, count: out.length, transparent, trim: { x: trim.x, y: trim.y, w: trim.w, h: trim.h, dropped: trim.dropped } }
     }
