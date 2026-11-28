@@ -48,6 +48,8 @@ test('a sentence picks a library motion; the element changes which one', () => {
   assert.deepEqual(pick.pickIconMotion('青色火焰沿着按钮的边框向上燃烧，循环'), { route: 'lib', id: 'edge-fire' })
   assert.deepEqual(pick.pickIconMotion('电光沿着边框流动，迸出金色火花'), { route: 'lib', id: 'edge-bolt' })
   assert.deepEqual(pick.pickIconMotion('一道流光沿着轮廓跑一圈'), { route: 'lib', id: 'edge-meteor' })
+  // 说了要盖住整个图标的爆开：范围放到图形外面
+  assert.ok(runtime.includes("project.params.reach = 1.8"))
 })
 
 test('nothing in the library fits: the model draws it straight from the sentence', () => {

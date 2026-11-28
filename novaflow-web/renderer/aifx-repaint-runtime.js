@@ -5258,6 +5258,9 @@
     const fx = FX.effectOf(pick.id)
     Object.assign(project, { effect: pick.id, params: FX.effectDefaults(pick.id), lifecycle: fx.lifecycle })
     project.base = { w: icon.w, h: icon.h, scale: reachShare(), opacity: 1 }
+    // 2026-11-28 用户：图标爆开、把图标盖住。动作自带的范围只到图形里面一圈（盖住图标中间一半）；
+    // 话里说了要盖住 / 遮住整个图标的，范围放到图形外面去
+    if (pick.route !== 'draw' && typeof project.params.reach === 'number' && /盖住|盖过|覆盖|遮住|挡住|吞没|淹没|整个(?:图标|图形|按钮)|cover|engulf/i.test(String(state.supplement || ''))) project.params.reach = 1.8
     project.shape = { ...project.shape, kind: 'trace' }
     project.corner = 0
     // 出来的要是只含特效的一层：把底图打碎 / 化开的那几种在这里只按形状发光，不把图标本身画进去
