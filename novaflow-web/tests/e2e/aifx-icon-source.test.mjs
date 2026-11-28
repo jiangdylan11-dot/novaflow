@@ -196,8 +196,8 @@ test('three modes above the board; the dock is 数量, 生成, labelled input sl
 
 // Dylan, 2026-11-26: 模板库 is a video-like resource, 风格库 an image-like reference - different kinds must look different.
 test('every resource carries a coloured kind chip, the same set in the list and in the input slots', () => {
-  assert.match(runtime, /const KIND_CHIPS = \{ icon: '底图', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格' \}/)
-  for (const kind of ['icon', 'motion', 'clip', 'layer', 'preset', 'upload']) assert.ok(runtime.includes('.aifx-kind[data-kind="' + kind + '"] { background: #'), kind)
+  assert.match(runtime, /const KIND_CHIPS = \{ icon: '底图', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格', project: '工程' \}/)
+  for (const kind of ['icon', 'motion', 'clip', 'layer', 'preset', 'upload', 'project']) assert.ok(runtime.includes('.aifx-kind[data-kind="' + kind + '"] { background: #'), kind)
   assert.match(runtime, /meta\.append\(kindChip\(entry\.kind\), /)
   assert.match(runtime, /facts\.append\(kindChip\('layer'\), /)
   assert.match(runtime, /number\.append\(kindChip\(item\.kind === 'preset' \? 'preset' : 'upload'\), /)

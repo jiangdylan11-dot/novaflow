@@ -1497,6 +1497,7 @@
       .aifx-kind[data-kind="layer"] { background: #c9a0ff; }
       .aifx-kind[data-kind="preset"] { background: #ff9bb3; }
       .aifx-kind[data-kind="upload"] { background: #cfd3d8; }
+      .aifx-kind[data-kind="project"] { background: #e8cf6a; }
       /* 格子里：类型小标盖在左上角，尺寸 / 名字那条留在底部 */
       #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile-label { top: 0; display: flex; flex-direction: column; justify-content: flex-end; }
       #${APP_ID} .aifx-dock .aifx-slots .aifx-material-tile-index .aifx-kind { position: absolute; left: 3px; top: 3px; margin: 0; line-height: 14px; }
@@ -1723,7 +1724,7 @@
             </div>
           </div>
         </div>
-        <input class="aifx-hidden" data-template-input type="file" multiple accept="video/mp4,video/webm,image/gif,image/apng,image/png,image/jpeg,image/webp" aria-label="上传特效素材：底图（一张图）、视频（动作视频或黑底特效）或 PNG 序列帧">
+        <input class="aifx-hidden" data-template-input type="file" multiple accept="video/mp4,video/webm,image/gif,image/apng,image/png,image/jpeg,image/webp,.json,.atlas" aria-label="上传特效素材：底图（一张图）、视频（动作视频或黑底特效）、PNG 序列帧，或旧游戏的 Spine 工程（.json + .atlas + 图集图片）">
         <input class="aifx-hidden" data-style-input type="file" multiple accept="image/*" aria-label="上传风格参考图">
       `
       document.body.appendChild(root)
@@ -5012,7 +5013,7 @@
   // 点素材 = 换回这份素材，点特效层 = 看这一版。当前素材的结果在 state.candidates 里，其他的收在各自条目上。
   let resourceSeq = 0
   /** 类型小标：图片 / 视频 / 特效（黑底特效动画）/ 结果（生成出来的特效层）/ 风格（风格库）/ 参考（自己传的参考图）。 */
-  const KIND_CHIPS = { icon: '底图', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格' }
+  const KIND_CHIPS = { icon: '底图', motion: '视频', clip: '特效', layer: '结果', preset: '风格', upload: '风格', project: '工程' }
   const kindChip = (kind) => {
     const chip = document.createElement('span')
     chip.className = 'aifx-kind'
@@ -5051,6 +5052,8 @@
   const activateResource = async (id, candidateIndex = null) => {
     const entry = state.resources.find((item) => item.id === id)
     if (!entry || state.isGenerating) return
+    // 旧游戏的 Spine 工程只是导出时照着它的规格（插槽、帧数、时间、命名）：点它不换手上的素材和结果
+    if (entry.kind === 'project') return useSpineProject(entry)
     if (state.activeResource !== id) {
       stashResults()
       stopPlayback()
@@ -6011,8 +6014,58 @@
     }
   }
 
+  // --- Spine 工程 ------------------------------------------------------------------------
+  // 拖进旧游戏的 Spine 工程（.json + .atlas + 图集图片）：它是导出的规格，生成照旧按手上的图片 / 视频做；
+  // 导出 Spine 工程时结果按它的插槽、帧数、关键帧时间、循环、叠加和命名写回去（aifx-spine-project.js）。
+  const adoptSpineProject = async (files) => {
+    const P = window.NovaFlowAifxSpineProject
+    const project = await P.readProject(files)
+    const keep = state.activeResource
+    const entry = registerResource({ kind: 'project', name: project.name, file: null, frame: await P.thumbnail(project).catch(() => null), meta: P.describe(project) })
+    entry.project = project
+    // 手上的素材和结果不动
+    if (keep) state.activeResource = keep
+    return useSpineProject(entry)
+  }
+  const useSpineProject = (entry) => {
+    state.spineProject = entry
+    resourcesKey = ''
+    setStatus('导出 Spine 工程时照这个工程', window.NovaFlowAifxSpineProject.describe(entry.project))
+    refreshUi()
+  }
+  const exportSpineProject = async (options = {}) => {
+    const P = window.NovaFlowAifxSpineProject
+    if (!P) throw new Error('AI 特效：Spine 工程模块没有加载')
+    const candidate = state.candidates[state.selectedCandidate]
+    if (!candidate || !state.result) throw new Error('AI 特效：先点开一个生成结果再导出 Spine 工程')
+    const api = exportApi()
+    if (typeof api.pickDirectory !== 'function') throw new Error('AI 特效：导出仅支持桌面版')
+    const icon = state.icon
+    // 图片按原图的像素算（1 倍图 → 1 倍工程）；扫光用整张原图主体
+    let picture = null
+    if (icon && !state.motion) {
+      const w = Math.round(icon.src ? icon.src.sw : icon.image.naturalWidth), h = Math.round(icon.src ? icon.src.sh : icon.image.naturalHeight)
+      const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h
+      canvas.getContext('2d').drawImage(icon.cut, 0, 0, w, h)
+      picture = { width: w, height: h, rgba: new Uint8Array(canvas.getContext('2d').getImageData(0, 0, w, h).data.buffer) }
+    }
+    const project = state.spineProject && state.resources.includes(state.spineProject) ? state.spineProject.project : null
+    const result = await P.exportFromPanel({
+      candidate, picture, video: state.motion && state.source ? { width: state.source.width, height: state.source.height } : null,
+      project, description: state.supplement, name: options.name || (icon && icon.fileName) || (state.source && state.source.fileName) || 'effect', version: options.version,
+      loadFrame: (frame) => (typeof frame === 'string' ? CLIENT().loadImage(frame) : frame),
+      pickDirectory: () => api.pickDirectory(),
+      writeFile: async (dir, fileName, bytes) => { const written = await api.writeBinaryFile({ dir, fileName, bytes }); if (written && written.ok === false) throw new Error(String(written.error || ('AI 特效：写入 ' + fileName + ' 失败'))) },
+      say: (text) => setStatus('导出中', text),
+    })
+    if (result.canceled) return result
+    setStatus('完成', '已导出 Spine 工程（' + result.files.join('、') + '）到 ' + result.dir + '。' + (project ? '插槽、帧数、时间、命名和 Spine ' + project.version + ' 版本照「' + project.name + '」。' : 'Spine ' + result.version + '。') + '尺寸：' + result.report.split('\n').join('；'))
+    return { canceled: false, dir: result.dir, count: result.frames, spine: true, report: result.report }
+  }
+
   const adoptTemplateFiles = async (list) => {
     const files = Array.from(list || [])
+    if (window.NovaFlowAifxSpineProject && window.NovaFlowAifxSpineProject.isProjectFiles(files)) return adoptSpineProject(files)
     if (!files.length) throw new Error('AI 特效：请拖入一段视频素材，或一组序列帧')
     const clip = firstFileOf(files, CLIP_TYPES) || firstFileOf(files, ANIMATED_IMAGE_TYPES)
     if (clip && (ANIMATED_IMAGE_TYPES.test(clip.type) || ANIMATED_IMAGE_TYPES.test(clip.name))) {
@@ -7146,7 +7199,7 @@
     const kind = String(mode || 'final')
     if (kind === 'video') return exportResultVideo(options, target.kind === 'source')
     if (kind === 'final' || kind === 'seq') return exportResultSequence(options, target.frames)
-    if (kind === 'spine') throw new Error('AI 特效暂不支持 Spine 导出，请用序列帧或视频')
+    if (kind === 'spine') return exportSpineProject(options)
     throw new Error('AI 特效：未知的导出方式 ' + kind)
   }
 

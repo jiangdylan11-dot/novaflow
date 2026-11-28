@@ -7111,15 +7111,16 @@
         setNovaflowAifxExportControlUnavailable(row, context === "aifx");
         return;
       }
+      // 2026-11-29 (Dylan): 特效 exports a ready Spine project again (aifx-spine-project.js) - only 音视 drops the tab
       if (spineTab) {
-        setNovaflowAifxExportControlUnavailable(button, aifx);
+        setNovaflowAifxExportControlUnavailable(button, context === "ai-sequence");
         return;
       }
       if (button.getAttribute("data-novaflow-aifx-export-control-hidden") === "1") {
         setNovaflowAifxExportControlUnavailable(button, false);
       }
     });
-    if (aifx && wasSpine) restoreNovaflowExportModalTab(root, "seq");
+    if (context === "ai-sequence" && wasSpine) restoreNovaflowExportModalTab(root, "seq");
   }
 
   // The dialog's scale control, when the context shows one; 100 means the
@@ -8610,7 +8611,9 @@
         name: state.name,
         format: state.format,
         transparent: state.transparent,
-        scalePct: getNovaflowAifxExportScalePct(root)
+        scalePct: getNovaflowAifxExportScalePct(root),
+        // 动画工程: the dialog's 工程版本 select (3.8 / 4.0 / 4.1 / 4.2)
+        version: mode === "spine" ? (Array.from(getNovaflowExportDialog(root)?.querySelectorAll("select") || []).map((select) => String(select.value || "")).find((value) => /^[34]\.\d/.test(value)) || "") : ""
       }, button);
       if (!dispatched) showTopbarExportAvailabilityNotice("AI\u7279\u6548\u5bfc\u51fa\u5165\u53e3\u5c1a\u672a\u5c31\u7eea");
       return;
