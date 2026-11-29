@@ -609,16 +609,16 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   // 2026-11-28 用户：模型一次画完，按图自己的轮廓切成里外两层，图里那层正常混合、外面那层叠加，不再判断哪块是特效
   assert.ok(runtime.includes("const cut = splitByPicture(aligned, state.icon, iconPlacement(), { still: state.icon.shown, covered: ICON_COVERED.test(String(state.supplement || '')) })"))
   // 2026-11-28 用户：不把内容带进去 —— the inside layer keeps only the light added over the picture (additive); with its content only when the effect covers / freezes / darkens it
-  assert.ok(runtime.includes('data[at] = Math.max(0, data[at] - base[at] - 6) * k'))
+  assert.ok(runtime.includes('const r = Math.max(0, data[at] - base[at] - 6), g = Math.max(0, data[at + 1] - base[at + 1] - 6)'))
   // 2026-11-29 用户：光圈一卡一卡来回、字有幻影 —— every frame is first scaled back onto the picture (the model redraws it a little bigger, differently per frame)
   assert.ok(runtime.includes('const aligned = registerToPicture(frames, state.icon.shown, iconPlacement())'))
   assert.ok(runtime.includes('if (bend > 1e-6) scale += 0.01 * 0.5 * (a - c) / bend'))
-  assert.ok(runtime.includes("return { outer, inner, blend: light ? 'additive' : 'normal' }"))
+  assert.ok(runtime.includes("return { outer, inner: light && innerPeak < INNER_EMPTY ? null : inner, blend: light ? 'additive' : 'normal' }"))
   const covered = new Function(runtime.slice(runtime.indexOf('  const ICON_COVERED = '), runtime.indexOf('  const splitByPicture = ')) + '; return ICON_COVERED')()
   assert.ok(covered.test('冰霜把按钮冻住') && covered.test('the button turns black') && !covered.test('一道高光扫过按钮'))
   assert.ok(runtime.includes("insideContext.globalCompositeOperation = 'destination-in'"))
   assert.ok(runtime.includes("outsideContext.globalCompositeOperation = 'destination-out'"))
-  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, edgeFaded, cutout:'))
+  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, edgeFaded, blend: blendFor('))
   // 2026-11-29 用户：V43 扩散一次、光圈在闪 —— a looping picture effect keeps only its steadiest stretch, closed into a loop
   assert.ok(runtime.includes('const loop = steadyLoop(frames, innerLayer && ') && runtime.includes('if (innerLayer) innerLayer = loop.pick(innerLayer)'))
   assert.ok(runtime.includes("name + '_inner_'") && runtime.includes("baseName + '_inner_'"))
@@ -657,6 +657,20 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.ok(runtime.includes('const RING_FADE_FROM = 0.7, RING_FADE_TO = 0.96') && runtime.includes('if (state.icon && frames.length && leavesFrame(frames, EDGE_GLOW)) {') && runtime.includes('while (skip < Math.floor(frames.length * 0.3) && leavesFrame([frames[skip]])) skip += 1') && runtime.includes('if (lit >= 4) return true'))
   assert.ok(!text.includes('edge') && !runtime.includes('endBeforeEdge') && !runtime.includes('fillStage'))
   // 2026-11-29 用户：就不能做的小一点，一定要全尺寸爆开？ —— a burst made without the picture is measured and shrunk about the centre to 72% of the frame
+  // 2026-11-30 gaps met while making the whole candy slot set
+  // the inside layer is light only: what merely changed colour without getting brighter, and one-pixel fringes, are not light; an empty layer is dropped
+  assert.ok(runtime.includes('const real = brighter <= 6 ? 0 : brighter >= 22 ? 1 : (brighter - 6) / 16') && runtime.includes('inner: light && innerPeak < INNER_EMPTY ? null : inner'))
+  const outlined = new RegExp(runtime.match(/const ICON_OUTLINED = \/(.+)\/i\n|const ICON_OUTLINED = \/(.+)\/i\r/).slice(1).find(Boolean), 'i')
+  for (const say of ["pink light races around the button's rim", 'a glow on the rim of the button', 'light along the edges of the frame', '按钮边上一圈流光', 'flames on the symbol outline']) assert.ok(outlined.test(say), say)
+  assert.ok(!outlined.test('golden coins burst out') && !outlined.test('图标中奖爆开'))
+  // a description that could not be translated is not sent to the model as Chinese
+  assert.ok(runtime.includes('特效描述没能翻成英文，这次没有生成') && !runtime.includes('本次按中文原文生成'))
+  // each result says which blend its layer wants: solid stuff normal, light additive
+  const bf = runtime.indexOf('  const SOLID_STUFF = '), bt = runtime.indexOf('  const INNER_EMPTY = ')
+  const blendFor = new Function(runtime.slice(bf, bt) + '; return blendFor')()
+  assert.equal(blendFor('a ring of purple jelly juice splashes outward'), 'normal')
+  assert.equal(blendFor('pink light races around the rim'), 'additive')
+  assert.equal(blendFor('果冻汁溅开，叠加'), 'additive')
   assert.ok(runtime.includes('const BURST_REACH = 0.72') && runtime.includes('const scale = Math.max(0.5, BURST_REACH / reach)') && runtime.includes("state.icon.pick.route === 'bare' && !looped && frames.length"))
   // (ending the clip before it touches, drawing it small, shrinking the picture: all three tried and dropped the same day)
   // 2026-11-29 用户：技能帧对不上 —— a replayed stretch of the action (matched surely, but at another time) is not used, and a sure frame is lifted by its own match

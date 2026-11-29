@@ -431,7 +431,9 @@ test('local reads name the local 9B, and a failed translation says why', async (
   assert.equal(await p.api.translateSupplement('下缘不断滴落融水'), '');
   assert.equal(p.calls.local.at(-1).assistantSelectionScope, 'aifx-material');
   assert.equal(p.calls.local.at(-1).assistantProvider, 'local');
-  assert.match(runtimeSource, /noticeReasons\.add\(english \? '翻译丢了 @参考图' : supplementFailure/);
+  // 2026-11-30: a description that could not be translated stops the run with the reason (it used to go to the model as Chinese)
+  assert.match(runtimeSource, /const why = \(english \? '翻译丢了 @参考图' : supplementFailure/);
+  assert.match(runtimeSource, /特效描述没能翻成英文，这次没有生成。原因：/);
   assert.match(runtimeSource, /showNotice\(runNotices\.join\('；'\) \+ '。' \+ \(why\.length \? '原因：'/);
 });
 

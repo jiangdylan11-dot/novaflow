@@ -3423,9 +3423,10 @@
         const english = await stoppable(translateSupplement(toSay))
         const kept = (text) => (String(text).match(/REFMARK[0-9]+X/g) || []).sort().join()
         supplementEnglish = english && kept(english) === kept(toSay) ? english : toSay
+        // 2026-11-30：以前翻不出来就照中文原文生成——模型不懂中文，还会把汉字画进特效里，白等一两分钟。现在不生成，说明原因
         if (supplementEnglish === toSay) {
-          runNotices.push('特效描述没有翻成英文，本次按中文原文生成')
-          noticeReasons.add(english ? '翻译丢了 @参考图' : supplementFailure || '本地模型没有给出英文')
+          const why = (english ? '翻译丢了 @参考图' : supplementFailure || '本地模型没有给出英文').replace(/[。.]+$/, '')
+          throw new Error('AI 特效：特效描述没能翻成英文，这次没有生成。原因：' + why + '。可以再点一次生成，或者把描述直接写成英文。')
         }
       }
       if (runNotices.length) {
@@ -3771,7 +3772,7 @@
           if (!overlay.some(Boolean)) overlay = null
         }
         const under = Boolean(state.icon && state.icon.pick && state.icon.pick.route === 'bare' && ICON_UNDER.test(String(state.supplement || '')))
-        return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, edgeFaded, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon ? leavesFrame(frames) : state.motion ? touchesEdge(frames) : false, glowEdge: Boolean(state.icon) && leavesFrame(frames, EDGE_GLOW) }
+        return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, edgeFaded, blend: blendFor(String(state.supplement || '') + ' ' + String(supplementEnglish || '')), cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon ? leavesFrame(frames) : state.motion ? touchesEdge(frames) : false, glowEdge: Boolean(state.icon) && leavesFrame(frames, EDGE_GLOW) }
         }
         // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
         const candidate = await makeOne(0)
@@ -5495,7 +5496,7 @@
   // 只有两种情况要看着图做（做完再把图去掉）：特效和图有前后层（缠着、绕着、从背后绕到前面）；
   // 或者特效要沿着图自己的边框 / 轮廓走（不看图不知道轮廓在哪）。
   const ICON_LAYERED = /缠|环绕|盘绕|盘旋|围绕|围着|绕着|绕身|绕圈|绕到|旋绕|穿过|穿透|前后|裹住|包住|wrap|coil|orbit|encircl|circling|winds? around|through (?:it|the)/i
-  const ICON_OUTLINED = /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框|轮廓|描边|勾边|贴着?边|圆边|边沿|外沿|along (?:the|its) (?:border|edge|outline|frame|rim)|around (?:the|its) (?:rim|edge|border|outline)|border|outline|(?:the|its) rim/i
+  const ICON_OUTLINED = /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框|轮廓|描边|勾边|贴着?边|圆边|边沿|外沿|along (?:the|its) (?:border|edge|outline|frame|rim)|around (?:the|its) (?:rim|edge|border|outline)|border|outline|\brims?\b|\bedges? of\b|(?:button|icon|symbol|frame|card|badge|picture|image)(?:'s)? (?:rim|edges?|outline|contour|perimeter)|\b(?:contour|perimeter)\b|外缘|边上|四周的边|绕边|镶边|包边/i
   // 2026-11-28 用户：有些通用特效明确说了不能带人物。话里明说不带 / 通用的，一律不带，排在所有规则前面
   const SAID_BARE = /不(?:能|要|用|需要?)?带(?:上)?(?:人物|角色|主体|物体|图标|按钮|图|人)|不要(?:人物|角色|主体|物体|图标|按钮)|没有(?:人物|角色)|通用|without (?:the |a |any )?(?:character|subject|icon|object|figure)|no (?:character|subject|icon|object|figure)|generic|reusable/i
   // 落在图本身上的（扫光、高光、流光掠过）：也要看着图做，出来切成「图里」一层
@@ -5695,6 +5696,11 @@
     })
   }
 
+  // 导出工程时这一层用哪种混合：话里是实心的东西（糖浆、果冻、液体、碎块、烟）用正常混合——亮背景上叠加会发白；光、火、电用叠加
+  const SOLID_STUFF = /糖浆|果冻|果汁|液体|水花|水滴|泼溅|溅|巧克力|奶油|泥|岩浆|碎片|碎块|碎屑|烟|雾|云|叶|花瓣|羽毛|纸屑|彩带|糖针|syrup|jelly|juice|liquid|splash|droplet|chocolate|caramel|cream|mud|lava|shard|chunk|debris|smoke|fog|mist|cloud|lea(?:f|ves)|petal|feather|confetti|ribbon|sprinkle|bubble/i
+  const LIGHT_STUFF = /光|火|焰|电|闪|辉|芒|glow|light|fire|flame|electric|lightning|spark|shine|ray|beam|flash|aura|halo/i
+  const blendFor = (text) => { const say = String(text || ''); return SOLID_STUFF.test(say) && !(/叠加|additive/i.test(say)) ? 'normal' : 'additive' }
+  const INNER_EMPTY = 0.35
   const splitByPicture = (frames, icon, place, { still = null, covered = false } = {}) => {
     const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
     if (!first || !icon || !place) return null
@@ -5709,7 +5715,7 @@
     const outer = [], inner = []
     // 只留光：每个像素取「模型画的」减「原图」（原图先取 3×3 里最亮的，字的边差一个像素不会留下一圈亮线）
     const light = !covered && still
-    let base = null, shapeAlpha = null
+    let base = null, shapeAlpha = null, innerPeak = 0
     if (light) {
       const stillContext = make().getContext('2d', { willReadFrequently: true })
       stillContext.drawImage(still, 0, 0, W, H)
@@ -5741,13 +5747,51 @@
       if (light) {
         const image = insideContext.getImageData(0, 0, W, H)
         const data = image.data
-        for (let at = 0; at < data.length; at += 4) {
+        // 2026-11-30：这一层常常只剩一圈绿 / 蓝的边——模型把图的颜色画偏了一点、位置错了一个像素，单看一个通道是「多出来的」，
+        // 其实不是光。算光要整体变亮才算（颜色偏了但没变亮的不算），再把一两个像素宽的细线去掉
+        const strength = new Uint8Array(W * H)
+        for (let at = 0, i = 0; at < data.length; at += 4, i += 1) {
           const k = shapeAlpha[at + 3] / 255
-          data[at] = Math.max(0, data[at] - base[at] - 6) * k
-          data[at + 1] = Math.max(0, data[at + 1] - base[at + 1] - 6) * k
-          data[at + 2] = Math.max(0, data[at + 2] - base[at + 2] - 6) * k
+          const r = Math.max(0, data[at] - base[at] - 6), g = Math.max(0, data[at + 1] - base[at + 1] - 6), b = Math.max(0, data[at + 2] - base[at + 2] - 6)
+          const brighter = (data[at] * 0.3 + data[at + 1] * 0.59 + data[at + 2] * 0.11) - (base[at] * 0.3 + base[at + 1] * 0.59 + base[at + 2] * 0.11)
+          const real = brighter <= 6 ? 0 : brighter >= 22 ? 1 : (brighter - 6) / 16
+          data[at] = r * k * real
+          data[at + 1] = g * k * real
+          data[at + 2] = b * k * real
           data[at + 3] = 255
+          strength[i] = Math.max(data[at], data[at + 1], data[at + 2])
         }
+        // 开运算：先取 3×3 里最暗的（细线没了），再取 3×3 里最亮的（成块的长回原样）
+        const thin = new Uint8Array(W * H), back = new Uint8Array(W * H)
+        for (let y = 1; y < H - 1; y += 1) {
+          for (let x = 1; x < W - 1; x += 1) {
+            const i = y * W + x
+            if (!strength[i]) continue
+            let low = 255
+            for (let dy = -W; dy <= W; dy += W) for (let dx = -1; dx <= 1; dx += 1) { const v = strength[i + dy + dx]; if (v < low) low = v }
+            thin[i] = low
+          }
+        }
+        for (let y = 1; y < H - 1; y += 1) {
+          for (let x = 1; x < W - 1; x += 1) {
+            const i = y * W + x
+            if (!strength[i]) continue
+            let high = 0
+            for (let dy = -W; dy <= W; dy += W) for (let dx = -1; dx <= 1; dx += 1) { const v = thin[i + dy + dx]; if (v > high) high = v }
+            back[i] = high
+          }
+        }
+        let lit = 0
+        for (let at = 0, i = 0; at < data.length; at += 4, i += 1) {
+          const m = strength[i]
+          if (!m) continue
+          const keep = Math.min(1, back[i] / m)
+          data[at] *= keep
+          data[at + 1] *= keep
+          data[at + 2] *= keep
+          lit += Math.max(data[at], data[at + 1], data[at + 2])
+        }
+        if (lit / (W * H) > innerPeak) innerPeak = lit / (W * H)
         insideContext.putImageData(image, 0, 0)
       } else {
         insideContext.globalCompositeOperation = 'destination-in'
@@ -5764,7 +5808,8 @@
       outsideContext.fillRect(0, 0, W, H)
       outer.push(outside)
     }
-    return { outer, inner, blend: light ? 'additive' : 'normal' }
+    // 整段里图上都没有光（最亮的一帧平均也不到 INNER_EMPTY）：这一层不要，免得交出去一层空的 / 只有杂色的
+    return { outer, inner: light && innerPeak < INNER_EMPTY ? null : inner, blend: light ? 'additive' : 'normal' }
   }
 
   /**
