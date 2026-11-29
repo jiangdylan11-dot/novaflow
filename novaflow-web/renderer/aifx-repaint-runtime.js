@@ -6251,7 +6251,7 @@
       say: (text) => setStatus('导出中', text),
     })
     if (result.canceled) return result
-    setStatus('完成', '已导出 Spine 工程（' + result.files.join('、') + '）到 ' + result.dir + '。' + (project ? '插槽、帧数、时间、命名和 Spine ' + project.version + ' 版本照「' + project.name + '」。' : 'Spine ' + result.version + '。') + '尺寸：' + result.report.split('\n').join('；') + (result.notLoop ? '。注意：这一版特效在变大或变小，不是循环，接缝处只做了淡入淡出，建议重新生成一版' : ''))
+    setStatus('完成', '已导出 Spine 工程（' + result.files.join('、') + '）到 ' + result.dir + '。' + (project ? '插槽、帧数、时间、命名和 Spine ' + project.version + ' 版本照「' + project.name + '」。' : 'Spine ' + result.version + '。') + '尺寸：' + result.report.split('\n').join('；') + (result.notLoop ? '。这一版特效本身首尾接不上（一直在往外扩或往里收），已经按流动循环接好：整体大小不变，只是光点在流动' : ''))
     return { canceled: false, dir: result.dir, count: result.frames, spine: true, report: result.report }
   }
 

@@ -225,16 +225,24 @@
     // The model does not promise a clip whose end comes back to its start: the last FADE frames of the window fade
     // into the frames just before its start, so the loop closes (the 特效 thread's mkproj at(t))
     const FADE = 4
-    const pick = (t) => {
-      const q = Math.min(n - 1, Math.round(s0 + t * fps * speed)), tail = s0 + L - q
-      return spec.loop && tail <= FADE && tail > 0 && q - L >= 0 ? { q, other: q - L, w: 1 - tail / (FADE + 1) } : { q }
-    }
-    // a loop window whose effect keeps growing (or shrinking) is not a loop, whatever the fade: say so
+    // a window whose effect keeps growing (or shrinking: sparks drifting ever further out) is not a loop - played as
+    // one it swells and snaps back every round (Dylan 2026-11-29: 还是一下大一下小). It is closed the way a flowing
+    // effect is looped: two copies of the motion half a cycle apart, each fading in as the other fades out, so the
+    // overall size holds while the sparks keep flowing. Every picture is then such a mix (none alternate).
     let notLoop = false
     if (spec.loop) {
-      const reachOf = (f) => { let far = 0; const st = Math.max(1, Math.round(W / 160)); for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) { const i = (y * W + x) * 4; if (Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]) > 60) far = Math.max(far, Math.abs(x - cx) / Math.max(1, hx) , Math.abs(y - cy) / Math.max(1, hy)) } return far }
+      const reachOf = (f) => { let far = 0; const st = Math.max(1, Math.round(W / 160)); for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) { const i = (y * W + x) * 4; if (Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]) > 60) far = Math.max(far, Math.abs(x - cx) / Math.max(1, hx), Math.abs(y - cy) / Math.max(1, hy)) } return far }
       const a = reachOf(frames[s0]), b = reachOf(frames[Math.min(n - 1, s0 + L)])
       notLoop = Math.abs(b - a) > 0.12 * Math.max(a, b)
+    }
+    const Ls = Math.max(1, Math.min(L, Math.floor((n - 1) / 2)))      // source frames per round when flowing
+    const pick = (t) => {
+      if (notLoop) {
+        const q = Math.min(Ls - 1, Math.round(t / period * Ls))
+        return q > 0 ? { q: Ls + q, other: q, w: q / Ls } : { q: Ls }
+      }
+      const q = Math.min(n - 1, Math.round(s0 + t * fps * speed)), tail = s0 + L - q
+      return spec.loop && tail <= FADE && tail > 0 && q - L >= 0 ? { q, other: q - L, w: 1 - tail / (FADE + 1) } : { q }
     }
     const takeFrom = (list) => (t) => { const p = pick(t); return p.other == null ? list[p.q].rgba : mix(list[p.q].rgba, list[p.other].rgba, p.w) }
     const at = takeFrom(frames)
