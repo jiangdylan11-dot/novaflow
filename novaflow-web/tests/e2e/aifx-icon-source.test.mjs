@@ -75,12 +75,15 @@ test('the cloud under 直接画 is internal: hidden from both lists, centred, cl
 test('the panel is laid out like 视频: tools on the left, 资源列表 on the right, results listed under their material', () => {
   // left: 特效生成 open, 模板制作 / 模板库 as tool rows; no template upload box in front of generation any more
   // 2026-11-26: nothing folds on the left - the model picker, then 模板制作 / 模板库 / 风格库 as plain rows (like 工具), no icons
-  const order = ['data-action="open-template-maker"', 'data-action="tool-template-library"', 'data-action="open-style-library"', 'class="aifx-dock"', 'data-aifx-material-model', 'data-action="candidates"'].map((mark) => runtime.indexOf(mark))
+  // 2026-11-29 用户：「模板制作如果没什么用，可以直接拿掉」—— no entry to it in 特效 any more (left row, 精调, the library's 编辑)
+  assert.ok(!runtime.includes('data-action="open-template-maker"') && !runtime.includes('<button class="aifx-button aifx-dock-button" data-action="tune-icon-motion"'))
+  assert.ok(runtime.includes('onEdit: null,'))
+  const order = ['data-action="tool-template-library"', 'data-action="open-style-library"', 'class="aifx-dock"', 'data-aifx-material-model', 'data-action="candidates"'].map((mark) => runtime.indexOf(mark))
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), String(order))
   assert.doesNotMatch(runtime, /data-aifx-section="template"/)
   const left = runtime.slice(runtime.indexOf('<aside class="aifx-side">'), runtime.indexOf('</aside>'))
   assert.doesNotMatch(left, /data-section-toggle|aifx-section-header|<i class="fas/)
-  assert.equal((left.match(/class="aifx-tool-row"/g) || []).length, 3)
+  assert.equal((left.match(/class="aifx-tool-row"/g) || []).length, 2)
   // right: the list takes uploads and holds the generated layers; the old strip under the board stays hidden
   assert.match(runtime, /class="aifx-resources" data-resources/)
   // each generated layer is a row of its own in the list (2026-11-26: no thumbnails hung under the material)
@@ -158,7 +161,7 @@ test('a generated layer can be trimmed out, stored and sent on; a picture\'s mot
   assert.match(editor, /frameCardsReset\('sequence'\)\s+state\.leftOpen = 'sequence'/)
   // 存入模板库 / 精调 sit in the dock; a tuned motion wins over the sentence until another is chosen
   const dock = runtime.slice(runtime.indexOf('<section class="aifx-dock"'), runtime.indexOf('<section class="aifx-timeline">'))
-  for (const mark of ['data-action="save-result-template"', 'data-action="send-result-skeleton"', 'data-action="tune-icon-motion"']) assert.ok(dock.includes(mark), mark)
+  for (const mark of ['data-action="save-result-template"', 'data-action="send-result-skeleton"']) assert.ok(dock.includes(mark), mark)
   assert.ok(runtime.includes('const tuned = own ? icon.cache[icon.choice] : null'))
 })
 
@@ -390,7 +393,7 @@ test('a drag over a slot turns its own dashed frame green, nothing is drawn outs
 
 test('视频加特效 shows the model a grey silhouette and never the subject itself', () => {
   // 2026-11-27 对照用户的参考视频：水浪里站着原角色。模型看得到角色、或听到 character，就会把人画进特效层
-  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false, bare = false, room = 1, limit = 1280 } = {}) => {'))
+  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false, bare = false, room = 1, limit = MOTION_STAGE_LIMIT } = {}) => {'))
   assert.ok(runtime.includes('if (near < edge.length * 0.9) { flat = false; break }'), 'a busy backdrop keeps the original clip')
   assert.ok(runtime.includes("? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName"))
   const from = runtime.indexOf('  const motionPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
@@ -586,7 +589,7 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   assert.ok(runtime.includes(": iconNeedsPicture(state.supplement) ? { route: 'keep', id: 'keep' } : { route: 'bare', id: 'bare' }"))
   assert.ok(runtime.includes("if (pick.route === 'keep' || pick.route === 'bare') return buildIconStill(icon, pick.route === 'bare')"))
   // the stage follows the picture: a long bar gets a wide stage
-  assert.ok(runtime.includes("return aspect >= 3 ? { w: 1280, h: 640 } : aspect <= 1 / 3 ? { w: 640, h: 1280 } : { w: 896, h: 896 }"))
+  assert.ok(runtime.includes("return aspect >= 3 ? { w: 960, h: 480 } : aspect <= 1 / 3 ? { w: 480, h: 960 } : { w: side, h: side }"))
   const from = runtime.indexOf('  const stillPrompt = '), to = runtime.indexOf('  /** 生成时给工作流的额外设置')
   const stillPrompt = new Function('state', 'const LOOP_WORDS = /loop/i;' + runtime.slice(from, to) + '; return stillPrompt')({ lifecycle: 'loop' })
   const text = stillPrompt('thin cyan flames burn along the border')

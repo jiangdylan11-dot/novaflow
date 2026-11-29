@@ -1586,7 +1586,6 @@
           <div class="aifx-panel">
             <div class="aifx-flat" data-aifx-flat>
               <div class="aifx-tool-rows">
-                <button class="aifx-tool-row" type="button" data-action="open-template-maker" title="选效果、画轮廓、拉几个滑块，自己做一段黑底特效；做好的进资源列表，也能存进模板库">模板制作</button>
                 <button class="aifx-tool-row" type="button" data-action="tool-template-library" title="存过的模板，点一个放进资源列表">模板库</button>
                 <button class="aifx-tool-row" type="button" data-action="open-style-library" title="现成的风格，选了就排进参考图那一行">风格库</button>
               </div>
@@ -1654,7 +1653,6 @@
               <span class="aifx-dock-pair aifx-hidden" data-icon-row>
                 <span class="aifx-dock-label">动作</span>
                 <select class="aifx-select" data-icon-motion title="素材是一张图时用：软件按你那句话挑的动作；不对可以在这里换，或选「直接画」不用效果库"><option value="">自动（按一句话挑）</option></select>
-                <button class="aifx-button aifx-dock-button" data-action="tune-icon-motion" type="button" title="在模板制作里打开这个动作，拉滑块、改轮廓细调，再回来生成">精调</button>
               </span>
               <span class="aifx-dock-spacer"></span>
               <button class="aifx-button aifx-dock-button" data-action="send-result-skeleton" type="button" hidden title="把正在看的这一版特效（透明序列帧，空边已裁）送进骨骼动画的图片文件夹，在那边写入动画">送到骨骼动画</button>
@@ -2247,7 +2245,9 @@
   /** 模型出的每一帧是按这个帧率对着动作视频的。 */
   const MODEL_FPS = 24
 
-  const motionSilhouette = async ({ keepLook = false, bare = false, room = 1, limit = 1280 } = {}) => {
+  // 2026-11-29 用户：生成太慢。画面长边从 1024 降到 896（像素少四分之一）：768×1024、59 帧在 16G 显存上会把显存占满，一条要十分钟
+  const MOTION_STAGE_LIMIT = 896
+  const motionSilhouette = async ({ keepLook = false, bare = false, room = 1, limit = MOTION_STAGE_LIMIT } = {}) => {
     const fps = SEQUENCE_FPS
     const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
     if (!decoded.frames.length) return null
@@ -4253,7 +4253,7 @@
       const tag = document.createElement('script')
       tag.src = urlOf(name)
       tag.onload = () => resolve()
-      tag.onerror = () => reject(new Error('AI 特效：模板制作没有加载（' + name + '）'))
+      tag.onerror = () => reject(new Error('AI 特效：特效部件没有加载（' + name + '）'))
       document.head.appendChild(tag)
     })), Promise.resolve()).catch((error) => { makerLoading = null; throw error })
     return makerLoading
@@ -4552,17 +4552,15 @@
             await openLibrary('template')
           }),
           onRename: (next) => renameTemplate(item.id, next),
-          onEdit: item.project ? guard(() => {
-            closeLibrary()
-            return openTemplateMaker({ project: item.project, name: item.label, templateId: item.id })
-          }) : null,
+          // 2026-11-29 用户：模板制作从特效版块拿掉了，模板库里不再有「编辑」
+          onEdit: null,
         }))
       }
       if (!state.userTemplates.length) {
         const empty = document.createElement('div')
         empty.className = 'aifx-library-group'
         empty.style.gridColumn = '1 / -1'
-        empty.textContent = '还没有模板。点「模板制作」做一个，或把上传的素材存进来。'
+        empty.textContent = '还没有模板。把生成的结果或上传的特效视频存进来。'
         grid.appendChild(empty)
       }
       body.appendChild(grid)
@@ -4796,7 +4794,7 @@
           templateSlot.setAttribute('role', 'button')
           templateSlot.className = 'nf-upload-dropzone nf-upload-dropzone--small aifx-reference-zone aifx-material-add aifx-slot-add'
           templateSlot.setAttribute('data-nf-upload-dropzone', '1')
-          templateSlot.title = '可以不放：软件按描述自己挑动作。想指定动作就点这里传一段黑底特效视频，或一组 PNG 序列帧（也可以用左侧的模板库选、模板制作做）'
+          templateSlot.title = '可以不放：软件按描述自己挑动作。想指定动作就点这里传一段黑底特效视频，或一组 PNG 序列帧（也可以用左侧的模板库选）'
           templateSlot.innerHTML = '<span class="aifx-slot-plus"></span><span class="aifx-slot-name">视频</span>'
           templateSlot.addEventListener('click', guard(() => { if (!state.isGenerating) pickIconTemplateFile() }))
         }
@@ -5342,7 +5340,11 @@
     if (!iconKeeps(icon)) return { w: 640, h: 640 }
     // 只有很长的条（信息栏那种）才用宽 / 高画面；一般的按钮用方画面，上下才有地方给往上窜的火
     const aspect = icon.w / Math.max(1, icon.h)
-    return aspect >= 3 ? { w: 1280, h: 640 } : aspect <= 1 / 3 ? { w: 640, h: 1280 } : { w: 896, h: 896 }
+    // 2026-11-29 用户：生成怎么要那么长时间，是不是尺寸太大了。是：896 方画面一条 5 到 6 分钟，640 只要 80 秒左右，
+    // 而交给程序的是 1 倍大小（按钮才两百多像素宽）。画面按图自己的 1 倍尺寸定：图在画面里不比原图大，最小 640、最大 896
+    const need = Math.max(icon.w, icon.h) / reachShare()
+    const side = clamp(Math.ceil(need / 64) * 64, 640, 896)
+    return aspect >= 3 ? { w: 960, h: 480 } : aspect <= 1 / 3 ? { w: 480, h: 960 } : { w: side, h: side }
   }
   const iconPlacement = () => {
     const icon = state.icon
@@ -5995,7 +5997,7 @@
   const MODES = [
     { id: 'picture', label: '图片加特效', slot: '底图', need: '放一张底图进来：点下面的「底图」格子，或在右侧上传资源' },
     { id: 'video', label: '视频加特效', slot: '视频', need: '放一段视频进来：点下面的「视频」格子，或在右侧上传资源' },
-    { id: 'restyle', label: '特效换风格', slot: '视频', need: '放一段黑底特效视频或一组序列帧进来：点下面的「视频」格子上传，或用左侧的模板制作 / 模板库' },
+    { id: 'restyle', label: '特效换风格', slot: '视频', need: '放一段黑底特效视频或一组序列帧进来：点下面的「视频」格子上传，或用左侧的模板库' },
   ]
   const modeInfo = () => MODES.find((item) => item.id === state.mode) || MODES[0]
   /** 现在这份素材是不是这个模式要的那种。 */
@@ -6123,7 +6125,7 @@
       '',
       'retention_analysis: <Video 1>: fully_preserved - <Subject 1>, its look, its position, the framing, the fixed camera and the pure black background are kept; only the visual effect is added.',
       '',
-      'detailed_description: The target video is in a polished 2D game UI VFX style on a pure flat black background: bright, saturated, with strong glow and bloom, crisp shapes and fine detail. [Shot 1] A fixed camera. <Subject 1> does not move and does not change: it keeps its exact size and outline in every frame and never grows, shrinks, pulses, bounces or squashes; only the light around it and on it changes. The effect plays on it: ' + say + '.' + look + loop + ' The effect follows the real outline of <Subject 1> and stays close to it; nothing is cut off by the edges of the frame. No written text, letters, numbers or captions appear anywhere in the effect.',
+      'detailed_description: The target video is in a polished 2D game UI VFX style on a pure flat black background: bright, saturated, with strong glow and bloom, crisp shapes and fine detail. [Shot 1] A fixed camera. <Subject 1> does not move and does not change: it keeps its exact size and outline in every frame and never grows, shrinks, pulses, bounces or squashes; only the light around it and on it changes. Any glow or light that follows its border keeps a steady, constant thickness and a steady brightness from frame to frame: it does not swell, breathe, flicker in width or pump; the motion comes from what travels along it or rises from it. The effect plays on it: ' + say + '.' + look + loop + ' The effect follows the real outline of <Subject 1> and stays close to it; nothing is cut off by the edges of the frame. No written text, letters, numbers or captions appear anywhere in the effect.',
       '',
       'overall_soundscape: Silent.',
       '',
@@ -6459,7 +6461,6 @@
     }))
 
     refs.openTemplate.addEventListener('click', guard(() => { openLibrary('template') }))
-    root.querySelector('[data-action="open-template-maker"]').addEventListener('click', guard(() => openTemplateMaker()))
     refs.openStyle.addEventListener('click', guard(() => { openLibrary('style') }))
     root.querySelector('[data-action="close-library"]')
       .addEventListener('click', guard(() => { closeLibrary() }))
@@ -7367,7 +7368,7 @@
   }
 
   const exportResultSequence = async (options = {}, shownFrames = null) => {
-    const api = exportApi()
+    const api = options.api || exportApi()
     if (typeof api.pickDirectory !== 'function') throw new Error('AI 特效：导出仅支持桌面版')
     const client = CLIENT()
     if (!client) throw new Error('AI 特效：导出模块未加载')
@@ -7747,6 +7748,8 @@
       const target=exportTarget();if(!target||state.isGenerating)throw new Error('特效没有可导出的实际结果');
       if(format==='video')return [{name:exportBaseName({})+'.mp4',blob:new Blob([target.kind==='result'?await resultVideoBytes():await sourceVideoBytes()],{type:'video/mp4'})}];
       if(format!=='seq')throw new Error('特效导出格式无效');
+      // 生成结果的序列帧走面板自己的导出（裁空边、去尾部空帧、带图时的 _inner、人物的 _front 都在里面），文件收在内存里交回去
+      if(target.kind==='result'&&state.result){const made=[];await exportResultSequence({api:{pickDirectory:async()=>({dir:'memory'}),writeBinaryFile:async({fileName,bytes})=>{made.push({name:fileName,blob:new Blob([bytes],{type:'image/png'})});return {ok:true};}}});return made;}
       const files=[];for(let i=0;i<target.frames.length;i++){const image=typeof target.frames[i]==='string'?await CLIENT().loadImage(target.frames[i]):target.frames[i],canvas=CLIENT().keyFrameToRgba(image,{});files.push({name:exportBaseName({})+'_'+String(i+1).padStart(4,'0')+'.png',blob:new Blob([await pngBytes(canvas)],{type:'image/png'})});}return files;
     },
     exportRgbaFrames: async (options) => {
