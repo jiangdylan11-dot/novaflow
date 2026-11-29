@@ -6450,13 +6450,19 @@
   }
 
   /** 一张静止的图：图原样留着不动，特效加在它周围 / 身后 / 身上，谁挡谁由模型画。 */
+  // 星点、粒子：用户提到了才写进循环的要求里；说了不要的那半句不传给模型
+  const SPARK_WORDS = /星|粒子|闪粉|亮片|碎屑|火花|光点|sparkl|spark|star|particle|glitter|dust|confetti|crystal|ember|fleck/i
+  const SPARK_REFUSED = /(?:不要|不带|没有|别有|无)(?:任何)?(?:星星|星点|粒子|闪粉|亮片|碎屑|火花|光点)(?:[和、及或]?(?:星星|星点|粒子|闪粉|亮片|碎屑|火花|光点))*|\b(?:no|without(?: any)?|free of)\s+(?:[a-z]+\s+){0,2}?(?:sparkles?|sparks?|stars?|particles?|glitter|dust|confetti|crystals?|embers?|flecks?)(?:\s*(?:,|and|or)\s*(?:no\s+)?(?:sparkles?|sparks?|stars?|particles?|glitter|dust|confetti|crystals?|embers?|flecks?))*/gi
   const stillPrompt = (english, { material = '', pictures = 0 } = {}) => {
-    const say = String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing light effect around it'
+    // 「不要星星 / no sparkles」：模型不听否定，看到名字反而画出来。这类话从给模型的句子里拿掉，只用来决定写不写星点
+    const said = String(english || '').trim().replace(/[.。]+$/, '')
+    const say = said.replace(SPARK_REFUSED, '').replace(/\s*,(?:\s*,)+/g, ',').replace(/^[,;\s]+|[,;\s]+$/g, '').replace(/\s{2,}/g, ' ') || 'a glowing light effect around it'
+    const sparks = SPARK_WORDS.test(say) || SPARK_WORDS.test(String(state.supplement || '').replace(SPARK_REFUSED, ''))
     const names = Array.from({ length: Math.max(0, Math.min(4, pictures)) }, (_, index) => '<Picture ' + (index + 1) + '>')
     const look = names.length
       ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
       : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
-    const loop = state.lifecycle === 'loop' || LOOP_WORDS.test(say) ? ' The effect keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first. Sparkles, stars and particles stay close to the edge of <Subject 1>, inside a narrow band around it; none of them drift far away or scatter across the frame.' + (ICON_SWEEP.test(String(state.supplement || '') + ' ' + say) ? ' The light sweep is the one thing that passes: a single bright streak crosses <Subject 1> once, in the middle of the video; in the first frames and in the last frames there is no streak on <Subject 1> at all.' : '') : ''
+    const loop = state.lifecycle === 'loop' || LOOP_WORDS.test(say) ? ' The effect keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first. ' + (sparks ? 'Sparkles, stars and particles stay close to the edge of <Subject 1>, inside a narrow band around it; none of them drift far away or scatter across the frame. They twinkle and drift gently at one even pace through the whole video, with the same number of them in the first frame, in the middle and in the last frame: they never burst out, never pause, never thin out and never disappear.' : 'It is a subtle effect made of light only: a thin, even, steady rim of light that hugs the outline of <Subject 1>. Nothing flies off it and nothing floats around it; the black around <Subject 1> stays empty.') + (ICON_SWEEP.test(String(state.supplement || '') + ' ' + say) ? ' The light sweep is the one thing that passes: a single bright streak crosses <Subject 1> once, in the middle of the video; in the first frames and in the last frames there is no streak on <Subject 1> at all. The streak changes nothing else: the rest of the effect carries on exactly the same while it passes and after it.' : '') : ''
     return [
       'subject_definitions: (<Subject 1> is the game art element in <Video 1>: an icon, a button, a frame or a character.)',
       '',

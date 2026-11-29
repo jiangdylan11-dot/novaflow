@@ -590,9 +590,14 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   assert.ok(runtime.includes("if (pick.route === 'keep' || pick.route === 'bare') return buildIconStill(icon, pick.route === 'bare')"))
   // the stage follows the picture: a long bar gets a wide stage
   assert.ok(runtime.includes("return aspect >= 3 ? { w: 960, h: 480 } : aspect <= 1 / 3 ? { w: 480, h: 960 } : { w: side, h: side }"))
-  const from = runtime.indexOf('  const stillPrompt = '), to = runtime.indexOf('  /** 生成时给工作流的额外设置')
+  const from = runtime.indexOf('  // 星点、粒子：用户提到了才写进循环的要求里'), to = runtime.indexOf('  /** 生成时给工作流的额外设置')
   const stillPrompt = new Function('state', 'const LOOP_WORDS = /loop/i, ICON_SWEEP = /sweep/i;' + runtime.slice(from, to) + '; return stillPrompt')({ lifecycle: 'loop' })
   const text = stillPrompt('thin cyan flames burn along the border')
+  // 2026-11-29 导出线程实测：说了 no sparkles 模型反而画更多星星 —— sparkle wording only when the description asks for sparkles; a refusal is not handed to the model
+  const plain = stillPrompt('a soft steady pink glow along the rim of the button, and a light sweep across the button, no sparkles, no particles, looping')
+  assert.ok(!/sparkl|particle|star/i.test(plain) && plain.includes('a thin, even, steady rim of light that hugs the outline'))
+  assert.ok(plain.includes('a soft steady pink glow along the rim of the button, and a light sweep across the button, looping'))
+  assert.ok(stillPrompt('a pink glow with tiny sparkles around it, looping').includes('They twinkle and drift gently at one even pace'))
   assert.ok(text.includes('<Subject 1> is kept exactly as it is'))
   assert.ok(text.includes('thin cyan flames burn along the border'))
   assert.ok(text.includes('seamless loop'))
@@ -702,6 +707,8 @@ test('a character skill is made WITH the character by default; without it only w
   assert.ok(runtime.includes('fade(0, 0, 0, topBand, -2, -2, W + 4, topBand + 2)'))
   // 2026-11-29 用户（v46 对比 V36）：扩散范围太多、缺少了扫光 —— loop particles hug the edge; a sweep asked for in a loop is the software sweep, the one the model drew: the loop stretch must hold one whole pass of it (he rejected the software sweep the same day)
   assert.ok(runtime.includes('inside a narrow band around it; none of them drift far away or scatter across the frame.'))
+  // 2026-11-29 用户（v50）：扩散的粒子星星还会停一下，V36 好很多 —— the stars keep one even pace all the way and do not follow the sweep
+  assert.ok(runtime.includes('they never burst out, never pause, never thin out and never disappear.') && runtime.includes('The streak changes nothing else'))
   assert.ok(!runtime.includes('loopSweepLayer') && runtime.includes('if (start > sweep.from - 1 || start + length - fade < sweep.to + 1) return false'))
   assert.ok(runtime.includes('if (sweep) search(true)') && runtime.includes('const loop = steadyLoop(frames, innerLayer && innerBlend === '))
 })
