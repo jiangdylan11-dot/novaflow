@@ -602,9 +602,12 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   // full redraw at 8 steps, then the picture is cut out of every frame; a part of it that was only lit a little is still the picture
   assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: stillPrompt(english || state.supplement, { material, pictures }) }"))
   // 2026-11-28 用户：模型一次画完，按图自己的轮廓切成里外两层，图里那层正常混合、外面那层叠加，不再判断哪块是特效
-  assert.ok(runtime.includes("const cut = splitByPicture(frames, state.icon, iconPlacement(), { still: state.icon.shown, covered: ICON_COVERED.test(String(state.supplement || '')) })"))
+  assert.ok(runtime.includes("const cut = splitByPicture(aligned, state.icon, iconPlacement(), { still: state.icon.shown, covered: ICON_COVERED.test(String(state.supplement || '')) })"))
   // 2026-11-28 用户：不把内容带进去 —— the inside layer keeps only the light added over the picture (additive); with its content only when the effect covers / freezes / darkens it
   assert.ok(runtime.includes('data[at] = Math.max(0, data[at] - base[at] - 6) * k'))
+  // 2026-11-29 用户：光圈一卡一卡来回、字有幻影 —— every frame is first scaled back onto the picture (the model redraws it a little bigger, differently per frame)
+  assert.ok(runtime.includes('const aligned = registerToPicture(frames, state.icon.shown, iconPlacement())'))
+  assert.ok(runtime.includes('return bestScore >= 0.3 ? best : 0'))
   assert.ok(runtime.includes("return { outer, inner, blend: light ? 'additive' : 'normal' }"))
   const covered = new Function(runtime.slice(runtime.indexOf('  const ICON_COVERED = '), runtime.indexOf('  const splitByPicture = ')) + '; return ICON_COVERED')()
   assert.ok(covered.test('冰霜把按钮冻住') && covered.test('the button turns black') && !covered.test('一道高光扫过按钮'))

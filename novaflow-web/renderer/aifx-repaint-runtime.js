@@ -3633,7 +3633,9 @@
           // 模型是照着这张图一次画完的：按图自己的轮廓切成里外两层，图里那层正常混合，图外那层叠加
           setStatus('生成中', '按图的轮廓分成里外两层')
           try {
-            const cut = splitByPicture(frames, state.icon, iconPlacement(), { still: state.icon.shown, covered: ICON_COVERED.test(String(state.supplement || '')) })
+            // 先把每一帧对回原图（模型会把图画大一圈、每帧不一样），再按原图的轮廓切
+            const aligned = registerToPicture(frames, state.icon.shown, iconPlacement())
+            const cut = splitByPicture(aligned, state.icon, iconPlacement(), { still: state.icon.shown, covered: ICON_COVERED.test(String(state.supplement || '')) })
             if (cut) {
               frames.length = 0
               frames.push(...cut.outer)
@@ -5416,6 +5418,90 @@
    */
   // 叠加只能让图变亮。话里要把图盖住、冻住、压暗的，图里那层得带着内容用正常混合
   const ICON_COVERED = /盖住|盖在|覆盖|罩住|遮住|挡住|冻|冰封|结冰|变黑|压暗|变暗|染成|吞没|淹没|cover|engulf|encase|freez|frozen|darken|turns? (?:black|dark)/i
+  /**
+   * 模型把图重画得大一点小一点（每帧还不一样）。量出每一帧里图相对原图放大了多少，返回把这一帧缩回去的画面。
+   * 做法：在小图上试 0.92–1.20 倍，看缩回去以后图身上有多少像素和原图对得上，取对得上最多的；
+   * 对得上的太少（图被特效盖住了）就不动这一帧；相邻帧取中间值，免得单帧量错。
+   */
+  const registerToPicture = (frames, still, place) => {
+    const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
+    if (!first || !still || !place) return frames
+    const W = first.naturalWidth || first.width, H = first.naturalHeight || first.height
+    const k = Math.min(1, 224 / Math.max(W, H))
+    const w = Math.max(32, Math.round(W * k)), h = Math.max(32, Math.round(H * k)), size = w * h
+    const small = document.createElement('canvas')
+    small.width = w
+    small.height = h
+    const context = small.getContext('2d', { willReadFrequently: true })
+    context.imageSmoothingEnabled = true
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(still, 0, 0, w, h)
+    const base = context.getImageData(0, 0, w, h).data
+    // 图身上、离边远一点的像素：只在这些像素上比
+    const body = []
+    for (let y = 2; y < h - 2; y += 1) {
+      for (let x = 2; x < w - 2; x += 1) {
+        let inside = true
+        for (let dy = -2; dy <= 2 && inside; dy += 2) for (let dx = -2; dx <= 2; dx += 2) {
+          const at = ((y + dy) * w + x + dx) * 4
+          if (Math.max(base[at], base[at + 1], base[at + 2]) <= 14) { inside = false; break }
+        }
+        if (inside) body.push(y * w + x)
+      }
+    }
+    if (body.length < 40) return frames
+    const cx = (place.x + place.w / 2) * w, cy = (place.y + place.h / 2) * h
+    const scoreAt = (frame, scale) => {
+      context.setTransform(1 / scale, 0, 0, 1 / scale, cx - cx / scale, cy - cy / scale)
+      context.clearRect(-w, -h, w * 3, h * 3)
+      context.drawImage(frame, 0, 0, w, h)
+      context.setTransform(1, 0, 0, 1, 0, 0)
+      const data = context.getImageData(0, 0, w, h).data
+      let same = 0
+      for (const i of body) {
+        const at = i * 4
+        if (Math.abs(data[at] - base[at]) + Math.abs(data[at + 1] - base[at + 1]) + Math.abs(data[at + 2] - base[at + 2]) < 70) same += 1
+      }
+      return same / body.length
+    }
+    const scales = frames.map((frame) => {
+      let best = 1, bestScore = scoreAt(frame, 1)
+      for (let step = -8; step <= 20; step += 1) {
+        if (!step) continue
+        const scale = 1 + step / 100
+        const score = scoreAt(frame, scale)
+        if (score > bestScore + 0.01) { bestScore = score; best = scale }
+      }
+      return bestScore >= 0.3 ? best : 0
+    })
+    // 量不出来的帧（0）跟着最近量出来的；再取相邻三帧的中间值
+    const known = scales.map((scale, index) => {
+      if (scale) return scale
+      for (let far = 1; far < scales.length; far += 1) {
+        if (scales[index - far]) return scales[index - far]
+        if (scales[index + far]) return scales[index + far]
+      }
+      return 1
+    })
+    const steady = known.map((scale, index) => [known[Math.max(0, index - 1)], scale, known[Math.min(known.length - 1, index + 1)]].sort((a, b) => a - b)[1])
+    const X = (place.x + place.w / 2) * W, Y = (place.y + place.h / 2) * H
+    return frames.map((frame, index) => {
+      const scale = steady[index]
+      if (Math.abs(scale - 1) < 0.005) return frame
+      const canvas = document.createElement('canvas')
+      canvas.width = W
+      canvas.height = H
+      const draw = canvas.getContext('2d')
+      draw.fillStyle = '#000'
+      draw.fillRect(0, 0, W, H)
+      draw.imageSmoothingEnabled = true
+      draw.imageSmoothingQuality = 'high'
+      draw.setTransform(1 / scale, 0, 0, 1 / scale, X - X / scale, Y - Y / scale)
+      draw.drawImage(frame, 0, 0, W, H)
+      return canvas
+    })
+  }
+
   const splitByPicture = (frames, icon, place, { still = null, covered = false } = {}) => {
     const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
     if (!first || !icon || !place) return null
@@ -5437,9 +5523,9 @@
       const raw = stillContext.getImageData(0, 0, W, H).data
       base = new Uint8ClampedArray(raw.length)
       for (let y = 0; y < H; y += 1) {
-        const y0 = Math.max(0, y - 1), y1 = Math.min(H - 1, y + 1)
+        const y0 = Math.max(0, y - 2), y1 = Math.min(H - 1, y + 2)
         for (let x = 0; x < W; x += 1) {
-          const x0 = Math.max(0, x - 1), x1 = Math.min(W - 1, x + 1)
+          const x0 = Math.max(0, x - 2), x1 = Math.min(W - 1, x + 2)
           let r = 0, g = 0, b = 0
           for (let yy = y0; yy <= y1; yy += 1) {
             for (let xx = x0; xx <= x1; xx += 1) {
