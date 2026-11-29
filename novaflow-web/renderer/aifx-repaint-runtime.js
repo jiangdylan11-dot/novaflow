@@ -3672,6 +3672,14 @@
               looped = { start: loop.start, count: loop.count }
             }
           } catch (error) { console.warn('[Foart aifx] loop failed', error) }
+          // 话里有扫光：软件按这一圈的帧数扫一遍，作为图里那层（模型在图里画的光换成它）
+          if (looped && ICON_SWEEP.test(String(state.supplement || '') + ' ' + String(supplementEnglish || ''))) {
+            try {
+              const first = frames[0]
+              const sweep = await loopSweepLayer(state.icon, iconPlacement(), first.naturalWidth || first.width, first.naturalHeight || first.height, frames.length)
+              if (sweep) { innerLayer = sweep; innerBlend = 'additive' }
+            } catch (error) { console.warn('[Foart aifx] loop sweep failed', error) }
+          }
         }
         // 脚下的特效：地上那部分收到和角色相称（模型自己会把法阵铺满画面）
         if (state.motion && state.motion.ground && state.motion.mark && frames.length) {
@@ -5743,6 +5751,42 @@
     })
   }
 
+  // 循环的特效里说了扫光：由软件自己的特效扫光按循环的帧数做（模型画的只扫一次，接循环时会被丢掉）
+  const ICON_SWEEP = /扫光|流光|光扫过|掠过|划过|扫过|sweep|shine across|glint across/i
+  /** 软件扫光：在图上扫一遍，count 帧，画在特效画面里图所在的位置。黑底上的光，叠加用。 */
+  const loopSweepLayer = async (icon, place, W, H, count) => {
+    await loadTemplateMaker()
+    const core = window.NovaFlowSweepLight
+    const picture = icon && (icon.cut || icon.image)
+    if (!core || typeof core.generateSweepSequence !== 'function' || !picture || !place || count < 2) return null
+    const pw = picture.naturalWidth || picture.width, ph = picture.naturalHeight || picture.height
+    const flat = document.createElement('canvas')
+    flat.width = pw
+    flat.height = ph
+    const flatContext = flat.getContext('2d', { willReadFrequently: true })
+    flatContext.drawImage(picture, 0, 0, pw, ph)
+    const sequence = core.generateSweepSequence(flatContext.getImageData(0, 0, pw, ph).data, pw, ph, { scheme: 'base', frames: count, angle: 25, blend: 'add', colorMode: 'white' })
+    const scale = place.w * W / pw
+    const cx = (place.x + place.w / 2) * W, cy = (place.y + place.h / 2) * H
+    return sequence.frames.map((frame) => {
+      const lw = frame.w || sequence.w, lh = frame.h || sequence.h
+      const light = document.createElement('canvas')
+      light.width = lw
+      light.height = lh
+      light.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(frame.data), lw, lh), 0, 0)
+      const canvas = document.createElement('canvas')
+      canvas.width = W
+      canvas.height = H
+      const draw = canvas.getContext('2d')
+      draw.fillStyle = '#000'
+      draw.fillRect(0, 0, W, H)
+      draw.imageSmoothingEnabled = true
+      draw.imageSmoothingQuality = 'high'
+      draw.drawImage(light, cx - lw * scale / 2, cy - lh * scale / 2, lw * scale, lh * scale)
+      return canvas
+    })
+  }
+
   const KEEP_FRAMES = 39
   /** 模型直接生成时给它看的片子：这张图原样摆在黑底上，一动不动。 */
   const buildIconStill = async (icon, bare = false) => {
@@ -6402,7 +6446,7 @@
     const look = names.length
       ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
       : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
-    const loop = state.lifecycle === 'loop' || LOOP_WORDS.test(say) ? ' The effect keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first.' : ''
+    const loop = state.lifecycle === 'loop' || LOOP_WORDS.test(say) ? ' The effect keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first. Sparkles, stars and particles stay close to the edge of <Subject 1>, inside a narrow band around it; none of them drift far away or scatter across the frame.' + (ICON_SWEEP.test(String(state.supplement || '') + ' ' + say) ? ' No streak of light sweeps across <Subject 1> in this video.' : '') : ''
     return [
       'subject_definitions: (<Subject 1> is the game art element in <Video 1>: an icon, a button, a frame or a character.)',
       '',

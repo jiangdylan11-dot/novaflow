@@ -591,7 +591,7 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   // the stage follows the picture: a long bar gets a wide stage
   assert.ok(runtime.includes("return aspect >= 3 ? { w: 960, h: 480 } : aspect <= 1 / 3 ? { w: 480, h: 960 } : { w: side, h: side }"))
   const from = runtime.indexOf('  const stillPrompt = '), to = runtime.indexOf('  /** 生成时给工作流的额外设置')
-  const stillPrompt = new Function('state', 'const LOOP_WORDS = /loop/i;' + runtime.slice(from, to) + '; return stillPrompt')({ lifecycle: 'loop' })
+  const stillPrompt = new Function('state', 'const LOOP_WORDS = /loop/i, ICON_SWEEP = /sweep/i;' + runtime.slice(from, to) + '; return stillPrompt')({ lifecycle: 'loop' })
   const text = stillPrompt('thin cyan flames burn along the border')
   assert.ok(text.includes('<Subject 1> is kept exactly as it is'))
   assert.ok(text.includes('thin cyan flames burn along the border'))
@@ -698,6 +698,10 @@ test('a character skill is made WITH the character by default; without it only w
   assert.ok(runtime.includes('* room * (flat && bare && ground && !keepLook ? 1.5 : 1), 0.14, 0.9)'))
   assert.ok(runtime.includes('const GROUND_WIDER = 1.4') && runtime.includes('const fitted = fitGround(frames, state.motion.mark)'))
   assert.ok(runtime.includes('if (at.wide <= want * 1.1) return frames'))
+  // 2026-11-29 用户（v46 对比 V36）：扩散范围太多、缺少了扫光 —— loop particles hug the edge; a sweep asked for in a loop is the software sweep, laid as the inside light layer
+  assert.ok(runtime.includes('inside a narrow band around it; none of them drift far away or scatter across the frame.'))
+  assert.ok(runtime.includes('const sweep = await loopSweepLayer(state.icon, iconPlacement(), first.naturalWidth || first.width, first.naturalHeight || first.height, frames.length)'))
+  assert.ok(runtime.includes('if (sweep) { innerLayer = sweep; innerBlend = '))
 })
 
 test('a cut-out transparent video is read by its alpha: the frames get a key colour the character does not have', () => {
