@@ -5714,6 +5714,35 @@
     shapeContext.imageSmoothingEnabled = true
     shapeContext.imageSmoothingQuality = 'high'
     shapeContext.drawImage(icon.cut || icon.image, place.x * W, place.y * H, place.w * W, place.h * H)
+    let enclosed = null, anyEnclosed = false
+    // 2026-11-30：半透明的图（玻璃质感的赢分条，整张只有两成不透明）按它自己的透明度去图，只去掉两成，特效层里留下一层灰底，
+    // 叠回去整条都被加亮。图占着的地方就是整块占着：稍微有一点不透明就算整块（这条玻璃条下半截只有 2%–7% 不透明，放在黑底上模型照样把它画成一片灰），只有最外一圈几乎全透明的边是软的
+    {
+      const solid = shapeContext.getImageData(0, 0, W, H)
+      for (let at = 3; at < solid.data.length; at += 4) {
+        const a = solid.data[at]
+        solid.data[at] = a <= 1 ? 0 : a >= 6 ? 255 : Math.round((a - 1) / 5 * 255)
+      }
+      // 被图围在里面的透明区（玻璃条中间那一大片、细碎的透明点）也算图占着的地方：从画面四边往里灌，灌不到的就是围在里面的
+      const reached = new Uint8Array(W * H), queue = new Int32Array(W * H)
+      let head = 0, tail = 0
+      const open = (i) => { if (!reached[i] && solid.data[i * 4 + 3] < 128) { reached[i] = 1; queue[tail] = i; tail += 1 } }
+      for (let x = 0; x < W; x += 1) { open(x); open((H - 1) * W + x) }
+      for (let y = 0; y < H; y += 1) { open(y * W); open(y * W + W - 1) }
+      while (head < tail) {
+        const i = queue[head]; head += 1
+        const x = i % W
+        if (x > 0) open(i - 1)
+        if (x < W - 1) open(i + 1)
+        if (i >= W) open(i - W)
+        if (i < W * (H - 1)) open(i + W)
+      }
+      enclosed = new Uint8Array(W * H)
+      for (let i = 0; i < enclosed.length; i += 1) {
+        if (!reached[i] && solid.data[i * 4 + 3] < 128) { enclosed[i] = 1; anyEnclosed = true; solid.data[i * 4 + 3] = 255 }
+      }
+      shapeContext.putImageData(solid, 0, 0)
+    }
     const outer = [], inner = []
     // 只留光：每个像素取「模型画的」减「原图」（原图先取 3×3 里最亮的，字的边差一个像素不会留下一圈亮线）
     const light = !covered && still
@@ -5741,6 +5770,27 @@
         }
       }
       shapeAlpha = shapeContext.getImageData(0, 0, W, H).data
+      // 围在里面的透明区：原图那里是空的，没东西可对照。拿每个像素在整段里最暗的样子当底——一直不变的（模型补画的条身）不算光，会动的才算
+      if (anyEnclosed) {
+        const lowest = new Uint8ClampedArray(W * H * 3).fill(255)
+        const probe = make().getContext('2d', { willReadFrequently: true })
+        for (const frame of frames) {
+          probe.drawImage(frame, 0, 0, W, H)
+          const data = probe.getImageData(0, 0, W, H).data
+          for (let i = 0; i < enclosed.length; i += 1) {
+            if (!enclosed[i]) continue
+            const at = i * 4, to = i * 3
+            if (data[at] < lowest[to]) lowest[to] = data[at]
+            if (data[at + 1] < lowest[to + 1]) lowest[to + 1] = data[at + 1]
+            if (data[at + 2] < lowest[to + 2]) lowest[to + 2] = data[at + 2]
+          }
+        }
+        for (let i = 0; i < enclosed.length; i += 1) {
+          if (!enclosed[i]) continue
+          const at = i * 4, to = i * 3
+          base[at] = Math.max(base[at], lowest[to]); base[at + 1] = Math.max(base[at + 1], lowest[to + 1]); base[at + 2] = Math.max(base[at + 2], lowest[to + 2])
+        }
+      }
     }
     for (const frame of frames) {
       const inside = make()
@@ -5763,23 +5813,25 @@
           data[at + 3] = 255
           strength[i] = Math.max(data[at], data[at + 1], data[at + 2])
         }
-        // 开运算：先取 3×3 里最暗的（细线没了），再取 3×3 里最亮的（成块的长回原样）
+        // 开运算：先取邻域里最暗的（细线没了），再取邻域里最亮的（成块的长回原样）。邻域随画面大小：640 的画面是 5×5，
+        // 四个像素以内宽的边（标题字边上那圈绿）都去掉；真的光（扫过的光带、边上的流光）比它宽得多
+        const reachOpen = Math.max(1, Math.round(Math.max(W, H) / 320))
         const thin = new Uint8Array(W * H), back = new Uint8Array(W * H)
-        for (let y = 1; y < H - 1; y += 1) {
-          for (let x = 1; x < W - 1; x += 1) {
+        for (let y = reachOpen; y < H - reachOpen; y += 1) {
+          for (let x = reachOpen; x < W - reachOpen; x += 1) {
             const i = y * W + x
             if (!strength[i]) continue
             let low = 255
-            for (let dy = -W; dy <= W; dy += W) for (let dx = -1; dx <= 1; dx += 1) { const v = strength[i + dy + dx]; if (v < low) low = v }
+            for (let dy = -reachOpen; dy <= reachOpen && low; dy += 1) for (let dx = -reachOpen; dx <= reachOpen; dx += 1) { const v = strength[i + dy * W + dx]; if (v < low) low = v }
             thin[i] = low
           }
         }
-        for (let y = 1; y < H - 1; y += 1) {
-          for (let x = 1; x < W - 1; x += 1) {
+        for (let y = reachOpen; y < H - reachOpen; y += 1) {
+          for (let x = reachOpen; x < W - reachOpen; x += 1) {
             const i = y * W + x
             if (!strength[i]) continue
             let high = 0
-            for (let dy = -W; dy <= W; dy += W) for (let dx = -1; dx <= 1; dx += 1) { const v = thin[i + dy + dx]; if (v > high) high = v }
+            for (let dy = -reachOpen; dy <= reachOpen; dy += 1) for (let dx = -reachOpen; dx <= reachOpen; dx += 1) { const v = thin[i + dy * W + dx]; if (v > high) high = v }
             back[i] = high
           }
         }

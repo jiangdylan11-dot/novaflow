@@ -660,6 +660,8 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   // 2026-11-30 gaps met while making the whole candy slot set
   // the inside layer is light only: what merely changed colour without getting brighter, and one-pixel fringes, are not light; an empty layer is dropped
   assert.ok(runtime.includes('const real = brighter <= 6 ? 0 : brighter >= 22 ? 1 : (brighter - 6) / 16') && runtime.includes('inner: light && innerPeak < INNER_EMPTY ? null : inner'))
+  // a semi-transparent picture (a glassy bar, 18% opaque) is cut out as a whole, and fringes up to four pixels wide are opened away
+  assert.ok(runtime.includes('solid.data[at] = a <= 1 ? 0 : a >= 6 ? 255 : Math.round((a - 1) / 5 * 255)') && runtime.includes('const reachOpen = Math.max(1, Math.round(Math.max(W, H) / 320))') && runtime.includes('if (!reached[i] && solid.data[i * 4 + 3] < 128) { enclosed[i] = 1; anyEnclosed = true; solid.data[i * 4 + 3] = 255 }') && runtime.includes('base[at] = Math.max(base[at], lowest[to])'))
   const outlined = new RegExp(runtime.match(/const ICON_OUTLINED = \/(.+)\/i\n|const ICON_OUTLINED = \/(.+)\/i\r/).slice(1).find(Boolean), 'i')
   for (const say of ["pink light races around the button's rim", 'a glow on the rim of the button', 'light along the edges of the frame', '按钮边上一圈流光', 'flames on the symbol outline']) assert.ok(outlined.test(say), say)
   assert.ok(!outlined.test('golden coins burst out') && !outlined.test('图标中奖爆开'))
