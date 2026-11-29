@@ -116,7 +116,7 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(text, /leaving the screen pure black\./)
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
-  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject }) : motionPrompt(english, { material, pictures }) }"))
+  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject"))
   // a style goes in with the motion (2026-11-27): words name the material, pictures are named <Picture N> and kept out of frame
   const styled = motionPrompt('a slash trail', { material: 'made of cracked blue ice.' })
   assert.ok(styled.includes('only a visual effect remains: a slash trail. Material and look of the effect: made of cracked blue ice. The effect follows'))
@@ -477,7 +477,7 @@ test('a skill that shows the character itself (分身 …) is generated whole, w
   assert.ok(text.includes('is an exact copy of <Subject 1>'))
   // the model is shown the character itself, keyed onto black, not a grey silhouette
   assert.ok(runtime.includes('motionSilhouette({ keepLook: skillShowsSubject(state.supplement), bare: !motionNeedsSubject(state.supplement) })'))
-  assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject }) : motionPrompt(english, { material, pictures })'))
+  assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject'))
 })
 
 test('a whole skill is staged on the clip own backdrop with the widest room', () => {
@@ -613,7 +613,9 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   assert.ok(covered.test('冰霜把按钮冻住') && covered.test('the button turns black') && !covered.test('一道高光扫过按钮'))
   assert.ok(runtime.includes("insideContext.globalCompositeOperation = 'destination-in'"))
   assert.ok(runtime.includes("outsideContext.globalCompositeOperation = 'destination-out'"))
-  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, cutout:'))
+  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, cutout:'))
+  // 2026-11-29 用户：V43 扩散一次、光圈在闪 —— a looping picture effect keeps only its steadiest stretch, closed into a loop
+  assert.ok(runtime.includes('const loop = steadyLoop(frames)') && runtime.includes('if (innerLayer) innerLayer = loop.pick(innerLayer)'))
   assert.ok(runtime.includes("name + '_inner_'") && runtime.includes("baseName + '_inner_'"))
   assert.ok(runtime.includes('if (b > 45 && a > b * 0.6 && a < b * 1.45) {'))
 })
@@ -683,6 +685,8 @@ test('a character skill is made WITH the character by default; without it only w
   const said = text.split(' Static locked-off camera.')[0]
   assert.ok(!/character|hand seal|whole body/.test(said), said)
   assert.ok(said.includes('purple lightning bolts strike down on the centre and crackle over that place'))
+  // under the feet: the ground line is given, nothing stands upright in the middle
+  assert.ok(barePrompt('a magic circle spreads under its feet', { place: { w: 0.3, h: 0.3 }, ground: 0.65 }).includes('the ground line is about 65 percent of the way down the frame'))
 })
 
 test('a cut-out transparent video is read by its alpha: the frames get a key colour the character does not have', () => {

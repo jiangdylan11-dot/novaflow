@@ -3624,7 +3624,7 @@
         const result = await runPass(workflow, twoStep ? 0.5 : 0.05, 0.9)
         const frames = []
         let lifted = false
-        let innerLayer = null, innerBlend = 'normal'
+        let innerLayer = null, innerBlend = 'normal', looped = null
         for (const url of result.frames) {
           frames.push(await client.loadImage(url))
           setProgress(0.9 + 0.1 * frames.length / Math.max(1, result.frames.length))
@@ -3643,6 +3643,20 @@
               innerBlend = cut.blend
             }
           } catch (error) { console.warn('[Foart aifx] split failed', error) }
+        }
+        // 图片上的循环特效：取最稳的一段接成循环（外层、里层按同一段取）
+        if (state.icon && state.icon.pick && (state.icon.pick.route === 'keep' || state.icon.pick.route === 'bare')
+          && (state.lifecycle === 'loop' || LOOP_WORDS.test(String(state.supplement || '') + ' ' + String(supplementEnglish || '')))) {
+          try {
+            const loop = steadyLoop(frames)
+            if (loop) {
+              const kept = loop.pick(frames)
+              if (innerLayer) innerLayer = loop.pick(innerLayer)
+              frames.length = 0
+              frames.push(...kept)
+              looped = { start: loop.start, count: loop.count }
+            }
+          } catch (error) { console.warn('[Foart aifx] loop failed', error) }
         }
         if (state.motion && frames.length) {
           // 2026-11-27 用户：遮罩错帧。模型只出固定档位的帧数（22 / 39 / 56 / 73），每一帧对应动作视频里按 24 帧/秒数的那一帧；
@@ -3706,7 +3720,7 @@
           if (!overlay.some(Boolean)) overlay = null
         }
         const under = Boolean(state.icon && state.icon.pick && state.icon.pick.route === 'bare' && ICON_UNDER.test(String(state.supplement || '')))
-        return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }
         }
         // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
         const candidate = await makeOne(0)
@@ -5332,6 +5346,7 @@
     return !(MOTION_ON_BODY.test(say) || MOTION_UNDER.test(say))
   }
   const MOTION_UNDER = /背后|身后|后面|后方|底下|下方|下面|脚下|脚底|垫在|behind|under|beneath|below|back of|at (?:its|his|her|the) feet/i
+  const MOTION_GROUND = /脚下|脚底|脚边|地面|地上|under (?:its|his|her|their|the) feet|at (?:its|his|her|their|the) feet|on the ground|from the ground|beneath (?:it|its feet|the)/i
   // 摆明在图下面 / 背后的：画板上先画特效、再把图盖上去看
   const ICON_UNDER = /背后|身后|后面|后方|底下|下方|下面|脚下|垫在|behind|under|beneath|below|back of/i
 
@@ -5572,6 +5587,73 @@
       outer.push(outside)
     }
     return { outer, inner, blend: light ? 'additive' : 'normal' }
+  }
+
+  /**
+   * 2026-11-29 用户：V43「怎么变成扩散一次，光圈也在闪」，V36 那样稳定的才对。
+   * 模型出的 39 帧里，开头是特效冒出来、中间常常鼓一下，原样从头放到尾就是「扩散一次」。
+   * 循环类的特效：挑里面最稳的一段（亮度起伏最小、首尾最接近），结尾几帧和这一段开头之前的画面交叉淡化，接成一个循环。
+   * 返回 { start, count, pick(list) }：pick 把任意一组和原来一一对应的帧（外层、里层）按同一段取出来接好。
+   */
+  const steadyLoop = (frames) => {
+    const total = frames.length
+    const count = Math.min(24, total - 8)
+    if (count < 12) return null
+    const size = 48
+    const probe = document.createElement('canvas')
+    probe.width = probe.height = size
+    const context = probe.getContext('2d', { willReadFrequently: true })
+    const small = frames.map((frame) => {
+      context.fillStyle = '#000'
+      context.fillRect(0, 0, size, size)
+      context.drawImage(frame, 0, 0, size, size)
+      const data = context.getImageData(0, 0, size, size).data
+      const luma = new Float32Array(size * size)
+      let sum = 0
+      for (let i = 0; i < luma.length; i += 1) { luma[i] = Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]); sum += luma[i] }
+      return { luma, level: sum / luma.length }
+    })
+    const apart = (a, b) => { let d = 0; for (let i = 0; i < a.luma.length; i += 1) d += Math.abs(a.luma[i] - b.luma[i]); return d / a.luma.length }
+    const fade = 4
+    let best = -1, bestCost = Infinity
+    for (let start = fade; start + count <= total; start += 1) {
+      // 这一段连同它前面要拿来淡化的那几帧一起看：都要稳
+      const from = start - fade, span = count + fade
+      let mean = 0
+      for (let i = 0; i < span; i += 1) mean += small[from + i].level
+      mean /= span
+      if (mean < 1) continue
+      let swing = 0, jump = 0
+      for (let i = 0; i < span; i += 1) {
+        swing += Math.abs(small[from + i].level - mean)
+        if (i) jump += apart(small[from + i], small[from + i - 1])
+      }
+      // 起伏（相对亮度）+ 相邻帧的跳动 + 淡化开始的那一帧和它要化成的那一帧像不像
+      const cost = swing / span / mean + jump / (span - 1) / mean + apart(small[start + count - fade], small[start - fade]) / mean
+      if (cost < bestCost) { bestCost = cost; best = start }
+    }
+    if (best < 0) return null
+    const pick = (list) => {
+      const out = []
+      for (let i = 0; i < count; i += 1) {
+        const frame = list[best + i]
+        const tail = count - i          // 离循环点还有几帧
+        if (tail > fade) { out.push(frame); continue }
+        // 结尾 fade 帧：和「这一段开头之前」的那几帧交叉淡化，放完正好接回第一帧
+        const other = list[best - tail]
+        const weight = 1 - (tail - 1) / fade
+        const canvas = document.createElement('canvas')
+        canvas.width = frame.naturalWidth || frame.width
+        canvas.height = frame.naturalHeight || frame.height
+        const draw = canvas.getContext('2d')
+        draw.drawImage(frame, 0, 0, canvas.width, canvas.height)
+        draw.globalAlpha = weight
+        draw.drawImage(other, 0, 0, canvas.width, canvas.height)
+        out.push(canvas)
+      }
+      return out
+    }
+    return { start: best, count, pick }
   }
 
   const KEEP_FRAMES = 39
@@ -6077,7 +6159,7 @@
     const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
     const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
     // 8 步：和视频版块的默认一致（2026-11-27 用户：特效还停在早期的 4 步）。整段重画的这一路 4 步细节糊，8 步边缘和细节清楚。
-    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject }) : motionPrompt(english, { material, pictures }) }
+    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject, ground: MOTION_GROUND.test(String(state.supplement || '') + ' ' + String(english || '')) && state.motion.subject ? 0.5 + state.motion.subject.h / 2 : 0 }) : motionPrompt(english, { material, pictures }) }
   }
 
   const MODES = [
@@ -6170,7 +6252,7 @@
 
   const LOOP_WORDS = /循环|持续|一直|常驻|不停|loop|keeps? (?:going|turning|burning|rotating|spinning)|slowly rotat|endless|continuous/i
   /** 不带图做：黑底上只有特效，一整层。图不在画面里，只告诉模型它会摆在哪儿、多大，特效按那个位置和大小来。 */
-  const barePrompt = (english, { material = '', pictures = 0, place = null } = {}) => {
+  const barePrompt = (english, { material = '', pictures = 0, place = null, ground = 0 } = {}) => {
     // 话里的「图标 / 按钮 / 角色」只是在说位置：留着模型就把它画出来（「图标中奖」画出了一枚带 $ 的大金币）。换成「中心」
     const say = (String(english || '').replace(/[，,;；。.]?\s*(?:要求|注意)?[:：]?\s*(?:不(?:能|要|用|需要?)?带(?:上)?|不要|没有)(?:人物|角色|主体|物体|图标|按钮|图|人)[^，,;；。.]*|[，,;；。.]?\s*(?:要)?通用(?:的|特效)?|,?\s*(?:with no|without (?:the |a |any )?|no )(?:character|subject|icon|object|figure)\b[^,;.]*|,?\s*(?:generic|reusable)\b/gi, '').trim().replace(/[.。]+$/, '') || 'a glowing light effect')
       .replace(/\b(?:the|a|an|its|his|her|their|this|that)\s+(?:slot\s+)?(?:icon|button|symbol|frame|bar|character|hero|figure|picture|image|logo|element|object|item)(?:'s)?\b/gi, 'the centre')
@@ -6187,10 +6269,15 @@
     const where = place
       ? ' The effect is centred in the frame and is large: from the very first frame its main body spans about ' + Math.round(Math.min(96, place.w * 130)) + ' percent of the frame width and ' + Math.round(Math.min(96, place.h * 130)) + ' percent of its height.'
       : ' The effect is centred in the frame.'
+    // 2026-11-29：「脚下升起法阵」不带角色做时模型不知道脚在哪，在画面正中又画了一个立着的法阵。
+    // 说的是脚下 / 地面的，把地面在画面里的高度告诉它：东西平铺在那条线上，从那里往上长，正中不立东西
+    const floor = ground > 0
+      ? ' Everything in the effect sits on the ground: the ground line is about ' + Math.round(Math.min(0.95, Math.max(0.3, ground)) * 100) + ' percent of the way down the frame. Whatever is described as under the feet lies flat on that ground line, seen in perspective as a flattened ellipse, and anything that rises starts from it and goes upward. Nothing stands upright facing the camera in the middle of the frame.'
+      : ''
     const life = state.lifecycle === 'loop' || LOOP_WORDS.test(say)
       ? ' It keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first.'
       : ' It starts within the first few frames, peaks, then breaks up and clears, leaving pure black at the end.'
-    return 'Game VFX element isolated on a pure solid black background. ' + say + '.' + look + where + life
+    return 'Game VFX element isolated on a pure solid black background. ' + say + '.' + look + where + floor + life
       + ' The whole effect is drawn complete and filled all the way to its very centre, with a bright glowing core in the middle: there is no hole, no empty disc and no empty shape left in it. It stays inside the frame with empty black around it.'
       + ' Static locked-off camera. No icon, no button, no frame, no character, no hands, no environment, no text, no letters, no numbers, no currency signs, no logo. Only the effect on solid black.'
       + ' Polished 2D game VFX, bright, saturated, strong glow and bloom, crisp shapes, high contrast, flat pure black background.'
