@@ -161,6 +161,11 @@
     // Grid wording only when the screen has a grid: a lobby must not grow a symbol board.
     const hasGrid = /横向每行\s*\d+\s*个/.test(list)
     const hasCast = /角色区|人物区|立绘|个角色|主角/.test(list)
+    // The counts said out loud: with the sketch alone a row of five icons in a tall panel came back as
+    // two rows of five (2026-11-30); naming each count and "一行/一列" drew one row on both seeds tried.
+    const counts = sketched ? (sketchPlan(inventory) || []).filter(band => band.kind === 'row' || band.kind === 'column' || band.kind === 'grid')
+      .map(band => band.kind === 'grid' ? `${band.label}每行 ${band.cols} 个、共 ${band.rows} 行` : `${band.label}一共只有 ${band.items.length} 个、只排成 1 ${band.kind === 'row' ? '行' : '列'}`) : []
+    const countLine = counts.length ? `数量必须和清单一致：${counts.join('；')}。不能多画一行，也不能多画一个；面板里多出来的地方留给底板和装饰，不放格子。` : ''
     if (provider === 'local') return [
       `为「${name}」主题从零设计一张全新的游戏界面${description ? `：${description}` : ''}。`,
       `界面功能清单（只决定有哪些功能、数量和文字，不决定外观）：\n${list}`,
@@ -172,6 +177,7 @@
       `整屏构图、面板与按钮造型${hasCast ? '、角色设定和姿态' : ''}全部根据「${name}」主题创作：面板和按钮是有厚度的主题异形雕刻件，不是矩形圆角块，边框和装饰结构按主题设计${hasGrid ? '；网格装进主题造型的大框体，每个格子里的符号都是独特的主题物件' : ''}；${hasCast ? '角色是为主题原创、有魅力的人物，动态姿势，' : ''}融入有纵深的主题场景。`,
       ...QUALITY_ZH,
       sketched ? '图1是灰色布局草图：只按它的区块位置、大小、格子行列数和按钮个数排版，块里的白字就是该处要写的原文；人形剪影处画完整的角色立绘，站在开阔的背景场景里，不加框、不做面板、不画格子。灰色块只是占位，最终画面里不能出现灰色块，全部画成完整的主题美术。' : '',
+      countLine,
       anchored ? `图${style}是同一套「${name}」主题已完成的另一张界面：画风、配色、材质、框体和按钮设计与它保持一致，但功能和布局按本清单，不照搬它的布局。` : '',
       extra ? `用户补充要求：${extra}` : '',
     ].filter(Boolean).join('\n')
@@ -404,7 +410,9 @@
 
   // Runs screens x themes one at a time through the normal generation path, so
   // billing, the results list and canvas placement stay the same as 生图.
-  async function runBatch({ screens, themes, keepText, keepLayout = false, variety = false, useSketch = true, note, signal, onProgress }) {
+  // inventory: the function list of the one screen, already written by whoever saw it (桃子's planner).
+  // Then nothing is read here: inside a 桃子 turn the online read does not come back (live 2.0.502).
+  async function runBatch({ screens, themes, keepText, keepLayout = false, variety = false, useSketch = true, note, signal, onProgress, inventory = '' }) {
     const rt = root.__NovaFlowArtGenerate
     if (!rt?.run || !rt.captureContext) throw new Error('生图组件未就绪，请刷新页面')
     if (rt.state.running) throw new Error('已有生图正在进行，请稍候')
@@ -414,6 +422,7 @@
     const inventories = new Map()
     if (!keepLayout) for (const screen of screens) {
       if (signal.aborted) return { done, failed, total, stopped: true }
+      if (screens.length === 1 && text(inventory)) { inventories.set(screen, text(inventory)); continue }
       onProgress?.(`正在读取界面 ${inventories.size + 1}/${screens.length}`)
       try { inventories.set(screen, await readInventory(screen, signal)) }
       catch (error) { return { done, failed, total, stopped: true, error: text(error?.message || error) } }

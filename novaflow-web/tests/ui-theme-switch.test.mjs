@@ -162,3 +162,21 @@ test('the sketch reads the online model\'s own box form: [x1,y1,x2,y2] on a 0-10
   // the percent form asked for keeps working
   assert.deepEqual(api.sketchPlan('标题［30,6,40,16］【显示】\n按钮：“确定”［52,80,16,10］【按钮】').map(band => band.box), [[30, 6, 40, 16], [52, 80, 16, 10]]);
 });
+
+test('a sketched redesign says each count out loud, so one row is not drawn as two', () => {
+  const live = '这是一张横屏游戏胜利结算界面。\n顶部标题横幅[316,39,681,261]：【显示】胜利标题，文字为“胜利”。\n奖励展示区[160,171,834,768]：从左到右为【显示】宝箱图标，右下角标注数字“6”、【显示】紫色药水图标，右下角标注数字“6”、【显示】宝剑图标，右下角标注数字“3”、【显示】蓝色宝石图标，右下角标注数字“3”、【显示】卷轴图标，右下角标注数字“2”。\n底部操作按钮区[316,797,681,887]：从左到右为【按钮】再来一次按钮，文字为“再来一次”、【按钮】确定按钮，文字为“确定”。\n右侧引导角色[796,431,969,911]：【显示】Q版小女巫立绘（人物头像符号），无文字。';
+  const prompt = api.buildPrompt({ theme: { name: '冰雪' }, provider: 'local', inventory: live, sketched: true });
+  assert.match(prompt, /奖励展示区一共只有 5 个、只排成 1 行；底部操作按钮区一共只有 2 个、只排成 1 行。不能多画一行/);
+  assert.doesNotMatch(api.buildPrompt({ theme: { name: '冰雪' }, provider: 'local', inventory: live }), /数量必须和清单一致/, 'only with the sketch');
+  const grid = api.buildPrompt({ theme: { name: '冰雪' }, provider: 'local', sketched: true, inventory: '标题［30,6,40,10］【显示】\n符号盘［10,20,80,60］：横向每行5个、纵向共3行' });
+  assert.match(grid, /符号盘每行 5 个、共 3 行/);
+});
+
+test('a function list handed in (桃子 read the screen itself) replaces the online read', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../renderer/ui-design-theme-switch.js', import.meta.url), 'utf8');
+  assert.match(source, /if \(screens\.length === 1 && text\(inventory\)\) \{ inventories\.set\(screen, text\(inventory\)\); continue \}\s*\n\s*onProgress\?\.\(`正在读取界面/);
+  const tools = readFileSync(new URL('../renderer/xiaotao-foart-tools.js', import.meta.url), 'utf8');
+  assert.match(tools, /\.includes\(op\.layout\)\?op\.layout:inventory\?'follow':'reskin'/);
+  assert.match(tools, /onProgress:onStatus,inventory\}\)/);
+});

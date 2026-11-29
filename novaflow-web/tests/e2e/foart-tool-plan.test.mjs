@@ -39,6 +39,12 @@ test('ui_theme carries the user\'s own theme words and only runs on the open UI 
  assert.throws(()=>validateFoartPlan(plan([{action:'ui_theme',theme:'蒸汽朋克',uploadIds:['upload-2']}]),ctx),/界面图/);
  assert.throws(()=>validateFoartPlan(plan([{action:'ui_theme',theme:'蒸汽朋克',uploadIds:['nope']}]),ctx),/界面图/);
  assert.throws(()=>validateFoartPlan(plan([{action:'ui_theme',theme:'蒸汽朋克',prompt:'x'}]),ctx));
+ // 桃子 reads the one screen it was shown and hands its function list along.
+ const inventory=['这是一张横屏结算界面。','标题［30,6,40,16］：【显示】“胜利”','按钮区［30,80,40,10］：从左到右为【按钮】“再来一次”、【按钮】“确定”'].join(String.fromCharCode(10));
+ assert.doesNotThrow(()=>validateFoartPlan(plan([{action:'ui_theme',theme:'冰雪',layout:'follow',inventory,uploadIds:['upload-1']}]),ctx));
+ assert.doesNotThrow(()=>validateFoartPlan(plan([{action:'ui_theme',theme:'冰雪',inventory}]),ctx));
+ assert.throws(()=>validateFoartPlan(plan([{action:'ui_theme',theme:'冰雪',inventory:'太短'}]),ctx),/功能清单/);
+ assert.throws(()=>validateFoartPlan(plan([{action:'ui_theme',theme:'冰雪',inventory:'格'.repeat(2401)}]),ctx),/功能清单/);
 });
 test('UI layout operations preserve native module identities and reject out-of-canvas geometry',()=>{
  const ctx={...context(),uiLayout:{active:true,blocks:[{id:'title'}]}},block={id:'title',name:'设置',x:160,y:40,width:192,height:48};
