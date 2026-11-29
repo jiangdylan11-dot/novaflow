@@ -216,7 +216,9 @@
     const speed = Math.min(1, (n - 1) / Math.max(1e-6, span))
     const L = Math.max(1, Math.round(span * speed))
     let s0 = 0
-    if (spec.loop) {
+    // input.looped: the frames already are one closed round (the 特效 panel's steadyLoop) - nothing to choose or fade
+    const closed = Boolean(spec.loop && input.looped)
+    if (spec.loop && !closed) {
       const from = Math.min(Math.round(n * 0.15), Math.max(0, n - 1 - L)), to = Math.max(from, n - 1 - L)
       // ... and the steadiest one: a window with a swell of light in it (the model's one-off puff) pumps once a round
       const light = frames.map((f) => { let sum = 0; for (let i = 0; i < f.rgba.length; i += 28) sum += Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]); return sum })
@@ -242,13 +244,14 @@
     // (judged by where the light sits, weighted by how bright it is: a few sparks drifting off do not count, a rim
     // or burst that spreads does)
     let notLoop = false
-    if (spec.loop) {
+    if (spec.loop && !closed) {
       const spreadOf = (f) => { let sum = 0, far = 0; const st = Math.max(1, Math.round(W / 160)); for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) { const i = (y * W + x) * 4, v = Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]); if (v > 24) { sum += v; far += v * Math.max(Math.abs(x - cx) / Math.max(1, hx), Math.abs(y - cy) / Math.max(1, hy)) } } return { sum, far: sum ? far / sum : 0 } }
       const a = spreadOf(frames[s0]), b = spreadOf(frames[Math.min(n - 1, s0 + L)])
       notLoop = Math.abs(b.far - a.far) > 0.12 * Math.max(a.far, b.far) || Math.abs(b.sum - a.sum) > 0.2 * Math.max(a.sum, b.sum)
     }
     const Ls = Math.max(1, Math.min(L, Math.floor((n - 1) / 2)))      // source frames per round when flowing
     const pick = (t) => {
+      if (closed) return { q: Math.round(t / period * n) % n }
       if (notLoop) {
         const q = Math.min(Ls - 1, Math.round(t / period * Ls))
         return q > 0 ? { q: Ls + q, other: q, w: q / Ls } : { q: Ls }
@@ -565,7 +568,7 @@
       const k = Number(candidate.deliver) > 1 ? Number(candidate.deliver) : 1
       built = buildSlotFrames(project, target.slot, { frames, place: { x: 0, y: 0, w: 1, h: 1 }, picture: { width: W * k, height: H * k }, whole: true })
     } else {
-      built = buildSlotFrames(project, target.slot, { frames, place: candidate.place, picture: host.picture })
+      built = buildSlotFrames(project, target.slot, { frames, place: candidate.place, picture: host.picture, looped: candidate.looped })
     }
     const inner = candidate.inner && candidate.inner.length ? layerSlotFrames(project, built, await Promise.all(candidate.inner.map((f) => host.loadFrame(f))), { blend: candidate.innerBlend }) : null
     let sweep = null

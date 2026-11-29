@@ -153,3 +153,14 @@ test('the input row has an optional 工程 slot that takes a project (files, a f
   // what the board plays with a project chosen is what 导出动画工程 writes
   assert.match(runtime, /state\.resultFrames = candidate\.spinePreview/)
 })
+
+test('a result the panel already closed into a loop (candidate.looped) is one round: pictures are taken across it by key time', async () => {
+  const project = await P.readProject(oldProject())
+  const { frames, place } = clip()
+  // mark every frame with its own brightness in one corner pixel so the picked frame can be read back
+  frames.forEach((f, i) => { f.rgba[0] = 10 + i * 10 })
+  const built = P.buildSlotFrames(project, 'btn', { frames, place, picture: { width: 30, height: 20 }, looped: { start: 0, count: frames.length } })
+  assert.equal(built.notLoop, false)
+  // keys at 0, 0.1, 0.2, 0.3 of a 0.4 s round over 24 frames -> frames 0, 6, 12, 18
+  assert.deepEqual([0, 1, 2, 3].map((i) => built.stageAt(i)[0]), [10, 70, 130, 190])
+})
