@@ -629,6 +629,8 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   // light that lies on the picture itself (a sweep, a highlight) needs the picture too
   assert.equal(needs('一道高光扫过按钮'), true)
   assert.equal(needs('a highlight sweeps across the button'), true)
+  assert.equal(needs('a streak of light runs around the rim of the round button'), true)
+  assert.equal(needs('一道光沿着圆边跑一圈'), true)
   assert.equal(needs('青色火焰沿着边框燃烧，通用的，不带图标'), false)
   assert.ok(under.test('图标背后一圈金色光芒') && under.test('a magic circle under the icon') && !under.test('图标中奖爆开'))
   // the bare run: black stage (the picture is not drawn), its own prompt, no lift; the board lays an under-effect below the picture

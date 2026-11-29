@@ -5314,7 +5314,7 @@
   // 只有两种情况要看着图做（做完再把图去掉）：特效和图有前后层（缠着、绕着、从背后绕到前面）；
   // 或者特效要沿着图自己的边框 / 轮廓走（不看图不知道轮廓在哪）。
   const ICON_LAYERED = /缠|环绕|盘绕|盘旋|围绕|围着|绕着|绕身|绕圈|绕到|旋绕|穿过|穿透|前后|裹住|包住|wrap|coil|orbit|encircl|circling|winds? around|through (?:it|the)/i
-  const ICON_OUTLINED = /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框|轮廓|描边|勾边|贴着?边|along (?:the|its) (?:border|edge|outline|frame|rim)|border|outline/i
+  const ICON_OUTLINED = /沿着?(?:按钮|图标|图形|它)?的?(?:边框|边缘|轮廓|外框|外圈|边)|边框|轮廓|描边|勾边|贴着?边|圆边|边沿|外沿|along (?:the|its) (?:border|edge|outline|frame|rim)|around (?:the|its) (?:rim|edge|border|outline)|border|outline|(?:the|its) rim/i
   // 2026-11-28 用户：有些通用特效明确说了不能带人物。话里明说不带 / 通用的，一律不带，排在所有规则前面
   const SAID_BARE = /不(?:能|要|用|需要?)?带(?:上)?(?:人物|角色|主体|物体|图标|按钮|图|人)|不要(?:人物|角色|主体|物体|图标|按钮)|没有(?:人物|角色)|通用|without (?:the |a |any )?(?:character|subject|icon|object|figure)|no (?:character|subject|icon|object|figure)|generic|reusable/i
   // 落在图本身上的（扫光、高光、流光掠过）：也要看着图做，出来切成「图里」一层
@@ -6097,7 +6097,7 @@
       : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
     // 只说特效自己多大、在哪：一提「这里本来有个图标」，模型就在中间给它留一块空（背光中间空了一个圆）
     const where = place
-      ? ' The effect is centred in the frame; its main body spans about ' + Math.round(Math.min(96, place.w * 130)) + ' percent of the frame width and ' + Math.round(Math.min(96, place.h * 130)) + ' percent of its height.'
+      ? ' The effect is centred in the frame and is large: from the very first frame its main body spans about ' + Math.round(Math.min(96, place.w * 130)) + ' percent of the frame width and ' + Math.round(Math.min(96, place.h * 130)) + ' percent of its height.'
       : ' The effect is centred in the frame.'
     const life = state.lifecycle === 'loop' || LOOP_WORDS.test(say)
       ? ' It keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first.'
@@ -7756,6 +7756,22 @@
       return client.keyFrames(state.result.frames, options || {})
     },
     dispatchExport,
+    // 桃子导出动画工程：和面板的「导出动画工程」同一条路，只是文件收在内存里交回去，不弹文件夹选择
+    agentSpineProjectFiles: async (options = {}) => {
+      const P = window.NovaFlowAifxSpineProject
+      if (!P) throw new Error('AI 特效：Spine 工程模块没有加载')
+      const candidate = state.candidates[state.selectedCandidate]
+      if (!candidate || !state.result) throw new Error('AI 特效：先生成出特效结果再导出动画工程')
+      await spinePreview()
+      const host = spineHost(candidate, options), files = []
+      const result = await P.exportFromPanel({
+        ...host,
+        pickDirectory: async () => ({ dir: 'memory' }),
+        writeFile: async (dir, fileName, bytes) => { files.push({ name: fileName, blob: new Blob([bytes]) }) },
+        say: (text) => setStatus('导出中', text),
+      })
+      return { files, slot: result.slot, frames: result.frames, version: result.version, fresh: Boolean(result.fresh), report: result.report, spec: host.project ? { name: host.project.name, version: host.project.version } : null }
+    },
     exportSpineProject: notYet('exportSpineProject'),
     applyToProject: notYet('applyToProject'),
     pureHelpers: Object.freeze({ decodeClipFrames }),
