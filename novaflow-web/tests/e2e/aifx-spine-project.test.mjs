@@ -171,3 +171,25 @@ test('the panel export never adds a software sweep slot: in 特效 a sweep is ge
   assert.ok(!plan.includes('sweepSlotFrames(') && !plan.includes('loadSweepCore('))
   assert.match(plan, /const sweep = null/)
 })
+
+test('the slot takes the result own blend: a solid thing is written normal with real coverage, not brightness as alpha', async () => {
+  const project = await P.readProject(oldProject())
+  const { frames, place } = clip()
+  // a dark solid block (chocolate) inside the picture area of every frame
+  for (const f of frames) for (let y = 90; y < 110; y++) for (let x = 80; x < 120; x++) { const p = (y * 200 + x) * 4; f.rgba[p] = 70; f.rgba[p + 1] = 40; f.rgba[p + 2] = 20 }
+  const built = P.buildSlotFrames(project, 'btn', { frames, place, picture: { width: 30, height: 20 }, blend: 'normal' })
+  assert.equal(built.blend, 'normal')
+  const f = built.frames[0], mid = (Math.floor(f.height / 2) * f.width + Math.floor(f.width / 2)) * 4
+  assert.ok(f.rgba[mid + 3] > 240, 'the dark block is opaque, alpha ' + f.rgba[mid + 3])
+  assert.ok(Math.abs(f.rgba[mid] - 70) <= 6 && Math.abs(f.rgba[mid + 2] - 20) <= 6, 'and keeps its own dark colour')
+  assert.equal(f.rgba[3], 0, 'black stays empty')
+  const out = memory()
+  const result = await P.writeProject(project, [built], { write: out.write })
+  const json = JSON.parse(out.files['btn.json'])
+  assert.equal(json.slots[0].blend, undefined, 'normal = no blend key')
+  assert.match(P.sizeReport(result.sizes), /混合由叠加改为正常/)
+  // light stays additive, keyed by its brightness
+  const light = P.buildSlotFrames(project, 'btn', { frames, place, picture: { width: 30, height: 20 }, blend: 'additive' })
+  assert.equal(light.blend, 'additive')
+  assert.ok(light.frames[0].rgba[mid + 3] < 90)
+})

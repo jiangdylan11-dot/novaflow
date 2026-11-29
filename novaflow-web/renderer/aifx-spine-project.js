@@ -262,15 +262,17 @@
     const takeFrom = (list) => (t) => { const p = pick(t); return p.other == null ? list[p.q].rgba : mix(list[p.q].rgba, list[p.other].rgba, p.w) }
     const at = takeFrom(frames)
     const times = spec.names.map((name) => (spec.keys.find((key) => key.name === name) || { time: 0 }).time)
-    const additive = spec.blend === 'additive'
+    // the result names its own blend (light = additive; solid things - syrup, jelly, chocolate, smoke, confetti - =
+    // normal: additive washes out on a bright game screen); without one the old slot's blend stays
+    const blend = input.blend === 'normal' || input.blend === 'additive' ? input.blend : (spec.blend === 'additive' ? 'additive' : 'normal')
     const out = spec.names.map((name, i) => {
       const full = at(times[i])
       const rgba = cropScale(full, W, H, crop, stored.width, stored.height)
-      if (additive) keyBlack(rgba)
+      if (blend === 'additive') keyBlack(rgba); else keySolid(rgba)
       return { name, path: spec.attachments[name].path, rgba, width: stored.width, height: stored.height }
     })
     // stageAt(i): picture i as it was taken, at the generated stage's size (the board shows these, see previewFrames)
-    return { slot: slotName, spec, display, stored, frames: out, centre: { x: cx, y: cy }, crop, scale: k, stage: { w: W, h: H }, stageAt: (i) => at(times[i]), times, takeFrom, notLoop }
+    return { slot: slotName, spec, display, stored, frames: out, centre: { x: cx, y: cy }, crop, scale: k, stage: { w: W, h: H }, stageAt: (i) => at(times[i]), times, takeFrom, notLoop, blend }
   }
   const even = (v) => Math.max(2, Math.round(v / 2) * 2)
   function readFrame(f) {
@@ -314,6 +316,18 @@
       if (a > 0) { out[d] = r / a; out[d + 1] = g / a; out[d + 2] = b / a; out[d + 3] = a / n }
     }
     return out
+  }
+  // a black-backed SOLID thing → straight alpha for a normal-blend slot. Brightness is not its alpha (dark chocolate
+  // would turn to glass): anything clearly off black is covered, only the thin dark fringe ramps (anti-aliased edges),
+  // and the colour is un-premultiplied by that coverage so dark solids keep their own dark colour.
+  function keySolid(rgba) {
+    for (let i = 0; i < rgba.length; i += 4) {
+      const m = Math.max(rgba[i], rgba[i + 1], rgba[i + 2]) / 255
+      if (m < 0.012) { rgba[i] = rgba[i + 1] = rgba[i + 2] = rgba[i + 3] = 0; continue }
+      const t = Math.min(1, Math.max(0, (m - 0.02) / 0.14)), a = Math.max(m, t * t * (3 - 2 * t))
+      rgba[i] = Math.min(255, Math.round(rgba[i] / a)); rgba[i + 1] = Math.min(255, Math.round(rgba[i + 1] / a)); rgba[i + 2] = Math.min(255, Math.round(rgba[i + 2] / a)); rgba[i + 3] = Math.round(a * 255)
+    }
+    return rgba
   }
   // black-backed light → straight alpha: drawn additive it adds exactly the same light, and its empty edges trim away
   function keyBlack(rgba) {
@@ -450,7 +464,11 @@
         sizes.push({ slot: change.slot, added: true, kind: change.before ? 'inner' : 'sweep', blend: change.blend, new: change.display })
       } else {
         for (const skin of skins) for (const [name, a] of Object.entries((skin.attachments || {})[change.slot] || {})) if (change.spec.attachments[name]) { a.width = change.display.width; a.height = change.display.height }
-        sizes.push({ slot: change.slot, old: change.spec.display, new: change.display })
+        // the slot takes the result's blend (Spine: no blend key = normal)
+        const slot = json.slots.find((s) => s.name === change.slot)
+        const was = slot && slot.blend ? slot.blend : 'normal'
+        if (slot && change.blend && change.blend !== was) { if (change.blend === 'normal') delete slot.blend; else slot.blend = change.blend }
+        sizes.push({ slot: change.slot, old: change.spec.display, new: change.display, blendWas: was, blend: change.blend || was })
       }
     }
     if (!Array.isArray(project.json.skins)) json.skins = Object.fromEntries(skins.map((s) => [s.name, s.attachments]))
@@ -481,7 +499,7 @@
 
   /** One line per slot for the programmer: old → new display size. */
   function sizeReport(sizes) {
-    return sizes.map((s) => s.added ? `${s.slot}：新增${s.kind === 'inner' ? '图里那层插槽（' + (s.blend === 'additive' ? '叠加' : '正常混合') + '，在特效层下面）' : '扫光插槽'} ${s.new.width}×${s.new.height}` : `${s.slot}：${s.old.width}×${s.old.height} → ${s.new.width}×${s.new.height}`).join('\n')
+    return sizes.map((s) => s.added ? `${s.slot}：新增${s.kind === 'inner' ? '图里那层插槽（' + (s.blend === 'additive' ? '叠加' : '正常混合') + '，在特效层下面）' : '扫光插槽'} ${s.new.width}×${s.new.height}` : `${s.slot}：${s.old.width}×${s.old.height} → ${s.new.width}×${s.new.height}` + (s.blend && s.blend !== s.blendWas ? `，混合由${s.blendWas === 'additive' ? '叠加' : '正常'}改为${s.blend === 'additive' ? '叠加' : '正常'}` : '')).join('\n')
   }
 
   // ---- without an old project --------------------------------------------------------------------------------------
@@ -568,7 +586,7 @@
       const k = Number(candidate.deliver) > 1 ? Number(candidate.deliver) : 1
       built = buildSlotFrames(project, target.slot, { frames, place: { x: 0, y: 0, w: 1, h: 1 }, picture: { width: W * k, height: H * k }, whole: true })
     } else {
-      built = buildSlotFrames(project, target.slot, { frames, place: candidate.place, picture: host.picture, looped: candidate.looped })
+      built = buildSlotFrames(project, target.slot, { frames, place: candidate.place, picture: host.picture, looped: candidate.looped, blend: candidate.blend })
     }
     const inner = candidate.inner && candidate.inner.length ? layerSlotFrames(project, built, await Promise.all(candidate.inner.map((f) => host.loadFrame(f))), { blend: candidate.innerBlend }) : null
     // Dylan 2026-11-29: 特效版块就不能用特效扫光，这个地方应该就是生成 - the panel never adds a software sweep slot;
@@ -598,5 +616,5 @@
     return { canceled: false, dir: pick.dir, files: result.files, report: sizeReport(result.sizes), slot: built.slot, frames: built.frames.length, fresh: Boolean(project.fresh), version: project.version, notLoop: built.notLoop }
   }
 
-  return { MODEL_FPS, parseAtlas, isProjectFiles, readProject, regionRgba, sequenceSlots, buildSlotFrames, sweepSlotFrames, layerSlotFrames, writeProject, sizeReport, keyBlack, previewFrames, defaultProject, thumbnail, describe, exportFromPanel, previewFromPanel, wantsSweep }
+  return { MODEL_FPS, parseAtlas, isProjectFiles, readProject, regionRgba, sequenceSlots, buildSlotFrames, sweepSlotFrames, layerSlotFrames, writeProject, sizeReport, keyBlack, keySolid, previewFrames, defaultProject, thumbnail, describe, exportFromPanel, previewFromPanel, wantsSweep }
 })
