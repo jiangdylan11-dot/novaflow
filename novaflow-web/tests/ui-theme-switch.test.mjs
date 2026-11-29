@@ -216,3 +216,30 @@ test('a one-row grid is counted like a row; 桃子 never themes its own fresh re
   assert.match(tools, /sourceIds\.every\(id=>themed\.get\(id\)===themedKey\)\)return \{action:op\.action,phase:'completed'/);
   assert.match(tools, /for\(const item of outputs\)themed\.set\(String\(item\.id\),themedKey\)/);
 });
+
+test('a sketched redesign drops the old look from the list: colours, shapes and the old character (live 2.0.504)', () => {
+  // The read live gave for the reward screen, word for word; the 海盗 redesign drawn from it kept the gold
+  // ribbon, the blue and yellow buttons and the witch.
+  const live = '横屏游戏胜利结算弹窗界面\n胜利标题栏[315,38,664,260]：【显示】金色飘带横幅，居中显示文字“胜利”，顶部和底部各镶嵌1颗蓝色菱形宝石。\n奖励展示面板[162,170,835,768]：深色圆角金边面板，横向排列5个奖励槽位，从左到右依次为【显示】宝箱图标右下角标注数字“6”、【显示】紫色药水图标右下角标注数字“6”、【显示】长剑图标右下角标注数字“3”、【显示】蓝色宝石图标右下角标注数字“3”、【显示】卷轴图标右下角标注数字“2”。\n功能按钮区[316,795,678,887]：从左到右为【按钮】蓝色圆角按钮，文字“再来一次”、【按钮】黄色圆角按钮，文字“确定”。\n右侧角色立绘区[798,428,948,910]：【显示】Q版小魔女人物立绘，身着紫色法师套装，头戴紫色尖顶巫师帽，右手抬起比出1的手势。';
+  const prompt = api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', inventory: live, sketched: true });
+  assert.doesNotMatch(prompt, /金色飘带|蓝色圆角按钮|黄色圆角按钮|金边面板|镶嵌|小魔女|巫师帽|法师套装/);
+  assert.match(prompt, /胜利标题栏：【显示】横幅，居中显示文字“胜利”/);
+  assert.match(prompt, /【按钮】按钮，文字“再来一次”、【按钮】按钮，文字“确定”/);
+  assert.match(prompt, /右侧角色立绘区：1个角色立绘（按「海盗」主题重新设计的全新人物）/);
+  assert.match(prompt, /【显示】紫色药水图标右下角标注数字“6”/, 'an icon keeps its colour: a purple potion is that item');
+  for (const quoted of ['“胜利”', '“6”', '“3”', '“2”', '“再来一次”', '“确定”']) assert.ok(prompt.includes(quoted), quoted);
+  assert.match(prompt, /奖励展示面板一共只有 5 个、只排成 1 行/, 'the counts still come from the full read');
+  assert.match(api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', inventory: live }), /金色飘带横幅/, 'without a sketch the list is passed as read');
+});
+
+test('the screen is read twice and the quoted words must agree; a third read decides (live: "3" read as "8")', async () => {
+  const good = '奖励区：从左到右为【显示】长剑图标“3”、【显示】宝石图标“3”\n按钮区：【按钮】“确定”';
+  const reworded = '奖励：从左到右为【显示】剑“3”、【显示】钻石“3”\n按钮：【按钮】确定按钮，文字“确定”';
+  const bad = good.replace(/“3”/g, '“8”');
+  const run = async answers => { let calls = 0; const value = await api.readInventoryChecked({}, {}, async () => { const answer = answers[calls++]; if (answer instanceof Error) throw answer; return answer }); return { value, calls } };
+  assert.deepEqual(await run([good, reworded]), { value: good, calls: 2 }, 'the same words in other wording agree');
+  assert.deepEqual(await run([bad, good, reworded]), { value: good, calls: 3 }, 'the misread first answer loses');
+  assert.deepEqual(await run([good, bad, reworded]), { value: good, calls: 3 });
+  assert.deepEqual(await run([good, new Error('timeout')]), { value: good, calls: 2 }, 'a failed check never fails the run');
+  await assert.rejects(run([new Error('分析未完成')]), /分析未完成/);
+});

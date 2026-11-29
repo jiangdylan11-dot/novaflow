@@ -156,10 +156,31 @@
   // exact text) and each theme designs a whole new screen from that list. No source picture goes
   // to the picture model, so nothing of its composition, characters or poses can carry over.
   // anchored: Image 1 is a finished screen of the same theme set, for look only.
+  // The reader is told not to describe the look and does it anyway ("金色飘带横幅", "蓝色圆角按钮", "紫色法师
+  // 套装、尖顶巫师帽"), and the picture model paints what the list says: a 海盗 redesign kept the gold
+  // ribbon, the blue and yellow buttons and the witch. Telling it to ignore those words changed nothing;
+  // taking them out of the list did (same sketch, same seed, 2026-11-30). Icons keep their colour: a
+  // purple potion is that item. Counts, tags and quoted words are never touched.
+  const OLD_COLOUR = /[深浅淡暗亮]?(?:金黄|湛蓝|金|银|蓝|紫|黄|红|绿|黑|白|橙|粉|青|棕|灰|彩)色的?/g
+  const OLD_SHAPE = /飘带形?|缎带|圆角|菱形|尖顶|造型的?/g
+  function neutralList(list, name) {
+    return list.split(/\n/).map(line => {
+      const cut = line.search(/[：:]/)
+      if (cut < 0) return line
+      const head = line.slice(0, cut + 1), body = line.slice(cut + 1)
+      if (/角色|人物|立绘|主角/.test(head) && !/【按钮】/.test(body)) {
+        const cast = (/(\d+)\s*(?:个|名|位)/.exec(body) || [])[1] || 1
+        return `${head}${cast}个角色立绘（按「${name}」主题重新设计的全新人物）。`
+      }
+      return head + body.split(/(?<=[，。；])/).filter(clause => /[“"【]|从左到右|从上到下|横向每行/.test(clause) || !/镶嵌|面板|边框|金边|质感|材质|装饰|花纹|底板/.test(clause))
+        .map(clause => clause.split(/(?=【)/).map(item => /图标|符号/.test(item) ? item : item.replace(/[“"][^”"]*[”"]|[^“"]+/g, part => /^[“"]/.test(part) ? part : part.replace(OLD_COLOUR, '').replace(OLD_SHAPE, ''))).join('')).join('')
+    }).join('\n')
+  }
+
   function redesignPrompt({ name, description, keepText, extra, inventory, anchored, provider, sketched = false, arrangement = null }) {
     // With a layout sketch the positions are in the sketch: the percent boxes are taken out of the
     // list, or the picture model writes them into the picture ("82 19 10" under every button, 2026-11-28).
-    const list = sketched ? text(inventory).replace(/[ \t]*[［\[]\s*\d{1,4}(?:\s*[,，]\s*\d{1,4}){3}\s*[］\]]/g, '') : text(inventory)
+    const list = sketched ? neutralList(text(inventory).replace(/[ \t]*[［\[]\s*\d{1,4}(?:\s*[,，]\s*\d{1,4}){3}\s*[］\]]/g, ''), name) : text(inventory)
     if (!list) throw new Error('缺少界面功能清单')
     const style = sketched ? 2 : 1
     // Grid wording only when the screen has a grid: a lobby must not grow a symbol board.
@@ -347,6 +368,21 @@
   }
 
   // The function list comes from 小桃's selected online brain (default 豆包), billed by text use.
+  // The reader misreads a number now and then (live 2.0.504: "3" read as "8" twice in one answer, one
+  // read in about ten), and the picture is drawn with what it read. So the screen is read twice and the
+  // quoted words and numbers must agree; when they do not, a third read decides. A second read that
+  // fails is not an error: the first one stands.
+  const quotedWords = value => (text(value).match(/[“"][^”"\n]{1,40}[”"]/g) || []).map(item => item.slice(1, -1).trim()).sort().join('|')
+  async function readInventoryChecked(screen, signal, reader = readInventory) {
+    const first = await reader(screen, signal)
+    let second = ''
+    try { second = await reader(screen, signal) } catch { return first }
+    if (quotedWords(first) === quotedWords(second)) return first
+    let third = ''
+    try { third = await reader(screen, signal) } catch { return first }
+    return quotedWords(third) === quotedWords(second) ? second : first
+  }
+
   async function readInventory(screen, signal) {
     const api = root.electronAPI, controller = root.NovaFlowXiaotaoArtAgent?.panel?.controller
     const selected = controller?.businessModelSnapshot?.()
@@ -435,7 +471,7 @@
       if (signal.aborted) return { done, failed, total, stopped: true }
       if (screens.length === 1 && text(inventory)) { inventories.set(screen, text(inventory)); continue }
       onProgress?.(`正在读取界面 ${inventories.size + 1}/${screens.length}`)
-      try { inventories.set(screen, await readInventory(screen, signal)) }
+      try { inventories.set(screen, await readInventoryChecked(screen, signal)) }
       catch (error) { return { done, failed, total, stopped: true, error: text(error?.message || error) } }
     }
     for (const theme of themes) for (const arrangement of styles) {
@@ -505,5 +541,5 @@
     return await new Promise((resolve, reject) => { const reader = new root.FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob) })
   }
 
-  root.FoartUiThemeSwitch = Object.freeze({ DEFAULT_THEMES, ARRANGEMENTS, themeLines, buildPrompt, themeFromRequest, reskinFromRequest, LOCAL_RESKIN_CFG, LOCAL_THEME_NEGATIVE, outputSize, sketchPlan, sketchBlocks, drawSketch, readInventory, runBatch })
+  root.FoartUiThemeSwitch = Object.freeze({ DEFAULT_THEMES, ARRANGEMENTS, readInventoryChecked, themeLines, buildPrompt, themeFromRequest, reskinFromRequest, LOCAL_RESKIN_CFG, LOCAL_THEME_NEGATIVE, outputSize, sketchPlan, sketchBlocks, drawSketch, readInventory, runBatch })
 })(typeof window !== 'undefined' ? window : globalThis)
