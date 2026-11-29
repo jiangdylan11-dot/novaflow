@@ -164,3 +164,10 @@ test('a result the panel already closed into a loop (candidate.looped) is one ro
   // keys at 0, 0.1, 0.2, 0.3 of a 0.4 s round over 24 frames -> frames 0, 6, 12, 18
   assert.deepEqual([0, 1, 2, 3].map((i) => built.stageAt(i)[0]), [10, 70, 130, 190])
 })
+
+test('the panel export never adds a software sweep slot: in 特效 a sweep is generated, not made by 特效扫光', () => {
+  const source = readFileSync(join(renderer, 'aifx-spine-project.js'), 'utf8')
+  const plan = source.slice(source.indexOf('async function planFromPanel'), source.indexOf('async function previewFromPanel'))
+  assert.ok(!plan.includes('sweepSlotFrames(') && !plan.includes('loadSweepCore('))
+  assert.match(plan, /const sweep = null/)
+})

@@ -571,13 +571,9 @@
       built = buildSlotFrames(project, target.slot, { frames, place: candidate.place, picture: host.picture, looped: candidate.looped })
     }
     const inner = candidate.inner && candidate.inner.length ? layerSlotFrames(project, built, await Promise.all(candidate.inner.map((f) => host.loadFrame(f))), { blend: candidate.innerBlend }) : null
-    let sweep = null
-    // the effect already drawn on the picture (图里那层) leaves no room for a second, uncoordinated 扫光
-    if (host.picture && host.picture.rgba && wantsSweep(host.description) && !inner) {
-      say('正在做扫光')
-      await loadSweepCore()
-      sweep = sweepSlotFrames(project, built, host.picture)
-    }
+    // Dylan 2026-11-29: 特效版块就不能用特效扫光，这个地方应该就是生成 - the panel never adds a software sweep slot;
+    // a sweep is whatever the generation drew (it arrives in the result's layers)
+    const sweep = null
     return { project, built, sweep, inner }
   }
 
