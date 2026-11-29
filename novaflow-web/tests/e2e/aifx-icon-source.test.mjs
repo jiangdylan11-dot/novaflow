@@ -436,7 +436,7 @@ test('the effect has a stage of its own: 范围 sets how much room surrounds the
   // video: the subject is centred in a larger stage and the workflow runs at the stage's size
   assert.ok(runtime.includes('const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share'))
   assert.ok(runtime.includes('? { width: state.motion.canvas.w, height: state.motion.canvas.h }'))
-  assert.ok(runtime.includes('frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }'))
+  assert.ok(runtime.includes('frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon ? leavesFrame(frames) : state.motion ? touchesEdge(frames) : false, glowEdge: '))
   assert.ok(runtime.includes("' · 超出范围'"))
 })
 
@@ -653,6 +653,13 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   const text = barePrompt('golden coins burst out', { place: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 } })
   assert.ok(text.includes('golden coins burst out'))
   assert.ok(!text.includes('NOT shown') && text.includes('78 percent of the frame width'))
+  // 2026-11-29 用户：UI 类的特效绝对不能被切边 —— whatever flies toward the edge fades with distance from the centre (a round fade, gone before the edge); every frame is checked
+  assert.ok(runtime.includes('const RING_FADE_FROM = 0.7, RING_FADE_TO = 0.96') && runtime.includes('if (state.icon && frames.length && leavesFrame(frames, EDGE_GLOW)) {') && runtime.includes('while (skip < Math.floor(frames.length * 0.3) && leavesFrame([frames[skip]])) skip += 1') && runtime.includes('if (lit >= 4) return true'))
+  assert.ok(!text.includes('edge') && !runtime.includes('endBeforeEdge') && !runtime.includes('fillStage'))
+  // (ending the clip before it touches, drawing it small, shrinking the picture: all three tried and dropped the same day)
+  // 2026-11-29 用户：技能帧对不上 —— a replayed stretch of the action (matched surely, but at another time) is not used, and a sure frame is lifted by its own match
+  assert.ok(runtime.includes('const usable = frames.map((_, k) => onChain.has(k) || !((sure[k] > 0.45 || (k > lastAnchor && sure[k] > 0.25)) && Math.abs(match[k] - timeOf[k]) > 2))'))
+  assert.ok(runtime.includes('const j = clamp(sure[k] > 0.45 ? match[k] : timeOf[k], 0, shown.length - 1)') && runtime.includes('if (usable[k] && timeOf[k] >= t) { pick = k; break }'))
   assert.ok(text.includes('there is no hole, no empty disc and no empty shape left in it'))
   // words that only say where (the icon, the button) are not handed to the model: it would draw one
   const won = barePrompt('the icon wins: a golden flash pops in its centre and coins burst out of the icon')

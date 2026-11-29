@@ -2499,10 +2499,18 @@
       if (after == null || before === k) return before === k ? match[k] : Math.min(shown.length - 1, match[before] + (k - before))
       return Math.round(match[before] + (match[after] - match[before]) * (k - before) / (after - before))
     })
+    // 2026-11-29 用户：技能帧对不上。模型有时把动作画两遍：重播的那几帧认得很准，但认出来的时间和排给它的时间对不上。
+    // 这种帧不用（用了就是别的姿势的角色留在特效里、特效也落在错的时刻）
+    const onChain = new Set(anchors)
+    const lastAnchor = anchors.length ? anchors[anchors.length - 1] : -1
+    // 最后一个认准的帧之后，时间是顺着往下推的、没有东西对证：认出来的时间差得远就不用（哪怕认得不太准）
+    const usable = frames.map((_, k) => onChain.has(k) || !((sure[k] > 0.45 || (k > lastAnchor && sure[k] > 0.25)) && Math.abs(match[k] - timeOf[k]) > 2))
     // 3. 按对应的那一帧把角色去掉
     const holeCanvas = make(w, h), holeContext = holeCanvas.getContext('2d')
     const lifted = frames.map((frame, k) => {
-      const j = clamp(timeOf[k], 0, shown.length - 1)
+      if (!usable[k]) return frame
+      // 认得准的按它自己认出来的那一帧去掉角色，认不准的才按排给它的时间
+      const j = clamp(sure[k] > 0.45 ? match[k] : timeOf[k], 0, shown.length - 1)
       const mine = read(frame, w, h), other = read(shown[j], w, h)
       const body = spread(maskOf(other, size), w, h, Math.max(2, Math.round(w * 0.012)), true)
       const differ = new Uint8Array(size)
@@ -2544,7 +2552,7 @@
     const laid = []
     for (let t = 0; t < shown.length; t += 1) {
       let pick = -1
-      for (let k = 0; k < frames.length; k += 1) if (timeOf[k] >= t) { pick = k; break }
+      for (let k = 0; k < frames.length; k += 1) if (usable[k] && timeOf[k] >= t) { pick = k; break }
       laid.push(pick >= 0 ? lifted[pick] : null)
     }
     return laid
@@ -3673,6 +3681,19 @@
             }
           } catch (error) { console.warn('[Foart aifx] loop failed', error) }
         }
+        // 图片上的特效有东西到了画面边（哪怕只是光晕）：往外的部分渐隐掉，画面边上什么都不留（界面特效不许被切）
+        if (state.icon && frames.length && leavesFrame(frames, EDGE_GLOW)) {
+          try {
+            // 开头有东西从画面外掉进来（模型爱画「一滴落下再炸开」）：还贴着画面边的那几帧不要，从它整个进了画面开始
+            let skip = 0
+            while (skip < Math.floor(frames.length * 0.3) && leavesFrame([frames[skip]])) skip += 1
+            if (skip) { frames.splice(0, skip); if (innerLayer) innerLayer.splice(0, skip) }
+            const faded = fadeOutward(frames)
+            frames.length = 0
+            frames.push(...faded)
+            if (innerLayer) innerLayer = fadeOutward(innerLayer)
+          } catch (error) { console.warn('[Foart aifx] outward fade failed', error) }
+        }
         // 脚下的特效：地上那部分收到和角色相称（模型自己会把法阵铺满画面）
         if (state.motion && state.motion.ground && state.motion.mark && frames.length) {
           try {
@@ -3742,11 +3763,13 @@
           if (!overlay.some(Boolean)) overlay = null
         }
         const under = Boolean(state.icon && state.icon.pick && state.icon.pick.route === 'bare' && ICON_UNDER.test(String(state.supplement || '')))
-        return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon || state.motion ? touchesEdge(frames) : false }
+        return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon ? leavesFrame(frames) : state.motion ? touchesEdge(frames) : false, glowEdge: Boolean(state.icon) && leavesFrame(frames, EDGE_GLOW) }
         }
         // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
         const candidate = await makeOne(0)
         if (candidate.cut) { candidate.frames = softenEdges(candidate.frames); candidate.faded = true }
+        // 只是光晕漫到了边上：收掉边上的光晕，不算超出
+        else if (candidate.glowEdge) candidate.frames = softenEdges(candidate.frames)
         const result = candidate.result, frames = candidate.frames
 
         state.candidates.push(candidate)
@@ -3821,6 +3844,71 @@
    * 特效是不是顶到了画面边缘（也就是超出「范围」被切了）：抽几帧缩小了看最外一圈有没有成片的亮。
    * 提示词管不住模型把「巨大」画满，所以结果出来后量一下，顶边了就明说，让用户调宽范围或把特效写小。
    */
+  // 画面边上有多亮算「有东西」：成形的东西（水滴、圆环、射线）很亮，按 EDGE_SOLID 算被切；
+  // 只是一层很淡的光晕漫到了边上（闪光那一下）按 EDGE_GLOW 算：不是形状被切，把边上的光晕收掉就看不出来
+  const EDGE_SOLID = 110, EDGE_GLOW = 40
+  /** 界面特效一点都不许被切：每一帧都看，画面最外一圈上只要有一小段是亮的就算超出。 */
+  const leavesFrame = (frames, level = EDGE_SOLID) => {
+    if (!frames || !frames.length) return false
+    const size = 128
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    for (const frame of frames) {
+      if (!frame) continue
+      context.fillStyle = '#000'
+      context.fillRect(0, 0, size, size)
+      context.drawImage(frame, 0, 0, size, size)
+      const { data } = context.getImageData(0, 0, size, size)
+      let lit = 0
+      const bright = (x, y) => { const at = (y * size + x) * 4; return Math.max(data[at], data[at + 1], data[at + 2]) > level }
+      for (let i = 0; i < size; i += 1) {
+        if (bright(i, 0)) lit += 1
+        if (bright(i, size - 1)) lit += 1
+        if (bright(0, i)) lit += 1
+        if (bright(size - 1, i)) lit += 1
+      }
+      if (lit >= 4) return true
+    }
+    return false
+  }
+
+  /**
+   * 2026-11-29 用户：UI 类的特效绝对不能被切边。模型总把画面铺满、让水滴火星飞出去（让它画小、留黑边都不听）。
+   * 往外飞的东西离画面中心越远越淡，到画面边之前淡完：一圈圆的渐隐，像飞远了散掉，画面边上什么都不剩。
+   * 从 RING_FADE_FROM 开始淡，到 RING_FADE_TO 淡完（按到中心的距离占画面半宽 / 半高的比例，椭圆）。
+   */
+  const RING_FADE_FROM = 0.7, RING_FADE_TO = 0.96
+  const fadeOutward = (frames) => {
+    const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
+    if (!first) return frames
+    const W = first.naturalWidth || first.width, H = first.naturalHeight || first.height
+    const shade = document.createElement('canvas')
+    shade.width = W
+    shade.height = H
+    const shadeContext = shade.getContext('2d')
+    // 在单位圆上画径向渐变，再拉成椭圆铺满画面；角上（比 1 还远）是全黑
+    shadeContext.setTransform(W / 2, 0, 0, H / 2, W / 2, H / 2)
+    const ring = shadeContext.createRadialGradient(0, 0, RING_FADE_FROM, 0, 0, RING_FADE_TO)
+    ring.addColorStop(0, 'rgba(0, 0, 0, 0)')
+    ring.addColorStop(0.5, 'rgba(0, 0, 0, 0.6)')
+    ring.addColorStop(1, 'rgba(0, 0, 0, 1)')
+    shadeContext.fillStyle = ring
+    shadeContext.fillRect(-2, -2, 4, 4)
+    const done = new Map()
+    return frames.map((frame) => {
+      if (done.has(frame)) return done.get(frame)
+      const canvas = document.createElement('canvas')
+      canvas.width = W
+      canvas.height = H
+      const draw = canvas.getContext('2d')
+      draw.drawImage(frame, 0, 0, W, H)
+      draw.drawImage(shade, 0, 0)
+      done.set(frame, canvas)
+      return canvas
+    })
+  }
+
   const touchesEdge = (frames) => {
     if (!frames || !frames.length) return false
     const size = 96
@@ -5391,6 +5479,7 @@
     const icon = state.icon
     if (!icon) return null
     const stage = iconStage(icon)
+    // （2026-11-29 试过不带图做时让图只占一半：没用。不带图时模型看不到图，特效照样铺满画面，图小了反而显得特效扩得更大）
     const fit = Math.min(stage.w / icon.w, stage.h / icon.h) * reachShare()
     const w = icon.w * fit, h = icon.h * fit
     return { x: (stage.w - w) / 2 / stage.w, y: (stage.h - h) / 2 / stage.h, w: w / stage.w, h: h / stage.h }
