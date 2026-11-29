@@ -210,7 +210,7 @@ test('only existing production surfaces and currently active tools can execute',
  validateFoartPlan(plan({action:'tool',name:'mp4_compress',operation:'run'}),ctx);
  assert.throws(()=>validateFoartPlan(plan({action:'tool',name:'png_compress',operation:'run'}),ctx));
  assert.throws(()=>validateFoartPlan(plan({action:'effect_generate',prompt:'override compiler'}),ctx));
- assert.throws(()=>validateFoartPlan(plan({action:'effect_export',format:'spine'}),ctx));
+ assert.throws(()=>validateFoartPlan(plan({action:'effect_export',format:'gif'}),ctx));assert.equal(validateFoartPlan(plan({action:'effect_export',format:'spine'}),ctx).status,'act','动画工程 is an export format');
 });
 test('native async output is required and a failed rerun cannot claim its cached old output',async()=>{
  const root=load();let items=[{id:'source',name:'a.png',status:'waiting',output:null}],finished=false;
@@ -233,6 +233,7 @@ test('effects report the three modes; effect_generate switches the mode or refus
  let actual=root.NovaFlowFoartTools.capture().effects;
  assert.equal(actual.mode,'picture');assert.equal(actual.modeLabel,'图片加特效');assert.equal(actual.sourceKind,'picture');assert.equal(actual.picture.name,'coin.png');assert.deepEqual(actual.references.map(r=>r.name),['ice.png']);assert.equal(actual.styles.length,1);
  await assert.rejects(root.NovaFlowFoartTools.execute({action:'effect_generate',mode:'video'},{requirements:'给这张图加一个被火击中的特效'}),/视频加特效需要一段视频/);
+ await assert.rejects(root.NovaFlowFoartTools.execute({action:'effect_generate',mode:'picture'},{requirements:'给这个 PSD 里的购买按钮做一套特效，照旧工程规格导出'}),/「特效描述」还是空的/,'a sentence about files and export is never pasted in as the effect');
  let receipt=await root.NovaFlowFoartTools.execute({action:'effect_generate',mode:'picture'},{requirements:'给这张图加一个被火击中的特效'});
  assert.equal(receipt.mode,'picture');assert.deepEqual(written,['被火击中'],'a picture always needs the sentence, even with a style picked');
  state.icon=null;state.motion={offset:0};state.mode='video';state.supplement='';
