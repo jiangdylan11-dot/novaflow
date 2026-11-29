@@ -147,3 +147,18 @@ test('a manual re-theme names the theme it finds in the sentence and keeps the r
   assert.match(prompt, /美感：整屏像一张精修过的商业宣传图/);assert.doesNotMatch(prompt, /装饰克制/);
   assert.match(api.reskinFromRequest({ request: '整个界面重新设计成国风' }), /用户要求的新主题/);
 });
+
+test('the sketch reads the online model\'s own box form: [x1,y1,x2,y2] on a 0-1000 scale (live 2.0.502)', () => {
+  // The answer 豆包 gave for a reward panel on the live site, word for word.
+  const live = '这是一张横屏游戏胜利结算界面。\n顶部标题横幅[316,39,681,261]：【显示】胜利标题，文字为“胜利”。\n奖励展示区[160,171,834,768]：从左到右为【显示】宝箱图标，右下角标注数字“6”、【显示】紫色药水图标，右下角标注数字“6”、【显示】宝剑图标，右下角标注数字“3”、【显示】蓝色宝石图标，右下角标注数字“3”、【显示】卷轴图标，右下角标注数字“2”。\n底部操作按钮区[316,797,681,887]：从左到右为【按钮】再来一次按钮，文字为“再来一次”、【按钮】确定按钮，文字为“确定”。\n右侧引导角色[796,431,969,911]：【显示】Q版小女巫立绘（人物头像符号），无文字。';
+  const plan = api.sketchPlan(live);
+  assert.ok(plan, 'no plan means no layout sketch: the screen was redrawn with its layout lost');
+  assert.deepEqual(plan.map(band => band.box), [[32, 4, 37, 22], [16, 17, 67, 60], [32, 80, 37, 9], [80, 43, 17, 48]]);
+  assert.deepEqual(plan.map(band => band.kind), ['bar', 'row', 'row', 'cast']);
+  assert.equal(plan[1].cols, 5);assert.equal(plan[2].cols, 2);
+  const blocks = api.sketchBlocks(plan, 1280, 720);
+  assert.equal(blocks.filter(block => /^奖励展示区/.test(block.name)).length, 5);
+  assert.doesNotMatch(api.buildPrompt({ theme: { name: '冰雪' }, provider: 'local', inventory: live, sketched: true }), /\[\d|\d{2,4}\s*,\s*\d{2,4}/);
+  // the percent form asked for keeps working
+  assert.deepEqual(api.sketchPlan('标题［30,6,40,16］【显示】\n按钮：“确定”［52,80,16,10］【按钮】').map(band => band.box), [[30, 6, 40, 16], [52, 80, 16, 10]]);
+});

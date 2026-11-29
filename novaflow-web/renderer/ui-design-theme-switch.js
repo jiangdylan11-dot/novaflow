@@ -155,7 +155,7 @@
   function redesignPrompt({ name, description, keepText, extra, inventory, anchored, provider, sketched = false, arrangement = null }) {
     // With a layout sketch the positions are in the sketch: the percent boxes are taken out of the
     // list, or the picture model writes them into the picture ("82 19 10" under every button, 2026-11-28).
-    const list = sketched ? text(inventory).replace(/[ \t]*[［\[]\s*\d{1,3}(?:\s*[,，]\s*\d{1,3}){3}\s*[］\]]/g, '') : text(inventory)
+    const list = sketched ? text(inventory).replace(/[ \t]*[［\[]\s*\d{1,4}(?:\s*[,，]\s*\d{1,4}){3}\s*[］\]]/g, '') : text(inventory)
     if (!list) throw new Error('缺少界面功能清单')
     const style = sketched ? 2 : 1
     // Grid wording only when the screen has a grid: a lobby must not grow a symbol board.
@@ -202,14 +202,20 @@
     for (const line of lines) {
       // A region's real place on the source: ［左,上,宽,高］ in percent of the screen.
       const boxMatch = /[［\[]\s*(\d{1,3})\s*[,，]\s*(\d{1,3})\s*[,，]\s*(\d{1,3})\s*[,，]\s*(\d{1,3})\s*[］\]]/.exec(line)
-      const box = boxMatch ? boxMatch.slice(1, 5).map(Number) : null
+      const raw = (/[［\[]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[］\]]/.exec(line) || []).slice(1, 5).map(Number)
+      // Asked for ［左,上,宽,高］ in percent, the online model (豆包, live 2.0.502) answers with its own
+      // grounding form: [x1,y1,x2,y2] on a 0-1000 scale. That is read too, or no sketch can be drawn.
+      const corners = raw.length === 4 && raw.some(value => value > 100) && raw.every(value => value <= 1000) && raw[2] > raw[0] && raw[3] > raw[1]
+      const box = corners ? [raw[0] / 10, raw[1] / 10, (raw[2] - raw[0]) / 10, (raw[3] - raw[1]) / 10].map(Math.round) : boxMatch ? boxMatch.slice(1, 5).map(Number) : null
       const validBox = box && box[2] > 0 && box[3] > 0 && box[0] + box[2] <= 101 && box[1] + box[3] <= 101 ? box : null
       const share = validBox ? validBox[3] : Number((/约占[^%0-9]{0,6}(\d{1,3})\s*%/.exec(line) || [])[1])
       if (!(share > 0)) continue
       const grid = /横向每行\s*(\d{1,2})\s*个[^纵]{0,8}纵向共?\s*(\d{1,2})\s*行/.exec(line)
       // Item lists run left to right (a row) or top to bottom (a column of buttons).
       const order = /从左到右/.test(line) ? '从左到右' : /从上到下/.test(line) ? '从上到下' : ''
-      const list = order ? line.split(new RegExp(order + '[为是：:]?'))[1].replace(/（[^）]*）|\([^)]*\)/g, '').split(/[、，,]|(?<=”)\s*(?=[“【])|(?=【)/).map(text).filter(item => item && !/^【[^】]*】$/.test(item)) : []
+      // Items tagged 【按钮】/【显示】 are split at the tags: their own wording has commas ("宝箱图标，右下角标注数字“6”").
+      const listed = order ? line.split(new RegExp(order + '[为是：:]?'))[1].replace(/（[^）]*）|\([^)]*\)/g, '') : ''
+      const list = order ? listed.split(/【/.test(listed) ? /(?=【)/ : /[、，,]|(?<=”)\s*(?=[“【])|(?=【)/).map(item => text(item).replace(/[、，,。.]+$/, '')).filter(item => item && !/^【[^】]*】$/.test(item)) : []
       const items = list.length
       const kind = grid ? 'grid' : items > 1 ? (order === '从上到下' ? 'column' : 'row') : /角色区|人物区|立绘|个角色|主角/.test(line) && !/按钮/.test(line) ? 'cast' : 'bar'
       const label = text(line.split(/[（(：:［\[]/)[0]).slice(0, 20) || '区域'
@@ -240,7 +246,9 @@
         for (let r = 0; r < band.rows; r++) for (let c = 0; c < band.cols; c++) add(`符号格 ${r + 1}-${c + 1}`, `符号盘第 ${r + 1} 行第 ${c + 1} 个符号`, ox + gap + c * (cw + gap), oy + gap + r * (ch + gap), cw, ch)
       } else if (band.kind === 'row') {
         const cw = (bw - gap * (band.cols - 1)) / band.cols
-        for (let c = 0; c < band.cols; c++) add(`${band.label} ${c + 1}`, `${band.label}从左到右第 ${c + 1} 个：${itemPurpose(band.items[c])}`, bx + c * (cw + gap), by, cw, bh)
+        // A row's items are not strips either: five items across a tall region came back as three rows.
+        const ch = Math.min(bh, cw * 1.35)
+        for (let c = 0; c < band.cols; c++) add(`${band.label} ${c + 1}`, `${band.label}从左到右第 ${c + 1} 个：${itemPurpose(band.items[c])}`, bx + c * (cw + gap), by + (bh - ch) / 2, cw, ch)
       } else if (band.kind === 'column') {
         const ch = (bh - gap * (band.rows - 1)) / band.rows
         for (let r = 0; r < band.rows; r++) add(`${band.label} ${r + 1}`, `${band.label}从上到下第 ${r + 1} 个：${itemPurpose(band.items[r])}`, bx, by + r * (ch + gap), bw, ch)
