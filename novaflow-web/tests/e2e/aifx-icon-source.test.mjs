@@ -671,6 +671,14 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.equal(blendFor('a ring of purple jelly juice splashes outward'), 'normal')
   assert.equal(blendFor('pink light races around the rim'), 'additive')
   assert.equal(blendFor('果冻汁溅开，叠加'), 'additive')
+  // a solid thing described with a big glow stays additive (the solid key would darken the glow's edge)
+  assert.equal(blendFor('a blast of molten chocolate with a bright glow and a shockwave ring'), 'additive')
+  assert.equal(blendFor('a blast of molten chocolate and caramel with candy sprinkles'), 'normal')
+  // measured 2026-11-30: syrup drops with a white flash keyed as solid left an opaque dark disc where the flash faded
+  assert.equal(blendFor('a burst of glossy pink syrup droplets with a quick white flash'), 'additive')
+  // the panel's own sequence export, 送骨骼动画 and the board key a solid result the same way the Spine export does
+  assert.ok(runtime.includes('canvas = (solid && keySolidFrame(image)) || client.keyFrameToRgba(image, {})') && runtime.includes('project.keySolid(data.data)'))
+  assert.ok(runtime.includes("const sampleSolid = shown && shown.blend === 'normal' ? keySolidFrame(sample) : null"))
   assert.ok(runtime.includes('const BURST_REACH = 0.72') && runtime.includes('const scale = Math.max(0.5, BURST_REACH / reach)') && runtime.includes("state.icon.pick.route === 'bare' && !looped && frames.length"))
   // (ending the clip before it touches, drawing it small, shrinking the picture: all three tried and dropped the same day)
   // 2026-11-29 用户：技能帧对不上 —— a replayed stretch of the action (matched surely, but at another time) is not used, and a sure frame is lifted by its own match

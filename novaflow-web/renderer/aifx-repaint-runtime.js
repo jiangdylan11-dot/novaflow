@@ -5698,8 +5698,10 @@
 
   // 导出工程时这一层用哪种混合：话里是实心的东西（糖浆、果冻、液体、碎块、烟）用正常混合——亮背景上叠加会发白；光、火、电用叠加
   const SOLID_STUFF = /糖浆|果冻|果汁|液体|水花|水滴|泼溅|溅|巧克力|奶油|泥|岩浆|碎片|碎块|碎屑|烟|雾|云|叶|花瓣|羽毛|纸屑|彩带|糖针|syrup|jelly|juice|liquid|splash|droplet|chocolate|caramel|cream|mud|lava|shard|chunk|debris|smoke|fog|mist|cloud|lea(?:f|ves)|petal|feather|confetti|ribbon|sprinkle|bubble/i
-  const LIGHT_STUFF = /光|火|焰|电|闪|辉|芒|glow|light|fire|flame|electric|lightning|spark|shine|ray|beam|flash|aura|halo/i
-  const blendFor = (text) => { const say = String(text || ''); return SOLID_STUFF.test(say) && !(/叠加|additive/i.test(say)) ? 'normal' : 'additive' }
+  // 实心抠法会把光晕的边压暗。话里既有实心的东西又明说了大片的光（光晕、光芒、发光的环、闪光）的，还是按光算
+  // （2026-11-30 实测：爱心糖「糖浆珠 + 白光一闪」按实心抠，闪光暗下去的那几帧成了一块不透明的深色圆盖在图标上。带闪光的一律按光）
+  const BIG_GLOW = /光晕|光芒|光环|光圈|光柱|辉光|发光|闪光|闪一下|亮一下|耀斑|flash|glow|halo|aura|radian|beam|rays?\b|flare|shockwave of light|ring of light/i
+  const blendFor = (text) => { const say = String(text || ''); return SOLID_STUFF.test(say) && !BIG_GLOW.test(say) && !(/叠加|additive/i.test(say)) ? 'normal' : 'additive' }
   const INNER_EMPTY = 0.35
   const splitByPicture = (frames, icon, place, { still = null, covered = false } = {}) => {
     const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
@@ -7528,9 +7530,11 @@
           ctx.restore()
         }
       } else if (state.boardView !== 'effect') blit(pickFrame(state.sourceFrames), inset, inset, boxWidth, boxHeight)
+      // 实心的（正常混合）按遮盖抠好直接盖上去，和交出去的一样；光是相加
+      const layerSolid = made && made.blend === 'normal' && state.boardView !== 'effect' && layer ? keySolidFrame(layer) : null
       ctx.save()
-      ctx.globalCompositeOperation = 'lighter'
-      blit(layer, inset, inset, boxWidth, boxHeight)
+      if (!layerSolid) ctx.globalCompositeOperation = 'lighter'
+      blit(layerSolid || layer, inset, inset, boxWidth, boxHeight)
       ctx.restore()
       // 软件抠的主体盖回特效上面（边是按这一帧抠的），再叠上画在主体身前的那层
       const inRange = at >= 0 && at < state.resultFrames.length
@@ -7569,18 +7573,20 @@
         const drawWidth = frameWidth * scale, drawHeight = frameHeight * scale
         const left = inset + (boxWidth - drawWidth) / 2, top = inset + (boxHeight - drawHeight) / 2
         // 摆明在图下面的特效：先画特效，再把图盖在上面（特效是完整的一层，没有挖空）
+        // 实心的（正常混合）按遮盖抠好直接盖，和交出去的一样；光是相加
+        const sampleSolid = shown && shown.blend === 'normal' ? keySolidFrame(sample) : null
         if (shown && shown.under) {
           ctx.save()
-          ctx.globalCompositeOperation = 'lighter'
-          blit(sample, inset, inset, boxWidth, boxHeight)
+          if (!sampleSolid) ctx.globalCompositeOperation = 'lighter'
+          blit(sampleSolid || sample, inset, inset, boxWidth, boxHeight)
           ctx.restore()
           ctx.drawImage(state.icon.cut || state.icon.image, left + place.x * drawWidth, top + place.y * drawHeight, place.w * drawWidth, place.h * drawHeight)
           return
         }
         ctx.drawImage(state.icon.cut || state.icon.image, left + place.x * drawWidth, top + place.y * drawHeight, place.w * drawWidth, place.h * drawHeight)
         ctx.save()
-        ctx.globalCompositeOperation = 'lighter'
-        blit(sample, inset, inset, boxWidth, boxHeight)
+        if (!sampleSolid) ctx.globalCompositeOperation = 'lighter'
+        blit(sampleSolid || sample, inset, inset, boxWidth, boxHeight)
         ctx.restore()
         // 模型直接生成的：抠成透明的特效再盖一遍，盖住图的地方就真的盖住
         const keyedAt = shown && shown.frontKeyed ? shown.frontKeyed[frames.indexOf(sample)] : null
@@ -7745,7 +7751,7 @@
     blank.width = first.naturalWidth || first.width
     blank.height = first.naturalHeight || first.height
     const layers = candidate.front.map((frame) => frame || blank)
-    const sheets = await sequenceSheets(layers, { transparent: true, shift, client, say })
+    const sheets = await sequenceSheets(layers, { transparent: true, shift, client, say, solid: selectedIsSolid() })
     const cropped = sheets.slice(0, count).map((canvas) => {
       if (!trim) return canvas
       const cut = document.createElement('canvas')
@@ -7811,8 +7817,31 @@
     return { frames, x: x0, y: y0, w, h, dropped }
   }
 
-  /** 结果帧 → 一张张画好的画布：透明（黑底抠成透明）或原样；shift = 整体挪几帧，空出来的补空白帧。 */
-  const sequenceSheets = async (frames, { transparent, shift = 0, client, say }) => {
+  /**
+   * 实心的特效（糖浆、果冻、巧克力）从黑底抠成透明：按「遮盖」算——够亮就是不透明，只有贴着黑的那圈边是半透明。
+   * 和导出工程用的是同一个算法（keySolid）；按亮度抠的话深色的实心东西会变得半透。一帧只算一次。
+   */
+  const solidKeyed = new WeakMap()
+  const keySolidFrame = (image) => {
+    if (solidKeyed.has(image)) return solidKeyed.get(image)
+    const project = window.NovaFlowAifxSpineProject
+    if (!project || typeof project.keySolid !== 'function') return null
+    const canvas = document.createElement('canvas')
+    canvas.width = image.naturalWidth || image.width
+    canvas.height = image.naturalHeight || image.height
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    context.drawImage(image, 0, 0)
+    const data = context.getImageData(0, 0, canvas.width, canvas.height)
+    project.keySolid(data.data)
+    context.putImageData(data, 0, 0)
+    solidKeyed.set(image, canvas)
+    return canvas
+  }
+  /** 正在看的这一版是不是实心的（正常混合）。 */
+  const selectedIsSolid = () => { const candidate = state.candidates[state.selectedCandidate]; return Boolean(candidate && candidate.blend === 'normal') }
+
+  /** 结果帧 → 一张张画好的画布：透明（黑底抠成透明）或原样；shift = 整体挪几帧，空出来的补空白帧。solid = 按实心抠。 */
+  const sequenceSheets = async (frames, { transparent, shift = 0, client, say, solid = false }) => {
     const total = frames.length
     let blankSize = null
     const sheets = []
@@ -7832,7 +7861,7 @@
         canvas.height = blankSize.h
         if (!transparent) { const g = canvas.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, blankSize.w, blankSize.h) }
       } else if (transparent) {
-        canvas = client.keyFrameToRgba(image, {})
+        canvas = (solid && keySolidFrame(image)) || client.keyFrameToRgba(image, {})
       } else {
         canvas = document.createElement('canvas')
         canvas.width = image.naturalWidth || image.width
@@ -7862,7 +7891,7 @@
     // 画板上看到的那些帧（片头补的空帧、淡出的边都在里面），不是结果文件里原始的那几张
     const frames = state.resultFrames.length ? state.resultFrames : state.result.frames
     const shift = state.motion ? Number(state.motion.offset) || 0 : 0
-    const sheets = await sequenceSheets(frames, { transparent: true, shift, client, say: (index) => setStatus('送到骨骼动画', '正在准备序列帧 ' + (index + 1) + '/' + frames.length) })
+    const sheets = await sequenceSheets(frames, { transparent: true, shift, client, solid: selectedIsSolid(), say: (index) => setStatus('送到骨骼动画', '正在准备序列帧 ' + (index + 1) + '/' + frames.length) })
     const trim = trimSequence(sheets)
     const out = scaleSheets(trim ? trim.frames : sheets, deliverScale()).frames
     // 进工程的名字只用英文数字，也不用 novaflow / nf 开头
@@ -7922,7 +7951,7 @@
     // 透明背景 is the point of the panel, so it is the default; the dialog can
     // still ask for the frames as rendered, on black.
     const transparent = options.transparent !== false
-    const sheets = await sequenceSheets(frames, { transparent, shift, client, say: (index) => setStatus('导出中', '正在准备序列帧 ' + (index + 1) + '/' + total) })
+    const sheets = await sequenceSheets(frames, { transparent, shift, client, solid: selectedIsSolid(), say: (index) => setStatus('导出中', '正在准备序列帧 ' + (index + 1) + '/' + total) })
     // 游戏里直接能用：透明序列裁掉四周没有东西的边（所有帧共用一个框，位置不乱），收尾的空帧不要。
     // 开头的空帧留着——特效是按原素材的时间对齐的，去掉就对不上了。
     const trim = transparent && options.trim !== false ? trimSequence(sheets) : null
