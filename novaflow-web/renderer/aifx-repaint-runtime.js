@@ -5747,6 +5747,20 @@
       draw.imageSmoothingQuality = 'high'
       draw.setTransform(scale, 0, 0, scale, X - centre * scale, Y - Y * scale)
       draw.drawImage(frame, 0, 0, W, H)
+      // 2026-11-29 用户：光柱顶上被齐齐切了一刀。模型把光柱画到了画面顶，缩回去以后那条画面边就露在中间了：
+      // 原画面的四条边往里淡出（顶上淡得长一些，光柱是往上冲的），露出来的是渐隐而不是一刀
+      const fade = (x0, y0, x1, y1, rx, ry, rw, rh) => {
+        const shade = draw.createLinearGradient(x0, y0, x1, y1)
+        shade.addColorStop(0, 'rgba(0,0,0,1)')
+        shade.addColorStop(1, 'rgba(0,0,0,0)')
+        draw.fillStyle = shade
+        draw.fillRect(rx, ry, rw, rh)
+      }
+      const topBand = H * 0.22, sideBand = W * 0.1, lowBand = H * 0.06
+      fade(0, 0, 0, topBand, -2, -2, W + 4, topBand + 2)
+      fade(0, 0, sideBand, 0, -2, -2, sideBand + 2, H + 4)
+      fade(W, 0, W - sideBand, 0, W - sideBand, -2, sideBand + 2, H + 4)
+      fade(0, H, 0, H - lowBand, -2, H - lowBand, W + 4, lowBand + 2)
       return canvas
     })
   }

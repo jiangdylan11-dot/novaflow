@@ -698,6 +698,8 @@ test('a character skill is made WITH the character by default; without it only w
   assert.ok(runtime.includes('* room * (flat && bare && ground && !keepLook ? 1.5 : 1), 0.14, 0.9)'))
   assert.ok(runtime.includes('const GROUND_WIDER = 1.4') && runtime.includes('const fitted = fitGround(frames, state.motion.mark)'))
   assert.ok(runtime.includes('if (at.wide <= want * 1.1) return frames'))
+  // 2026-11-29 用户：光柱顶上被切了一刀 —— the shrunk frame's own edges fade out, so a pillar the model ran into the top ends in a fade
+  assert.ok(runtime.includes('fade(0, 0, 0, topBand, -2, -2, W + 4, topBand + 2)'))
   // 2026-11-29 用户（v46 对比 V36）：扩散范围太多、缺少了扫光 —— loop particles hug the edge; a sweep asked for in a loop is the software sweep, laid as the inside light layer
   assert.ok(runtime.includes('inside a narrow band around it; none of them drift far away or scatter across the frame.'))
   assert.ok(runtime.includes('const sweep = await loopSweepLayer(state.icon, iconPlacement(), first.naturalWidth || first.width, first.naturalHeight || first.height, frames.length)'))
