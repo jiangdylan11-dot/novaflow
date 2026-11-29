@@ -218,8 +218,18 @@
     let s0 = 0
     if (spec.loop) {
       const from = Math.min(Math.round(n * 0.15), Math.max(0, n - 1 - L)), to = Math.max(from, n - 1 - L)
+      // ... and the steadiest one: a window with a swell of light in it (the model's one-off puff) pumps once a round
+      const light = frames.map((f) => { let sum = 0; for (let i = 0; i < f.rgba.length; i += 28) sum += Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]); return sum })
+      let step = 0
+      for (let i = 1; i < n; i++) step += frameDistance(frames[i - 1], frames[i])
+      step = Math.max(1, step / Math.max(1, n - 1))
       let best = Infinity
-      for (let s = from; s <= to; s++) { const d = frameDistance(frames[s], frames[s + L]); if (d < best) { best = d; s0 = s } }
+      for (let s = from; s <= to; s++) {
+        let lo = Infinity, hi = 0
+        for (let i = s; i <= s + L; i++) { if (light[i] < lo) lo = light[i]; if (light[i] > hi) hi = light[i] }
+        const score = frameDistance(frames[s], frames[s + L]) / step + 20 * (hi - lo) / Math.max(1, hi)
+        if (score < best) { best = score; s0 = s }
+      }
     }
     // which generated frame picture t takes (and, at a loop's seam, which one it fades into): the same for every layer.
     // The model does not promise a clip whose end comes back to its start: the last FADE frames of the window fade
@@ -229,11 +239,13 @@
     // one it swells and snaps back every round (Dylan 2026-11-29: 还是一下大一下小). It is closed the way a flowing
     // effect is looped: two copies of the motion half a cycle apart, each fading in as the other fades out, so the
     // overall size holds while the sparks keep flowing. Every picture is then such a mix (none alternate).
+    // (judged by where the light sits, weighted by how bright it is: a few sparks drifting off do not count, a rim
+    // or burst that spreads does)
     let notLoop = false
     if (spec.loop) {
-      const reachOf = (f) => { let far = 0; const st = Math.max(1, Math.round(W / 160)); for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) { const i = (y * W + x) * 4; if (Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]) > 60) far = Math.max(far, Math.abs(x - cx) / Math.max(1, hx), Math.abs(y - cy) / Math.max(1, hy)) } return far }
-      const a = reachOf(frames[s0]), b = reachOf(frames[Math.min(n - 1, s0 + L)])
-      notLoop = Math.abs(b - a) > 0.12 * Math.max(a, b)
+      const spreadOf = (f) => { let sum = 0, far = 0; const st = Math.max(1, Math.round(W / 160)); for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) { const i = (y * W + x) * 4, v = Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]); if (v > 24) { sum += v; far += v * Math.max(Math.abs(x - cx) / Math.max(1, hx), Math.abs(y - cy) / Math.max(1, hy)) } } return { sum, far: sum ? far / sum : 0 } }
+      const a = spreadOf(frames[s0]), b = spreadOf(frames[Math.min(n - 1, s0 + L)])
+      notLoop = Math.abs(b.far - a.far) > 0.12 * Math.max(a.far, b.far) || Math.abs(b.sum - a.sum) > 0.2 * Math.max(a.sum, b.sum)
     }
     const Ls = Math.max(1, Math.min(L, Math.floor((n - 1) / 2)))      // source frames per round when flowing
     const pick = (t) => {
