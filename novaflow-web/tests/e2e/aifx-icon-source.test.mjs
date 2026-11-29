@@ -618,7 +618,7 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   assert.ok(covered.test('冰霜把按钮冻住') && covered.test('the button turns black') && !covered.test('一道高光扫过按钮'))
   assert.ok(runtime.includes("insideContext.globalCompositeOperation = 'destination-in'"))
   assert.ok(runtime.includes("outsideContext.globalCompositeOperation = 'destination-out'"))
-  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, cutout:'))
+  assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, edgeFaded, cutout:'))
   // 2026-11-29 用户：V43 扩散一次、光圈在闪 —— a looping picture effect keeps only its steadiest stretch, closed into a loop
   assert.ok(runtime.includes('const loop = steadyLoop(frames, innerLayer && ') && runtime.includes('if (innerLayer) innerLayer = loop.pick(innerLayer)'))
   assert.ok(runtime.includes("name + '_inner_'") && runtime.includes("baseName + '_inner_'"))

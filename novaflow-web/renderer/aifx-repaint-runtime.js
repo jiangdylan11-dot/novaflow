@@ -3647,7 +3647,7 @@
         const result = await runPass(workflow, twoStep ? 0.5 : 0.05, 0.9)
         const frames = []
         let lifted = false
-        let innerLayer = null, innerBlend = 'normal', looped = null
+        let innerLayer = null, innerBlend = 'normal', looped = null, edgeFaded = false
         for (const url of result.frames) {
           frames.push(await client.loadImage(url))
           setProgress(0.9 + 0.1 * frames.length / Math.max(1, result.frames.length))
@@ -3692,6 +3692,7 @@
             frames.length = 0
             frames.push(...faded)
             if (innerLayer) innerLayer = fadeOutward(innerLayer)
+            edgeFaded = true
           } catch (error) { console.warn('[Foart aifx] outward fade failed', error) }
         }
         // 脚下的特效：地上那部分收到和角色相称（模型自己会把法阵铺满画面）
@@ -3763,7 +3764,7 @@
           if (!overlay.some(Boolean)) overlay = null
         }
         const under = Boolean(state.icon && state.icon.pick && state.icon.pick.route === 'bare' && ICON_UNDER.test(String(state.supplement || '')))
-        return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon ? leavesFrame(frames) : state.motion ? touchesEdge(frames) : false, glowEdge: Boolean(state.icon) && leavesFrame(frames, EDGE_GLOW) }
+        return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, edgeFaded, cutout: layers ? layers.cutout : null, front: layers ? layers.front : null, frontKeyed: layers ? layers.frontKeyed || null : overlay, cut: state.icon ? leavesFrame(frames) : state.motion ? touchesEdge(frames) : false, glowEdge: Boolean(state.icon) && leavesFrame(frames, EDGE_GLOW) }
         }
         // 每个结果只生成一次（重做太费时间）。画面里已经给特效留足了空间；还是顶到边的，边缘淡出，不留一刀切的硬边。
         const candidate = await makeOne(0)
