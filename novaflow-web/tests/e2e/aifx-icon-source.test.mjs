@@ -116,7 +116,7 @@ test('a motion video asks for an effect-only layer that follows the motion', () 
   assert.match(text, /leaving the screen pure black\./)
   for (const field of ['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:']) assert.ok(text.includes(field), field)
   // the run: the clip is both the plate and the motion reference, fully redrawn, never tinted
-  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject"))
+  assert.ok(runtime.includes("return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.ground ? groundPrompt(english, { material }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject"))
   // a style goes in with the motion (2026-11-27): words name the material, pictures are named <Picture N> and kept out of frame
   const styled = motionPrompt('a slash trail', { material: 'made of cracked blue ice.' })
   assert.ok(styled.includes('only a visual effect remains: a slash trail. Material and look of the effect: made of cracked blue ice. The effect follows'))
@@ -393,7 +393,7 @@ test('a drag over a slot turns its own dashed frame green, nothing is drawn outs
 
 test('视频加特效 shows the model a grey silhouette and never the subject itself', () => {
   // 2026-11-27 对照用户的参考视频：水浪里站着原角色。模型看得到角色、或听到 character，就会把人画进特效层
-  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false, bare = false, room = 1, limit = MOTION_STAGE_LIMIT } = {}) => {'))
+  assert.ok(runtime.includes('const motionSilhouette = async ({ keepLook = false, bare = false, ground = false, room = 1, limit = MOTION_STAGE_LIMIT } = {}) => {'))
   assert.ok(runtime.includes('if (near < edge.length * 0.9) { flat = false; break }'), 'a busy backdrop keeps the original clip')
   assert.ok(runtime.includes("? await stoppable(client.uploadFile(motionClip, 'motion-' + state.source.fileName"))
   const from = runtime.indexOf('  const motionPrompt = '), to = runtime.indexOf('  /** 动作视频：原视频既是底也是动作参考')
@@ -476,8 +476,8 @@ test('a skill that shows the character itself (分身 …) is generated whole, w
   assert.ok(text.includes('the original <Subject 1> is removed; what remains is its whole skill'))
   assert.ok(text.includes('is an exact copy of <Subject 1>'))
   // the model is shown the character itself, keyed onto black, not a grey silhouette
-  assert.ok(runtime.includes('motionSilhouette({ keepLook: skillShowsSubject(state.supplement), bare: !motionNeedsSubject(state.supplement) })'))
-  assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject'))
+  assert.ok(runtime.includes('motionSilhouette({ keepLook: skillShowsSubject(state.supplement), bare: !motionNeedsSubject(state.supplement), ground: MOTION_GROUND.test(String(state.supplement'))
+  assert.ok(runtime.includes('skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.ground ? groundPrompt(english, { material }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject'))
 })
 
 test('a whole skill is staged on the clip own backdrop with the widest room', () => {
@@ -607,7 +607,7 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   assert.ok(runtime.includes('data[at] = Math.max(0, data[at] - base[at] - 6) * k'))
   // 2026-11-29 用户：光圈一卡一卡来回、字有幻影 —— every frame is first scaled back onto the picture (the model redraws it a little bigger, differently per frame)
   assert.ok(runtime.includes('const aligned = registerToPicture(frames, state.icon.shown, iconPlacement())'))
-  assert.ok(runtime.includes('return bestScore >= 0.3 ? best : 0'))
+  assert.ok(runtime.includes('if (bend > 1e-6) scale += 0.01 * 0.5 * (a - c) / bend'))
   assert.ok(runtime.includes("return { outer, inner, blend: light ? 'additive' : 'normal' }"))
   const covered = new Function(runtime.slice(runtime.indexOf('  const ICON_COVERED = '), runtime.indexOf('  const splitByPicture = ')) + '; return ICON_COVERED')()
   assert.ok(covered.test('冰霜把按钮冻住') && covered.test('the button turns black') && !covered.test('一道高光扫过按钮'))
@@ -687,6 +687,17 @@ test('a character skill is made WITH the character by default; without it only w
   assert.ok(said.includes('purple lightning bolts strike down on the centre and crackle over that place'))
   // under the feet: the ground line is given, nothing stands upright in the middle
   assert.ok(barePrompt('a magic circle spreads under its feet', { place: { w: 0.3, h: 0.3 }, ground: 0.65 }).includes('the ground line is about 65 percent of the way down the frame'))
+  // words alone still got an upright circle in mid-frame: the clip shows a flat grey disc at the feet and the model swaps it for the effect
+  assert.ok(runtime.includes('context.ellipse(left + (box.x + box.w / 2) * scale, top + (box.y + box.h) * scale,'))
+  const gf = runtime.indexOf('  const groundPrompt = '), gt = runtime.indexOf('  /** 一张静止的图：图原样留着不动')
+  const groundPrompt = new Function(runtime.slice(gf, gt) + '; return groundPrompt')()
+  const gtext = groundPrompt('as the character makes its hand seal, a golden magic circle spreads out under its feet and pillars of light rise from it')
+  assert.ok(gtext.includes('the flat grey disc lying on the floor') && gtext.includes('a golden magic circle lights up on the ground and pillars of light rise from it') && gtext.includes('exactly as wide as the disc'))
+  assert.ok(!/hand seal|character makes/.test(gtext.split('retention_analysis')[0].split('summary:')[1]))
+  // 2026-11-29 用户：法阵太大、和人物不匹配 —— the size is not left to the model: the character fills more of the stage and the ground part is measured and shrunk back to 1.4x the character
+  assert.ok(runtime.includes('* room * (flat && bare && ground && !keepLook ? 1.5 : 1), 0.14, 0.9)'))
+  assert.ok(runtime.includes('const GROUND_WIDER = 1.4') && runtime.includes('const fitted = fitGround(frames, state.motion.mark)'))
+  assert.ok(runtime.includes('if (at.wide <= want * 1.1) return frames'))
 })
 
 test('a cut-out transparent video is read by its alpha: the frames get a key colour the character does not have', () => {

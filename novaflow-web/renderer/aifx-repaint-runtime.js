@@ -2247,7 +2247,7 @@
 
   // 2026-11-29 用户：生成太慢。画面长边从 1024 降到 896（像素少四分之一）：768×1024、59 帧在 16G 显存上会把显存占满，一条要十分钟
   const MOTION_STAGE_LIMIT = 896
-  const motionSilhouette = async ({ keepLook = false, bare = false, room = 1, limit = MOTION_STAGE_LIMIT } = {}) => {
+  const motionSilhouette = async ({ keepLook = false, bare = false, ground = false, room = 1, limit = MOTION_STAGE_LIMIT } = {}) => {
     const fps = SEQUENCE_FPS
     const decoded = await decodeClipFrames(state.source.objectUrl, { fps, max: 120 })
     if (!decoded.frames.length) return null
@@ -2343,7 +2343,8 @@
     // 整套技能里分身要跳、要飞：至少按「很宽」留空间
     // 生成时主体在画面里只占「范围」的一半（标准 = 三成）：角色和特效都收小，四周留足空间，一次就能完整。
     // 交付（导出 / 送骨骼动画）时再按主体原来的大小放大回去，见 deliverScale。
-    const share = clamp(Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9) * 0.5, keepLook ? 0.28 : 1) * room, 0.14, 0.9)
+    // 脚下的特效（不带角色做）：模型会把法阵铺满画面，角色占得太小法阵就是它的三倍宽。角色占大一些
+    const share = clamp(Math.min(clamp(Number(state.reach) || 0.6, 0.2, 0.9) * 0.5, keepLook ? 0.28 : 1) * room * (flat && bare && ground && !keepLook ? 1.5 : 1), 0.14, 0.9)
     const rawW = Math.max(box.w, box.h * 0.75) / share, rawH = Math.max(box.h, box.w * 0.75) / share
     // 画面长边不超过 limit（平时 1280；重做要更大的画布时到 1536）
     const scale = clamp(limit / Math.max(rawW, rawH), 0.25, Math.max(1, 640 / Math.max(rawW, rawH)))
@@ -2362,6 +2363,15 @@
       if (flat && bare && !keepLook) {
         context.fillStyle = '#000'
         context.fillRect(0, 0, stageW, stageH)
+        // 2026-11-29：脚下的特效（法阵、地面的光）不带角色做时模型不知道地面在哪，在画面正中又画了一个立着的法阵，
+        // 文字里写地面高度也不管用。在脚的位置垫一块压扁的灰色圆片：模型把它换成特效，位置、透视都跟着它。
+        // 圆片和主体一样宽（用户：法阵太大，和人物不匹配——原来是主体的 1.4 倍，模型又往外扩了一圈）
+        if (ground) {
+          context.fillStyle = 'rgb(70, 70, 70)'
+          context.beginPath()
+          context.ellipse(left + (box.x + box.w / 2) * scale, top + (box.y + box.h) * scale, Math.max(20, box.w * scale * 0.5), Math.max(6, box.w * scale * 0.14), 0, 0, Math.PI * 2)
+          context.fill()
+        }
       }
       return canvas
     })
@@ -2398,6 +2408,9 @@
       shown: flat && !keepLook && !bare ? staged : null,
       // 不带角色做的：黑底上只出特效。subject = 角色在这个画面里占多大（告诉模型特效该多大）
       bare: flat && bare && !keepLook,
+      ground: flat && bare && !keepLook && ground,
+      // 脚在画面里的位置和角色的半宽（占画面的比例）：出来以后按它把地上那部分收到和角色相称
+      mark: { x: (left + (box.x + box.w / 2) * scale) / stageW, y: (top + (box.y + box.h) * scale) / stageH, rx: box.w * scale * 0.5 / stageW },
       subject: { w: box.w * scale / stageW, h: box.h * scale / stageH },
     }
   }
@@ -3478,7 +3491,7 @@
       let motionClip = null, motionExt = 'webm'
       if (state.motion && !partsClip) {
         setStatus('准备动作', skillShowsSubject(state.supplement) ? '抠出主体，让模型照着它画分身。' : '把主体变成剪影，只让模型看动作。')
-        const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement), bare: !motionNeedsSubject(state.supplement) }))
+        const staged = await stoppable(motionSilhouette({ keepLook: skillShowsSubject(state.supplement), bare: !motionNeedsSubject(state.supplement), ground: MOTION_GROUND.test(String(state.supplement || '')) }))
         motionClip = staged ? staged.blob : null
         motionExt = staged ? staged.ext : 'webm'
         state.motion.canvas = staged ? staged.canvas : null
@@ -3487,6 +3500,8 @@
         state.motion.backdrop = staged ? staged.backdrop : null
         state.motion.shown = staged ? staged.shown : null
         state.motion.bare = staged ? !!staged.bare : false
+        state.motion.ground = staged ? !!staged.ground : false
+        state.motion.mark = staged ? staged.mark : null
         state.motion.subject = staged ? staged.subject : null
       }
       setStatus('准备运行时', '正在准备生成环境。')
@@ -3657,6 +3672,13 @@
               looped = { start: loop.start, count: loop.count }
             }
           } catch (error) { console.warn('[Foart aifx] loop failed', error) }
+        }
+        // 脚下的特效：地上那部分收到和角色相称（模型自己会把法阵铺满画面）
+        if (state.motion && state.motion.ground && state.motion.mark && frames.length) {
+          try {
+            const fitted = fitGround(frames, state.motion.mark)
+            if (fitted !== frames) { frames.length = 0; frames.push(...fitted) }
+          } catch (error) { console.warn('[Foart aifx] ground fit failed', error) }
         }
         if (state.motion && frames.length) {
           // 2026-11-27 用户：遮罩错帧。模型只出固定档位的帧数（22 / 39 / 56 / 73），每一帧对应动作视频里按 24 帧/秒数的那一帧；
@@ -5442,7 +5464,7 @@
     const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
     if (!first || !still || !place) return frames
     const W = first.naturalWidth || first.width, H = first.naturalHeight || first.height
-    const k = Math.min(1, 224 / Math.max(W, H))
+    const k = Math.min(1, 320 / Math.max(W, H))
     const w = Math.max(32, Math.round(W * k)), h = Math.max(32, Math.round(H * k)), size = w * h
     const small = document.createElement('canvas')
     small.width = w
@@ -5472,25 +5494,34 @@
       context.drawImage(frame, 0, 0, w, h)
       context.setTransform(1, 0, 0, 1, 0, 0)
       const data = context.getImageData(0, 0, w, h).data
-      let same = 0
+      // 差多少（封顶 150，被特效盖住的像素不至于把结果带偏）和对得上的比例
+      let apart = 0, same = 0
       for (const i of body) {
         const at = i * 4
-        if (Math.abs(data[at] - base[at]) + Math.abs(data[at + 1] - base[at + 1]) + Math.abs(data[at + 2] - base[at + 2]) < 70) same += 1
+        const far = Math.abs(data[at] - base[at]) + Math.abs(data[at + 1] - base[at + 1]) + Math.abs(data[at + 2] - base[at + 2])
+        apart += far < 150 ? far : 150
+        if (far < 70) same += 1
       }
-      return same / body.length
+      return { apart: apart / body.length, same: same / body.length }
     }
+    // 2026-11-29 用户：V44 一直在抖、卡顿。量出来模型把图画得一呼一吸（0.92–1.16 倍，十来帧一个来回），一帧能差 3%–5%。
+    // 原来按 1% 一档去量、再取相邻三帧的中间值，缩回去以后每帧还差着半档到几档，光圈就跟着一跳一跳。
+    // 现在在最好的那一档两边按抛物线细分到小数，并且不做前后平均（真实的大小本来就在快速变，平均反而滞后）。
     const scales = frames.map((frame) => {
-      let best = 1, bestScore = scoreAt(frame, 1)
-      for (let step = -8; step <= 20; step += 1) {
-        if (!step) continue
-        const scale = 1 + step / 100
-        const score = scoreAt(frame, scale)
-        if (score > bestScore + 0.01) { bestScore = score; best = scale }
+      const steps = []
+      for (let step = -12; step <= 24; step += 1) steps.push(scoreAt(frame, 1 + step / 100))
+      let at = 0
+      for (let i = 1; i < steps.length; i += 1) if (steps[i].apart < steps[at].apart) at = i
+      if (steps[at].same < 0.3) return 0
+      let scale = 1 + (at - 12) / 100
+      if (at > 0 && at < steps.length - 1) {
+        const a = steps[at - 1].apart, b = steps[at].apart, c = steps[at + 1].apart, bend = a - 2 * b + c
+        if (bend > 1e-6) scale += 0.01 * 0.5 * (a - c) / bend
       }
-      return bestScore >= 0.3 ? best : 0
+      return scale
     })
-    // 量不出来的帧（0）跟着最近量出来的；再取相邻三帧的中间值
-    const known = scales.map((scale, index) => {
+    // 量不出来的帧（0，图被特效盖住了）跟着最近量出来的那一帧
+    const steady = scales.map((scale, index) => {
       if (scale) return scale
       for (let far = 1; far < scales.length; far += 1) {
         if (scales[index - far]) return scales[index - far]
@@ -5498,11 +5529,10 @@
       }
       return 1
     })
-    const steady = known.map((scale, index) => [known[Math.max(0, index - 1)], scale, known[Math.min(known.length - 1, index + 1)]].sort((a, b) => a - b)[1])
     const X = (place.x + place.w / 2) * W, Y = (place.y + place.h / 2) * H
     return frames.map((frame, index) => {
       const scale = steady[index]
-      if (Math.abs(scale - 1) < 0.005) return frame
+      if (Math.abs(scale - 1) < 0.001) return frame
       const canvas = document.createElement('canvas')
       canvas.width = W
       canvas.height = H
@@ -5597,8 +5627,7 @@
    */
   const steadyLoop = (frames) => {
     const total = frames.length
-    const count = Math.min(24, total - 8)
-    if (count < 12) return null
+    if (total < 20) return null
     const size = 48
     const probe = document.createElement('canvas')
     probe.width = probe.height = size
@@ -5615,22 +5644,26 @@
     })
     const apart = (a, b) => { let d = 0; for (let i = 0; i < a.luma.length; i += 1) d += Math.abs(a.luma[i] - b.luma[i]); return d / a.luma.length }
     const fade = 4
-    let best = -1, bestCost = Infinity
-    for (let start = fade; start + count <= total; start += 1) {
-      // 这一段连同它前面要拿来淡化的那几帧一起看：都要稳
-      const from = start - fade, span = count + fade
-      let mean = 0
-      for (let i = 0; i < span; i += 1) mean += small[from + i].level
-      mean /= span
-      if (mean < 1) continue
-      let swing = 0, jump = 0
-      for (let i = 0; i < span; i += 1) {
-        swing += Math.abs(small[from + i].level - mean)
-        if (i) jump += apart(small[from + i], small[from + i - 1])
+    // 2026-11-29：模型画的光常常隔十来帧鼓一下，39 帧里未必有 24 帧连着都稳。长度也一起挑（24 / 20 / 16 / 12 帧）：
+    // 一段里只要有一帧明显比别的亮（鼓起来的那几帧），这一段就不要；同样稳的取长的
+    let best = -1, bestCost = Infinity, count = 0
+    for (const length of [24, 20, 16, 12]) {
+      for (let start = fade; start + length <= total; start += 1) {
+        // 这一段连同它前面要拿来淡化的那几帧一起看：都要稳
+        const from = start - fade, span = length + fade
+        const levels = []
+        for (let i = 0; i < span; i += 1) levels.push(small[from + i].level)
+        const middle = levels.slice().sort((x, y) => x - y)[span >> 1]
+        if (middle < 1) continue
+        let worst = 0, jump = 0
+        for (let i = 0; i < span; i += 1) {
+          worst = Math.max(worst, Math.abs(levels[i] - middle))
+          if (i) jump += apart(small[from + i], small[from + i - 1])
+        }
+        // 最出格的那一帧 + 相邻帧的跳动 + 淡化开始的那一帧和它要化成的那一帧像不像；短的略吃亏
+        const cost = worst / middle + jump / (span - 1) / middle + apart(small[start + length - fade], small[start - fade]) / middle + (24 - length) * 0.006
+        if (cost < bestCost) { bestCost = cost; best = start; count = length }
       }
-      // 起伏（相对亮度）+ 相邻帧的跳动 + 淡化开始的那一帧和它要化成的那一帧像不像
-      const cost = swing / span / mean + jump / (span - 1) / mean + apart(small[start + count - fade], small[start - fade]) / mean
-      if (cost < bestCost) { bestCost = cost; best = start }
     }
     if (best < 0) return null
     const pick = (list) => {
@@ -5654,6 +5687,60 @@
       return out
     }
     return { start: best, count, pick }
+  }
+
+  /**
+   * 脚下的特效：量出地上那部分（法阵、光圈）最宽有多宽，比角色宽度的 GROUND_WIDER 倍大就把整个特效缩回去，
+   * 以脚的位置为准（往上长的光柱跟着一起缩，比例不变）。只缩不放。mark = 脚的位置和角色半宽（占画面的比例）。
+   */
+  const GROUND_WIDER = 1.4
+  const fitGround = (frames, mark) => {
+    const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
+    if (!first || !mark || !(mark.rx > 0)) return frames
+    const W = first.naturalWidth || first.width, H = first.naturalHeight || first.height
+    const k = Math.min(1, 256 / Math.max(W, H))
+    const w = Math.max(32, Math.round(W * k)), h = Math.max(32, Math.round(H * k))
+    const small = document.createElement('canvas')
+    small.width = w
+    small.height = h
+    const context = small.getContext('2d', { willReadFrequently: true })
+    // 只看脚附近这一条：法阵躺在地上，是压扁的，高度不到宽度的一半
+    const y0 = Math.max(0, Math.round((mark.y - 0.1) * h)), y1 = Math.min(h, Math.round((mark.y + 0.14) * h))
+    const spans = []
+    for (const frame of frames) {
+      context.drawImage(frame, 0, 0, w, h)
+      const data = context.getImageData(0, y0, w, Math.max(1, y1 - y0)).data
+      let from = -1, to = -1
+      for (let x = 0; x < w; x += 1) {
+        let lit = 0
+        for (let y = 0; y < y1 - y0; y += 1) {
+          const at = (y * w + x) * 4
+          if (Math.max(data[at], data[at + 1], data[at + 2]) > 70) lit += 1
+        }
+        if (lit >= 2) { if (from < 0) from = x; to = x }
+      }
+      if (from >= 0 && to - from >= 4) spans.push({ from, to, wide: to - from + 1 })
+    }
+    if (spans.length < 3) return frames
+    spans.sort((a, b) => a.wide - b.wide)
+    const at = spans[Math.min(spans.length - 1, Math.floor(spans.length * 0.9))]
+    const want = mark.rx * 2 * GROUND_WIDER * w
+    if (at.wide <= want * 1.1) return frames
+    const scale = Math.max(0.25, want / at.wide)
+    const centre = (at.from + at.to + 1) / 2 / k, X = mark.x * W, Y = mark.y * H
+    return frames.map((frame) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = W
+      canvas.height = H
+      const draw = canvas.getContext('2d')
+      draw.fillStyle = '#000'
+      draw.fillRect(0, 0, W, H)
+      draw.imageSmoothingEnabled = true
+      draw.imageSmoothingQuality = 'high'
+      draw.setTransform(scale, 0, 0, scale, X - centre * scale, Y - Y * scale)
+      draw.drawImage(frame, 0, 0, W, H)
+      return canvas
+    })
   }
 
   const KEEP_FRAMES = 39
@@ -6159,7 +6246,7 @@
     const preset = typeof attribute === 'string' && attribute ? RESTYLE()?.getPreset?.(attribute) : null
     const material = attribute && typeof attribute === 'object' ? attribute.material : preset ? preset.material : ''
     // 8 步：和视频版块的默认一致（2026-11-27 用户：特效还停在早期的 4 步）。整段重画的这一路 4 步细节糊，8 步边缘和细节清楚。
-    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject, ground: MOTION_GROUND.test(String(state.supplement || '') + ' ' + String(english || '')) && state.motion.subject ? 0.5 + state.motion.subject.h / 2 : 0 }) : motionPrompt(english, { material, pictures }) }
+    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.ground ? groundPrompt(english, { material }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject, ground: MOTION_GROUND.test(String(state.supplement || '') + ' ' + String(english || '')) && state.motion.subject ? 0.5 + state.motion.subject.h / 2 : 0 }) : motionPrompt(english, { material, pictures }) }
   }
 
   const MODES = [
@@ -6281,6 +6368,31 @@
       + ' The whole effect is drawn complete and filled all the way to its very centre, with a bright glowing core in the middle: there is no hole, no empty disc and no empty shape left in it. It stays inside the frame with empty black around it.'
       + ' Static locked-off camera. No icon, no button, no frame, no character, no hands, no environment, no text, no letters, no numbers, no currency signs, no logo. Only the effect on solid black.'
       + ' Polished 2D game VFX, bright, saturated, strong glow and bloom, crisp shapes, high contrast, flat pure black background.'
+  }
+
+  /** 脚下的特效：给模型看的是地上一块灰色圆片（脚的位置），它把圆片换成特效，平铺在地上、从那里往上长。 */
+  const groundPrompt = (english, { material = '' } = {}) => {
+    const say = (String(english || '').trim().replace(/[.。]+$/, '') || 'a glowing circle of light spreads on the ground')
+      .replace(/(^|[,;]\s*)(?:as|when|while|once|after|before|the moment)\s+(?:the|a|an|its|his|her)\s+(?:character|hero|figure|person|player)\b[^,;]*[,;]\s*/gi, '$1')
+      .replace(/\b(?:under|beneath|below|at)\s+(?:the|its|his|her|their)\s+(?:character(?:'s)?\s+)?feet\b/gi, 'on the ground')
+      .replace(/\b(?:the|a|an|its|his|her|their)\s+(?:character|hero|figure|person|player)(?:'s)?\b/gi, 'that spot')
+      // 「扩散 / 展开」会让模型把法阵一路长到角色的两三倍：地上这部分改说成亮起来，大小由圆片定
+      .replace(/\b(?:spreads?|expands?|grows?|unfolds?|opens?)(?:\s+(?:out|outward|outwards|open|up))?(?=\s+(?:on|across|over)\s+the ground\b)/gi, 'lights up')
+      .replace(/^[,;\s]+/, '')
+    const look = String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
+    return [
+      'subject_definitions: (<Subject 1> is the flat grey disc lying on the floor in <Video 1>. It only marks the patch of ground where a character stands; no character is shown.)',
+      '',
+      'summary: [video editing] The target video is an edited version of <Video 1>. The background stays pure flat black and the grey disc is replaced by a visual effect that lies on that same patch of ground: ' + say + '.' + look + ' Whatever in it is a circle, a ring, a seal or a pool lies flat on the ground exactly where the disc is, seen from the same low angle as a flattened ellipse; whatever rises goes straight up from it.',
+      '',
+      'retention_analysis: <Video 1>: partially_preserved - the position, size and perspective of the patch of ground, the framing, the fixed camera and the pure black background are kept; the grey disc itself is replaced by the effect.',
+      '',
+      'detailed_description: The target video is in a polished 2D game VFX style on a pure flat black background, bright, saturated, with strong glow. [Shot 1] A fixed camera. The effect plays on the patch of ground marked by <Subject 1>: ' + say + '.' + look + ' Its ground part has the same position, the same width and the same perspective as <Subject 1>: from the first frame it is visible it already has its full size, exactly as wide as the disc, and it fades in and brightens rather than grows. Its width never changes afterwards and it never becomes wider than the disc. Nothing in the effect stands upright facing the camera: no upright circle, emblem or disc anywhere in the frame; the space above the ground holds only what rises from it. The grey disc itself is gone. No character, no hands, no scenery, no text, no letters, no numbers. When the effect is over the screen is pure black.',
+      '',
+      'overall_soundscape: Silent.',
+      '',
+      'non_diegetic_music: N/A',
+    ].join('\n')
   }
 
   /** 一张静止的图：图原样留着不动，特效加在它周围 / 身后 / 身上，谁挡谁由模型画。 */
