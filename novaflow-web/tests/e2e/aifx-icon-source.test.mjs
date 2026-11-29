@@ -656,6 +656,8 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   // 2026-11-29 用户：UI 类的特效绝对不能被切边 —— whatever flies toward the edge fades with distance from the centre (a round fade, gone before the edge); every frame is checked
   assert.ok(runtime.includes('const RING_FADE_FROM = 0.7, RING_FADE_TO = 0.96') && runtime.includes('if (state.icon && frames.length && leavesFrame(frames, EDGE_GLOW)) {') && runtime.includes('while (skip < Math.floor(frames.length * 0.3) && leavesFrame([frames[skip]])) skip += 1') && runtime.includes('if (lit >= 4) return true'))
   assert.ok(!text.includes('edge') && !runtime.includes('endBeforeEdge') && !runtime.includes('fillStage'))
+  // 2026-11-29 用户：就不能做的小一点，一定要全尺寸爆开？ —— a burst made without the picture is measured and shrunk about the centre to 72% of the frame
+  assert.ok(runtime.includes('const BURST_REACH = 0.72') && runtime.includes('const scale = Math.max(0.5, BURST_REACH / reach)') && runtime.includes("state.icon.pick.route === 'bare' && !looped && frames.length"))
   // (ending the clip before it touches, drawing it small, shrinking the picture: all three tried and dropped the same day)
   // 2026-11-29 用户：技能帧对不上 —— a replayed stretch of the action (matched surely, but at another time) is not used, and a sure frame is lifted by its own match
   assert.ok(runtime.includes('const usable = frames.map((_, k) => onChain.has(k) || !((sure[k] > 0.45 || (k > lastAnchor && sure[k] > 0.25)) && Math.abs(match[k] - timeOf[k]) > 2))'))

@@ -3695,6 +3695,13 @@
             edgeFaded = true
           } catch (error) { console.warn('[Foart aifx] outward fade failed', error) }
         }
+        // 不带图做的一次性特效（爆开、溅开）：大小由软件定，不铺满画面
+        if (state.icon && state.icon.pick && state.icon.pick.route === 'bare' && !looped && frames.length) {
+          try {
+            const sized = fitBurst(frames)
+            if (sized !== frames) { frames.length = 0; frames.push(...sized) }
+          } catch (error) { console.warn('[Foart aifx] burst size failed', error) }
+        }
         // 脚下的特效：地上那部分收到和角色相称（模型自己会把法阵铺满画面）
         if (state.motion && state.motion.ground && state.motion.mark && frames.length) {
           try {
@@ -3905,6 +3912,55 @@
       const draw = canvas.getContext('2d')
       draw.drawImage(frame, 0, 0, W, H)
       draw.drawImage(shade, 0, 0)
+      done.set(frame, canvas)
+      return canvas
+    })
+  }
+
+  /**
+   * 2026-11-29 用户：「就不能做的小一点。一定要全尺寸爆开？」不带图做的爆开，模型总是铺满画面。
+   * 量出整段里成形的东西（够亮的）离画面中心最远到哪，整层以中心为准缩到画面的 BURST_REACH。只缩不放，最多缩一半。
+   * 图标占画面六成（范围「标准」）时特效约到图标的 1.2 倍；范围调宽，图标变小，特效相对图标就更大。
+   */
+  const BURST_REACH = 0.72
+  const fitBurst = (frames) => {
+    const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
+    if (!first) return frames
+    const W = first.naturalWidth || first.width, H = first.naturalHeight || first.height
+    const size = 128
+    const probe = document.createElement('canvas')
+    probe.width = probe.height = size
+    const context = probe.getContext('2d', { willReadFrequently: true })
+    let reach = 0
+    for (const frame of frames) {
+      context.fillStyle = '#000'
+      context.fillRect(0, 0, size, size)
+      context.drawImage(frame, 0, 0, size, size)
+      const { data } = context.getImageData(0, 0, size, size)
+      for (let y = 0; y < size; y += 1) {
+        for (let x = 0; x < size; x += 1) {
+          const at = (y * size + x) * 4
+          if (Math.max(data[at], data[at + 1], data[at + 2]) <= EDGE_SOLID) continue
+          const far = Math.max(Math.abs(x + 0.5 - size / 2), Math.abs(y + 0.5 - size / 2)) / (size / 2)
+          if (far > reach) reach = far
+        }
+      }
+    }
+    if (!(reach > BURST_REACH * 1.04)) return frames
+    const scale = Math.max(0.5, BURST_REACH / reach)
+    const done = new Map()
+    return frames.map((frame) => {
+      if (done.has(frame)) return done.get(frame)
+      const canvas = document.createElement('canvas')
+      canvas.width = W
+      canvas.height = H
+      const draw = canvas.getContext('2d')
+      draw.fillStyle = '#000'
+      draw.fillRect(0, 0, W, H)
+      draw.imageSmoothingEnabled = true
+      draw.imageSmoothingQuality = 'high'
+      draw.setTransform(scale, 0, 0, scale, W / 2 * (1 - scale), H / 2 * (1 - scale))
+      draw.drawImage(frame, 0, 0, W, H)
       done.set(frame, canvas)
       return canvas
     })
