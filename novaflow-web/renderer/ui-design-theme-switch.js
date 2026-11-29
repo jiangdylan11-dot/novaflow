@@ -168,7 +168,7 @@
     // The counts said out loud: with the sketch alone a row of five icons in a tall panel came back as
     // two rows of five (2026-11-30); naming each count and "一行/一列" drew one row on both seeds tried.
     const counts = sketched ? (sketchPlan(inventory) || []).filter(band => band.kind === 'row' || band.kind === 'column' || band.kind === 'grid')
-      .map(band => band.kind === 'grid' ? `${band.label}每行 ${band.cols} 个、共 ${band.rows} 行` : `${band.label}一共只有 ${band.items.length} 个、只排成 1 ${band.kind === 'row' ? '行' : '列'}`) : []
+      .map(band => band.kind === 'grid' && band.rows > 1 ? `${band.label}每行 ${band.cols} 个、共 ${band.rows} 行、一共 ${band.cols * band.rows} 个` : `${band.label}一共只有 ${band.kind === 'grid' ? band.cols : band.items.length} 个、只排成 1 ${band.kind === 'column' ? '列' : '行'}`) : []
     const countLine = counts.length ? `数量必须和清单一致：${counts.join('；')}。不能多画一行，也不能多画一个；面板里多出来的地方留给底板和装饰，不放格子。` : ''
     if (provider === 'local') return [
       `为「${name}」主题从零设计一张全新的游戏界面${description ? `：${description}` : ''}。`,

@@ -207,3 +207,12 @@ test('the reader also answers on one line with [x,y,w,h] on 0-1000: still one re
   assert.deepEqual(plan.map(band => band.box), [[31, 3, 40, 23], [15, 31, 70, 33], [81, 34, 19, 66], [29, 79, 41, 15]]);
   assert.equal(plan[1].cols, 5);assert.equal(plan[3].cols, 2);
 });
+
+test('a one-row grid is counted like a row; 桃子 never themes its own fresh result again (live 2.0.504)', async () => {
+  const prompt = api.buildPrompt({ theme: { name: '赛博朋克' }, provider: 'local', sketched: true, inventory: '标题［20,0,58,28］：【显示】“胜利”\n奖励物品展示区［14,30,69,37］：横向每行5个、纵向共1行、共5格，从左到右为【显示】宝箱“6”、【显示】药水“6”、【显示】短剑“3”、【显示】钻石“3”、【显示】卷轴“2”' });
+  assert.match(prompt, /奖励物品展示区一共只有 5 个、只排成 1 行/, 'said as "每行 5 个、共 1 行" it was drawn as three rows');
+  const { readFileSync } = await import('node:fs');
+  const tools = readFileSync(new URL('../renderer/xiaotao-foart-tools.js', import.meta.url), 'utf8');
+  assert.match(tools, /sourceIds\.every\(id=>themed\.get\(id\)===themedKey\)\)return \{action:op\.action,phase:'completed'/);
+  assert.match(tools, /for\(const item of outputs\)themed\.set\(String\(item\.id\),themedKey\)/);
+});
