@@ -240,7 +240,10 @@ test('effects report the three modes; effect_generate switches the mode or refus
  assert.equal(root.NovaFlowFoartTools.capture().effects.sourceKind,'video');
  await assert.rejects(root.NovaFlowFoartTools.execute({action:'effect_generate',mode:'picture'}),/图片加特效需要一张底图/);
  receipt=await root.NovaFlowFoartTools.execute({action:'effect_generate',mode:'restyle'},{requirements:'换成冰的'});
- assert.equal(receipt.mode,'restyle');assert.equal(receipt.modeLabel,'特效换风格');assert.equal(state.supplement,'','a picked style alone keeps 特效描述 empty in 特效换风格');
+ assert.equal(receipt.mode,'restyle');assert.equal(receipt.modeLabel,'特效换风格');
+ state.mode='picture';state.finalProduct={source:'source'};
+ await assert.rejects(root.NovaFlowFoartTools.execute({action:'effect_export',format:'seq'},{requirements:'导出序列帧'}),/还没有生成出结果/,'the stand-in clip under a picture is never exported as the effect');
+ state.mode='restyle';state.finalProduct={source:'result'};assert.equal(state.supplement,'','a picked style alone keeps 特效描述 empty in 特效换风格');
  const ctx={schema:FOART_TOOL_SCHEMA,controls:[],effects:{active:true,busy:false,source:{name:'source.mp4'}}};
  for(const mode of ['picture','video','restyle'])assert.equal(validateFoartPlan(plan({action:'effect_generate',mode}),ctx).status,'act');
  assert.throws(()=>validateFoartPlan(plan({action:'effect_generate',mode:'material'}),ctx),/特效模式无效/);
