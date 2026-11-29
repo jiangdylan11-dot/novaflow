@@ -58,10 +58,14 @@
   // Themes are the user's own words, handed over by 小桃 (Dylan, 2026-11-10: no theme panel, "这种东西
   // 是用户写"). One theme per non-empty line; the first clause (up to a comma, colon or full stop)
   // names it and the rest describes it. Names are capped at 40 characters.
-  function themeLines(value) {
-    return String(value || '').split(/\r?\n|；|;/).map(line => text(line)).filter(Boolean).slice(0, 24).map(line => {
+  // prose: the words come from 桃子, who writes a theme as 名字：一句说明. A semicolon inside that sentence is
+  // punctuation, not a second theme (live 2.0.503: one request drew a second picture named 加入雪花).
+  function themeLines(value, { prose = false } = {}) {
+    const lines = String(value || '').split(/\r?\n/).flatMap(line => prose && /[：:]/.test(line) ? [line.replace(/\s*[；;]\s*/g, '，')] : line.split(/；|;/))
+    return lines.map(line => text(line)).filter(Boolean).slice(0, 24).map(line => {
       const match = /^(.{1,40}?)(?:\s*[，,、：:。.]\s*|\s{2,})(.*)$/.exec(line)
-      const name = match ? text(match[1]) : line.slice(0, 40)
+      // 「海盗主题」主题 read twice: the name is the theme itself.
+      const name = (match ? text(match[1]) : line.slice(0, 40)).replace(/(.)主题$/, '$1')
       const description = match ? text(match[2]) : (line.length > 40 ? line : '')
       return { name, description: description.slice(0, 600) }
     })
@@ -203,16 +207,23 @@
   // character area as an empty panel. It carries counts and positions only - no face, pose,
   // colour or style of the source - so img2img can lock the layout while the theme draws.
   function sketchPlan(inventory) {
-    const lines = text(inventory).split(/\n+/).map(text).filter(Boolean)
+    // The reader's answers vary from call to call (live 2.0.503, same screen, three calls): one region
+    // per line or everything on one line; boxes as percent ［左,上,宽,高］, as [x1,y1,x2,y2] on 0-1000, or as
+    // [x,y,w,h] on 0-1000. All three are read, or no sketch is drawn and the screen comes out invented.
+    const BOX = /[［\[]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[］\]]/
+    const lines = text(inventory).split(/\n+/).flatMap(line => (line.match(new RegExp(BOX.source, 'g')) || []).length > 1 ? line.split(/(?<=。)/) : [line]).map(text).filter(Boolean)
+    const boxes = lines.map(line => (BOX.exec(line) || []).slice(1, 5).map(Number)).filter(box => box.length === 4)
+    const thousand = boxes.some(box => box.some(value => value > 100)) && boxes.every(box => box.every(value => value <= 1000))
+    const asCorners = thousand && boxes.every(box => box[2] > box[0] && box[3] > box[1])
     const bands = []
     for (const line of lines) {
       // A region's real place on the source: ［左,上,宽,高］ in percent of the screen.
       const boxMatch = /[［\[]\s*(\d{1,3})\s*[,，]\s*(\d{1,3})\s*[,，]\s*(\d{1,3})\s*[,，]\s*(\d{1,3})\s*[］\]]/.exec(line)
-      const raw = (/[［\[]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[］\]]/.exec(line) || []).slice(1, 5).map(Number)
-      // Asked for ［左,上,宽,高］ in percent, the online model (豆包, live 2.0.502) answers with its own
-      // grounding form: [x1,y1,x2,y2] on a 0-1000 scale. That is read too, or no sketch can be drawn.
-      const corners = raw.length === 4 && raw.some(value => value > 100) && raw.every(value => value <= 1000) && raw[2] > raw[0] && raw[3] > raw[1]
-      const box = corners ? [raw[0] / 10, raw[1] / 10, (raw[2] - raw[0]) / 10, (raw[3] - raw[1]) / 10].map(Math.round) : boxMatch ? boxMatch.slice(1, 5).map(Number) : null
+      const raw = (BOX.exec(line) || []).slice(1, 5).map(Number)
+      const scaled = thousand && raw.length === 4
+        ? (asCorners ? [raw[0], raw[1], raw[2] - raw[0], raw[3] - raw[1]] : [raw[0], raw[1], Math.min(raw[2], 1000 - raw[0]), Math.min(raw[3], 1000 - raw[1])]).map(value => Math.round(value / 10))
+        : null
+      const box = scaled || (boxMatch ? boxMatch.slice(1, 5).map(Number) : null)
       const validBox = box && box[2] > 0 && box[3] > 0 && box[0] + box[2] <= 101 && box[1] + box[3] <= 101 ? box : null
       const share = validBox ? validBox[3] : Number((/约占[^%0-9]{0,6}(\d{1,3})\s*%/.exec(line) || [])[1])
       if (!(share > 0)) continue
@@ -221,7 +232,7 @@
       const order = /从左到右/.test(line) ? '从左到右' : /从上到下/.test(line) ? '从上到下' : ''
       // Items tagged 【按钮】/【显示】 are split at the tags: their own wording has commas ("宝箱图标，右下角标注数字“6”").
       const listed = order ? line.split(new RegExp(order + '[为是：:]?'))[1].replace(/（[^）]*）|\([^)]*\)/g, '') : ''
-      const list = order ? listed.split(/【/.test(listed) ? /(?=【)/ : /[、，,]|(?<=”)\s*(?=[“【])|(?=【)/).map(item => text(item).replace(/[、，,。.]+$/, '')).filter(item => item && !/^【[^】]*】$/.test(item)) : []
+      const list = order ? listed.split(/【/.test(listed) ? /(?=【)/ : /[、，,]|(?<=”)\s*(?=[“【])|(?=【)/).map(item => text(item).replace(/[、，,。.]+$/, '')).filter((item, index, all) => item && !/^【[^】]*】$/.test(item) && !(index === 0 && /【/.test(listed) && !/^【/.test(item) && all.length > 1)) : []
       const items = list.length
       const kind = grid ? 'grid' : items > 1 ? (order === '从上到下' ? 'column' : 'row') : /角色区|人物区|立绘|个角色|主角/.test(line) && !/按钮/.test(line) ? 'cast' : 'bar'
       const label = text(line.split(/[（(：:［\[]/)[0]).slice(0, 20) || '区域'
@@ -410,9 +421,9 @@
 
   // Runs screens x themes one at a time through the normal generation path, so
   // billing, the results list and canvas placement stay the same as 生图.
-  // inventory: the function list of the one screen, already written by whoever saw it (桃子's planner).
-  // Then nothing is read here: inside a 桃子 turn the online read does not come back (live 2.0.502).
-  async function runBatch({ screens, themes, keepText, keepLayout = false, variety = false, useSketch = true, note, signal, onProgress, inventory = '' }) {
+  // inventory: the function list of the one screen when the caller already read it with a picture reader.
+  // 桃子's planner is not one: it is sent no picture and its list was invented (live 2.0.503).
+  async function runBatch({ screens, themes, keepText, keepLayout = false, variety = false, useSketch = true, note, signal, onProgress, inventory = '', requireSketch = false }) {
     const rt = root.__NovaFlowArtGenerate
     if (!rt?.run || !rt.captureContext) throw new Error('生图组件未就绪，请刷新页面')
     if (rt.state.running) throw new Error('已有生图正在进行，请稍候')
@@ -435,6 +446,9 @@
         const provider = root.NovaFlowArtGenerateModels?.normalizeProvider?.(rt.captureContext().state.provider) || "local"
         // A named arrangement draws its own composition: no layout guide for it.
         const plan = !keepLayout && useSketch && !arrangement ? sketchPlan(inventories.get(screen)) : null
+        // requireSketch (桃子): a list no layout can be drawn from is not painted blind - that came out as an
+        // invented screen (live 2.0.503); the caller draws it as 换皮 instead.
+        if (requireSketch && !keepLayout && useSketch && !arrangement && !plan) return { done, failed, total, stopped: true, error: '界面清单里读不出布局' }
         const natural = screen.width && screen.height ? { width: screen.width, height: screen.height } : await imageSize(screen.dataUrl)
         const sketchSize = outputSize(provider, natural.width, natural.height, true)
         let sketch = ''

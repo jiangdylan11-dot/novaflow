@@ -172,11 +172,38 @@ test('a sketched redesign says each count out loud, so one row is not drawn as t
   assert.match(grid, /符号盘每行 5 个、共 3 行/);
 });
 
-test('a function list handed in (桃子 read the screen itself) replaces the online read', async () => {
+test('桃子 never supplies the function list: it is sent no picture, the software reads the screen (live 2.0.503)', async () => {
   const { readFileSync } = await import('node:fs');
-  const source = readFileSync(new URL('../renderer/ui-design-theme-switch.js', import.meta.url), 'utf8');
-  assert.match(source, /if \(screens\.length === 1 && text\(inventory\)\) \{ inventories\.set\(screen, text\(inventory\)\); continue \}\s*\n\s*onProgress\?\.\(`正在读取界面/);
   const tools = readFileSync(new URL('../renderer/xiaotao-foart-tools.js', import.meta.url), 'utf8');
-  assert.match(tools, /\.includes\(op\.layout\)\?op\.layout:inventory\?'follow':'reskin'/);
-  assert.match(tools, /onProgress:onStatus,inventory\}\)/);
+  assert.doesNotMatch(tools, /op\.inventory(?!\s+is never used)/, 'an invented list drew a website for a reward screen');
+  assert.match(tools, /\.includes\(op\.layout\)\?op\.layout:'follow'/);
+  assert.match(tools, /themeLines\(op\.theme,\{prose:true\}\)/);
+  const contract = readFileSync(new URL('../packages/shared/src/foart-tool-plan.mjs', import.meta.url), 'utf8');
+  assert.match(contract, /You are sent no picture: never describe, list or guess what is on the screen/);
+  assert.doesNotMatch(contract, /inventory\?|with inventory written/);
+});
+
+test('a theme sentence from 桃子 is one theme: its semicolons are punctuation; 主题 is not said twice', () => {
+  const one = api.themeLines('冰雪主题：冷白、冰蓝与淡青配色，面板为半透明磨砂冰面；加入雪花、冰晶等装饰，整体清透。', { prose: true });
+  assert.equal(one.length, 1, 'live 2.0.503 drew a second picture named 加入雪花');
+  assert.equal(one[0].name, '冰雪');assert.match(one[0].description, /磨砂冰面，加入雪花/);
+  assert.deepEqual(api.themeLines('海盗；赛博朋克', { prose: true }).map(theme => theme.name), ['海盗', '赛博朋克'], 'bare names are still a list');
+  assert.deepEqual(api.themeLines('海盗；赛博朋克').map(theme => theme.name), ['海盗', '赛博朋克']);
+});
+
+test('words before the first tagged item are not an item ("从左到右排列5个奖励格，依次为【显示】…")', () => {
+  const live = '这是横屏游戏胜利结算界面。\n顶部标题区［316,40,682,260］：【显示】金色飘带形横幅，中央显示文字“胜利”。\n奖励展示区［160,170,836,765］：黑色圆角金边面板，内部从左到右排列5个奖励格，依次为【显示】宝箱图标配数字“6”、【显示】紫色药水瓶图标配数字“6”、【显示】银色长剑图标配数字“3”、【显示】蓝色菱形宝石图标配数字“3”、【显示】卷轴图标配数字“2”。\n底部操作按钮区［316,795,682,885］：从左到右为【按钮】蓝色圆角按钮，文字“再来一次”、【按钮】黄色圆角按钮，文字“确定”。';
+  const plan = api.sketchPlan(live);
+  assert.equal(plan[1].cols, 5);assert.equal(plan[2].cols, 2);
+  assert.match(api.buildPrompt({ theme: { name: '冰雪' }, provider: 'local', inventory: live, sketched: true }), /奖励展示区一共只有 5 个、只排成 1 行/);
+});
+
+test('the reader also answers on one line with [x,y,w,h] on 0-1000: still one region per band (live 2.0.503)', () => {
+  // Word for word: without a plan there was no sketch and the screen came out as six rows of cells.
+  const live = '这是一张横版游戏胜利结算界面。胜利标题栏[306,25,400,230]：【显示】胜利文字“胜利”。奖励展示区[148,305,700,325]：从左到右为【显示】宝箱图标搭配数量“6”、【显示】紫色药水瓶图标搭配数量“6”、【显示】短剑图标搭配数量“3”、【显示】蓝色钻石图标搭配数量“3”、【显示】卷轴图标搭配数量“2”。角色展示区[805,340,190,945]：1个Q版女性角色立绘，占右侧约19%宽度、95%高度。操作按钮区[290,785,410,145]：从左到右为【按钮】再来一次按钮，文字“再来一次”、【按钮】确定按钮，文字“确定”。';
+  const plan = api.sketchPlan(live);
+  assert.ok(plan, 'no plan, no sketch');
+  assert.deepEqual(plan.map(band => band.kind), ['bar', 'row', 'cast', 'row']);
+  assert.deepEqual(plan.map(band => band.box), [[31, 3, 40, 23], [15, 31, 70, 33], [81, 34, 19, 66], [29, 79, 41, 15]]);
+  assert.equal(plan[1].cols, 5);assert.equal(plan[3].cols, 2);
 });

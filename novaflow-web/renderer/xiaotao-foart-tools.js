@@ -700,15 +700,14 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         const dataUrl=result?.imageUrl||result?.dataUrl||ref?.dataUrl;if(!dataUrl)fail('请先提供要换主题的界面图');
         screens.push({id:'ui-theme-current',name:result?.name||ref?.name||'界面.png',dataUrl});
       }
-      const themes=theme.themeLines(op.theme);if(!themes.length)fail('请写出要换的主题');
-      // 换皮 is the default again (live 2.0.502, 2026-11-29): a redesign reads the screen with the online
-      // model first, and inside a 桃子 turn that read waits ~85 s and comes back "分析未完成" (alone it takes
-      // 28 s and works), so the whole turn failed. A redesign that cannot read the screen is drawn as 换皮.
-      // With the planner's own function list the redesign needs no read, so it is the default then.
-      const inventory=typeof op.inventory==='string'&&screens.length===1?op.inventory.trim():'';
-      const layout=['reskin','follow','free'].includes(op.layout)?op.layout:inventory?'follow':'reskin';
+      const themes=theme.themeLines(op.theme,{prose:true});if(!themes.length)fail('请写出要换的主题');
+      // A theme change redesigns the parts for the theme (Dylan: 只换材质不算换主题); 只换皮 is asked for by name.
+      // The screen is read by the online picture reader (20-50 s inside a turn, live 2.0.503); when that does
+      // not come back the picture is drawn as 换皮. op.inventory is never used: the planner sees no picture
+      // and what it wrote there was invented (a reward screen came out as a website, live 2.0.503).
+      const layout=['reskin','follow','free'].includes(op.layout)?op.layout:'follow';
       onStatus('正在按主题重画界面…');
-      const batch=keepLayout=>theme.runBatch({screens,themes,keepText:op.keepText!==false,keepLayout,variety:false,useSketch:layout!=='free',note:String(op.note||''),signal:signal||new root.AbortController().signal,onProgress:onStatus,inventory});
+      const batch=keepLayout=>theme.runBatch({screens,themes,keepText:op.keepText!==false,keepLayout,variety:false,useSketch:layout!=='free',note:String(op.note||''),signal:signal||new root.AbortController().signal,onProgress:onStatus,requireSketch:true});
       let outcome=await batch(layout==='reskin'),fellBack=false;
       if(!outcome.done&&layout!=='reskin'&&!signal?.aborted&&!outcome.failed){onStatus('界面没读成，改为保留布局按主题重画…');outcome=await batch(true);fellBack=true;}
       if(!outcome.done)fail(outcome.error||'主题切换未生成图片');
