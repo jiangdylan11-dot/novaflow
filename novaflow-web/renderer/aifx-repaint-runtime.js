@@ -3663,7 +3663,7 @@
         if (state.icon && state.icon.pick && (state.icon.pick.route === 'keep' || state.icon.pick.route === 'bare')
           && (state.lifecycle === 'loop' || LOOP_WORDS.test(String(state.supplement || '') + ' ' + String(supplementEnglish || '')))) {
           try {
-            const loop = steadyLoop(frames)
+            const loop = steadyLoop(frames, innerLayer && innerBlend === 'additive' && ICON_SWEEP.test(String(state.supplement || '') + ' ' + String(supplementEnglish || '')) ? innerLayer : null)
             if (loop) {
               const kept = loop.pick(frames)
               if (innerLayer) innerLayer = loop.pick(innerLayer)
@@ -3672,14 +3672,6 @@
               looped = { start: loop.start, count: loop.count }
             }
           } catch (error) { console.warn('[Foart aifx] loop failed', error) }
-          // 话里有扫光：软件按这一圈的帧数扫一遍，作为图里那层（模型在图里画的光换成它）
-          if (looped && ICON_SWEEP.test(String(state.supplement || '') + ' ' + String(supplementEnglish || ''))) {
-            try {
-              const first = frames[0]
-              const sweep = await loopSweepLayer(state.icon, iconPlacement(), first.naturalWidth || first.width, first.naturalHeight || first.height, frames.length)
-              if (sweep) { innerLayer = sweep; innerBlend = 'additive' }
-            } catch (error) { console.warn('[Foart aifx] loop sweep failed', error) }
-          }
         }
         // 脚下的特效：地上那部分收到和角色相称（模型自己会把法阵铺满画面）
         if (state.motion && state.motion.ground && state.motion.mark && frames.length) {
@@ -5363,6 +5355,8 @@
   const SAID_BARE = /不(?:能|要|用|需要?)?带(?:上)?(?:人物|角色|主体|物体|图标|按钮|图|人)|不要(?:人物|角色|主体|物体|图标|按钮)|没有(?:人物|角色)|通用|without (?:the |a |any )?(?:character|subject|icon|object|figure)|no (?:character|subject|icon|object|figure)|generic|reusable/i
   // 落在图本身上的（扫光、高光、流光掠过）：也要看着图做，出来切成「图里」一层
   const ICON_ONTOP = /扫光|流光|高光|反光|光泽|掠过|划过|扫过|sweep|shine|sheen|glint|highlight|gleam/i
+  // 话里说了扫光：循环时要把模型画的那一次扫过留在循环里
+  const ICON_SWEEP = /扫光|流光|光扫过|掠过|划过|扫过|sweep|shine across|glint across/i
   const iconNeedsPicture = (text) => { const say = String(text || ''); return !SAID_BARE.test(say) && (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || ICON_ONTOP.test(say)) }
   // 视频加特效（人物施法）：2026-11-28 用户看了对比：「对于人物施法的，还是带角色更准确一点」。
   // 所以默认带角色（起手、位置、前后都跟着角色）。只有两种不带：话里写明特效是盖在 / 叠加在身上的（要用叠加模式，
@@ -5633,7 +5627,7 @@
    * 循环类的特效：挑里面最稳的一段（亮度起伏最小、首尾最接近），结尾几帧和这一段开头之前的画面交叉淡化，接成一个循环。
    * 返回 { start, count, pick(list) }：pick 把任意一组和原来一一对应的帧（外层、里层）按同一段取出来接好。
    */
-  const steadyLoop = (frames) => {
+  const steadyLoop = (frames, inner = null) => {
     const total = frames.length
     if (total < 20) return null
     const size = 48
@@ -5652,11 +5646,44 @@
     })
     const apart = (a, b) => { let d = 0; for (let i = 0; i < a.luma.length; i += 1) d += Math.abs(a.luma[i] - b.luma[i]); return d / a.luma.length }
     const fade = 4
+    // 2026-11-29 用户：循环里「缺少了扫光」，而且扫光要模型自己画的。模型的扫光只扫过一次，挑最稳的一段正好把它挑掉。
+    // 图里那层（只有光）哪几帧亮起来就是扫光扫过的那几帧：循环这一段必须把这一次完整包住，接缝两头都得是没有扫光的时候
+    let sweep = null
+    if (inner && inner.length === total) {
+      const energy = inner.map((frame) => {
+        context.fillStyle = '#000'
+        context.fillRect(0, 0, size, size)
+        context.drawImage(frame, 0, 0, size, size)
+        const data = context.getImageData(0, 0, size, size).data
+        let sum = 0
+        for (let i = 0; i < data.length; i += 4) sum += Math.max(data[i], data[i + 1], data[i + 2])
+        return sum / (size * size)
+      })
+      const sorted = energy.slice().sort((x, y) => x - y)
+      const floor = sorted[Math.floor(total * 0.2)], peak = sorted[total - 1]
+      if (peak - floor > 0.8) {
+        const line = floor + (peak - floor) * 0.25
+        let from = energy.indexOf(peak), to = from
+        while (from > 0 && energy[from - 1] > line) from -= 1
+        while (to < total - 1 && energy[to + 1] > line) to += 1
+        sweep = { from, to, quiet: (index) => energy[index] <= line }
+      }
+    }
+    const holds = (start, length) => {
+      if (!sweep) return true
+      if (start > sweep.from - 1 || start + length - fade < sweep.to + 1) return false
+      for (let i = start - fade; i < start; i += 1) if (!sweep.quiet(i)) return false
+      for (let i = start + length - fade; i < start + length; i += 1) if (!sweep.quiet(i)) return false
+      return true
+    }
+    const lengths = (wide) => wide ? [36, 32, 28, 24, 20, 16, 12] : [24, 20, 16, 12]
     // 2026-11-29：模型画的光常常隔十来帧鼓一下，39 帧里未必有 24 帧连着都稳。长度也一起挑（24 / 20 / 16 / 12 帧）：
     // 一段里只要有一帧明显比别的亮（鼓起来的那几帧），这一段就不要；同样稳的取长的
     let best = -1, bestCost = Infinity, count = 0
-    for (const length of [24, 20, 16, 12]) {
+    const search = (guard) => {
+     for (const length of lengths(Boolean(guard))) {
       for (let start = fade; start + length <= total; start += 1) {
+        if (guard && !holds(start, length)) continue
         // 这一段连同它前面要拿来淡化的那几帧一起看：都要稳
         const from = start - fade, span = length + fade
         const levels = []
@@ -5672,7 +5699,12 @@
         const cost = worst / middle + jump / (span - 1) / middle + apart(small[start + length - fade], small[start - fade]) / middle + (24 - length) * 0.006
         if (cost < bestCost) { bestCost = cost; best = start; count = length }
       }
+     }
     }
+    // 先找包住扫光的；一段都包不住（扫光太长、贴着头尾）就按原来的挑最稳的
+    if (sweep) search(true)
+    const kept = best >= 0 && Boolean(sweep)
+    if (best < 0) search(false)
     if (best < 0) return null
     const pick = (list) => {
       const out = []
@@ -5694,7 +5726,7 @@
       }
       return out
     }
-    return { start: best, count, pick }
+    return { start: best, count, pick, sweep: kept }
   }
 
   /**
@@ -5761,42 +5793,6 @@
       fade(0, 0, sideBand, 0, -2, -2, sideBand + 2, H + 4)
       fade(W, 0, W - sideBand, 0, W - sideBand, -2, sideBand + 2, H + 4)
       fade(0, H, 0, H - lowBand, -2, H - lowBand, W + 4, lowBand + 2)
-      return canvas
-    })
-  }
-
-  // 循环的特效里说了扫光：由软件自己的特效扫光按循环的帧数做（模型画的只扫一次，接循环时会被丢掉）
-  const ICON_SWEEP = /扫光|流光|光扫过|掠过|划过|扫过|sweep|shine across|glint across/i
-  /** 软件扫光：在图上扫一遍，count 帧，画在特效画面里图所在的位置。黑底上的光，叠加用。 */
-  const loopSweepLayer = async (icon, place, W, H, count) => {
-    await loadTemplateMaker()
-    const core = window.NovaFlowSweepLight
-    const picture = icon && (icon.cut || icon.image)
-    if (!core || typeof core.generateSweepSequence !== 'function' || !picture || !place || count < 2) return null
-    const pw = picture.naturalWidth || picture.width, ph = picture.naturalHeight || picture.height
-    const flat = document.createElement('canvas')
-    flat.width = pw
-    flat.height = ph
-    const flatContext = flat.getContext('2d', { willReadFrequently: true })
-    flatContext.drawImage(picture, 0, 0, pw, ph)
-    const sequence = core.generateSweepSequence(flatContext.getImageData(0, 0, pw, ph).data, pw, ph, { scheme: 'base', frames: count, angle: 25, blend: 'add', colorMode: 'white' })
-    const scale = place.w * W / pw
-    const cx = (place.x + place.w / 2) * W, cy = (place.y + place.h / 2) * H
-    return sequence.frames.map((frame) => {
-      const lw = frame.w || sequence.w, lh = frame.h || sequence.h
-      const light = document.createElement('canvas')
-      light.width = lw
-      light.height = lh
-      light.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(frame.data), lw, lh), 0, 0)
-      const canvas = document.createElement('canvas')
-      canvas.width = W
-      canvas.height = H
-      const draw = canvas.getContext('2d')
-      draw.fillStyle = '#000'
-      draw.fillRect(0, 0, W, H)
-      draw.imageSmoothingEnabled = true
-      draw.imageSmoothingQuality = 'high'
-      draw.drawImage(light, cx - lw * scale / 2, cy - lh * scale / 2, lw * scale, lh * scale)
       return canvas
     })
   }
@@ -6460,7 +6456,7 @@
     const look = names.length
       ? ' The effect takes its material, colours and texture from ' + names.join(' and ') + '; ' + (names.length > 1 ? 'they are' : 'it is') + ' only a material reference and must not appear in the video.'
       : String(material || '').trim() ? ' Material and look of the effect: ' + String(material).trim().replace(/[.。]+$/, '') + '.' : ''
-    const loop = state.lifecycle === 'loop' || LOOP_WORDS.test(say) ? ' The effect keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first. Sparkles, stars and particles stay close to the edge of <Subject 1>, inside a narrow band around it; none of them drift far away or scatter across the frame.' + (ICON_SWEEP.test(String(state.supplement || '') + ' ' + say) ? ' No streak of light sweeps across <Subject 1> in this video.' : '') : ''
+    const loop = state.lifecycle === 'loop' || LOOP_WORDS.test(say) ? ' The effect keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first. Sparkles, stars and particles stay close to the edge of <Subject 1>, inside a narrow band around it; none of them drift far away or scatter across the frame.' + (ICON_SWEEP.test(String(state.supplement || '') + ' ' + say) ? ' The light sweep is the one thing that passes: a single bright streak crosses <Subject 1> once, in the middle of the video; in the first frames and in the last frames there is no streak on <Subject 1> at all.' : '') : ''
     return [
       'subject_definitions: (<Subject 1> is the game art element in <Video 1>: an icon, a button, a frame or a character.)',
       '',

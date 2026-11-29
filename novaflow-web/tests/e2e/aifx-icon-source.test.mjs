@@ -615,7 +615,7 @@ test('a picture is given its effect by the model itself: the picture is kept sti
   assert.ok(runtime.includes("outsideContext.globalCompositeOperation = 'destination-out'"))
   assert.ok(runtime.includes('return { seed, result, frames, recipe, place, deliver, lifted, under, inner: innerLayer, innerBlend, looped, cutout:'))
   // 2026-11-29 用户：V43 扩散一次、光圈在闪 —— a looping picture effect keeps only its steadiest stretch, closed into a loop
-  assert.ok(runtime.includes('const loop = steadyLoop(frames)') && runtime.includes('if (innerLayer) innerLayer = loop.pick(innerLayer)'))
+  assert.ok(runtime.includes('const loop = steadyLoop(frames, innerLayer && ') && runtime.includes('if (innerLayer) innerLayer = loop.pick(innerLayer)'))
   assert.ok(runtime.includes("name + '_inner_'") && runtime.includes("baseName + '_inner_'"))
   assert.ok(runtime.includes('if (b > 45 && a > b * 0.6 && a < b * 1.45) {'))
 })
@@ -700,10 +700,10 @@ test('a character skill is made WITH the character by default; without it only w
   assert.ok(runtime.includes('if (at.wide <= want * 1.1) return frames'))
   // 2026-11-29 用户：光柱顶上被切了一刀 —— the shrunk frame's own edges fade out, so a pillar the model ran into the top ends in a fade
   assert.ok(runtime.includes('fade(0, 0, 0, topBand, -2, -2, W + 4, topBand + 2)'))
-  // 2026-11-29 用户（v46 对比 V36）：扩散范围太多、缺少了扫光 —— loop particles hug the edge; a sweep asked for in a loop is the software sweep, laid as the inside light layer
+  // 2026-11-29 用户（v46 对比 V36）：扩散范围太多、缺少了扫光 —— loop particles hug the edge; a sweep asked for in a loop is the software sweep, the one the model drew: the loop stretch must hold one whole pass of it (he rejected the software sweep the same day)
   assert.ok(runtime.includes('inside a narrow band around it; none of them drift far away or scatter across the frame.'))
-  assert.ok(runtime.includes('const sweep = await loopSweepLayer(state.icon, iconPlacement(), first.naturalWidth || first.width, first.naturalHeight || first.height, frames.length)'))
-  assert.ok(runtime.includes('if (sweep) { innerLayer = sweep; innerBlend = '))
+  assert.ok(!runtime.includes('loopSweepLayer') && runtime.includes('if (start > sweep.from - 1 || start + length - fade < sweep.to + 1) return false'))
+  assert.ok(runtime.includes('if (sweep) search(true)') && runtime.includes('const loop = steadyLoop(frames, innerLayer && innerBlend === '))
 })
 
 test('a cut-out transparent video is read by its alpha: the frames get a key colour the character does not have', () => {
