@@ -80,9 +80,14 @@ select {
 .layer-order-toolbar { display: flex; justify-content: flex-end; gap: 6px; }
 .layer-order-button { display: inline-flex; align-items: center; justify-content: center; width: 26px; min-height: 26px; height: 26px; padding: 5px; border-radius: 6px; background: #272727; color: #bdbdbd; }
 .layer-order-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
-/* The project list takes the sidebar's remaining height; the 动画/皮肤 controls sit at the bottom. */
-.layer-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.layer-list { flex: 1 1 auto; min-height: 120px; max-height: none; align-content: start; gap: 6px; }
+/* The project list is as tall as its rows and the 动画/皮肤 controls follow it 12px below.
+   From four rows on, once they would push the controls out of the sidebar, the list stops
+   growing and scrolls inside (never under 120px), so the controls end at the sidebar's
+   bottom edge. Fewer rows never shrink: a very short window scrolls the sidebar instead. */
+.layer-panel { flex: 0 0 auto; display: flex; flex-direction: column; }
+.layer-list { flex: 0 0 auto; min-height: 0; max-height: none; align-content: start; gap: 6px; }
+.layer-panel:has(.layer-item:nth-child(4)) { flex-shrink: 1; min-height: 178px; } /* 58px heading + toolbar, 120px of list */
+.layer-panel:has(.layer-item:nth-child(4)) .layer-list { flex-shrink: 1; min-height: 120px; }
 .layer-item { position: relative; grid-template-columns: minmax(0, 1fr) 24px; gap: 6px; height: 36px; min-height: 36px; padding: 4px 6px 4px 8px; border-radius: 8px; background: #1d1d1d; }
 .layer-name { width: 100%; min-height: 28px; padding: 0; font-size: 12px; background: transparent; cursor: grab; }
 .layer-name:hover:not(:disabled) { background: transparent; }
