@@ -410,11 +410,35 @@
 
   // How long the two reads of one screen may take before the user is told the model is slow. Measured on
   // one painted game screen (live 2.0.515): GPT-6.1 Sol Saver 12-16 s a read, so about 30 s for both;
-  // 豆包 Lite 55-95 s a read on that picture whatever its size (640 to 1280 wide, PNG or JPEG all the same,
-  // even with a one-sentence question), 13-15 s on a flat screen without art. The slowness is the model's
-  // on that picture, so the fix offered is another model.
+  // 豆包 Lite 55-95 s a read on that picture as uploaded (a one-sentence question is as slow) and about
+  // 39 s at READ_EDGE; 13-15 s on a flat screen without art. What is left of the slowness is the model's
+  // on that kind of picture, so the way out offered is another model.
   const SLOW_READ_SECONDS = 40
   const slowReadNotice = (reading, waited) => `${reading}，已等 ${waited} 秒：当前模型读这张图比较慢，可以在桃子顶部换一个模型后重新发送；不换会继续读`
+
+  // The picture the reader gets is at most READ_EDGE on its long side. 豆包 Lite, one painted game screen
+  // (live 2.0.515, 2026-12-01, reads alternated): as uploaded, 1280 wide = 55-95 s (20 reads, two of them
+  // faster); 640 = 22-54 s, about 39 s on average over 11 reads; 512 = 21-34 s over 8 reads. On the same
+  // screen with clearly drawn counts and one line of 18 px text, 640 and 512 read every word, count and
+  // the small line right, 7 reads of 7, like the full picture. 640 is kept rather than 512 so that small
+  // text on a 1920-wide screen still survives. Only the read is shrunk; the picture that is drawn from
+  // is untouched. A screen that cannot be redrawn here is sent as it is.
+  const READ_EDGE = 640
+  async function readPicture(dataUrl, documentRef = root.document) {
+    try {
+      const image = await new Promise((resolve, reject) => { const node = new root.Image(); node.onload = () => resolve(node); node.onerror = () => reject(new Error('unreadable')); node.src = dataUrl })
+      const width = image.naturalWidth || image.width, height = image.naturalHeight || image.height
+      const scale = Math.min(1, READ_EDGE / Math.max(width, height))
+      if (!(scale < 1)) return dataUrl
+      const canvas = documentRef.createElement('canvas'); canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale))
+      const context = canvas.getContext('2d'); context.imageSmoothingQuality = 'high'
+      // JPEG has no alpha: a transparent screen is laid on dark grey, not black, so dark text still shows.
+      context.fillStyle = '#404040'; context.fillRect(0, 0, canvas.width, canvas.height)
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const small = canvas.toDataURL('image/jpeg', .9)
+      return /^data:image\/jpeg;base64,/.test(small) ? small : dataUrl
+    } catch { return dataUrl }
+  }
 
   async function readInventory(screen, signal) {
     const api = root.electronAPI, controller = root.NovaFlowXiaotaoArtAgent?.panel?.controller
@@ -422,7 +446,7 @@
     if (typeof api?.promptAssistantDescribeArtStyle !== 'function' || typeof controller?.onlineBusinessUi !== 'function') throw new Error('读图功能未就绪，请刷新页面后重试')
     if (!selected || selected.provider !== 'api') throw new Error('重新设计要先读懂界面：请在小桃里选择一个在线模型（默认豆包），再点生成')
     const result = await api.promptAssistantDescribeArtStyle({
-      requestId: root.crypto.randomUUID(), name: String(screen.name || 'screen.png').slice(0, 120), purpose: 'ui-inventory', dataUrl: screen.dataUrl,
+      requestId: root.crypto.randomUUID(), name: String(screen.name || 'screen.png').slice(0, 120), purpose: 'ui-inventory', dataUrl: await readPicture(screen.dataUrl),
       assistantSelectionScope: 'xiaotao', assistantProvider: 'api', assistantModelId: selected.modelId, assistantSelectionEpoch: selected.epoch,
       signal, isInputCurrent: () => !signal.aborted, ...controller.onlineBusinessUi(selected.modelId), onBillingNotice: () => true,
     })
@@ -585,5 +609,5 @@
     return await new Promise((resolve, reject) => { const reader = new root.FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob) })
   }
 
-  root.FoartUiThemeSwitch = Object.freeze({ DEFAULT_THEMES, ARRANGEMENTS, readInventoryChecked, SLOW_READ_SECONDS, slowReadNotice, themeLines, buildPrompt, themeFromRequest, reskinFromRequest, LOCAL_RESKIN_CFG, LOCAL_THEME_NEGATIVE, outputSize, sketchPlan, sketchBlocks, drawSketch, readInventory, runBatch })
+  root.FoartUiThemeSwitch = Object.freeze({ DEFAULT_THEMES, ARRANGEMENTS, readInventoryChecked, readPicture, READ_EDGE, SLOW_READ_SECONDS, slowReadNotice, themeLines, buildPrompt, themeFromRequest, reskinFromRequest, LOCAL_RESKIN_CFG, LOCAL_THEME_NEGATIVE, outputSize, sketchPlan, sketchBlocks, drawSketch, readInventory, runBatch })
 })(typeof window !== 'undefined' ? window : globalThis)

@@ -343,3 +343,23 @@ test('a slow read says so while it keeps reading, and suggests another model (Dy
   assert.match(source, /finally \{ root\.clearInterval\?\.\(slow\) \}/, 'the notice stops with the read');
   assert.doesNotMatch(source, /slow[^\n]{0,80}abort\(/, 'the notice never stops the read');
 });
+
+test('the reader gets the screen at 640 on its long side as a JPEG; a small screen and an unreadable one go as they are', async () => {
+  assert.equal(api.READ_EDGE, 640);
+  const drawn = [];
+  const documentRef = { createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, drawImage(image, x, y, w, h) { drawn.push([w, h]) } }), toDataURL: (type, quality) => `data:${type};base64,AAAA${quality}`.replace('.', '') }) };
+  const sizes = { big: [1920, 1080], tall: [720, 1280], small: [600, 400] };
+  const realImage = globalThis.Image;
+  globalThis.Image = class { set src(value) { const size = sizes[value]; queueMicrotask(() => size ? (this.naturalWidth = size[0], this.naturalHeight = size[1], this.onload()) : this.onerror()) } };
+  try {
+    assert.match(await api.readPicture('big', documentRef), /^data:image\/jpeg;base64,/);
+    assert.deepEqual(drawn.at(-1), [640, 360]);
+    await api.readPicture('tall', documentRef);assert.deepEqual(drawn.at(-1), [360, 640]);
+    assert.equal(await api.readPicture('small', documentRef), 'small', 'never enlarged, never re-encoded');
+    assert.equal(await api.readPicture('broken', documentRef), 'broken');
+  } finally { globalThis.Image = realImage }
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../renderer/ui-design-theme-switch.js', import.meta.url), 'utf8');
+  assert.match(source, /purpose: 'ui-inventory', dataUrl: await readPicture\(screen\.dataUrl\),/);
+  assert.equal((source.match(/readPicture\(/g) || []).length, 2, 'only the read is shrunk, never the picture that is drawn from');
+});
