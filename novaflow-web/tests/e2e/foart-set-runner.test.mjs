@@ -120,3 +120,22 @@ test('a breathing loop and a one-shot layer are left alone; nothing is generated
   assert.deepEqual([result.done[0].fixes, result.done[0].issues], [[], []])
   assert.equal(calls.effect.length, 2)
 })
+
+// Local run 2026-11-30: two of three layers were made, the third timed out on the compute service, and the whole item was lost.
+test('a layer that cannot be generated is tried once more, then left out; the other layers still make the project', async () => {
+  let calls = 0
+  const { env, files } = fakeEnv({ pause: 0, effect: async (request) => {
+    calls += 1
+    if (/second/.test(request.description)) throw new Error('AI 特效生成失败：生成失败，请重试')
+    return { frames: Array.from({ length: 15 }, () => disc(64, 0.8)), blend: 'additive' }
+  } })
+  const list = P.checkPlan(P.parsePlanText('effect | three | 三层 | - | - | G first once 1: first layer of light ; G second once 1: second layer of grains ; G third once 1: third layer of shards')).items
+  const result = await R.run(list, env)
+  assert.deepEqual(result.failed, [])
+  assert.deepEqual(JSON.parse(files.get('three/three.json')).slots.map((s) => s.name), ['first', 'third'])
+  assert.match(result.done[0].issues.join(), /有 1 层没做出来：second（AI 特效生成失败/)
+  assert.equal(calls, 4)                                             // first, second twice, third
+  // every layer failing is still a failed item
+  const none = fakeEnv({ pause: 0, effect: async () => { throw new Error('生成失败') } })
+  assert.match((await R.run(list, none.env)).failed[0].reason, /每一层都没生成出来/)
+})

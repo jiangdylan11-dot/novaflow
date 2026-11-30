@@ -58,7 +58,7 @@
     },
     /** 特效：每层一个插槽，同一个动画里一起播；循环层首尾相接，一次性的播完就没。 */
     async effect(item, env, S, state) {
-      const p = S.create(item.project), animation = item.project, made = []
+      const p = S.create(item.project), animation = item.project, made = [], missed = []
       let anchor = null
       for (const layer of item.layers) {
         const around = layer.around ? await env.picture(item.psd, layer.around) : null
@@ -73,7 +73,13 @@
         }
         const size = around || typeof state.cell !== 'function' ? 0 : await state.cell()   // 通用特效按这款游戏的格子大小出
         const retry = state.retry[layer.name] || 0
-        const out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry }))
+        // 一层生成失败（算力服务一时不应）先再试一次；还不行就跳过这一层，其余几层照做，不让整项白费（本机实跑：三层做好两层，第三层超时，整项作废）
+        let out = null
+        for (let attempt = 0; attempt < 2 && !out; attempt++) {
+          try { out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry })) }
+          catch (error) { if (/已停止/.test(String(error?.message || error))) throw error; if (attempt) missed.push(layer.name + '（' + String(error?.message || error).slice(0, 40) + '）'); else await new Promise((done) => setTimeout(done, typeof env.pause === 'number' ? env.pause : 8000)) }
+        }
+        if (!out) continue
         const frames = thin(out.frames, seconds), times = spread(frames.length, seconds, layer.loop)
         const blend = (state.blend[layer.name]) || layer.blend || out.blend || 'additive'
         const fixed = state.fade[layer.name] ? frames.map((f) => need('FoartSpineCheck').fadeEdge(f)) : frames
@@ -81,7 +87,8 @@
         p.attach(animation, layer.name, [...keys, [times[times.length - 1][0], layer.loop ? keys[0][1] : null]])
         made.push({ layer, slot: layer.name, loop: layer.loop })
       }
-      return { project: p, loops: { [animation]: made.filter((m) => m.loop).map((m) => m.slot) }, cutouts: [], anchor }
+      if (!made.length) throw new Error(missed.length ? '每一层都没生成出来：' + missed[0] : '没有可做的层')
+      return { project: p, loops: { [animation]: made.filter((m) => m.loop).map((m) => m.slot) }, cutouts: [], anchor, missed }
     },
     /** 图上的扫光：一个叠加插槽，扫一次停一会儿，循环用。 */
     async sweep(item, env, S) {
@@ -197,7 +204,8 @@
       const anchor = built.anchor || {}
       const target = screen && anchor.cx != null ? { width: screen.width, height: screen.height, originX: anchor.cx, originY: anchor.cy } : null
       const found = C.inspect(built.project.json(), built.project.pictures(), { loops: built.loops, cutouts: built.cutouts, ...(target ? { background: screen, target } : {}) })
-      if (found.ok) return { built, fixes, issues: [] }
+      const lost = (built.missed || []).length ? ['有 ' + built.missed.length + ' 层没做出来：' + built.missed.join('、')] : []
+      if (found.ok) return { built, fixes, issues: lost }
       let changed = false
       for (const issue of found.issues) {
         const slot = (built.project.json().slots.find((s) => issue.where.startsWith(s.name + '_') || issue.where === s.name || issue.where.endsWith(' / ' + s.name)) || {}).name
@@ -206,7 +214,7 @@
           for (const s of built.project.json().slots) if ((s.blend || 'normal') !== 'normal' && !state.blend[s.name]) { state.blend[s.name] = 'normal'; changed = true; fixes.push(s.name + ' ' + SAY[issue.kind] + '，已改成正常混合') }
         } else if (issue.fix === 'regenerate' && slot && !(state.retry[slot] > 0)) { state.retry[slot] = 1; changed = true; fixes.push(slot + ' ' + SAY[issue.kind] + '，已换一个种子重做') }
       }
-      if (!changed) return { built, fixes, issues: found.issues.map((i) => (SAY[i.kind] || i.kind) + '：' + i.where) }
+      if (!changed) return { built, fixes, issues: [...lost, ...found.issues.map((i) => (SAY[i.kind] || i.kind) + '：' + i.where)] }
     }
     return { built: await make(item, env, S, state), fixes, issues: ['修了两轮还有问题，请看一下成品'] }
   }
