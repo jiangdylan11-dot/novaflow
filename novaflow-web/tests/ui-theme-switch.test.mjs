@@ -243,3 +243,30 @@ test('the screen is read twice and the quoted words must agree; a third read dec
   assert.deepEqual(await run([good, new Error('timeout')]), { value: good, calls: 2 }, 'a failed check never fails the run');
   await assert.rejects(run([new Error('分析未完成')]), /分析未完成/);
 });
+
+test('a list announced before it starts has no extra item; a layout this panel saved never outranks a fresh read (live 2.0.506)', async () => {
+  // The read live 2.0.504 gave: counted as six items, saved as six blocks, drawn as six cells one release later.
+  const live = '这是一张横屏的游戏胜利结算界面。\n胜利标题栏［316,42,672,261］：【显示】金色飘带造型的胜利标题，文字为“胜利”。\n奖励展示区［161,171,834,767］：从左到右依次为五个奖励图标，分别是宝箱图标下方标注数字“6”、紫色药水瓶图标下方标注数字“6”、铁剑图标下方标注数字“3”、蓝色钻石图标下方标注数字“3”、卷轴图标下方标注数字“2”。\n功能按钮区［316,795,672,887］：从左到右为【按钮】蓝色的“再来一次”按钮、【按钮】黄色的“确定”按钮。';
+  const plan = api.sketchPlan(live);
+  assert.equal(plan[1].cols, 5);assert.match(plan[1].items[0], /^宝箱图标/);
+  assert.equal(api.sketchPlan('标题［30,6,40,16］【显示】\n按钮区［20,80,60,10］：从左到右为“取消”、“确定”').at(-1).cols, 2, 'two plain items stay two');
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../renderer/ui-design-theme-switch.js', import.meta.url), 'utf8');
+  assert.match(source, /auto\.guide === fingerprint\(layout\.dataUrl\) && \(!ours \|\| plan\)\) layout = null/);
+  assert.match(source, /auto\.blocks !== saved\.key \|\| \(ours && !plan\)/);
+  const tools = readFileSync(new URL('../renderer/xiaotao-foart-tools.js', import.meta.url), 'utf8');
+  assert.equal((tools.match(/action:op\.action,phase:'completed',plannerPrompt:true,provider:rt\.state\.provider/g) || []).length, 2, 'a finished theme run ends the turn; the planner kept ordering it again');
+});
+
+test('wishes that name new icon objects are not passed to the picture model (five icons came back as six, live 2.0.506)', () => {
+  const inventory = '标题［30,6,40,16］：【显示】“胜利”\n奖励区［16,30,68,30］：从左到右为【显示】宝箱图标“6”、【显示】药水图标“6”\n按钮区［30,80,40,10］：【按钮】“确定”';
+  const note = '深海蓝与旧木色配色，面板为旧羊皮纸与黄铜铆钉，图标改为船舵、宝箱、罗盘、弯刀、金币等海盗元素，文字保持原有内容不变。';
+  const follow = api.buildPrompt({ theme: { name: '海盗', description: '旧木与黄铜，图标是锚和骷髅，角色是海盗船长' }, provider: 'local', inventory, sketched: true, note });
+  assert.doesNotMatch(follow, /船舵|罗盘|金币|锚和骷髅/);
+  assert.match(follow, /用户补充要求：深海蓝与旧木色配色，面板为旧羊皮纸与黄铜铆钉，文字保持原有内容不变。/);
+  assert.match(follow, /旧木与黄铜，角色是海盗船长/);
+  assert.match(follow, /【显示】宝箱图标“6”/, 'the icons the screen has stay in the list');
+  const reskin = api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', keepLayout: true, note });
+  assert.doesNotMatch(reskin, /船舵|罗盘/);assert.match(reskin, /用户补充要求：深海蓝/);
+  assert.doesNotMatch(api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', keepLayout: true, note: '图标换成金币' }), /用户补充要求/);
+});

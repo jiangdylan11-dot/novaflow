@@ -705,7 +705,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       // ran ui_theme on each new result in turn (live 2.0.504: three pictures, each further from the screen).
       const themedKey=themes.map(item=>item.name).join('|'),sourceIds=(Array.isArray(op.uploadIds)&&op.uploadIds.length?op.uploadIds.map(id=>String(id).replace(/^result-/,'')):[String(rt.selectedResult?.()?.id||'')]).filter(Boolean);
       const themed=root.__nfXiaotaoThemedResults||(root.__nfXiaotaoThemedResults=new Map());
-      if(sourceIds.length&&sourceIds.every(id=>themed.get(id)===themedKey))return {action:op.action,phase:'completed',provider:rt.state.provider,done:0,total:0,outputs:[],message:'这张图就是刚才按该主题生成的结果，任务已经完成，不再重复生成'};
+      if(sourceIds.length&&sourceIds.every(id=>themed.get(id)===themedKey))return {action:op.action,phase:'completed',plannerPrompt:true,provider:rt.state.provider,done:0,total:0,outputs:[],message:'这张图就是刚才按该主题生成的结果，任务已经完成，不再重复生成'};
       // A theme change redesigns the parts for the theme (Dylan: 只换材质不算换主题); 只换皮 is asked for by name.
       // The screen is read by the online picture reader (20-50 s inside a turn, live 2.0.503); when that does
       // not come back the picture is drawn as 换皮. op.inventory is never used: the planner sees no picture
@@ -718,7 +718,9 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       if(!outcome.done)fail(outcome.error||'主题切换未生成图片');
       const outputs=(rt.state.results||[]).slice(0,outcome.done).map(item=>({id:item.id,name:item.name,width:item.width,height:item.height}));
       for(const item of outputs)themed.set(String(item.id),themedKey);
-      return {action:op.action,phase:'completed',provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||'',done:outcome.done,total:outcome.total,outputs,message:'已按主题生成 '+outcome.done+' 张界面，已放入结果列表'+(fellBack?'；这次没能读出界面清单，按保留原布局的换皮方式画的':'')+(outcome.error?'；'+outcome.error:'')};
+      // plannerPrompt: the finished pictures end the turn, like a finished image_generate. Asked again, the
+      // planner kept ordering the same theme for the new result and never said done (live 2.0.504 and 506).
+      return {action:op.action,phase:'completed',plannerPrompt:true,provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||'',done:outcome.done,total:outcome.total,outputs,message:'已按主题生成 '+outcome.done+' 张界面，已放入结果列表'+(fellBack?'；这次没能读出界面清单，按保留原布局的换皮方式画的':'')+(outcome.error?'；'+outcome.error:'')};
     }
     if(op.action==='ui_layout'){
       if(!uiLayout())fail('请先打开美工生图的 UI 设计模式');

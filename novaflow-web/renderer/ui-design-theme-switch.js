@@ -128,8 +128,13 @@
   // The instruction the picture model gets for one screen and one theme.
   // The local engine reads Chinese best and keeps people and symbols unless every one is named
   // as changed, so its wording counts them out ("every ... none left").
+  // Wishes that name new icon objects ("图标改为船舵、宝箱、罗盘、弯刀、金币") are not passed on: the picture model
+  // adds the named things as extra cells (five icons came back as six, live 2.0.506; the same prompt and
+  // sketch here: 1 run in 4 with the clause, 2 in 4 with "一个换一个" added, 0 in 6 without the clause).
+  // The icons a screen has are its content; the theme restyles them.
+  const withoutIconWishes = value => text(value).split(/(?<=[，。；;])/).filter(clause => !/图标|符号/.test(clause)).join('').replace(/[，；;]\s*$/, '')
   function buildPrompt({ theme, keepText = true, keepLayout = false, note = '', anchored = false, provider = 'gpt', inventory = '', sketched = false, arrangement = null } = {}) {
-    const name = text(theme?.name), description = text(theme?.description), extra = text(note)
+    const name = text(theme?.name), description = withoutIconWishes(theme?.description), extra = withoutIconWishes(note)
     if (!name) throw new Error('请选择主题')
     if (!keepLayout) return redesignPrompt({ name, description, keepText, extra, inventory, anchored, provider, sketched, arrangement })
     if (provider === 'local') return [
@@ -253,7 +258,10 @@
       const order = /从左到右/.test(line) ? '从左到右' : /从上到下/.test(line) ? '从上到下' : ''
       // Items tagged 【按钮】/【显示】 are split at the tags: their own wording has commas ("宝箱图标，右下角标注数字“6”").
       const listed = order ? line.split(new RegExp(order + '[为是：:]?'))[1].replace(/（[^）]*）|\([^)]*\)/g, '') : ''
-      const list = order ? listed.split(/【/.test(listed) ? /(?=【)/ : /[、，,]|(?<=”)\s*(?=[“【])|(?=【)/).map(item => text(item).replace(/[、，,。.]+$/, '')).filter((item, index, all) => item && !/^【[^】]*】$/.test(item) && !(index === 0 && /【/.test(listed) && !/^【/.test(item) && all.length > 1)) : []
+      const list = order ? listed.split(/【/.test(listed) ? /(?=【)/ : /[、，,]|(?<=”)\s*(?=[“【])|(?=【)/).map(item => text(item).replace(/[、，,。.]+$/, '')).filter((item, index, all) => item && !/^【[^】]*】$/.test(item) && !(index === 0 && /【/.test(listed) && !/^【/.test(item) && all.length > 1))
+        // "从左到右依次为五个奖励图标，分别是宝箱…“6”、药水…“6”": the piece that only announces the list is not a sixth item.
+        .filter((item, index, all) => !(index === 0 && all.length > 2 && !/[“"]/.test(item) && all.slice(1).every(other => /[“"]/.test(other)) && /^(?:依次|分别|共|一共|排列)?[为是有]?.{0,12}[个种格枚张项]/.test(item)))
+        .map(item => item.replace(/^(?:分别是|分别为|依次是|依次为)/, '')) : []
       const items = list.length
       const kind = grid ? 'grid' : items > 1 ? (order === '从上到下' ? 'column' : 'row') : /角色区|人物区|立绘|个角色|主角/.test(line) && !/按钮/.test(line) ? 'cast' : 'bar'
       const label = text(line.split(/[（(：:［\[]/)[0]).slice(0, 20) || '区域'
@@ -495,11 +503,14 @@
           let layout = editorLayout(rt)
           const auto = read(AUTO_LAYOUT_KEY, {}) || {}, ours = auto.owner === fingerprint(screen.dataUrl)
           const saved = layout ? null : projectLayout()
-          if (layout && auto.guide === fingerprint(layout.dataUrl) && !ours) layout = null
+          // A layout this panel built itself is only a copy of an earlier read: with a fresh read of the
+          // screen in hand it is not used, for this screen either. An earlier read had counted six icons
+          // for five, its blocks were still saved, and the next run drew six cells (live 2.0.506).
+          if (layout && auto.guide === fingerprint(layout.dataUrl) && (!ours || plan)) layout = null
           else if (!layout && saved) {
-            // Saved blocks: the user's own, or ours for this screen, are drawn; ours for another
-            // screen are stale and this screen's own sketch is used.
-            if (auto.blocks !== saved.key || ours) sketch = drawBlocks(scaledBlocks(saved, sketchSize.width, sketchSize.height), sketchSize.width, sketchSize.height)
+            // Saved blocks: the user's own are drawn; ours are drawn only for this screen and only when
+            // nothing fresh was read.
+            if (auto.blocks !== saved.key || (ours && !plan)) sketch = drawBlocks(scaledBlocks(saved, sketchSize.width, sketchSize.height), sketchSize.width, sketchSize.height)
           } else if (!layout && plan) {
             try {
               layout = layoutIntoEditor(rt, plan, sketchSize)
