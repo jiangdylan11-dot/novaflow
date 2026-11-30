@@ -52,7 +52,7 @@
     return { frames, box: { x: x0, y: y0, w, h, W, H } }
   }
 
-  function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110, look = null } = {}) {
+  function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110, look = null, seeEffect = null, judgeEffect = null } = {}) {
     const k = 1 / (Number(divide) || 1), cache = new Map()
     const docOf = (name) => { const doc = psds[name] || (Object.keys(psds).length === 1 ? Object.values(psds)[0] : null); if (!doc) throw new Error('没有这个 PSD：' + name); return doc }
     // 清单里写的是完整路径：先按路径一字不差地找。只按名字「像不像」去找会拿错层（本机实跑：spin/spin_btn 拿成了加号按钮）。
@@ -122,7 +122,38 @@
       return { frames }
     }
     /** 特效版块生成一层。around = 围着的图（没有 = 通用：用一块中性方块定大小，不给模型看）。 */
-    async function effect({ description, loop, seconds, around, size = 0, retry = 0 }) {
+    const dataUrlOf = async (picture) => { const file = await pngFile(picture, 'picture.png'); return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file) }) }
+    /** 三帧拼一张（深灰底），给模型看做出来的特效对不对。 */
+    async function sheetOf(frames) {
+      const picks = [0.2, 0.5, 0.8].map((t) => frames[Math.min(frames.length - 1, Math.floor(frames.length * t))]), cell = 256
+      const canvas = canvasOf(cell * 3, cell), ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#3a3a44'; ctx.fillRect(0, 0, cell * 3, cell)
+      for (const [i, f] of picks.entries()) {
+        const one = canvasOf(f.width, f.height)
+        one.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(f.rgba.buffer, f.rgba.byteOffset, f.rgba.byteLength), f.width, f.height), 0, 0)
+        const k = Math.min(cell / f.width, cell / f.height)
+        ctx.drawImage(one, i * cell + (cell - f.width * k) / 2, (cell - f.height * k) / 2, f.width * k, f.height * k)
+      }
+      const blob = canvas.convertToBlob ? await canvas.convertToBlob({ type: 'image/png' }) : await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+      return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob) })
+    }
+    /**
+     * 特效版块生成一层。能看图的模型在两头把关：先看着要围的那张图把描述重写成只讲光效的一句（seeEffect），
+     * 做完再看三帧，出现文字或无关物体就重做一次（judgeEffect）。两个都没有时照清单里那句直接做。
+     */
+    async function effect({ description, loop, seconds, around, size = 0, retry = 0, judged = false, written = '' }) {
+      let wording = written, element = ''
+      if (around && (typeof seeEffect === 'function' || typeof judgeEffect === 'function')) { try { element = await dataUrlOf(around) } catch { element = '' } }
+      if (!wording && element && typeof seeEffect === 'function') { try { wording = await seeEffect(element, description) } catch { wording = '' } }
+      const made = await effectOnce({ description: (judged ? 'Abstract glowing light and particles only. ' : '') + (wording || description), loop, seconds, around, size, retry })
+      if (!judged && typeof judgeEffect === 'function') {
+        let why = ''
+        try { why = await judgeEffect(await sheetOf(made.frames), description, element) } catch { why = '' }
+        if (why) { say('这条特效和要求不符（' + why + '），重做一次'); return effect({ description, loop, seconds, around, size, retry: retry + 1, judged: true, written: wording }) }
+      }
+      return made
+    }
+    async function effectOnce({ description, loop, seconds, around, size = 0, retry = 0 }) {
       const M = need('NovaFlowAifxMvp', '特效版块')
       if (signal && signal.aborted) throw new Error('已停止')
       await M.open(); await sleep(600)
@@ -208,9 +239,11 @@
         if (!fresh && status?.state !== 'running' && Date.now() - started > 20000) throw new Error('视频任务没有启动，请检查算力节点')
       }
       if (!resource) throw new Error('角色视频等了太久没有出来')
-      // 任务刚报完成时成片可能还在往页面里收：等它到（最多 40 秒），再不行就取资源卡 / 画板上正在放的那段
+      // 任务刚报完成时成片可能还在往页面里收：等它到，取资源卡上正在放的那段。线上实测：页面在后台时 40 秒不够
+      // （第一段读到了，第二段没读到，整项作废），所以最多等 3 分钟。
       let video = null, why = ''
-      for (let i = 0; i < 20 && !video; i++) {
+      for (let i = 0; i < 90 && !video; i++) {
+        if (signal && signal.aborted) throw new Error('已停止')
         for (const resolve of [bridge.resolveMediaResource, bridge.resolveVideoResource]) {
           if (video || typeof resolve !== 'function') continue
           try {
@@ -220,7 +253,7 @@
           } catch (error) { why = String(error?.message || error) }
         }
         if (!video) {
-          const card = [...document.querySelectorAll('[data-novaflow-ai-resource-card="1"]')].find((el) => el.getAttribute('data-novaflow-ai-resource-id') === resource.id)
+          const card = [...document.querySelectorAll('[data-novaflow-ai-resource-card="1"]')].find((el) => { const id = el.getAttribute('data-novaflow-ai-resource-id') || ''; return id === resource.id || (resource.name && id.endsWith('::' + resource.name)) })
           const src = card?.querySelector('video')?.currentSrc || card?.querySelector('video')?.src || ''
           if (/^blob:|^https?:/.test(src)) { try { const got = await fetch(src); if (got.ok) video = await got.blob() } catch {} }
         }

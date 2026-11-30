@@ -87,6 +87,25 @@
         return reply.length >= 12 && reply.length <= 400 && !/[㐀-鿿]/.test(reply) ? reply.replace(/\s+/g, ' ') : ''
       } catch { return '' }
     }
+    // 特效也一样：清单里那一句是没看图写的（实跑：「图标中奖」做成了一枚大美元金币，还有自己编的 Free SPIN 字样）。
+    // seeEffect：看着要围的那张图，把描述重写成只讲光效的一句英文。judgeEffect：看做出来的三帧，跑题就说原因（空 = 没毛病）。
+    const seeEffect = async (dataUrl, intent) => {
+      try {
+        const reply = String(await host.ask('这是游戏里的一个画面元素。要围着它做这个特效：' + String(intent).slice(0, 300) +
+          '\n请写一句英文，给特效生成模型用：只写光、光环、流光、粒子这类抽象发光效果的形状、颜色和运动；颜色和这个元素协调，贴着它的轮廓；画面里只出现光效本身；只写要画什么，不要用 no、without 这类否定说法；40 个单词以内；只输出这一句英文，不要解释。', [dataUrl]) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
+          .replace(/,?\s*\b(?:no|without)\b[^,.;]*/gi, '')                          // 模型还是爱加一句 no solid shapes：生成模型看到 no X 反而会画 X
+        return reply.length >= 12 && reply.length <= 500 && !/[㐀-鿿]/.test(reply) ? reply.replace(/\s+/g, ' ') : ''
+      } catch { return '' }
+    }
+    const judgeEffect = async (dataUrl, intent, element = '') => {
+      try {
+        // 围着一张图做的特效，帧里带着那张图本身：把原图也给它看，原图上本来就有的字和图案不算毛病（实测：把图层自己的 Free SPIN 字当成了跑题）
+        // 线上再测：说了「文字和图案不算」，它又把爱心图标自己的轮廓当成了多出来的物体，所以把「它本身」也写明
+        const reply = String(await host.ask((element ? '第一张图是游戏里原有的元素。它本身（它的形状、轮廓、上面本来就有的文字和图案）出现在特效帧里是正常的，不算问题。第二张图' : '这') + '是一段做好的游戏特效里的三帧（从左到右）。它的要求是：' + String(intent).slice(0, 300) +
+          '\n请检查两条：画面里有没有出现文字、字母或数字；有没有出现要求里没提到的具体物体（钱币、徽章、人物、道具、图标）。都没有就只回答 OK；有任何一条就回答 REDO：再加一句中文原因。', element ? [element, dataUrl] : [dataUrl]) || '').trim()
+        return /^REDO/i.test(reply) ? (reply.replace(/^REDO[:：\s]*/i, '').slice(0, 40) || '和要求不符') : ''
+      } catch { return '' }
+    }
     async function runAll() {
       const { items, psds, scale } = job, files = []
       job.stage = 'run'; job.abort = typeof AbortController === 'function' ? new AbortController() : null
@@ -95,7 +114,7 @@
       let result
       try {
         const env = host.makers({ psds: Object.fromEntries(psds.map((p) => [p.name, p.psd])), divide: scale.divide, signal: job.abort?.signal,
-          look,
+          look, seeEffect, judgeEffect,
           say: (text) => host.progress?.(text), write: async (project, name, data) => { files.push({ name: project + '/' + name, bytes: typeof data === 'string' ? new TextEncoder().encode(data) : data }) } })
         result = await R().run(items, env, { signal: job.abort?.signal, onItem: (e) => { if (e.stage === 'done') host.progress?.('（' + (e.index + 1) + ' / ' + e.total + '）' + e.item.name + ' 做好了') } })
       } catch (error) { host.busy(false); return finish('制作中断了：' + String(error?.message || error)) }

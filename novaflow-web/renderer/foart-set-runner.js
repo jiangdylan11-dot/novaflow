@@ -222,13 +222,12 @@
     const cellOf = async () => {
       if (cell !== null) return cell
       cell = 0
-      const symbols = items.find((i) => i.kind === 'symbol' && i.psd && i.source && i.source.length)
-      if (!symbols) return cell
-      try {
-        const sides = []
-        for (const path of symbols.source.slice(0, 12)) { const picture = await env.picture(symbols.psd, path); sides.push(Math.max(picture.width, picture.height)) }
-        sides.sort((x, y) => x - y); cell = sides[sides.length >> 1] || 0
-      } catch { cell = 0 }
+      // 所有图标项的图一起取中位数：只看第一项会被「一项里只有炸弹和大字」带偏（本机实跑：通用特效做成了 989 宽，铺满全屏）
+      const sides = []
+      for (const symbols of items.filter((i) => i.kind === 'symbol' && i.psd && i.source && i.source.length)) {
+        for (const path of symbols.source.slice(0, 16)) { try { const picture = await env.picture(symbols.psd, path); sides.push(Math.max(picture.width, picture.height)) } catch { /* 这一层读不出来就不算 */ } }
+      }
+      sides.sort((x, y) => x - y); cell = sides[sides.length >> 1] || 0
       return cell
     }
     for (const [index, item] of items.entries()) {
