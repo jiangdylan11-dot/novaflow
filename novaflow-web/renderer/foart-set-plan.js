@@ -98,6 +98,8 @@
   //   transition  转场
   const KINDS = ['symbol', 'effect', 'character', 'popup', 'scene', 'sweep', 'transition']
   const LAYER_MAKE = ['generate', 'sweep', 'picture']
+  // 特效扫光里能点名用的方案（动画版块那套，按图自己的轮廓算光）：给模型挑，清单里写成 S 层名 方案 @图层
+  const SWEEPS = { 'edge-stardust': '星尘拖尾', 'edge-ripple': '边缘涟漪', 'edge-aurora': '炫彩光晕', 'edge-hop': '星光跳跃', 'edge-goldfoil': '金箔闪耀', 'edge-neon': '霓虹流彩', 'edge-meteor': '流星环绕', 'edge-charge': '充能满圈', 'edge-wideband': '宽光带环绕', rays: '放射光芒', ring: '环形扩散', sparkle: '星芒闪烁', base: '一道流光扫过' }
   const CHINESE = /[㐀-鿿]/
   /**
    * plan = { title, scale:{divide}, items:[{ id, name, project, kind, psd?, source?, layers?, actions?, animations?, notes? }] }
@@ -138,7 +140,7 @@
       for (const path of item.source) if (item.psd && !hasLayer(item.psd, path)) problems.push(at + '要用的图层不在 ' + item.psd + ' 里：' + path)
       if (['symbol', 'popup', 'scene', 'sweep'].includes(item.kind) && !item.source.length) problems.push(at + '没有说用 PSD 里的哪个图层 / 组')
       item.layers = (Array.isArray(raw.layers) ? raw.layers : []).map((layer, i) => {
-        const l = { name: word(layer.name, 'layer' + (i + 1)), make: String(layer.make || 'generate'), description: String(layer.description || '').trim(), loop: Boolean(layer.loop), seconds: Math.min(10, Math.max(0, Number(layer.seconds) || 0)), blend: layer.blend ? String(layer.blend) : '', around: layer.around ? real(item.psd, String(layer.around)) : '' }
+        const l = { name: word(layer.name, 'layer' + (i + 1)), make: String(layer.make || 'generate'), description: String(layer.description || '').trim(), loop: Boolean(layer.loop), seconds: Math.min(10, Math.max(0, Number(layer.seconds) || 0)), blend: layer.blend ? String(layer.blend) : '', around: layer.around ? real(item.psd, String(layer.around)) : '', ...(layer.scheme && SWEEPS[layer.scheme] ? { scheme: String(layer.scheme) } : {}) }
         if (!LAYER_MAKE.includes(l.make)) problems.push(at + '第 ' + (i + 1) + ' 层的做法不认识：' + l.make)
         if (l.make === 'generate') {
           if (!l.description) problems.push(at + '第 ' + (i + 1) + ' 层没有写要生成什么')
@@ -195,9 +197,11 @@
     '工程名：小写英文、数字、下划线。图层路径必须照抄下面 PSD 说明里的名字，用 / 连接组和图层。',
     '内容里的每一段用 ; 隔开，三种写法（照这个顺序写，不要加别的字）：',
     '  G 层名 loop|once 秒数: 英文描述 @围着的图层路径      新生成一层特效（@ 可省略 = 通用，不带图）',
-    '  S 层名 @图层路径                                      这张图上的扫光',
+    '  S 层名 方案 @图层路径                                 贴着这张图自己的轮廓算出来的光（方案见下，可省略 = 一道流光扫过）',
     '  A 动作名 秒数 loop|once: 英文描述 @图层路径            角色的一个动作（1～6 秒；popup 里必须写 @ 是哪一层在动）',
     '层名、动作名用小写英文和下划线。没有内容写 -。',
+    'S 的方案：' + Object.entries(SWEEPS).map(([id, label]) => id + '=' + label).join('，') + '。',
+    '贴着已有图标、按钮、标题文字的光（中奖时沿轮廓的流光、常亮提示、标题光）一律用 S，一个元素可以叠两个不同方案；凭空的爆开、消除、粉尘、金币雨、光帘才用 G。',
     '要求：',
     '1. 文档里「动画」「特效」两部分的每一条都要有对应的项；文档没写清表现的由你设计。',
     '2. 每个 effect 做 2～4 层 G，每层画不同的东西、各司其职，不要只有一层，也不要每层都是一圈描边光。有参考工程时层数和分工照它；没有时照这套行业做法：',
@@ -261,7 +265,7 @@
         const loopWord = words.find((w) => /^(?:loop|once)$/i.test(w)), secondsWord = words.find((w) => /^\d+(?:\.\d+)?s?$/i.test(w))
         const name = words.filter((w) => w !== loopWord && w !== secondsWord).join('_')
         if (kind === 'G' && body && name) item.layers.push({ name, make: 'generate', loop: /^loop$/i.test(loopWord || ''), seconds: parseFloat(secondsWord) || 0, description: body, around: on })
-        else if (kind === 'S' && on && name) item.layers.push({ name, make: 'sweep', around: on })
+        else if (kind === 'S' && on && name) { const scheme = words.find((w) => SWEEPS[w.toLowerCase()]); item.layers.push({ name: words.filter((w) => w !== scheme && w !== loopWord && w !== secondsWord).join('_') || 'sweep', make: 'sweep', around: on, ...(scheme ? { scheme: scheme.toLowerCase() } : {}) }) }
         else if (kind === 'A' && body && name) item.actions.push({ name, seconds: parseFloat(secondsWord) || 3, loop: /^loop$/i.test(loopWord || ''), description: body, on })
         else if (part !== '-') item.notes = ((item.notes || '') + ' ' + part).trim()
       }
@@ -270,7 +274,7 @@
     return { items, skipped }
   }
 
-  const api = Object.freeze({ referenceBreakdown, judgeScale, checkPlan, generationCount, describePlan, planRequest, parsePlanText, psdOutline, KINDS })
+  const api = Object.freeze({ SWEEPS, referenceBreakdown, judgeScale, checkPlan, generationCount, describePlan, planRequest, parsePlanText, psdOutline, KINDS })
   if (typeof module === 'object' && module.exports) module.exports = api
   root.FoartSetPlan = api
 })(typeof window === 'undefined' ? globalThis : window)

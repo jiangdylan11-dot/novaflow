@@ -40,6 +40,26 @@
   // 自检不过要重拼时，已经生成好的东西不再生成一遍（生成一段要算力和积分）；只有点名「换个种子重做」的那一层才重来。
   const once = (state, key, make) => { const kept = state && (state.made || (state.made = {})); if (!kept) return make(); return kept[key] || (kept[key] = make().catch((error) => { delete kept[key]; throw error })) }
 
+  /**
+   * 让一段不闭合的序列首尾相接：最后 k 张叠回开头（开头几张 = 结尾渐渐变成开头），总数少 k 张。
+   * 生成的「循环」经常并不闭合（最后一张跳回第一张）；重新生成一遍多半还是不闭合，叠一下才是对症的修法。
+   */
+  function closeLoop(frames) {
+    const n = frames.length, k = Math.min(6, Math.floor(n / 3))
+    if (k < 1 || frames.some((f) => f.width !== frames[0].width || f.height !== frames[0].height)) return frames
+    const head = []
+    for (let i = 0; i < k; i++) {
+      const a = frames[n - k + i], b = frames[i], t = (i + 1) / (k + 1), out = new Uint8Array(b.rgba.length)
+      for (let o = 0; o < out.length; o += 4) {
+        const aa = a.rgba[o + 3] * (1 - t), ba = b.rgba[o + 3] * t, alpha = aa + ba
+        if (alpha < 1) continue
+        out[o] = (a.rgba[o] * aa + b.rgba[o] * ba) / alpha; out[o + 1] = (a.rgba[o + 1] * aa + b.rgba[o + 1] * ba) / alpha; out[o + 2] = (a.rgba[o + 2] * aa + b.rgba[o + 2] * ba) / alpha; out[o + 3] = alpha
+      }
+      head.push({ ...b, rgba: out })
+    }
+    return [...head, ...frames.slice(k, n - k)]
+  }
+
   const makers = {
     /** 图标自身：落下回弹 land / 中奖跳动 win / 消除 remove，所有图标是同一个插槽的可换图。 */
     async symbol(item, env, S) {
@@ -59,12 +79,24 @@
     /** 特效：每层一个插槽，同一个动画里一起播；循环层首尾相接，一次性的播完就没。 */
     async effect(item, env, S, state) {
       const p = S.create(item.project), animation = item.project, made = [], missed = []
-      let anchor = null
+      let anchor = null, entered = 0
+      // 编排（参考工程的做法）：循环的几层用同一个周期，才接得上；一次性的几层一层接一层进场（各差 0.12 秒），
+      // 每层自己一根骨骼：进场从小放大，末尾淡出；放射光慢慢转。几层同时从头硬播，看着就是一团乱（本机实跑的观感）。
+      const period = Math.max(0, ...item.layers.filter((l) => l.loop && l.make !== 'sweep').map((l) => l.seconds || 1))
       for (const layer of item.layers) {
         const around = layer.around ? await env.picture(item.psd, layer.around) : null
         anchor = anchor || around
-        const seconds = layer.seconds || (layer.loop ? 1 : 1.3)
+        const seconds = layer.loop && layer.make !== 'sweep' ? period || 1 : layer.seconds || (layer.loop ? 1 : 1.3)
         if (layer.make === 'sweep') {
+          if (!around) continue
+          // 点了方案的（沿轮廓跑的那些）是一圈圈循环的光：2 秒一圈，首尾相接；没点方案 = 一道流光扫一次
+          if (layer.scheme) {
+            const out = await env.sweep(around, { scheme: layer.scheme, frames: 40 }), turn = Math.max(period, 2)
+            const keys = p.sequenceSlot(layer.name, 'root', out.frames, { blend: 'additive', times: out.frames.map((_, i) => i / out.frames.length * turn) })
+            p.attach(animation, layer.name, [...keys, [turn, keys[0][1]]])
+            made.push({ layer, slot: layer.name, loop: false })
+            continue
+          }
           const out = await env.sweep(around)
           const keys = p.sequenceSlot(layer.name, 'root', out.frames, { blend: 'additive', times: spread(out.frames.length, seconds, false).slice(0, -1).map((k) => k[0]) })
           p.attach(animation, layer.name, [...keys, [seconds, null]])
@@ -80,11 +112,19 @@
           catch (error) { if (/已停止/.test(String(error?.message || error))) throw error; if (attempt) missed.push(layer.name + '（' + String(error?.message || error).slice(0, 40) + '）'); else await new Promise((done) => setTimeout(done, typeof env.pause === 'number' ? env.pause : 8000)) }
         }
         if (!out) continue
-        const frames = thin(out.frames, seconds), times = spread(frames.length, seconds, layer.loop)
+        const frames = thin(out.frames, seconds)
         const blend = (state.blend[layer.name]) || layer.blend || out.blend || 'additive'
-        const fixed = state.fade[layer.name] ? frames.map((f) => need('FoartSpineCheck').fadeEdge(f)) : frames
-        const keys = p.sequenceSlot(layer.name, 'root', fixed, { blend, times: times.slice(0, -1).map((k) => k[0]), scale: out.scale || 1, x: out.dx || 0, y: -(out.dy || 0) })
-        p.attach(animation, layer.name, [...keys, [times[times.length - 1][0], layer.loop ? keys[0][1] : null]])
+        const closed = layer.loop && state.close && state.close[layer.name] ? closeLoop(frames) : frames
+        const fixed = state.fade[layer.name] ? closed.map((f) => need('FoartSpineCheck').fadeEdge(f)) : closed
+        const times = spread(fixed.length, seconds, layer.loop)
+        const start = layer.loop ? 0 : 0.12 * entered++
+        p.bone(layer.name)
+        const keys = p.sequenceSlot(layer.name, layer.name, fixed, { blend, times: times.slice(0, -1).map((k) => k[0] + start), scale: out.scale || 1, x: out.dx || 0, y: -(out.dy || 0) })
+        p.attach(animation, layer.name, [...keys, [times[times.length - 1][0] + start, layer.loop ? keys[0][1] : null]])
+        if (!layer.loop) {
+          p.keys(animation, layer.name, 'scale', [[start, 0.72, 0.72], ...p.ease(start, start + 0.18, [0.72, 0.72], [1, 1]).slice(1)])
+          p.color(animation, layer.name, [[start, 'ffffffff'], [start + seconds * 0.7, 'ffffffff'], [start + seconds, 'ffffff00']])
+        } else if (/radia|sunburst|(?:^|_)rays?(?:_|$)/i.test(layer.name)) p.keys(animation, layer.name, 'rotate', [[0, 0], [seconds / 2, -180], [seconds, -360]])
         made.push({ layer, slot: layer.name, loop: layer.loop })
       }
       if (!made.length) throw new Error(missed.length ? '每一层都没生成出来：' + missed[0] : '没有可做的层')
@@ -92,7 +132,13 @@
     },
     /** 图上的扫光：一个叠加插槽，扫一次停一会儿，循环用。 */
     async sweep(item, env, S) {
-      const p = S.create(item.project), picture = await env.picture(item.psd, item.source[0]), out = await env.sweep(picture)
+      const p = S.create(item.project), picture = await env.picture(item.psd, item.source[0]), scheme = ((item.layers || []).find((l) => l.scheme) || {}).scheme
+      if (scheme) {                                                        // 点了方案：沿轮廓一圈圈转的光，2 秒一圈
+        const out = await env.sweep(picture, { scheme, frames: 40 }), keys = p.sequenceSlot('sweep', 'root', out.frames, { blend: 'additive', times: out.frames.map((_, i) => i / out.frames.length * 2) })
+        p.attach('sweep', 'sweep', [...keys, [2, keys[0][1]]])
+        return { project: p, loops: {}, cutouts: [], anchor: picture }
+      }
+      const out = await env.sweep(picture)
       const keys = p.sequenceSlot('sweep', 'root', out.frames, { blend: 'additive', fps: 30 })
       p.attach('sweep', 'sweep', [...keys, [out.frames.length / 30, null], [2, null]])
       return { project: p, loops: {}, cutouts: [], anchor: picture }
@@ -153,6 +199,11 @@
         let name = layer.name; while (used.has(name)) name += '_fx'; used.add(name)
         if (layer.make === 'sweep') {
           if (!on) continue
+          if (layer.scheme) {                                              // 点了方案：沿轮廓的光，跟着 loop 一圈圈转
+            const out = await env.sweep(on.picture, { scheme: layer.scheme, frames: 40 }), keys = p.sequenceSlot(name, bone, out.frames, { blend: 'additive', times: out.frames.map((_, i) => i / out.frames.length * L) })
+            p.attach('loop', name, [...keys, [L, keys[0][1]]]); p.place(name, { above: on.slot })
+            continue
+          }
           const out = await env.sweep(on.picture), keys = p.sequenceSlot(name, bone, out.frames, { blend: 'additive', fps: 30 })
           p.attach('loop', name, [...keys, [out.frames.length / 30, null]])
           p.place(name, { above: on.slot })
@@ -212,6 +263,7 @@
         if (issue.fix === 'fade-edge' && slot && !state.fade[slot]) { state.fade[slot] = true; changed = true; fixes.push(slot + ' ' + SAY[issue.kind] + '，已往边上淡出') }
         else if (issue.fix === 'normal-blend') {
           for (const s of built.project.json().slots) if ((s.blend || 'normal') !== 'normal' && !state.blend[s.name]) { state.blend[s.name] = 'normal'; changed = true; fixes.push(s.name + ' ' + SAY[issue.kind] + '，已改成正常混合') }
+        } else if (issue.kind === 'loop-pumps' && slot && !state.close[slot]) { state.close[slot] = true; changed = true; fixes.push(slot + ' 循环首尾接不上，已把结尾叠回开头')
         } else if (issue.fix === 'regenerate' && slot && !(state.retry[slot] > 0)) { state.retry[slot] = 1; changed = true; fixes.push(slot + ' ' + SAY[issue.kind] + '，已换一个种子重做') }
       }
       if (!changed) return { built, fixes, issues: [...lost, ...found.issues.map((i) => (SAY[i.kind] || i.kind) + '：' + i.where)] }
@@ -243,7 +295,7 @@
       options.onItem?.({ index, total: items.length, item, stage: 'start' })
       say('（' + (index + 1) + ' / ' + items.length + '）正在做：' + item.name)
       try {
-        const state = { fade: {}, blend: {}, retry: {}, cell: cellOf }
+        const state = { fade: {}, blend: {}, retry: {}, close: {}, cell: cellOf }
         const { built, fixes, issues } = await buildChecked(item, env, state)
         const files = []
         const result = await built.project.write({ pages: options.pages === 'webp' ? 'webp' : 'png', store: built.store, signal: options.signal, write: async (name, data) => { files.push(name); await env.write(item.project, name, data) } })
@@ -264,7 +316,7 @@
     return lines.join('\n')
   }
 
-  const api = Object.freeze({ run, report, spread, thin, kinds: Object.keys(makers) })
+  const api = Object.freeze({ run, report, spread, thin, closeLoop, kinds: Object.keys(makers) })
   if (typeof module === 'object' && module.exports) module.exports = api
   root.FoartSetRunner = api
 })(typeof window === 'undefined' ? globalThis : window)

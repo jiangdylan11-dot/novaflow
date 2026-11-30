@@ -116,3 +116,30 @@ test('a character painted on several layers is animated as one picture', async (
   const result = await R.run(P.checkPlan(P.parsePlanText('character | green | 绿角色 | main.psd | BG/char/green; BG/char/green2 | A sip 2 loop: the green character sips its drink')).items, env)
   assert.deepEqual(result.failed, []); assert.deepEqual(asked, [['BG/char/green', 'BG/char/green2']])
 })
+
+// 2026-11-30: light that hugs an existing icon / button / title is computed from that picture's own outline by the
+// 特效扫光 schemes (clean, on the shape) instead of being generated (a blob over the icon).
+test('S with a named scheme makes a looping outline light from the picture itself, in effects, popups and sweep items', async () => {
+  const sweeps = [], files = new Map()
+  const env = { picture: async (psd, path) => flat(60, 60, [200, 80, 120, 255], { path }), screen: async () => null,
+    sweep: async (picture, options = {}) => { sweeps.push([picture.path, options.scheme || 'base']); return { frames: Array.from({ length: options.frames || 12 }, () => disc(60)) } },
+    effect: async () => ({ frames: Array.from({ length: 15 }, () => disc(64)), blend: 'additive' }), clip: async () => ({ frames: [flat(8, 8, [1, 1, 1, 255])] }),
+    write: async (project, name, data) => { files.set(project + '/' + name, data) } }
+  const plan = P.parsePlanText([
+    'effect | icon_win | 图标中奖 | main.psd | - | S rim edge-stardust @icon/H1/H1 ; S ripple edge-ripple @icon/H1/H1 ; G dust once 1: sugar grain sparkles drift outward',
+    'sweep | buy_light | 购买按钮常亮 | main.psd | btn/buy | S glow edge-aurora @btn/buy',
+    'sweep | title_light | 标题扫光 | main.psd | title | S shine @title',
+  ].join('\n'))
+  assert.deepEqual(plan.items[0].layers.slice(0, 2).map((l) => [l.name, l.scheme, l.around]), [['rim', 'edge-stardust', 'icon/H1/H1'], ['ripple', 'edge-ripple', 'icon/H1/H1']])
+  const checked = P.checkPlan(plan); assert.deepEqual(checked.problems, [])
+  const result = await R.run(checked.items, env)
+  assert.deepEqual(result.failed, [])
+  assert.deepEqual(sweeps, [['icon/H1/H1', 'edge-stardust'], ['icon/H1/H1', 'edge-ripple'], ['btn/buy', 'edge-aurora'], ['title', 'base']])
+  const win = JSON.parse(files.get('icon_win/icon_win.json')).animations.icon_win.slots
+  assert.equal(win.rim.attachment.length, 41); assert.equal(win.rim.attachment.at(-1).time, 2); assert.equal(win.rim.attachment.at(-1).name, win.rim.attachment[0].name)   // 40 pictures, 2 s a turn, closed
+  const buy = JSON.parse(files.get('buy_light/buy_light.json')).animations.sweep.slots.sweep.attachment
+  assert.equal(buy.at(-1).name, buy[0].name)
+  const title = JSON.parse(files.get('title_light/title_light.json')).animations.sweep.slots.sweep.attachment
+  assert.equal(title.at(-1).name, null)                                   // no scheme named: one pass, as before
+  assert.ok(P.planRequest({}).includes('edge-stardust=星尘拖尾') && P.planRequest({}).includes('一律用 S'))
+})

@@ -112,7 +112,7 @@
     }
     async function sweep(pic, options = {}) {
       const L = await sweepCore()
-      const made = L.generateSweepSequence(new Uint8ClampedArray(pic.rgba.buffer, pic.rgba.byteOffset, pic.rgba.byteLength), pic.width, pic.height, { scheme: 'base', frames: 20, colorMode: 'white', blend: 'add', angle: 25, intensity: 0.75, width: 0.4, glow: 0.45, ...options })
+      const made = L.generateSweepSequence(new Uint8ClampedArray(pic.rgba.buffer, pic.rgba.byteOffset, pic.rgba.byteLength), pic.width, pic.height, options.scheme && options.scheme !== 'base' ? { blend: 'add', frames: 40, ...options } : { scheme: 'base', frames: 20, colorMode: 'white', blend: 'add', angle: 25, intensity: 0.75, width: 0.4, glow: 0.45, ...options })
       // the core returns additive light with alpha: as straight-alpha pictures (colour = light / strength, alpha = strength)
       const frames = made.frames.map((f) => {
         const w = f.w || made.w, h = f.h || made.h, out = new Uint8Array(w * h * 4)

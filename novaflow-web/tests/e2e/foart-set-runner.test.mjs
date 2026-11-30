@@ -139,3 +139,38 @@ test('a layer that cannot be generated is tried once more, then left out; the ot
   const none = fakeEnv({ pause: 0, effect: async () => { throw new Error('生成失败') } })
   assert.match((await R.run(list, none.env)).failed[0].reason, /每一层都没生成出来/)
 })
+
+// 2026-11-30 Dylan: "不是简单能出一个东西，但是毫无美感". Layers all starting together read as a mess; the reference
+// staggers them, pops each in, fades it out, shares one loop period and turns the ray layer.
+test('layers are staged: one-shots enter one after another with a pop and a fade, loops share one period, rays turn', async () => {
+  const { env, files } = fakeEnv({ effect: async (request) => ({ frames: Array.from({ length: 16 }, (_, i) => disc(64, request.loop ? 0.6 + 0.2 * Math.sin(i / 16 * Math.PI * 2) : 0.8)), blend: 'additive' }) })
+  const list = P.checkPlan(P.parsePlanText([
+    'effect | clear | 消除 | - | - | G base once 0.8: a swirl patterned tile lights up ; G dust once 1: sugar grains burst outward ; G shards once 1: jelly shards scatter',
+    'effect | win | 中奖 | - | - | G flow loop 1.5: light flows along the outline ; G radiate loop 2.5: slow radial rays behind ; G spark loop 1: tiny sparks twinkle',
+  ].join('\n'))).items
+  const result = await R.run(list, env)
+  assert.deepEqual(result.failed, [])
+  const clear = JSON.parse(files.get('clear/clear.json')), a = clear.animations.clear
+  assert.deepEqual(clear.slots.map((s) => [s.name, s.bone]), [['base', 'base'], ['dust', 'dust'], ['shards', 'shards']])
+  assert.deepEqual(['base', 'dust', 'shards'].map((n) => a.slots[n].attachment[0].time || 0), [0, 0.12, 0.24])       // one after another
+  assert.deepEqual([a.bones.dust.scale[0], a.bones.dust.scale.at(-1)], [{ time: 0.12, x: 0.72, y: 0.72 }, { time: 0.3, x: 1, y: 1 }])
+  assert.deepEqual(a.slots.dust.rgba.map((k) => [k.time, k.color]), [[0.12, 'ffffffff'], [0.82, 'ffffffff'], [1.12, 'ffffff00']])
+  const win = JSON.parse(files.get('win/win.json')).animations.win
+  for (const n of ['flow', 'radiate', 'spark']) { const keys = win.slots[n].attachment; assert.equal(keys.at(-1).time, 2.5); assert.equal(keys.at(-1).name, keys[0].name) }
+  assert.deepEqual(win.bones.radiate.rotate.map((k) => [k.time || 0, k.value || 0]), [[0, 0], [1.25, -180], [2.5, -360]])
+  assert.ok(!win.bones.flow && !win.bones.spark)
+})
+
+// Generated "loops" often do not close (the last picture jumps back to the first); another seed does not cure that.
+test('a loop that does not close gets its tail folded over its head, without generating again', async () => {
+  const ramp = Array.from({ length: 18 }, (_, i) => disc(64, 0.3 + 0.03 * i))            // grows steadily: last and first differ
+  const folded = R.closeLoop(ramp)
+  assert.equal(folded.length, 12)
+  const light = (f) => { let s = 0; for (let o = 3; o < f.rgba.length; o += 4) s += f.rgba[o]; return s }
+  assert.ok(Math.abs(light(folded[0]) - light(ramp[12])) < Math.abs(light(ramp[0]) - light(ramp[17])) * 0.3)   // the new first picture sits next to the old tail
+  assert.ok(Math.abs(light(folded[5]) - light(ramp[5])) < light(ramp[5]) * 0.4)                                 // and has turned into the head by the end of the fold
+  const { env, calls } = fakeEnv({ effect: async (request) => { calls.effect.push(request); return { frames: ramp, blend: 'additive' } } })
+  const result = await R.run(P.checkPlan(P.parsePlanText('effect | glow | 常亮 | - | - | G halo loop 1.2: a soft halo, a steady loop')).items, env)
+  assert.match(result.done[0].fixes.join(), /halo 循环首尾接不上，已把结尾叠回开头/)
+  assert.equal(calls.effect.length, 1); assert.deepEqual(result.done[0].issues, [])
+})
