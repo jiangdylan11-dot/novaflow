@@ -110,10 +110,26 @@
     if (plan.items.length > 60) problems.push('一张清单最多 60 项，现在 ' + plan.items.length + ' 项')
     const ids = new Set(), projects = new Set()
     const hasLayer = (psd, path) => { const list = (known.psds || {})[psd]; return !list || list.includes(path) }
+    // 模型抄路径常有出入（组名后面带 /、斜杠两边多空格、带上「（隐）」）：对得上的换成 PSD 里真正的写法
+    const loose = (text) => String(text).replace(/\s*\/\s*/g, '/').replace(/\/+$/, '').trim().toLowerCase()
+    const real = (psd, path) => {
+      const bare = String(path).replace(/（隐）$/, ''), list = (known.psds || {})[psd]
+      if (!list) return bare.replace(/\s*\/+\s*$/, '')
+      if (list.includes(bare)) return bare
+      const want = loose(bare)
+      return list.find((p) => loose(p) === want) || bare
+    }
+    // 组的下一级（PSD 里从上到下排，这里翻成从下到上 = 先画的在前）
+    const kids = (psd, path) => ((known.psds || {})[psd] || []).filter((p) => p.startsWith(path + '/') && !p.slice(path.length + 1).includes('/')).reverse()
+    const word = (text, fallback) => String(text || '').trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(?=\d)/, 'n') || fallback
     for (const [index, raw] of plan.items.slice(0, 60).entries()) {
       const at = '第 ' + (index + 1) + ' 项' + (raw && raw.name ? '「' + raw.name + '」' : '')
       if (!raw || typeof raw !== 'object') { problems.push(at + '不是一项'); continue }
       const item = { id: String(raw.id || 'item' + (index + 1)), name: String(raw.name || '').trim(), project: String(raw.project || '').trim(), kind: String(raw.kind || ''), psd: raw.psd ? String(raw.psd) : '', source: raw.source ? [].concat(raw.source).map(String) : [], notes: String(raw.notes || '') }
+      item.source = item.source.map((path) => real(item.psd, path))
+      // 弹窗 / 转场只写了一个组：拆成组里的每一层，各自一根骨骼
+      const group = ['popup', 'transition'].includes(item.kind) && item.source.length === 1 ? item.source[0] : ''
+      if (group && kids(item.psd, group).length) item.source = kids(item.psd, group)
       if (!item.name) problems.push(at + '没有名字')
       if (!/^[a-z][a-z0-9_]{1,39}$/.test(item.project)) problems.push(at + '的工程名要用小写英文、数字、下划线：' + item.project)
       if (ids.has(item.id)) problems.push(at + '的 id 重复'); ids.add(item.id)
@@ -122,7 +138,7 @@
       for (const path of item.source) if (item.psd && !hasLayer(item.psd, path)) problems.push(at + '要用的图层不在 ' + item.psd + ' 里：' + path)
       if (['symbol', 'popup', 'scene', 'sweep'].includes(item.kind) && !item.source.length) problems.push(at + '没有说用 PSD 里的哪个图层 / 组')
       item.layers = (Array.isArray(raw.layers) ? raw.layers : []).map((layer, i) => {
-        const l = { name: String(layer.name || 'layer' + (i + 1)), make: String(layer.make || 'generate'), description: String(layer.description || '').trim(), loop: Boolean(layer.loop), seconds: Number(layer.seconds) || 0, blend: layer.blend ? String(layer.blend) : '', around: layer.around ? String(layer.around) : '' }
+        const l = { name: word(layer.name, 'layer' + (i + 1)), make: String(layer.make || 'generate'), description: String(layer.description || '').trim(), loop: Boolean(layer.loop), seconds: Math.min(10, Math.max(0, Number(layer.seconds) || 0)), blend: layer.blend ? String(layer.blend) : '', around: layer.around ? real(item.psd, String(layer.around)) : '' }
         if (!LAYER_MAKE.includes(l.make)) problems.push(at + '第 ' + (i + 1) + ' 层的做法不认识：' + l.make)
         if (l.make === 'generate') {
           if (!l.description) problems.push(at + '第 ' + (i + 1) + ' 层没有写要生成什么')
@@ -131,17 +147,20 @@
         }
         if (l.blend && !['normal', 'additive', 'screen'].includes(l.blend)) problems.push(at + '第 ' + (i + 1) + ' 层的混合模式不认识：' + l.blend)
         if (l.around && item.psd && !hasLayer(item.psd, l.around)) problems.push(at + '第 ' + (i + 1) + ' 层围着的图层不在 PSD 里：' + l.around)
-        if (l.seconds < 0 || l.seconds > 10) problems.push(at + '第 ' + (i + 1) + ' 层的时长要在 10 秒以内')
         return l
       })
       item.actions = (Array.isArray(raw.actions) ? raw.actions : []).map((action, i) => {
-        const a = { name: String(action.name || '').trim(), description: String(action.description || '').trim(), seconds: Number(action.seconds) || 3, loop: Boolean(action.loop), on: action.on ? String(action.on) : '' }
+        const a = { name: word(action.name, ''), description: String(action.description || '').trim(), seconds: Math.min(6, Math.max(1, Number(action.seconds) || 3)), loop: Boolean(action.loop), on: action.on ? real(item.psd, String(action.on)) : '' }
         if (!/^[a-z][a-z0-9_]{0,30}$/.test(a.name)) problems.push(at + '第 ' + (i + 1) + ' 个动作的名字要用小写英文：' + a.name)
         if (!a.description || CHINESE.test(a.description)) problems.push(at + '第 ' + (i + 1) + ' 个动作的描述要写英文')
-        if (['popup', 'transition'].includes(item.kind) && !item.source.includes(a.on)) problems.push(at + '第 ' + (i + 1) + ' 个动作没有说是弹窗里的哪一层在动（@图层路径，要在这一项的图层里）')
-        if (a.seconds < 1 || a.seconds > 6) problems.push(at + '第 ' + (i + 1) + ' 个动作的时长要在 1～6 秒')
         return a
       })
+      // 弹窗的进场 / 循环 / 退场是自动做的：没有落在弹窗某一层上的「动作」（模型常把进退场写成动作）不算数
+      if (['popup', 'transition'].includes(item.kind)) item.actions = item.actions.filter((action) => item.source.includes(action.on))
+      // 图标、扫光、纯特效这几种做法里没有「角色动作」这一步：写了也不做，不算进要生成的视频数
+      if (['symbol', 'sweep', 'effect'].includes(item.kind)) item.actions = []
+      // 场景里的图层自己会缓动：给已有图层再「生成」一遍的层不要
+      if (item.kind === 'scene') item.layers = item.layers.filter((layer) => !(layer.make === 'generate' && item.source.includes(layer.around)))
       item.animations = (Array.isArray(raw.animations) ? raw.animations : []).map(String)
       if (item.kind === 'effect' && !item.layers.length) problems.push(at + '是特效，但一层都没有')
       if (item.kind === 'character' && !item.actions.length) problems.push(at + '是角色动作，但没有写动作')
@@ -174,17 +193,20 @@
     '每行：做法 | 工程名 | 中文名 | PSD 文件名 | 图层或组的路径（多个用 ; 隔开，没有写 -） | 内容',
     '做法只有：symbol（图标自身动作）、effect（生成的特效层）、character（角色动作）、popup（弹窗整体动画）、scene（场景）、sweep（图上的扫光）、transition（转场）。',
     '工程名：小写英文、数字、下划线。图层路径必须照抄下面 PSD 说明里的名字，用 / 连接组和图层。',
-    '内容里的每一段用 ; 隔开，三种写法：',
-    '  G 层名 loop|once 秒数: 英文描述 @围着的图层路径      生成一层特效（@ 可省略 = 通用，不带图）',
+    '内容里的每一段用 ; 隔开，三种写法（照这个顺序写，不要加别的字）：',
+    '  G 层名 loop|once 秒数: 英文描述 @围着的图层路径      新生成一层特效（@ 可省略 = 通用，不带图）',
     '  S 层名 @图层路径                                      这张图上的扫光',
-    '  A 动作名 秒数 loop|once: 英文描述 @图层路径            角色的一个动作（动作名小写英文；popup 里必须写 @ 是哪一层在动）',
+    '  A 动作名 秒数 loop|once: 英文描述 @图层路径            角色的一个动作（1～6 秒；popup 里必须写 @ 是哪一层在动）',
+    '层名、动作名用小写英文和下划线。没有内容写 -。',
     '要求：',
     '1. 文档里「动画」「特效」两部分的每一条都要有对应的项；文档没写清表现的由你设计。',
     '2. 有参考工程时照它的做法：它的同类特效有几层，这里也做几层，每层画不同的东西（底框纹样、光帘、粒子、火焰、光环…），并带这款游戏自己的图案元素。不要每个都只是一圈描边光。',
     '3. 图标消除只做一个通用的 effect，所有图标共用。',
-    '4. 大奖、总结算、转场这类弹窗用 popup：整体进场、循环、退场；里面的角色要动就加 A 动作并写 @角色那一层，金币、彩带等加 G 层，标题上的光加 S 层。',
-    '5. 英文描述只写要画什么（形状、材质、颜色、怎么动），不写「不要什么」；循环的写 a steady loop，一次性的写 once, then fades。',
-    '6. symbol 写出所有图标图层；character / scene 写角色所在的组；按钮类的常亮提示用 sweep。',
+    '4. 一个弹窗（大奖、总结算）或转场只写一项 popup / transition：图层路径写它那个组；进场、循环、退场软件自动做，不要写成 A。它里面的角色要动，就在这一项里加 A 并 @角色那一层；要金币雨、彩带，在这一项里加 G；标题的光加 S @标题那一层。不要把弹窗里的角色、金币、底光、标题另开成别的项。',
+    '5. G 只用来生成 PSD 里没有的新特效。PSD 里已经画好的图层（底光、水流、漂浮物、气泡）不要用 G 重画：要它们缓慢浮动就列进 scene 项的图层路径里，软件自动让它们动。',
+    '6. 英文描述只写要画什么（形状、材质、颜色、怎么动），不写「不要什么」；循环的写 a steady loop，一次性的写 once, then fades。',
+    '7. symbol 写出所有图标图层，一项就够；character 的图层路径写这个角色的所有图层，同一个角色的几个动作写在同一项里（多个 A）；按钮类的常亮提示用 sweep。',
+    '8. 回答有长度上限，写超了整张清单作废：一次最多 12 项，每段英文描述不超过 30 个单词。',
   ].join('\n')
   /** PSD 的图层路径清单（给模型照抄用）：组后面带 /，隐藏的标（隐）；太长就先丢最深的层。doc = FoartPsd.read 的结果。 */
   function psdOutline(doc, limit = 1500) {
@@ -197,10 +219,10 @@
     return ''
   }
   /**
-   * 给模型的一条消息（≤ limit 字）。psds 里每个给 doc（FoartPsd 文档）或 summary（现成文字）。parts：{ request（用户原话）, doc（文档文字）, psds:[{ name, summary }], reference（逐层拆解文字）, scale }
+   * 给模型的一条消息（≤ limit 字）。psds 里每个给 doc（FoartPsd 文档）或 summary（现成文字）。part = 分批写时这一批的范围（一句话）。parts：{ request（用户原话）, doc（文档文字）, psds:[{ name, summary }], reference（逐层拆解文字）, scale }
    */
-  function planRequest({ request = '', doc = '', psds = [], reference = '', scale = null } = {}, limit = 11800) {
-    const head = RULES + '\n\n用户的话：' + String(request).slice(0, 300) + (scale ? '\n输出倍率：PSD ÷ ' + scale.divide : '')
+  function planRequest({ request = '', doc = '', psds = [], reference = '', scale = null, part = '' } = {}, limit = 11800) {
+    const head = RULES + '\n\n用户的话：' + String(request).slice(0, 300) + (scale ? '\n输出倍率：PSD ÷ ' + scale.divide : '') + (part ? '\n' + part : '')
     const ref = reference ? '\n\n【参考工程，逐层】\n' + String(reference).slice(0, 2200) : ''
     let room = limit - head.length - ref.length - 40
     const docText = '\n\n【需求文档】\n' + String(doc).slice(0, Math.max(1500, Math.min(5000, room - 2500)))
@@ -219,11 +241,22 @@
       if (cells.length < 6 || !KINDS.includes(cells[0].toLowerCase())) { if (cells.length >= 3) skipped.push(line.slice(0, 80)); continue }
       const [kind, project, name, psd, source] = cells, body = cells.slice(5).join('|')
       const item = { id: 'item' + (items.length + 1), kind: kind.toLowerCase(), project, name, psd: /^[-—无]?$/.test(psd) ? '' : psd, source: /^[-—无]?$/.test(source) ? [] : source.split(/[;；]/).map((s) => s.trim()).filter(Boolean), layers: [], actions: [] }
-      for (const part of body.split(/[;；]/).map((s) => s.trim()).filter(Boolean)) {
+      // 一段从 G / S / A 开头；描述里自己带的分号不算分段（线上实测：「green girl drinks juice; blue boy jumps」被切掉了后半句）
+      for (const part of body.split(/[;；]\s*(?=[GSA]\s)/).map((s) => s.trim().replace(/[;；]+$/, '')).filter(Boolean)) {
         let m
-        if ((m = /^G\s+(\S+)\s+(loop|once)\s+(\d+(?:\.\d+)?)\s*[:：]\s*(.+?)(?:\s*@\s*(.+))?$/i.exec(part))) item.layers.push({ name: m[1], make: 'generate', loop: m[2].toLowerCase() === 'loop', seconds: Number(m[3]), description: m[4].trim(), around: (m[5] || '').trim() })
-        else if ((m = /^S\s+(\S+)\s*@\s*(.+)$/i.exec(part))) item.layers.push({ name: m[1], make: 'sweep', around: m[2].trim() })
-        else if ((m = /^A\s+(\S+)\s+(\d+(?:\.\d+)?)\s+(loop|once)\s*[:：]\s*(.+?)(?:\s*@\s*(.+))?$/i.exec(part))) item.actions.push({ name: m[1], seconds: Number(m[2]), loop: m[3].toLowerCase() === 'loop', description: m[4].trim(), on: (m[5] || '').trim() })
+        // 线上实测：模型会把秒数和 loop/once 写反、秒数带 s、漏秒数、层名带空格、@通用，所以这里宽着读
+        const cut = /^([GAS])\s+(.+?)\s*(?:[:：]\s*(.+))?$/i.exec(part)
+        const kind = cut ? cut[1].toUpperCase() : ''
+        let head = cut ? cut[2] : '', body = cut && cut[3] ? cut[3] : '', on = ''
+        const at = (kind && (body || head)).lastIndexOf('@')
+        if (kind && at >= 0) { on = (body || head).slice(at + 1).trim(); if (body) body = body.slice(0, at).trim(); else head = head.slice(0, at).trim() }
+        if (/^(?:-|无|通用|generic|none)$/i.test(on)) on = ''
+        const words = head.split(/\s+/).filter(Boolean)
+        const loopWord = words.find((w) => /^(?:loop|once)$/i.test(w)), secondsWord = words.find((w) => /^\d+(?:\.\d+)?s?$/i.test(w))
+        const name = words.filter((w) => w !== loopWord && w !== secondsWord).join('_')
+        if (kind === 'G' && body && name) item.layers.push({ name, make: 'generate', loop: /^loop$/i.test(loopWord || ''), seconds: parseFloat(secondsWord) || 0, description: body, around: on })
+        else if (kind === 'S' && on && name) item.layers.push({ name, make: 'sweep', around: on })
+        else if (kind === 'A' && body && name) item.actions.push({ name, seconds: parseFloat(secondsWord) || 3, loop: /^loop$/i.test(loopWord || ''), description: body, on })
         else if (part !== '-') item.notes = ((item.notes || '') + ' ' + part).trim()
       }
       items.push(item)

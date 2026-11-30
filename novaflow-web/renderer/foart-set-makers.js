@@ -56,6 +56,7 @@
     const k = 1 / (Number(divide) || 1), cache = new Map()
     const docOf = (name) => { const doc = psds[name] || (Object.keys(psds).length === 1 ? Object.values(psds)[0] : null); if (!doc) throw new Error('没有这个 PSD：' + name); return doc }
     async function picture(psd, path) {
+      if (Array.isArray(path)) return path.length === 1 ? picture(psd, path[0]) : together(psd, path)
       const key = psd + '\n' + path
       if (cache.has(key)) return cache.get(key)
       const P = need('FoartPsd', 'PSD 读取'), doc = docOf(psd), found = P.find(doc, path)
@@ -64,6 +65,30 @@
       const out = { ...pic, cx: (drawn.left + drawn.canvas.width / 2) * k, cy: (drawn.top + drawn.canvas.height / 2) * k, psd, path }
       cache.set(key, out)
       return out
+    }
+    /** 几个图层合成一张（一个角色画在好几层上）：按 PSD 里的上下次序叠，框 = 它们合起来的范围。 */
+    async function together(psd, paths) {
+      const key = psd + '\n' + paths.join('\n')
+      if (cache.has(key)) return cache.get(key)
+      const P = need('FoartPsd', 'PSD 读取'), doc = docOf(psd), parts = []
+      for (const path of paths) { const found = P.find(doc, path); parts.push({ picture: await picture(psd, path), depth: found.length ? doc.layers.indexOf(found[0]) : 0 }) }
+      parts.sort((a, b) => b.depth - a.depth)                                             // PSD 从上到下排：排在后面的先画
+      const x0 = Math.floor(Math.min(...parts.map((q) => q.picture.cx - q.picture.width / 2))), y0 = Math.floor(Math.min(...parts.map((q) => q.picture.cy - q.picture.height / 2)))
+      const width = Math.ceil(Math.max(...parts.map((q) => q.picture.cx + q.picture.width / 2))) - x0, height = Math.ceil(Math.max(...parts.map((q) => q.picture.cy + q.picture.height / 2))) - y0
+      const rgba = new Uint8Array(width * height * 4)
+      for (const { picture: q } of parts) {
+        const ox = Math.round(q.cx - q.width / 2) - x0, oy = Math.round(q.cy - q.height / 2) - y0
+        for (let y = 0; y < q.height; y++) for (let x = 0; x < q.width; x++) {
+          const s = (y * q.width + x) * 4, a = q.rgba[s + 3] / 255
+          if (!a || x + ox < 0 || y + oy < 0 || x + ox >= width || y + oy >= height) continue
+          const d = ((y + oy) * width + x + ox) * 4, under = rgba[d + 3] / 255, out = a + under * (1 - a)
+          for (let c = 0; c < 3; c++) rgba[d + c] = Math.round((q.rgba[s + c] * a + rgba[d + c] * under * (1 - a)) / out)
+          rgba[d + 3] = Math.round(out * 255)
+        }
+      }
+      const made = { rgba, width, height, cx: x0 + width / 2, cy: y0 + height / 2, psd, path: paths[0] }
+      cache.set(key, made)
+      return made
     }
     let screenCache
     async function screen() {

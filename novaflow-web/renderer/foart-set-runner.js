@@ -92,7 +92,7 @@
     },
     /** 角色动作：每个动作一段抠好的序列，同一个插槽换图；循环动作首尾相接。 */
     async character(item, env, S, state) {
-      const p = S.create(item.project), source = await env.picture(item.psd, item.source[0])
+      const p = S.create(item.project), source = await env.picture(item.psd, item.source.length > 1 ? item.source : item.source[0])   // 一个角色画在几层上：合成一张
       p.bone('chars'); p.slot('chars', 'chars', null)
       const loops = {}, cutouts = []
       for (const action of item.actions) {
@@ -166,7 +166,22 @@
       return { project: p, loops: {}, cutouts, anchor: { cx, cy, width: widest, height: 0 }, store: (region) => { const l = layers.find((x) => x.slot === region); return l && l.picture.width >= widest * 0.8 ? 0.5 : 1 } }
     },
   }
-  makers.scene = makers.character
+  /** 场景：有角色动作的照角色做；否则列出的每一层（水流、漂浮物、气泡）一根骨骼，自己缓慢浮动，4 秒一圈首尾相接。 */
+  makers.scene = async (item, env, S, state) => {
+    if ((item.actions || []).length) return makers.character(item, env, S, state)
+    const p = S.create(item.project), layers = [], used = new Set(), L = 4
+    for (const path of item.source) layers.push({ path, picture: await env.picture(item.psd, path) })
+    const cx = layers.reduce((s, l) => s + l.picture.cx, 0) / layers.length, cy = layers.reduce((s, l) => s + l.picture.cy, 0) / layers.length
+    layers.forEach((l, i) => {
+      let name = (l.path.split('/').pop() || 'layer').replace(/[^A-Za-z0-9_]/g, '_') || 'layer'; while (used.has(name)) name += '_' + i; used.add(name)
+      p.bone(name, { x: l.picture.cx - cx, y: cy - l.picture.cy }); p.slot(name, name, l.picture)
+      const turn = i % 2 ? -1 : 1, band = l.picture.width > l.picture.height * 2          // 横长的（水面、波浪）左右荡，其余上下浮
+      const far = band ? [turn * (6 + 2 * (i % 3)), 0] : [0, turn * (5 + 2 * (i % 3))], near = [-far[0], -far[1]]
+      p.keys('idle', name, 'translate', [...p.ease(0, L / 2, near, far, 'io'), ...p.ease(L / 2, L, far, near, 'io').slice(1)])
+      if (!band) p.keys('idle', name, 'rotate', [[0, -2 * turn], [L / 2, 2 * turn], [L, -2 * turn]])
+    })
+    return { project: p, loops: {}, cutouts: [], anchor: { cx, cy, width: Math.max(...layers.map((l) => l.picture.width)), height: 0 } }
+  }
   makers.transition = makers.popup
 
   // ---- 自检 + 修 ----------------------------------------------------------------------------------------------

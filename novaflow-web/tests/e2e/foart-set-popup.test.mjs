@@ -27,12 +27,13 @@ function fakeEnv() {
   } }
 }
 
-test('the compact line carries which layer an action moves, and a popup action without one is refused', () => {
+test('the compact line carries which layer an action moves; a popup action on no layer is left out', () => {
   const parsed = P.parsePlanText(LINE).items[0]
   assert.deepEqual(parsed.actions.map((a) => [a.name, a.on, a.description]), [['cheer', 'big/char', 'the penguin claps its flippers'], ['bow', 'big/char', 'the penguin bows']])
   assert.equal(P.checkPlan({ items: [parsed] }).ok, true)
-  const bad = P.checkPlan(P.parsePlanText(LINE.replace('flippers @big/char', 'flippers')))
-  assert.match(bad.problems.join('\n'), /第 1 个动作没有说是弹窗里的哪一层在动/)
+  // an action that lands on no layer of the popup (models write the automatic in / loop / out as actions) is left out
+  const loose = P.checkPlan(P.parsePlanText(LINE.replace('flippers @big/char', 'flippers')))
+  assert.equal(loose.ok, true); assert.deepEqual(loose.items[0].actions.map((a) => a.name), ['bow'])
   // a character item needs no layer on its actions
   assert.equal(P.checkPlan(P.parsePlanText('character | main_scene | 角色 | main.psd | BG/char | A idle 3 loop: the penguin sips its drink')).ok, true)
 })
@@ -64,4 +65,54 @@ test('a popup with a moving character, coins, a flash and a title sweep: all in 
   assert.deepEqual(calls.sweep, ['big/title'])
   assert.deepEqual([json.slots.at(-1).bone, json.slots.at(-1).blend], ['title', 'additive'])
   assert.equal(json.animations.loop.slots.shine.attachment.at(-1).name, null)
+})
+
+// What the online model really wrote on 2026-11-30 (live, 2.0.508): seconds and loop/once swapped, an `s` on the seconds,
+// no seconds at all, `@通用`, a group path with a trailing slash and stray spaces, in / loop / out written as actions.
+test('the lines the live model wrote are read as they were meant', () => {
+  const known = { psds: { 'win.psd': ['op 1', 'op 1/big', 'op 1/big/big_wz', 'op 1/big/big_character', 'op 1/big/big_coins', 'op 1/big/big_bgfx2', 'op 1/char 1 ', 'op 1/char 1 /coin'] } }
+  const plan = P.parsePlanText([
+    'effect | icon_explode | 图标消除特效 | - | - | G candy_pop loop 0.5s: pink sugar shards burst outward then fade @通用',
+    'effect | multiplier_explode | 乘数点燃爆炸 | win.psd | op 1/big/big_coins | G fuse 1s once: orange flame trail ignites then bomb bursts @op 1/big/big_coins',
+    'effect | big_win_coins | BIG WIN金币 | win.psd | - | G coin_burst loop: golden candy coins spray upward and scatter down',
+    'popup | big_win_popup | BIG WIN弹窗 | win.psd | op 1/big/ | A popup_enter 0.6 once: panel rises from below @op 1/big; A cheer 1.2s loop: the girl drinks juice; the boy waves joyfully @op 1/big/big_character; S title glint loop: glossy highlight sweeps across the title @op 1/big/big_wz',
+    'character | total_char | 角色 | win.psd | op 1/char 1 / | A Char1 Cheer 9 loop: green character sips drink @op 1/char 1 /',
+  ].join('\n'))
+  const checked = P.checkPlan(plan, known)
+  assert.deepEqual(checked.problems, [])
+  const [pop, fuse, coins, popup, char] = checked.items
+  assert.deepEqual(pop.layers[0], { name: 'candy_pop', make: 'generate', description: 'pink sugar shards burst outward then fade', loop: true, seconds: 0.5, blend: '', around: '' })
+  assert.deepEqual([fuse.layers[0].loop, fuse.layers[0].seconds, fuse.layers[0].around], [false, 1, 'op 1/big/big_coins'])
+  assert.deepEqual([coins.layers[0].loop, coins.layers[0].seconds], [true, 0])
+  // the popup's one group becomes its layers, bottom first; only the action on a layer stays, clamped to 1 s
+  assert.deepEqual(popup.source, ['op 1/big/big_bgfx2', 'op 1/big/big_coins', 'op 1/big/big_character', 'op 1/big/big_wz'])
+  assert.deepEqual(popup.actions.map((a) => [a.name, a.seconds, a.loop, a.on]), [['cheer', 1.2, true, 'op 1/big/big_character']])
+  assert.equal(popup.actions[0].description, 'the girl drinks juice; the boy waves joyfully')     // a semicolon inside a description is not a new part
+  assert.deepEqual(popup.layers, [{ name: 'title_glint', make: 'sweep', description: '', loop: false, seconds: 0, blend: '', around: 'op 1/big/big_wz' }])
+  // the group really named "char 1 " (trailing space) is found from "op 1/char 1 /"; names are made usable; 9 s becomes 6
+  assert.deepEqual([char.source, char.actions[0].name, char.actions[0].seconds], [['op 1/char 1 '], 'char1_cheer', 6])
+})
+
+test('a scene of painted layers drifts on its own: one bone a layer, a 4 s closed loop, nothing generated', async () => {
+  const files = new Map(), calls = []
+  const env = { picture: async (psd, path) => flat(path.includes('wave') ? 300 : 60, 60, [120, 160, 250, 255], { cx: 200, cy: path.includes('wave') ? 300 : 120, path }), screen: async () => null,
+    effect: async () => { calls.push('effect'); return { frames: [disc(32)] } }, clip: async () => { calls.push('clip'); return { frames: [flat(8, 8, [1, 1, 1, 255])] } },
+    write: async (project, name, data) => { files.set(project + '/' + name, data) } }
+  const checked = P.checkPlan(P.parsePlanText('scene | fs_bg | 免费背景 | free.psd | BG/wave/wave1; BG/BG_fruit/BG_fruit1 | G wave1 3 loop: translucent blue water wave undulates slowly @BG/wave/wave1'))
+  assert.deepEqual(checked.items[0].layers, [])                                  // re-drawing a painted layer is not generation
+  const result = await R.run(checked.items, env)
+  assert.deepEqual(result.failed, []); assert.deepEqual(calls, [])
+  const json = JSON.parse(files.get('fs_bg/fs_bg.json')), idle = json.animations.idle.bones
+  assert.deepEqual(json.slots.map((s) => s.name), ['wave1', 'BG_fruit1'])
+  const wave = idle.wave1.translate, fruit = idle.BG_fruit1.translate
+  assert.deepEqual([wave[0].x, wave.at(-1).x, wave.at(-1).time, wave[0].y || 0], [-6, -6, 4, 0])      // the wide band sways sideways and closes
+  assert.deepEqual([fruit[0].y, fruit.at(-1).y, fruit[0].x || 0], [7, 7, 0])                              // the small one floats up and down
+  assert.ok(idle.BG_fruit1.rotate && !idle.wave1.rotate)
+})
+
+test('a character painted on several layers is animated as one picture', async () => {
+  const asked = [], env = { picture: async (psd, path) => { asked.push(path); return flat(50, 40, [1, 2, 3, 255]) }, screen: async () => null, write: async () => {},
+    clip: async (request) => ({ frames: Array.from({ length: 15 }, () => flat(50, 40, [150, 220, 150, 255])), fps: 15 }) }
+  const result = await R.run(P.checkPlan(P.parsePlanText('character | green | 绿角色 | main.psd | BG/char/green; BG/char/green2 | A sip 2 loop: the green character sips its drink')).items, env)
+  assert.deepEqual(result.failed, []); assert.deepEqual(asked, [['BG/char/green', 'BG/char/green2']])
 })

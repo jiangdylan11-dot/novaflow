@@ -46,13 +46,26 @@
     }
     async function plan() {
       const { docs, psds, reference, scale } = job
-      const request = P().planRequest({ request: job.request, doc: docs.map((d) => String(d.summary).replace(/^Word 文档[^\n]*\n/, '')).join('\n'), reference,
-        psds: psds.map((p) => ({ name: p.name, doc: p.psd, width: p.psd.width, height: p.psd.height })), scale })
+      const docText = docs.map((d) => String(d.summary).replace(/^Word 文档[^\n]*\n/, '')).join('\n')
+      // 一个 PSD 问一次：模型一次回答只有两千来个 token，整份文档的清单一次写不完（线上实测：超长的回答整条作废）。
+      // 每次只带这一个 PSD 的图层，并告诉它前面已经排了哪些工程，不重复。
+      const parsed = { items: [], skipped: [] }, errors = []
       host.busy(true)
-      let reply
-      try { reply = await host.ask(request) } catch (error) { host.busy(false); return finish('清单没有写出来：' + String(error?.message || error) + '。没有开始制作。') }
+      for (const [index, one] of psds.entries()) {
+        const part = psds.length < 2 ? '' : '这次只写用到「' + one.name + '」的项（共 ' + psds.length + ' 个 PSD，这是第 ' + (index + 1) + ' 个）。' +
+          (index ? '不用 PSD 的通用项前面已经写过，这次不写。' : '不用 PSD 的通用项（如图标消除）也写在这次。') +
+          (parsed.items.length ? '已经排好的工程名，不要重复：' + parsed.items.map((item) => item.project).join('、') : '')
+        if (psds.length > 1) host.progress?.('正在排清单（' + (index + 1) + ' / ' + psds.length + '）：' + one.name)
+        const request = P().planRequest({ request: job.request, doc: docText, reference, scale, part, psds: [{ name: one.name, doc: one.psd, width: one.psd.width, height: one.psd.height }] })
+        try {
+          const got = P().parsePlanText(await host.ask(request))
+          for (const item of got.items) if (!parsed.items.some((had) => had.project === item.project)) parsed.items.push({ ...item, id: 'item' + (parsed.items.length + 1) })
+          parsed.skipped.push(...got.skipped)
+        } catch (error) { errors.push(one.name + '：' + String(error?.message || error)) }
+        if (!job) return true                                             // stopped while asking
+      }
       host.busy(false)
-      const parsed = P().parsePlanText(reply)
+      if (!parsed.items.length && errors.length) return finish('清单没有写出来：' + errors[0].replace(/^[^：]*：/, '') + '。没有开始制作。')
       const known = { psds: Object.fromEntries(psds.map((p) => [p.name, p.psd.layers.map((l) => l.path)])) }
       const checked = P().checkPlan(parsed, known)
       // items that cannot be carried out are left out and named; the rest can still be made
@@ -61,6 +74,7 @@
       job.items = good; job.stage = 'ready'
       const dropped = checked.items.length - good.length
       host.say(P().describePlan({ ...checked, items: good }, scale) + (dropped ? '\n有 ' + dropped + ' 项写得不能照做，先不做：' + checked.problems.slice(0, 3).join('；') : '') +
+        (errors.length ? '\n这几个 PSD 的清单没有写出来，先不做：' + errors.join('；') : '') +
         '\n\n每一项做成一个 Spine 工程（PNG 图集），做完会放进真实界面自检，能修的自动修。特效和角色视频按实际生成次数结算。要现在开始吗？')
       return true
     }
