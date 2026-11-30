@@ -37,6 +37,9 @@
   }
 
   // ---- 每种做法 ------------------------------------------------------------------------------------------------
+  // 自检不过要重拼时，已经生成好的东西不再生成一遍（生成一段要算力和积分）；只有点名「换个种子重做」的那一层才重来。
+  const once = (state, key, make) => { const kept = state && (state.made || (state.made = {})); if (!kept) return make(); return kept[key] || (kept[key] = make().catch((error) => { delete kept[key]; throw error })) }
+
   const makers = {
     /** 图标自身：落下回弹 land / 中奖跳动 win / 消除 remove，所有图标是同一个插槽的可换图。 */
     async symbol(item, env, S) {
@@ -69,7 +72,8 @@
           continue
         }
         const size = around || typeof state.cell !== 'function' ? 0 : await state.cell()   // 通用特效按这款游戏的格子大小出
-        const out = await env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry: state.retry[layer.name] || 0 })
+        const retry = state.retry[layer.name] || 0
+        const out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry }))
         const frames = thin(out.frames, seconds), times = spread(frames.length, seconds, layer.loop)
         const blend = (state.blend[layer.name]) || layer.blend || out.blend || 'additive'
         const fixed = state.fade[layer.name] ? frames.map((f) => need('FoartSpineCheck').fadeEdge(f)) : frames
@@ -87,12 +91,12 @@
       return { project: p, loops: {}, cutouts: [], anchor: picture }
     },
     /** 角色动作：每个动作一段抠好的序列，同一个插槽换图；循环动作首尾相接。 */
-    async character(item, env, S) {
+    async character(item, env, S, state) {
       const p = S.create(item.project), source = await env.picture(item.psd, item.source[0])
       p.bone('chars'); p.slot('chars', 'chars', null)
       const loops = {}, cutouts = []
       for (const action of item.actions) {
-        const out = await env.clip({ description: action.description, seconds: action.seconds, loop: action.loop, source })
+        const out = await once(state, 'clip ' + action.name, () => env.clip({ description: action.description, seconds: action.seconds, loop: action.loop, source }))
         const fps = out.fps || 15, names = out.frames.map((frame, i) => p.attachment('chars', action.name + '_' + String(i).padStart(2, '0'), frame, { x: out.dx || 0, y: -(out.dy || 0) }))
         p.attach(action.name, 'chars', [...names.map((n, i) => [i / fps, n]), [names.length / fps, names[0]]])
         loops[action.name] = false; cutouts.push(...names)
@@ -111,13 +115,14 @@
       const clips = []
       for (const action of item.actions || []) {
         const layer = byPath(action.on)
-        if (layer) clips.push({ action, layer, out: await env.clip({ description: action.description, seconds: action.seconds, loop: action.loop, source: layer.picture }) })
+        if (layer) clips.push({ action, layer, out: await once(state, 'clip ' + action.name + ' ' + action.on, () => env.clip({ description: action.description, seconds: action.seconds, loop: action.loop, source: layer.picture })) })
       }
       const moving = clips.find((c) => c.action.loop)
       const used = new Set(), L = moving ? moving.out.frames.length / (moving.out.fps || 15) : 2
       layers.forEach((l, i) => {
         let name = l.name; while (used.has(name)) name += '_' + i; used.add(name); l.slot = name
         const big = l.picture.width >= widest * 0.8 && i < layers.length / 2
+        l.big = big
         p.bone(name, { parent: 'all', x: l.picture.cx - cx, y: cy - l.picture.cy }); p.slot(name, name, l.picture)
         const t0 = Math.min(0.6, 0.05 + 0.07 * i), t1 = t0 + 0.4
         if (big) p.keys('in', name, 'scale', [[0, 0.6, 0.6], [t0, 0.6, 0.6], ...p.ease(t0, t1, [0.6, 0.6], [1, 1]).slice(1)])
@@ -143,13 +148,19 @@
           if (!on) continue
           const out = await env.sweep(on.picture), keys = p.sequenceSlot(name, bone, out.frames, { blend: 'additive', fps: 30 })
           p.attach('loop', name, [...keys, [out.frames.length / 30, null]])
+          p.place(name, { above: on.slot })
           continue
         }
         const seconds = layer.loop ? L : layer.seconds || 1.3
-        const out = await env.effect({ description: layer.description, loop: layer.loop, seconds, around: on ? on.picture : null, size: on ? 0 : Math.round(widest * 0.6), retry: 0 })
+        const out = await once(state, 'effect ' + name, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around: on ? on.picture : null, size: on ? 0 : Math.round(widest * 0.6), retry: 0 }))
         const frames = thin(out.frames, seconds), times = spread(frames.length, seconds, layer.loop)
-        const keys = p.sequenceSlot(name, bone, frames, { blend: state.blend[name] || layer.blend || out.blend || 'additive', times: times.slice(0, -1).map((k) => k[0]), scale: out.scale || 1, x: out.dx || 0, y: -(out.dy || 0) })
+        const keys = p.sequenceSlot(name, bone, frames, { blend: state.blend[name] || layer.blend || (on ? out.blend : 'normal') || 'additive', times: times.slice(0, -1).map((k) => k[0]), scale: out.scale || 1, x: out.dx || 0, y: -(out.dy || 0) })
         p.attach(layer.loop ? 'loop' : 'in', name, [...keys, [times[times.length - 1][0], layer.loop ? keys[0][1] : null]])
+        // 铺满弹窗的那层压在弹窗自己的底光上：叠加会被底光冲白（实跑：金币成了白片），所以用正常混合
+        // 层次：围着某一层的垫在它正下面；铺满弹窗的（金币雨、彩带）垫在底光之上、角色和标题之下，不挡字
+        const front = on || layers.find((l) => !l.big)
+        if (front) p.place(name, { below: front.slot })
+        p.color('out', name, [[0, 'ffffffff'], [0.35, 'ffffff00']])
       }
       p.keys('out', 'all', 'scale', p.ease(0, 0.35, [1, 1], [0.8, 0.8], 'in'))
       return { project: p, loops: {}, cutouts, anchor: { cx, cy, width: widest, height: 0 }, store: (region) => { const l = layers.find((x) => x.slot === region); return l && l.picture.width >= widest * 0.8 ? 0.5 : 1 } }

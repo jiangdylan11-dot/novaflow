@@ -92,6 +92,9 @@ test('what the check finds is fixed on its own: cut edge faded, pumping loop red
   assert.match(by.c_white.fixes.join(), /sheet 在亮底上发白，已改成正常混合/)
   assert.equal(JSON.parse(files.get('c_white/c_white.json')).slots[0].blend, undefined)
   assert.deepEqual(by.b_pump.issues, [])
+  // a fix that only re-assembles (edge fade, blend) generates nothing again: generation costs compute and credits
+  assert.equal(calls.effect.filter((c) => /cut/.test(c.description)).length, 1)
+  assert.equal(calls.effect.filter((c) => /sheet/.test(c.description)).length, 1)
 })
 
 test('one item that cannot be made is reported and the rest still come out', async () => {

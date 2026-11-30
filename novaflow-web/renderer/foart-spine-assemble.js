@@ -86,6 +86,13 @@
         if (picture) api.attachment(slotName, region, picture, { x, y, width, height })
         return slotName
       },
+      /** 改一个插槽的前后层次：放到 below 这个插槽的正下面，或 above 这个插槽的正上面。 */
+      place(slotName, { below = '', above = '' } = {}) {
+        const moved = slots.splice(slots.findIndex((x) => x.name === needSlot(slotName)), 1)[0]
+        const at = slots.findIndex((x) => x.name === needSlot(below || above))
+        slots.splice(below ? at : at + 1, 0, moved)
+        return api
+      },
       /** 给插槽再加一张可换的图。width / height = 显示尺寸（不给就是图片本身大小，存小图显示原大时用）。 */
       attachment(slotName, region, picture, { x = 0, y = 0, width = 0, height = 0 } = {}) {
         needSlot(slotName); addPicture(region, picture)

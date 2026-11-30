@@ -42,7 +42,7 @@ test('a popup with a moving character, coins, a flash and a title sweep: all in 
   const result = await R.run(P.checkPlan(P.parsePlanText(LINE)).items, env)
   assert.deepEqual(result.failed, [])
   const json = JSON.parse(files.get('bigwin_popup/bigwin_popup.json'))
-  assert.deepEqual(json.slots.map((s) => s.name), ['bgfx', 'char', 'title', 'coins', 'flash', 'shine'])
+  assert.deepEqual(json.slots.map((s) => s.name), ['bgfx', 'coins', 'char', 'flash', 'title', 'shine'])   // coin rain over the back light and under character and title; the flash under the title; the sweep on top of it
   assert.deepEqual(Object.keys(json.animations).sort(), ['bow', 'in', 'loop', 'out'])
   // both clips are made from the character layer's own picture
   assert.deepEqual(calls.clip.map((c) => [c.source.path, c.seconds, c.loop]), [['big/char', 3, true], ['big/char', 2, false]])
