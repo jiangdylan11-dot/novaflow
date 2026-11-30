@@ -355,3 +355,25 @@ test('文件夹 packing: each picture folder gets its own pages, the 4.2 runtime
   assert.deepEqual([...read.pages.map((p) => p.name)], ['f.png', 'f_2.png', 'f_3.png']);
   assert.equal(read.findRegion('b2').page.name, 'f_2.png');
 });
+
+test('叠加 pictures go on their own black-backed JPG pages (pma false), the 4.2 runtime reads both kinds', async () => {
+  const pic = (name, format) => [frame(20, 20, 10, 10, [200, 100, 50, 128]), 20, 20, name, { format }];
+  const pictures = [pic('n1', null), pic('n2', null), pic('g1', 'jpg'), pic('g2', 'jpg')];
+  const json = { skeleton: { spine: '4.2.19' }, bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root', attachment: 'n1' }],
+    skins: [{ name: 'default', attachments: { s: Object.fromEntries(pictures.map(([, , , n]) => [n, { width: 20, height: 20 }])) } }], animations: {} };
+  const seen = [];
+  const encodeJpeg = async (rgba, w, h) => { seen.push({ w, h, alpha: rgba[3 + 4 * (Math.floor(h / 2) * w + Math.floor(w / 2))] }); return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]); };
+  const { files } = await output({ baseName: 'b', version: '4.2', packed: true, json, encodeJpeg, settings: { maxWidth: 256, maxHeight: 256, dedupe: false, premultiplyAlpha: true } }, pictures);
+  const atlas = String(files.get('b.atlas'));
+  const pages = atlas.split(/\n(?=[^\s].*\.(?:png|jpg)\n)/).map((block) => ({ page: block.trim().split('\n')[0], pma: /pma: (\w+)/.exec(block)[1], regions: [...block.matchAll(/^(\w\d)$/gm)].map((m) => m[1]) }));
+  assert.deepEqual(pages, [{ page: 'b.png', pma: 'true', regions: ['n1', 'n2'] }, { page: 'b_2.jpg', pma: 'false', regions: ['g1', 'g2'] }]);
+  assert.equal(seen.length, 1);
+  assert.deepEqual([...files.keys()].filter((n) => /\.(png|jpg)$/.test(n)), ['b.png', 'b_2.jpg']);
+  const sandbox = { console, TextDecoder, TextEncoder, Math, Float32Array, Int16Array, Uint16Array, Uint8Array, DataView, Map, Set, Error, setTimeout };
+  sandbox.globalThis = sandbox; sandbox.window = sandbox;
+  vm.runInContext(await readFile(new URL('../fixtures/spine-runtimes/spine-core-4.2.120.js', import.meta.url), 'utf8') + '\n;this.__spine = spine', vm.createContext(sandbox));
+  const read = new sandbox.__spine.TextureAtlas(atlas);
+  assert.equal(read.findRegion('g2').page.name, 'b_2.jpg');
+  assert.equal(read.findRegion('g2').page.pma, false);
+  assert.equal(read.findRegion('n1').page.pma, true);
+});

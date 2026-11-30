@@ -4337,13 +4337,6 @@
     return out
   }
 
-  /** 文件夹 packing: the folder each used picture sits in (Spine packs every folder onto its own pages). */
-  async function usedPictureFolders(names, source = state) {
-    const at = new Map()
-    for (const f of await folderImages(source)) if (f.dir != null && !at.has(f.name)) at.set(f.name, f.dir)
-    return new Map(names.map((n) => [n, at.has(n) ? at.get(n) : String(n).replace(/\/?[^/]*$/, '')]))
-  }
-
   /** The images drawn by meshes (mesh / linkedmesh): exported untrimmed, like Spine's packer, since mesh UVs cover the whole picture. */
   function meshImageNames(json) {
     const names = new Set()
@@ -4352,6 +4345,38 @@
       if (att.type === 'mesh' || att.type === 'linkedmesh') names.add(att.path || att.name || n)
     }
     return names
+  }
+
+  /** The 打包 line: how the pictures split between the two kinds of page. */
+  const packSplitText = (atts, jpg) => jpg ? `叠加 ${jpg} 张 → 黑底 JPG，其余 ${Math.max(0, atts - jpg)} 张 → PNG` : `${atts} 张 → PNG（没有叠加插槽）`
+  /**
+   * The pictures that only 叠加 (additive) slots draw: they go out on black-backed JPG pages. Additive
+   * blending adds colour × alpha, the same as that colour over black at alpha 1, so Spine shows them
+   * unchanged. A picture a normal slot also draws, or a slot with a dark colour (tint black reads
+   * the alpha), stays on the PNG pages.
+   */
+  function additiveOnlyImages(json, stash) {
+    const slots = new Map((json.slots || []).map((s) => [s.name, s]))
+    const use = new Map()
+    const mark = (name, additive) => use.set(name, use.has(name) ? use.get(name) && additive : additive)
+    const skins = Array.isArray(json.skins) ? json.skins : Object.entries(json.skins || {}).map(([name, attachments]) => ({ name, attachments }))
+    for (const skin of skins) for (const [slotName, map] of Object.entries(skin.attachments || {})) {
+      const slot = slots.get(slotName), additive = !!slot && slot.blend === 'additive' && !slot.dark
+      for (const [n, att] of Object.entries(map || {})) {
+        const type = att.type || 'region'
+        if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') continue
+        mark(att.path || att.name || n, additive)
+        const seq = stash && stash.sequences && stash.sequences[`${skin.name}/${slotName}/${n}`]
+        for (const f of seq ? sequenceFrameNames(seq) : []) mark(f, additive)
+      }
+    }
+    return new Set([...use].filter(([, additive]) => additive).map(([name]) => name))
+  }
+  /** A 4.1 sequence's picture names (basePath + the numbered frames). */
+  function sequenceFrameNames(seq) {
+    const sq = seq.sequence || {}, base = String(seq.basePath || ''), out = []
+    if (base) for (let k = 0; k < Number(sq.count || 0); k++) out.push(base + String(Number(sq.start == null ? 1 : sq.start) + k).padStart(Number(sq.digits || 0), '0'))
+    return out
   }
 
   /** The images the attachments use (附件). */
@@ -4482,38 +4507,35 @@
     // out as the version asked for (none = the one the project came in as; 3.8 for a 3.8 file)
     const version = SV ? SV.short(opts.version || ownVersion(source)) : '3.8'
     const json = SV ? SV.fromSpine38(edited, version) : edited
-    // 附件 and 文件夹 both pack only the pictures the attachments use; 文件夹 keeps each folder on its own pages
+    // only the pictures the attachments use
     const items = exportImageNames(json).map((name) => ({ name }))
     if (stash && (version === '4.1' || version === '4.2')) {
       // 4.1 sequences: every frame, not only the one the editor shows
       const have = new Set(items.map((i) => i.name))
-      for (const seq of Object.values(stash.sequences || {})) {
-        const sq = seq.sequence || {}
-        for (let k = 0; k < Number(sq.count || 0); k++) {
-          const base = String(seq.basePath || '')
-          if (!base) continue
-          const n = base + String(Number(sq.start == null ? 1 : sq.start) + k).padStart(Number(sq.digits || 0), '0')
-          if (!have.has(n)) { have.add(n); items.push({ name: n }) }
-        }
-      }
+      for (const seq of Object.values(stash.sequences || {})) for (const n of sequenceFrameNames(seq)) if (!have.has(n)) { have.add(n); items.push({ name: n }) }
     }
     // SKEL: the skeleton as Spine binary of the chosen version (renderer/spine-binary-write.js)
     const skel = !!opts.skel
-    const writer = A.createWriter({ baseName: opts.name, exactBaseName: !!opts.exactBaseName, packed: !!opts.packed, skel, settings: { ...opts.settings, dedupe: false }, version, write, signal: opts.signal })
+    // WEBP (user 2026-11-30): the non-叠加 pages go through SPINE 图集转换's encoder - premultiplied, lossy with
+    // the transparent margin checked, so no white specks in the project. The writer packs PNG pages first.
+    const webp = !!opts.packed && opts.pageFormat === 'webp'
+    const held = new Map()
+    const pageWrite = webp ? async (name, bytes) => { if (/\.(png|atlas)$/i.test(name) && !name.includes('/')) held.set(name, bytes); else await write(name, bytes) } : write
+    const settings = { ...opts.settings, dedupe: false, ...(webp ? { premultiplyAlpha: true } : {}) }
+    const writer = A.createWriter({ baseName: opts.name, exactBaseName: !!opts.exactBaseName, packed: !!opts.packed, skel, settings, version, write: pageWrite, signal: opts.signal })
     const imageCache = createExportImageCache(source, opts.signal)
     try {
     const missing = [], meshImages = meshImageNames(json)
-    if (opts.mode === 'folder') {
-      const dirs = await usedPictureFolders(items.map((i) => i.name), source)
-      const order = [...new Set(items.map((i) => dirs.get(i.name)))]
-      for (const it of items) it.group = dirs.get(it.name)
-      items.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group))
-    }
+    // 叠加 slots' pictures on their own black-backed JPG pages, the rest on PNG pages (user 2026-11-30:
+    // the software sorts them, instead of the user arranging folders); the app's own copy stays PNG only
+    const jpg = opts.packed && opts.blendPages !== false ? additiveOnlyImages(edited, stash) : new Set()
+    for (const it of items) it.format = jpg.has(it.name) ? 'jpg' : null
+    items.sort((a, b) => (a.format ? 1 : 0) - (b.format ? 1 : 0))
     for (const it of items) {
       await imageCache.checkpoint()
       const img = await imageRgba(it.name, it.file, source, imageCache)
       if (!img) { missing.push(it.name); continue }
-      await writer.addRgba(img.rgba, img.width, img.height, it.name, { keepWhitespace: meshImages.has(it.name), group: it.group ?? null })
+      await writer.addRgba(img.rgba, img.width, img.height, it.name, { keepWhitespace: meshImages.has(it.name), format: it.format })
     }
     const audioRoot = AudioAssets.path(json.skeleton?.audio) || 'audio'
     if (source.audio?.size) {
@@ -4521,8 +4543,33 @@
       for (const [name, dataUrl] of source.audio) await write(`${audioRoot}/${name}`, new Uint8Array(await (await fetch(dataUrl)).arrayBuffer()))
     }
     const out = await writer.finish(json)
-    return { ...out, skel, images: items.length - missing.length, missing }
+    if (webp) await writeWebpPages(held, write, opts.signal)
+    return { ...out, skel, images: items.length - missing.length, jpgImages: items.filter((i) => i.format && !missing.includes(i.name)).length, missing }
     } finally { imageCache.dispose(); writer.dispose() }
+  }
+
+  /** The held PNG pages + atlas, converted the way SPINE 图集转换 does it (PMA lossy WebP, margin read back), then written. */
+  async function writeWebpPages(held, write, signal) {
+    const host = [window.parent, window].find((w) => { try { return w && w.electronAPI && typeof w.electronAPI.convertSpineAtlasWebp === 'function' } catch { return false } })
+    if (!host) throw new Error('WEBP 图集转换没有加载，请改用 PNG 或刷新页面')
+    const text = async (d) => (typeof d === 'string' ? d : new TextDecoder().decode(d))
+    const atlasName = [...held.keys()].find((n) => /\.atlas$/i.test(n))
+    const pngs = [...held.keys()].filter((n) => /\.png$/i.test(n))
+    if (!atlasName) throw new Error('导出图集缺少 atlas')
+    let atlas = { fileName: atlasName, text: await text(held.get(atlasName)) }, images = []
+    if (pngs.length) {
+      // the same preset and default 压缩强度 (80) as 工具 → SPINE 图集转换
+      const strength = 80
+      const r = await host.electronAPI.convertSpineAtlasWebp({ atlases: [atlas],
+        images: pngs.map((n) => ({ fileName: n, bytes: held.get(n) instanceof Uint8Array ? held.get(n) : new Uint8Array(held.get(n)), outputFormat: 'webp', alphaMode: 'pma' })),
+        options: { preset: 'compact', strength }, shouldStop: () => !!signal?.aborted, onProgress: () => {} })
+      if (signal?.aborted || r?.stopped) throw new DOMException('Export cancelled', 'AbortError')
+      if (!r || !r.ok) throw new Error('WEBP 图集转换失败：' + (r && r.error || '没有结果'))
+      atlas = { fileName: atlasName, text: r.atlas.text }
+      images = r.images.map((im) => [im.fileName, im.bytes instanceof Uint8Array ? im.bytes : new Uint8Array(im.bytes)])
+    }
+    for (const [name, bytes] of images) await write(name, bytes)
+    await write(atlas.fileName, atlas.text)
   }
 
   function setProjectExport(index, value) { if (projects[index]) { projects[index].exported = !!value; renderTree(); renderProps() } }
@@ -4737,16 +4784,13 @@
     const pref = (() => { try { return JSON.parse(localStorage.getItem('nf-skel-export') || '{}') } catch { return {} } })()
     const SV = window.NovaFlowSpineVersion
     const own = ownVersion()
-    const o = { name: pref.name || stem(state.fileName) || 'skeleton', packed: pref.packed !== false, mode: pref.mode === 'folder' ? 'folder' : 'atts', version: own, skel: pref.skel === true, kind: saving && pref.kind === 'novaflow' ? 'novaflow' : 'spine' }
-    let folderN = null
-    usedPictureFolders(exportImageNames(Ops.exportable(state.json))).then((m) => { folderN = new Set(m.values()).size; if (mask.isConnected) fill() }, () => {})
+    const o = { name: pref.name || stem(state.fileName) || 'skeleton', packed: pref.packed !== false, version: own, skel: pref.skel === true, kind: saving && pref.kind === 'novaflow' ? 'novaflow' : 'spine' }
     const close = () => mask.remove()
     const body = h('div', { class: 'fm' })
     const fill = () => {
       body.textContent = ''
       const nameIn = h('input', { type: 'text', value: o.name, oninput: (e) => { o.name = e.target.value } })
-      const seg = (val, label) => h('button', { 'aria-pressed': String(o.mode === val), onclick: () => { o.mode = val; fill() } }, label)
-      const usedN = exportImageNames(Ops.exportable(state.json)).length
+      const exportable = Ops.exportable(state.json), usedN = exportImageNames(exportable).length, jpgN = additiveOnlyImages(exportable, SV && exportable[SV.STASH]).size
       const vseg = (v) => h('button', { 'aria-pressed': String(o.version === v), onclick: () => { o.version = v; fill() } }, v)
       const fseg = (val, label) => h('button', { 'aria-pressed': String(!!o.skel === val), onclick: () => { o.skel = val; fill() } }, label)
       const fmt = o.skel ? 'SKEL' : 'JSON'
@@ -4769,10 +4813,10 @@
         h('label', { class: 'checks', style: 'margin:4px 0 0' }, h('input', { type: 'checkbox', checked: o.packed, onchange: (e) => { o.packed = e.target.checked; fill() } }), '打包图集'),
         o.packed ? h('div', { class: 'pk' },
           h('span', { class: 'fl' }, '打包'),
-          h('div', { class: 'seg' }, seg('atts', `附件（${usedN}）`), seg('folder', folderN == null ? '文件夹' : `文件夹（${folderN}）`)),
+          h('span', { class: 'fl' }, packSplitText(usedN, jpgN)),
           btn('打包设置…', openAtlasSettings)) : null,
         h('div', { class: 'hint' }, (o.version === own ? `按工程原版本 ${own} 导出` : `从 ${own} 转成 ${o.version}`) + (o.packed
-          ? `，${fmt}＋atlas＋图集 PNG` + (o.mode === 'atts' ? '，只打包附件用到的图片。' : '，只打包附件用到的图片，每个图片文件夹单独成页，不同文件夹不混在一页。')
+          ? `，${fmt}＋atlas＋图集，只打包附件用到的图片；叠加插槽的图片单独成页存黑底 JPG，其余存 PNG。`
           : `，${fmt}＋images 文件夹（每张图一个 PNG）。`)),
         h('button', { class: 'btn primary big', onclick: run }, saving ? '保存动画工程' : '导出动画工程'))
     }
@@ -4787,7 +4831,7 @@
       } catch (e) { status('保存失败：' + e.message, 'error') }
     }
     const run = async () => {
-      try { const result = await exportSelectedProjects({ packed: o.packed, mode: o.mode, version: o.version, skel: o.skel }); if (!result.canceled) close() }
+      try { const result = await exportSelectedProjects({ packed: o.packed, version: o.version, skel: o.skel }); if (!result.canceled) close() }
       catch (error) { status('导出失败：' + error.message, 'error') }
     }
     const mask = h('div', { class: 'mask', onclick: (e) => { if (e.target === mask) close() } },
@@ -15893,14 +15937,13 @@
     saveProjectFile: (opts) => saveProjectFileNow(opts),
     projectCount: () => projects.length,
     openAtlasSettings: () => openAtlasSettings(),
-    /** 附件: the pictures the attachments use; 文件夹: how many picture folders they sit in (each gets its own pages) */
+    /** atts: the pictures the attachments use; jpg: those only 叠加 slots draw (black-backed JPG pages) */
     packCounts: async () => {
-      const counts = await Promise.all(selectedProjectEntries().map(async (entry) => {
-        const names = exportImageNames(entry.src.json)
-        return { atts: names.length, folder: new Set((await usedPictureFolders(names, entry.src)).values()).size }
-      }))
-      return counts.reduce((sum, c) => ({ atts: sum.atts + c.atts, folder: sum.folder + c.folder }), { atts: 0, folder: 0 })
+      const SV = window.NovaFlowSpineVersion
+      const counts = selectedProjectEntries().map((entry) => ({ atts: exportImageNames(entry.src.json).length, jpg: additiveOnlyImages(entry.src.json, SV && entry.src.json[SV.STASH]).size }))
+      return counts.reduce((sum, c) => ({ atts: sum.atts + c.atts, jpg: sum.jpg + c.jpg }), { atts: 0, jpg: 0 })
     },
+    packSplitText: (atts, jpg) => packSplitText(atts, jpg),
     imageRevision: () => state.imageFolderGen || 0,
     /**
      * The project packed for the app (its player renders 序列帧 / 视频, its 导出 writes the Spine
@@ -15912,7 +15955,7 @@
       const A = window.NovaFlowSequenceAtlas
       const name = A.safeName(stem(state.fileName) || 'skeleton')
       const files = new Map()
-      const r = await exportProject({ name, packed: true, mode: opts && opts.mode === 'folder' ? 'folder' : 'atts', version: opts && opts.version, settings: atlasSettings() }, async (rel, data) => { files.set(rel, data) })
+      const r = await exportProject({ name, packed: true, blendPages: false, version: opts && opts.version, settings: atlasSettings() }, async (rel, data) => { files.set(rel, data) })
       if (r.missing.length) throw new Error('缺少图片：' + r.missing.join('、') + '，请先指定图片文件夹')
       const text = async (d) => (typeof d === 'string' ? d : d instanceof Blob ? d.text() : new TextDecoder().decode(d))
       const dataUrl = (d) => new Promise((resolve, reject) => {

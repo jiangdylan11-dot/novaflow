@@ -708,18 +708,21 @@
     preparationError(root, null)
     return true
   }
-  const packMode = () => { try { return JSON.parse(localStorage.getItem(PACK_KEY) || '{}').mode === 'folder' ? 'folder' : 'atts' } catch { return 'atts' } }
+  // the pictures the attachments use; the export itself sorts 叠加 pictures onto JPG pages (no 附件 / 文件夹 choice)
+  const packMode = () => 'atts'
   // the Spine version to export as: the project's own until the user picks another (per project)
   let chosenVersion = null
   const exportVersion = () => (!api || !api.loaded() ? '3.8' : chosenVersion || api.ownVersion())
   const setExportVersion = (v) => { chosenVersion = v }
   // what the app renders with (序列帧 / 视频) is the exact 3.8 data; the Spine package goes out as chosen
   let wantVersion = '3.8'
-  const setPackMode = (m) => { try { const o = JSON.parse(localStorage.getItem(PACK_KEY) || '{}'); o.mode = m; localStorage.setItem(PACK_KEY, JSON.stringify(o)) } catch { /* storage blocked */ } }
   // SKEL (binary skeleton) is the editor's saved choice too
   const packSkel = () => { try { return JSON.parse(localStorage.getItem(PACK_KEY) || '{}').skel === true } catch { return false } }
   const setPackSkel = (v) => { try { const o = JSON.parse(localStorage.getItem(PACK_KEY) || '{}'); o.skel = !!v; localStorage.setItem(PACK_KEY, JSON.stringify(o)) } catch { /* storage blocked */ } }
   const exportSkel = () => packSkel()
+  // the pages that are not 叠加 (those are always black JPG): PNG or WEBP (SPINE 图集转换's encoder)
+  const packPages = () => { try { return JSON.parse(localStorage.getItem(PACK_KEY) || '{}').pages === 'webp' ? 'webp' : 'png' } catch { return 'png' } }
+  const setPackPages = (v) => { try { const o = JSON.parse(localStorage.getItem(PACK_KEY) || '{}'); o.pages = v === 'webp' ? 'webp' : 'png'; localStorage.setItem(PACK_KEY, JSON.stringify(o)) } catch { /* storage blocked */ } }
 
   let appVersion = null
   let appImages = null
@@ -815,7 +818,7 @@
         cancel.disabled = true; cancel.textContent = '正在取消…'; controller.abort()
       })
       b.insertAdjacentElement('afterend', cancel)
-      api.exportSelectedProjects({ mode: packMode(), version: chosenVersion || undefined, skel: exportSkel(), signal: controller.signal })
+      api.exportSelectedProjects({ mode: packMode(), version: chosenVersion || undefined, skel: exportSkel(), pageFormat: packPages(), signal: controller.signal })
         .catch((error) => {
           if (error?.name === 'AbortError') window.alert('导出已取消，已经写出的文件会保留。')
           else window.alert('导出失败：' + error.message)
@@ -894,7 +897,7 @@
     if (run) run.setAttribute('data-novaflow-skeleton-spine-export', '1')
     const old = scope.querySelector('[data-nf-skeleton-pack]')
     if (!run) { if (old) old.remove(); return }
-    if (old && old.nextElementSibling === run) { syncPackRow(old); return }
+    if (old && old.nextElementSibling === run) { if (packCountsJson !== api.json()) countPacks(old); syncPackRow(old); return }
     if (old) old.remove()
     const row = document.createElement('div')
     row.setAttribute('data-nf-skeleton-pack', '1')
@@ -905,12 +908,12 @@
       + api.versions().map((v) => `<button type="button" class="nf-atlas-button" data-version="${v}">${v}</button>`).join('')
       + '</div><div class="nf-atlas-row" data-nf-skeleton-row="format" style="display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:nowrap;margin-bottom:8px">'
       + label('格式') + '<button type="button" class="nf-atlas-button" data-format="json">JSON</button><button type="button" class="nf-atlas-button" data-format="skel">SKEL</button></div>'
-      + '<div class="nf-atlas-row" style="display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap">' + label('打包')
-      + '<button type="button" class="nf-atlas-button" data-mode="atts"></button><button type="button" class="nf-atlas-button" data-mode="folder"></button>'
+      + '<div class="nf-atlas-row" style="display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap">' + label('图集')
+      + '<button type="button" class="nf-atlas-button" data-pages="png">PNG</button><button type="button" class="nf-atlas-button" data-pages="webp">WEBP</button>'
       + '<button type="button" class="nf-atlas-button" data-settings="1" style="margin-left:auto">打包设置…</button></div><p class="nf-atlas-hint" data-pack-hint style="margin:6px 0 0"></p>'
-    row.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setPackMode(b.getAttribute('data-mode')); syncPackRow(row) }))
     row.querySelectorAll('[data-version]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setExportVersion(b.getAttribute('data-version')); syncPackRow(row) }))
     row.querySelectorAll('[data-format]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setPackSkel(b.getAttribute('data-format') === 'skel'); syncPackRow(row) }))
+    row.querySelectorAll('[data-pages]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setPackPages(b.getAttribute('data-pages')); syncPackRow(row) }))
     // the app's own version picker is pinned to the project's version (it never converted); ours does
     const sel = Array.from(scope.querySelectorAll('select')).find((x) => Array.from(x.options).some((o) => o.value === '3.8'))
     if (sel) {
@@ -921,10 +924,15 @@
     row.querySelector('[data-settings]').addEventListener('click', (e) => { e.preventDefault(); openAtlasSettings() })
     run.parentNode.insertBefore(row, run)
     syncPackRow(row)
-    api.packCounts().then((c) => { packCounts = c; syncPackRow(row) }, () => {})
+    countPacks(row)
+  }
+  // the 打包 line's numbers, for the projects as they are now (a project swapped while the dialog is open counts again)
+  let packCountsJson = null
+  function countPacks(row) {
+    const json = packCountsJson = api.json()
+    api.packCounts().then((c) => { if (packCountsJson !== json) return; packCounts = c; syncPackRow(row) }, () => {})
   }
   function syncPackRow(row) {
-    const mode = packMode()
     const own = api.ownVersion(), ver = exportVersion()
     row.querySelectorAll('[data-version]').forEach((b) => b.classList.toggle('primary', b.getAttribute('data-version') === ver))
     const skel = exportSkel()
@@ -941,17 +949,14 @@
       if (run.hasAttribute('data-nf-skeleton-wait')) { if (run.getAttribute('data-nf-skeleton-label') !== wanted) run.setAttribute('data-nf-skeleton-label', wanted) }
       else if (!nativeProjectExporting && run.textContent !== wanted) run.textContent = wanted
     }
-    row.querySelectorAll('[data-mode]').forEach((b) => {
-      const m = b.getAttribute('data-mode')
-      const n = packCounts ? packCounts[m] : null
-      const text = (m === 'atts' ? '附件' : '文件夹') + (n == null ? '' : `（${n}）`)
-      if (b.textContent !== text) b.textContent = text
-      b.classList.toggle('primary', m === mode)
-    })
+    const pages = packPages()
+    row.querySelectorAll('[data-pages]').forEach((b) => b.classList.toggle('primary', b.getAttribute('data-pages') === pages))
     const hint = row.querySelector('[data-pack-hint]')
     const target = ver
     const count = api.projectExportInfo ? api.projectExportInfo().filter((p) => p.exported).length : 1
-    const t = `分别导出勾选的 ${count} 个工程，文件名和图集名使用工程名；` + (chosenVersion ? `目标版本 ${target}` : '各工程保留原版本') + `，${fmt}＋atlas＋图集 PNG` + (mode === 'folder' ? '；只打包附件用到的图片，每个图片文件夹单独成页，不同文件夹不混在一页。' : '；只打包附件用到的图片。')
+    const t = `分别导出勾选的 ${count} 个工程，文件名和图集名使用工程名；` + (chosenVersion ? `目标版本 ${target}` : '各工程保留原版本') + `，${fmt}＋atlas＋图集，只打包附件用到的图片。`
+      + (packCounts && packCounts.jpg ? `叠加插槽的 ${packCounts.jpg} 张图单独成页存黑底 JPG，其余 ${Math.max(0, packCounts.atts - packCounts.jpg)} 张` : packCounts ? `没有叠加插槽，${packCounts.atts} 张图` : '叠加插槽的图单独成页存黑底 JPG，其余')
+      + (pages === 'webp' ? '存 WEBP（同 SPINE 图集转换，预乘、无白边）。' : '存 PNG。')
     if (hint.textContent !== t) hint.textContent = t
   }
 

@@ -11,7 +11,7 @@ function fixture() {
   const c=vm.createContext({AudioAssets,Attach,performance,setTimeout,state,projects,activeProject:0,Ops,window:{NovaFlowSequenceAtlas:A},status(){},renderTree(){},renderProps(){},
     projectName:i=>i===0?state.name:projects[i].snap.name,atlasSettings:()=>A.defaults,
     imageRgba:async(_name,_file,src)=>({width:2,height:2,rgba:Uint8Array.from(Array.from({length:4},()=>[src.color,0,0,255]).flat())}) })
-  vm.runInContext(['createExportImageCache','setProjectExport','exportProjectName','selectedProjectEntries','mediaExportPlans','exportSelectedProjects','exportProject','exportImageNames','meshImageNames'].map(fn).join('\n'),c)
+  vm.runInContext(['createExportImageCache','setProjectExport','exportProjectName','selectedProjectEntries','mediaExportPlans','exportSelectedProjects','exportProject','exportImageNames','meshImageNames','additiveOnlyImages','sequenceFrameNames','writeWebpPages'].map(fn).join('\n'),c)
   return {c,state,other,projects,files,export:()=>c.exportSelectedProjects({directory:directory(),mode:'atts',version:'3.8'})}
 }
 function firstRed(png) { const b=Buffer.from(png),parts=[];for(let i=8;i<b.length;){const n=b.readUInt32BE(i);if(b.subarray(i+4,i+8).toString()==='IDAT')parts.push(b.subarray(i+8,i+8+n));i+=n+12}const rows=zlib.inflateSync(Buffer.concat(parts)),w=b.readUInt32BE(16);for(let y=0;y<b.readUInt32BE(20);y++)for(let x=0;x<w;x++){const i=y*(w*4+1)+1+x*4;if(rows[i+3])return rows[i]} }
@@ -74,4 +74,30 @@ test('串联成一个 follows the dialog order and leaves unticked animations ou
   assert.deepEqual(J(f.c.mediaExportPlans('independent',undefined,'chain',pick).map(p=>[p.name,p.entries[0].src.chain])),[['one.v1_串联',['c','a']],['two_串联',['d']]])
   assert.deepEqual(J(f.c.mediaExportPlans('merged','m','chain',{order:[],off:['d','b']}).map(p=>p.entries.map(e=>e.src.chain))),[[['a','c']]])
   assert.throws(()=>f.c.mediaExportPlans('independent',undefined,'chain',{order:[],off:['a','b','c','d']}),/勾选要串联/)
+})
+
+test('叠加 slots: pictures only additive slots draw go on black-backed JPG pages; a picture a normal slot also draws stays PNG',async()=>{
+  const f=fixture(),painted=[]
+  f.state.json.slots=[{name:'art',bone:'one.v1Bone',attachment:'pic'},{name:'glow',bone:'one.v1Bone',attachment:'glow',blend:'additive'},{name:'tinted',bone:'one.v1Bone',attachment:'dk',blend:'additive',dark:'000000'},{name:'shine',bone:'one.v1Bone',attachment:'pic',blend:'additive'}]
+  f.state.json.skins[0].attachments={art:{pic:{path:'pic',width:2,height:2}},glow:{glow:{width:2,height:2}},tinted:{dk:{width:2,height:2}},shine:{pic:{path:'pic',width:2,height:2}}}
+  f.projects[1].exported=false
+  const saved={O:globalThis.OffscreenCanvas,I:globalThis.ImageData}
+  globalThis.ImageData=class{constructor(d,w,h){this.data=d;this.width=w;this.height=h}}
+  globalThis.OffscreenCanvas=class{constructor(w,h){this.width=w;this.height=h}getContext(){return{putImageData:(img)=>painted.push(img)}}async convertToBlob(o){return new Blob([new Uint8Array([0xff,0xd8,0xff,0xd9])],{type:o.type})}}
+  try { await f.export() } finally { globalThis.OffscreenCanvas=saved.O; globalThis.ImageData=saved.I }
+  const atlas=f.files.get('one.v1.atlas'), pages=atlas.split(/\n(?=\S+\.(?:png|jpg)\n)/).map(b=>({page:b.trim().split('\n')[0],regions:[...b.matchAll(/^(\w+)$/gm)].map(m=>m[1])}))
+  assert.deepEqual(pages,[{page:'one.v1.png',regions:['pic','dk']},{page:'one.v1_2.jpg',regions:['glow']}])
+  assert(f.files.has('one.v1_2.jpg'))
+  // over black: colour × alpha, opaque
+  assert.equal(painted.length,1);const px=painted[0].data,i=[...px].findIndex((v,k)=>k%4===0&&v>0)
+  assert.equal(px[i],200);assert.equal(px[i+3],255)
+})
+
+test('WEBP: the PNG pages and atlas go through SPINE 图集转换 (premultiplied, alphaMode pma, preset compact) and only its output is written',async()=>{
+  const f=fixture(),calls=[];f.projects[1].exported=false
+  f.c.window.electronAPI={convertSpineAtlasWebp:async(p)=>{calls.push(p);return{ok:true,atlas:{text:p.atlases[0].text.replace('one.v1.png','one.v1.webp').replace(/pma: \w+/,'pma: true')},images:p.images.map(i=>({fileName:i.fileName.replace('.png','.webp'),bytes:new Uint8Array([82,73,70,70])}))}}}
+  f.c.window.parent=f.c.window
+  await f.c.exportSelectedProjects({directory:{getDirectoryHandle:async()=>{throw new Error('no sub')},getFileHandle:async n=>({createWritable:async()=>({write:async d=>f.files.set(n,d),close:async()=>{}})})},version:'4.2',pageFormat:'webp'})
+  assert.equal(calls.length,1);assert.deepEqual(JSON.parse(JSON.stringify(calls[0].images.map(i=>[i.fileName,i.outputFormat,i.alphaMode]))),[['one.v1.png','webp','pma']]);assert.equal(calls[0].options.preset,'compact')
+  assert.deepEqual([...f.files.keys()].sort(),['one.v1.atlas','one.v1.json','one.v1.webp']);assert.match(f.files.get('one.v1.atlas'),/^one\.v1\.webp/)
 })

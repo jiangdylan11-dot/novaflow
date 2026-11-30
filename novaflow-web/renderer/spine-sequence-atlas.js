@@ -323,9 +323,26 @@
     if (blob.type !== 'image/webp') throw new Error('当前浏览器不能写 WebP 图集');
     return new Uint8Array(await blob.arrayBuffer());
   }
+  // A 叠加 (additive) page: the pictures laid over black (colour × alpha), opaque. Additive blending adds the
+  // colour times its alpha, which is exactly this colour at alpha 1, so the page shows the same in Spine.
+  const JPEG_QUALITY = 0.95;
+  async function encodeJpeg(rgba, width, height, quality = JPEG_QUALITY, checkpoint = createCooperator()) {
+    const black = new Uint8ClampedArray(rgba.length);
+    for (let i = 0; i < rgba.length; i += 4) {
+      if ((i & 262143) === 0) await checkpoint();
+      const a = rgba[i + 3];
+      black[i] = Math.round(rgba[i] * a / 255); black[i + 1] = Math.round(rgba[i + 1] * a / 255); black[i + 2] = Math.round(rgba[i + 2] * a / 255); black[i + 3] = 255;
+    }
+    const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(width, height) : typeof document !== 'undefined' ? Object.assign(document.createElement('canvas'), { width, height }) : null;
+    if (!canvas) throw new Error('当前环境不能写 JPG 图集');
+    canvas.getContext('2d').putImageData(new ImageData(black, width, height), 0, 0);
+    const blob = canvas.convertToBlob ? await canvas.convertToBlob({ type: 'image/jpeg', quality }) : await new Promise((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(Error('JPG 图集编码失败')), 'image/jpeg', quality));
+    if (blob.type !== 'image/jpeg') throw new Error('当前浏览器不能写 JPG 图集');
+    return new Uint8Array(await blob.arrayBuffer());
+  }
   function makeAtlas(pages, settings, version = '4.1') {
     return pages.map(page => [page.fileName, `size: ${page.width},${page.height}`, 'format: RGBA8888', 'filter: Linear,Linear', 'repeat: none',
-      ...(String(version).startsWith('3.') ? [] : [`pma: ${settings.premultiplyAlpha}`]), ...page.regions.flatMap(region => [region.name, '  rotate: false', `  xy: ${region.x}, ${region.y}`,
+      ...(String(version).startsWith('3.') ? [] : [`pma: ${page.format === 'jpg' ? false : settings.premultiplyAlpha}`]), ...page.regions.flatMap(region => [region.name, '  rotate: false', `  xy: ${region.x}, ${region.y}`,
         `  size: ${region.width}, ${region.height}`, `  orig: ${region.originalWidth}, ${region.originalHeight}`,
         `  offset: ${region.offsetX}, ${region.offsetY}`, '  index: -1']), ''].join('\n')).join('\n');
   }
@@ -419,7 +436,7 @@
     const frames = [], pages = [], names = new Set(), seen = new Map(), counters = new Map(), thumbs = [];
     let pixels = null, free = [], regions = [], usedWidth = 0, usedHeight = 0, finished = false, disposed = false, busy = false, previous = null;
     // group: Spine's folder packing - pictures of one folder share pages, a new folder starts a new page
-    let group = null;
+    let group = null, pageJpg = false;
     const checkpoint = createCooperator(options.signal, () => disposed);
     // Unique frames are numbered consecutively per name prefix so native Sequences stay contiguous after duplicates drop out.
     function describe(name, rgba, width, height, sourceWidth, sourceHeight) {
@@ -447,12 +464,13 @@
       const rgba = new Uint8Array(usedWidth * usedHeight * 4);
       for (let y = 0; y < usedHeight; y++) { if ((y & 15) === 0) await checkpoint(); rgba.set(pixels.subarray(y * settings.maxWidth * 4, (y * settings.maxWidth + usedWidth) * 4), y * usedWidth * 4); }
       // pageFormat 'webp': smaller pages for game runtimes (Spine's own editor cannot open them); needs a canvas
-      const webp = options.pageFormat === 'webp' && !settings.premultiplyAlpha;
-      const fileName = `${baseName}${pages.length ? '_' + (pages.length + 1) : ''}.${webp ? 'webp' : 'png'}`;
-      const png = webp ? await encodeWebp(rgba, usedWidth, usedHeight, options.pageQuality) : await encodePng(rgba, usedWidth, usedHeight, settings.premultiplyAlpha, checkpoint);
+      const webp = !pageJpg && options.pageFormat === 'webp' && !settings.premultiplyAlpha;
+      const fileName = `${baseName}${pages.length ? '_' + (pages.length + 1) : ''}.${pageJpg ? 'jpg' : webp ? 'webp' : 'png'}`;
+      const png = pageJpg ? await (options.encodeJpeg || encodeJpeg)(rgba, usedWidth, usedHeight, options.jpegQuality || JPEG_QUALITY, checkpoint)
+        : webp ? await encodeWebp(rgba, usedWidth, usedHeight, options.pageQuality) : await encodePng(rgba, usedWidth, usedHeight, settings.premultiplyAlpha, checkpoint);
       await checkpoint();
       await options.write(fileName, png);
-      pages.push({ fileName, width: usedWidth, height: usedHeight, regions });
+      pages.push({ fileName, width: usedWidth, height: usedHeight, regions, ...(pageJpg ? { format: 'jpg' } : {}) });
       pixels = null; free = []; regions = []; usedWidth = usedHeight = 0;
     }
     function newPage() {
@@ -461,7 +479,8 @@
     }
     // keepWhitespace: images drawn by meshes keep their full size. A mesh's UVs span the whole
     // original picture, so a trimmed region would make the viewer sample neighbouring atlas pictures.
-    async function addRgba(rgba, width, height, name = frameName(baseName, frames.length), { keepWhitespace = false, group: pictureGroup = null } = {}) {
+    // format 'jpg': the picture goes on black-backed JPG pages (叠加 slots' pictures), never sharing a page with PNG ones.
+    async function addRgba(rgba, width, height, name = frameName(baseName, frames.length), { keepWhitespace = false, group: pictureGroup = null, format = null } = {}) {
       if (busy) throw new Error('Atlas writer is already processing an image');
       busy = true;
       try {
@@ -482,13 +501,14 @@
       } else {
         const paddedWidth = bounds.width + px * 2, paddedHeight = bounds.height + py * 2;
         if (paddedWidth > settings.maxWidth || paddedHeight > settings.maxHeight) throw new Error(`图片「${name}」需要 ${paddedWidth}×${paddedHeight}（含间距），超出图集尺寸 ${settings.maxWidth}×${settings.maxHeight}，请增大图集或减小导出缩放`);
-        if (pictureGroup !== group) { await flush(); group = pictureGroup; }
+        const jpg = format === 'jpg', pageGroup = jpg ? `jpg|${pictureGroup ?? ''}` : pictureGroup;
+        if (pageGroup !== group) { await flush(); group = pageGroup; pageJpg = jpg; }
         if (!pixels) newPage();
         let placement = await placeResponsive(free, paddedWidth, paddedHeight, checkpoint);
         if (!placement) { await flush(); newPage(); placement = await placeResponsive(free, paddedWidth, paddedHeight, checkpoint); }
         const cropped = new Uint8Array(bounds.width * bounds.height * 4);
         if (!bounds.blank) for (let y = 0; y < bounds.height; y++) { if ((y & 15) === 0) await checkpoint(); cropped.set(rgba.subarray(((bounds.y + y) * width + bounds.x) * 4, ((bounds.y + y) * width + bounds.x + bounds.width) * 4), y * bounds.width * 4); }
-        if (settings.bleed && !settings.premultiplyAlpha) await bleedPixelsResponsive(cropped, bounds.width, bounds.height, checkpoint);
+        if (settings.bleed && !settings.premultiplyAlpha && !jpg) await bleedPixelsResponsive(cropped, bounds.width, bounds.height, checkpoint);
         const x = placement.x + px, y = placement.y + py;
         for (let row = 0; row < bounds.height; row++) {
           if ((row & 15) === 0) await checkpoint();
@@ -554,5 +574,5 @@
     }
     return { addRgba, addCanvas, addPng, finish, dispose() { disposed = true; pixels = null; free = []; regions = []; previous = null; finished = true; } };
   }
-  root.NovaFlowSequenceAtlas = Object.freeze({ defaults, normalizeSettings, safeName, resample, trimBounds, encodePng, makeAtlas, makeSkeleton, createFileWriter, createWriter });
+  root.NovaFlowSequenceAtlas = Object.freeze({ defaults, normalizeSettings, safeName, resample, trimBounds, encodePng, encodeJpeg, makeAtlas, makeSkeleton, createFileWriter, createWriter });
 })(globalThis);
