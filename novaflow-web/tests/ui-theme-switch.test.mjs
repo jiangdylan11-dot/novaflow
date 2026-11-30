@@ -333,3 +333,13 @@ test('a read the hosting platform cut off (HTTP 546 at ~85 s, shown as 这次没
   const source = readFileSync(new URL('../renderer/ui-design-theme-switch.js', import.meta.url), 'utf8');
   assert.match(source, /if \(!s\?\.ok \|\| !text\(s\.inventory\)\) throw new Error\(|if \(!result\?\.ok \|\| !text\(result\.inventory\)\) throw new Error\(/, 'every failed read reaches the retry as a thrown error');
 });
+
+test('a slow read says so while it keeps reading, and suggests another model (Dylan 2026-12-01)', async () => {
+  assert.equal(api.SLOW_READ_SECONDS, 40);
+  assert.equal(api.slowReadNotice('正在读取界面 1/1', 45), '正在读取界面 1/1，已等 45 秒：当前模型读这张图比较慢，可以在桃子顶部换一个模型后重新发送；不换会继续读');
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../renderer/ui-design-theme-switch.js', import.meta.url), 'utf8');
+  assert.match(source, /if \(waited >= SLOW_READ_SECONDS && !signal\.aborted\) onProgress\?\.\(slowReadNotice\(reading, waited\)\)\s*\n\s*\}, 5000\)/);
+  assert.match(source, /finally \{ root\.clearInterval\?\.\(slow\) \}/, 'the notice stops with the read');
+  assert.doesNotMatch(source, /slow[^\n]{0,80}abort\(/, 'the notice never stops the read');
+});

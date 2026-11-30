@@ -408,6 +408,14 @@
     return quotedWords(third) === quotedWords(second) ? second : first
   }
 
+  // How long the two reads of one screen may take before the user is told the model is slow. Measured on
+  // one painted game screen (live 2.0.515): GPT-6.1 Sol Saver 12-16 s a read, so about 30 s for both;
+  // 豆包 Lite 55-95 s a read on that picture whatever its size (640 to 1280 wide, PNG or JPEG all the same,
+  // even with a one-sentence question), 13-15 s on a flat screen without art. The slowness is the model's
+  // on that picture, so the fix offered is another model.
+  const SLOW_READ_SECONDS = 40
+  const slowReadNotice = (reading, waited) => `${reading}，已等 ${waited} 秒：当前模型读这张图比较慢，可以在桃子顶部换一个模型后重新发送；不换会继续读`
+
   async function readInventory(screen, signal) {
     const api = root.electronAPI, controller = root.NovaFlowXiaotaoArtAgent?.panel?.controller
     const selected = controller?.businessModelSnapshot?.()
@@ -495,9 +503,17 @@
     if (!keepLayout) for (const screen of screens) {
       if (signal.aborted) return { done, failed, total, stopped: true }
       if (screens.length === 1 && text(inventory)) { inventories.set(screen, text(inventory)); continue }
-      onProgress?.(`正在读取界面 ${inventories.size + 1}/${screens.length}`)
+      const reading = `正在读取界面 ${inventories.size + 1}/${screens.length}`
+      onProgress?.(reading)
+      // A slow model is named while it is still reading (Dylan 2026-12-01: 模型过慢应该建议用户换模型). The read
+      // goes on untouched; switching the model at the top of 桃子 ends this run and the user sends again.
+      const began = Date.now(), slow = root.setInterval?.(() => {
+        const waited = Math.round((Date.now() - began) / 1000)
+        if (waited >= SLOW_READ_SECONDS && !signal.aborted) onProgress?.(slowReadNotice(reading, waited))
+      }, 5000)
       try { inventories.set(screen, await readInventoryChecked(screen, signal)) }
       catch (error) { return { done, failed, total, stopped: true, error: text(error?.message || error) } }
+      finally { root.clearInterval?.(slow) }
     }
     for (const theme of themes) for (const arrangement of styles) {
       let anchor = ''
@@ -569,5 +585,5 @@
     return await new Promise((resolve, reject) => { const reader = new root.FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob) })
   }
 
-  root.FoartUiThemeSwitch = Object.freeze({ DEFAULT_THEMES, ARRANGEMENTS, readInventoryChecked, themeLines, buildPrompt, themeFromRequest, reskinFromRequest, LOCAL_RESKIN_CFG, LOCAL_THEME_NEGATIVE, outputSize, sketchPlan, sketchBlocks, drawSketch, readInventory, runBatch })
+  root.FoartUiThemeSwitch = Object.freeze({ DEFAULT_THEMES, ARRANGEMENTS, readInventoryChecked, SLOW_READ_SECONDS, slowReadNotice, themeLines, buildPrompt, themeFromRequest, reskinFromRequest, LOCAL_RESKIN_CFG, LOCAL_THEME_NEGATIVE, outputSize, sketchPlan, sketchBlocks, drawSketch, readInventory, runBatch })
 })(typeof window !== 'undefined' ? window : globalThis)
