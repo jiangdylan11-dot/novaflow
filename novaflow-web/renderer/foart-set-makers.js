@@ -73,8 +73,18 @@
       try { screenCache = pictureOf((await need('FoartPsd').renderWhole(doc)).canvas, k) } catch { screenCache = null }
       return screenCache
     }
+    // 特效扫光核心在页面里是按需加载的（和模板制作、特效版块导出一样）：第一次用时把它的脚本挂上
+    async function sweepCore() {
+      if (root.NovaFlowSweepLight) return root.NovaFlowSweepLight
+      if (typeof document === 'undefined') throw new Error('特效扫光还没有就绪')
+      const bare = (u) => String(u || '').split('#')[0].split('?')[0].split('/').pop()
+      let src = './sweep-light.core.js'
+      for (const tag of document.querySelectorAll('script[src]')) if (bare(tag.getAttribute('src')) === 'sweep-light.core.js') src = tag.getAttribute('src')
+      await new Promise((resolve, reject) => { const tag = document.createElement('script'); tag.src = src; tag.onload = resolve; tag.onerror = () => reject(new Error('特效扫光没有加载')); document.head.appendChild(tag) })
+      return need('NovaFlowSweepLight', '特效扫光')
+    }
     async function sweep(pic, options = {}) {
-      const L = need('NovaFlowSweepLight', '特效扫光')
+      const L = await sweepCore()
       const made = L.generateSweepSequence(new Uint8ClampedArray(pic.rgba.buffer, pic.rgba.byteOffset, pic.rgba.byteLength), pic.width, pic.height, { scheme: 'base', frames: 20, colorMode: 'white', blend: 'add', angle: 25, intensity: 0.75, width: 0.4, glow: 0.45, ...options })
       // the core returns additive light with alpha: as straight-alpha pictures (colour = light / strength, alpha = strength)
       const frames = made.frames.map((f) => {
