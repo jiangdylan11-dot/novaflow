@@ -314,6 +314,15 @@
     };
     return new Uint8Array(await new Blob([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), await chunkResponsive('IHDR', header), await chunkResponsive('IDAT', compressed), await chunkResponsive('IEND', new Uint8Array())]).arrayBuffer());
   }
+  async function encodeWebp(rgba, width, height, quality) {
+    const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(width, height) : typeof document !== 'undefined' ? Object.assign(document.createElement('canvas'), { width, height }) : null;
+    if (!canvas) throw new Error('当前环境不能写 WebP 图集');
+    canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, height), 0, 0);
+    const q = Math.min(1, Math.max(.5, Number(quality) || .88));
+    const blob = canvas.convertToBlob ? await canvas.convertToBlob({ type: 'image/webp', quality: q }) : await new Promise((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(Error('WebP 图集编码失败')), 'image/webp', q));
+    if (blob.type !== 'image/webp') throw new Error('当前浏览器不能写 WebP 图集');
+    return new Uint8Array(await blob.arrayBuffer());
+  }
   function makeAtlas(pages, settings, version = '4.1') {
     return pages.map(page => [page.fileName, `size: ${page.width},${page.height}`, 'format: RGBA8888', 'filter: Linear,Linear', 'repeat: none',
       ...(String(version).startsWith('3.') ? [] : [`pma: ${settings.premultiplyAlpha}`]), ...page.regions.flatMap(region => [region.name, '  rotate: false', `  xy: ${region.x}, ${region.y}`,
@@ -437,8 +446,10 @@
       if (!regions.length) return;
       const rgba = new Uint8Array(usedWidth * usedHeight * 4);
       for (let y = 0; y < usedHeight; y++) { if ((y & 15) === 0) await checkpoint(); rgba.set(pixels.subarray(y * settings.maxWidth * 4, (y * settings.maxWidth + usedWidth) * 4), y * usedWidth * 4); }
-      const fileName = `${baseName}${pages.length ? '_' + (pages.length + 1) : ''}.png`;
-      const png = await encodePng(rgba, usedWidth, usedHeight, settings.premultiplyAlpha, checkpoint);
+      // pageFormat 'webp': smaller pages for game runtimes (Spine's own editor cannot open them); needs a canvas
+      const webp = options.pageFormat === 'webp' && !settings.premultiplyAlpha;
+      const fileName = `${baseName}${pages.length ? '_' + (pages.length + 1) : ''}.${webp ? 'webp' : 'png'}`;
+      const png = webp ? await encodeWebp(rgba, usedWidth, usedHeight, options.pageQuality) : await encodePng(rgba, usedWidth, usedHeight, settings.premultiplyAlpha, checkpoint);
       await checkpoint();
       await options.write(fileName, png);
       pages.push({ fileName, width: usedWidth, height: usedHeight, regions });

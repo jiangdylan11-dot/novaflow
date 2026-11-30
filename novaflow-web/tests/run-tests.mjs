@@ -114,7 +114,8 @@ async function collectNodeTests() {
   for (const dir of ['', 'e2e/']) {
     for (const name of (await readdir(join(HERE, dir))).sort()) {
       const file = dir + name;
-      if (/\.test\.(mjs|cjs|js)$/.test(name) && !listed.has(file)) files.push(join(HERE, file));
+      // relative to the suite's cwd (ROOT): 527 absolute paths passed Windows' 32767-character command line
+      if (/\.test\.(mjs|cjs|js)$/.test(name) && !listed.has(file)) files.push('tests/' + file);
     }
   }
   return { name: 'node-tests', args: ['--test', '--test-reporter=tap', '--test-concurrency=' + Math.min(8, availableParallelism()), ...files], needs: [], timeoutMs: 1200000 };
