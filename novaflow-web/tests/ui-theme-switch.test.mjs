@@ -241,7 +241,9 @@ test('the screen is read twice and the quoted words must agree; a third read dec
   assert.deepEqual(await run([bad, good, reworded]), { value: good, calls: 3 }, 'the misread first answer loses');
   assert.deepEqual(await run([good, bad, reworded]), { value: good, calls: 3 });
   assert.deepEqual(await run([good, new Error('timeout')]), { value: good, calls: 2 }, 'a failed check never fails the run');
-  await assert.rejects(run([new Error('分析未完成')]), /分析未完成/);
+  assert.deepEqual(await run([new Error('provider-failed'), good, good]), { value: good, calls: 3 }, 'a read that timed out is tried once more');
+  await assert.rejects(run([new Error('分析未完成'), new Error('分析未完成')]), /分析未完成/);
+  let calls = 0;await assert.rejects(api.readInventoryChecked({}, { aborted: true }, async () => { calls++; throw new Error('stopped') }), /stopped/);assert.equal(calls, 1, 'a stopped run is not retried');
 });
 
 test('a list announced before it starts has no extra item; a layout this panel saved never outranks a fresh read (live 2.0.506)', async () => {
@@ -293,4 +295,11 @@ test('read as one long line, the character still becomes a new one for the theme
   assert.doesNotMatch(prompt, /魔法师|法师套装|巫师帽|金色飘带|蓝色按钮/);
   assert.match(prompt, /角色展示区：1个角色立绘（按「海盗」主题重新设计的全新人物）/);
   assert.match(prompt, /\n胜利横幅：【显示】横幅，居中显示粗体文字“胜利”。\n奖励区：/, 'one region per line');
+});
+
+test('a wish listing decorative objects ("点缀船锚、骷髅、金币与藏宝图元素") is not passed on either (live 2.0.512 drew them as a second icon row)', () => {
+  const note = '深棕旧木甲板与暗蓝海浪背景，面板为磨损皮革与古铜铆钉，点缀船锚、骷髅、金币与藏宝图元素，整体保持原界面布局与文字不变';
+  const reskin = api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', keepLayout: true, note });
+  assert.doesNotMatch(reskin, /船锚|骷髅|藏宝图/);
+  assert.match(reskin, /用户补充要求：深棕旧木甲板与暗蓝海浪背景，面板为磨损皮革与古铜铆钉，整体保持原界面布局与文字不变/);
 });

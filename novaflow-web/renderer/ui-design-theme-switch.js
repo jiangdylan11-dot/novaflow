@@ -131,8 +131,9 @@
   // Wishes that name new icon objects ("图标改为船舵、宝箱、罗盘、弯刀、金币") are not passed on: the picture model
   // adds the named things as extra cells (five icons came back as six, live 2.0.506; the same prompt and
   // sketch here: 1 run in 4 with the clause, 2 in 4 with "一个换一个" added, 0 in 6 without the clause).
-  // The icons a screen has are its content; the theme restyles them.
-  const withoutIconWishes = value => text(value).split(/(?<=[，。；;])/).filter(clause => !/图标|符号/.test(clause)).join('').replace(/[，；;]\s*$/, '')
+  // The icons a screen has are its content; the theme restyles them. "点缀船锚、骷髅、金币与藏宝图元素" is the
+  // same kind of list: a 换皮 drew those four as a second row of icons (live 2.0.512).
+  const withoutIconWishes = value => text(value).split(/(?<=[，。；;])/).filter(clause => !/图标|符号|点缀|元素/.test(clause)).join('').replace(/[，；;]\s*$/, '')
   function buildPrompt({ theme, keepText = true, keepLayout = false, note = '', anchored = false, provider = 'gpt', inventory = '', sketched = false, arrangement = null } = {}) {
     const name = text(theme?.name), description = withoutIconWishes(theme?.description), extra = withoutIconWishes(note)
     if (!name) throw new Error('请选择主题')
@@ -394,7 +395,11 @@
   // fails is not an error: the first one stands.
   const quotedWords = value => (text(value).match(/[“"][^”"\n]{1,40}[”"]/g) || []).map(item => item.slice(1, -1).trim()).sort().join('|')
   async function readInventoryChecked(screen, signal, reader = readInventory) {
-    const first = await reader(screen, signal)
+    // The reader times out now and then (provider-failed after ~80 s, three reads in eight on 2026-11-30);
+    // the next call usually answers. One more try before the caller falls back to 换皮, which is the
+    // weaker picture (it keeps the old character and tends to add cells).
+    let first = ''
+    try { first = await reader(screen, signal) } catch (error) { if (signal?.aborted) throw error; first = await reader(screen, signal) }
     let second = ''
     try { second = await reader(screen, signal) } catch { return first }
     if (quotedWords(first) === quotedWords(second)) return first
