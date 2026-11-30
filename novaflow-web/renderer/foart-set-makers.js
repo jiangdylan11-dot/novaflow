@@ -95,12 +95,13 @@
       return { frames }
     }
     /** 特效版块生成一层。around = 围着的图（没有 = 通用：用一块中性方块定大小，不给模型看）。 */
-    async function effect({ description, loop, seconds, around, retry = 0 }) {
+    async function effect({ description, loop, seconds, around, size = 0, retry = 0 }) {
       const M = need('NovaFlowAifxMvp', '特效版块')
       if (signal && signal.aborted) throw new Error('已停止')
       await M.open(); await sleep(600)
       M.setMode('picture')
-      const base = around || { rgba: new Uint8Array(neutral * neutral * 4).fill(255), width: neutral, height: neutral }
+      const side = Math.max(48, Math.round(size || neutral))                                // 通用特效：格子大小（清单里图标的大小），没有就用默认
+      const base = around || { rgba: new Uint8Array(side * side * 4).fill(255), width: side, height: side }
       await M.clearTemplate?.()
       await M.loadSourceFiles([await pngFile(base, around ? 'picture.png' : 'generic.png')])
       await sleep(1200)
@@ -122,7 +123,120 @@
       return { frames, blend: solid ? 'normal' : 'additive', scale,
         dx: ((box.x + box.w / 2) - (place.x + place.w / 2) * box.W) * scale, dy: ((box.y + box.h / 2) - (place.y + place.h / 2) * box.H) * scale, looped: Boolean(candidate.looped) }
     }
-    async function clip() { throw new Error('角色动作（视频生成 + 抠图）这一步还没有接进整套流程') }
+    /**
+     * 角色动作：软件自己的视频生成（首帧 = 尾帧 = 原图垫绿幕，所以接回待机不跳）→ 视频抠图的 AI 抠图
+     * （节点出主体蒙版 + 抠图算法，边缘净化 / 边缘去色照默认开）→ 透明序列，按原图大小、带相对原图中心的偏移。
+     * 2026-11-30 用户：自己写的抠色留一圈黑边，「有没有用FOART视频抠图功能」— 所以只走软件的抠图。
+     */
+    async function clip({ description, seconds, loop, source }) {
+      const U = need('NovaFlowXiaotaoUpload', '上传'), G0 = need('NovaFlowAiSequenceGeneration', '视频生成'), bridge = need('NovaFlowAiSequenceAssetBridge', '视频资源')
+      const matting = need('NovaFlowGreenScreenMatting', '视频抠图'), api = root.electronAPI
+      if (typeof api?.aiSeqRembgBatch !== 'function') throw new Error('视频抠图接口还没有就绪')
+      if (signal && signal.aborted) throw new Error('已停止')
+      // 1) 绿幕垫板：宽的素材用 832×384，其余 512×512；素材占画面的 0.86 / 0.6（给动作留地方）
+      const wide = source.width > source.height * 1.5, CW = wide ? 832 : 512, CH = wide ? 384 : 512, fill = wide ? 0.86 : 0.6
+      const k = fill * Math.min(CW / source.width, CH / source.height), pw = Math.round(source.width * k), ph = Math.round(source.height * k), px = Math.round((CW - pw) / 2), py = Math.round((CH - ph) / 2)
+      const plate = canvasOf(CW, CH), pctx = plate.getContext('2d')
+      pctx.fillStyle = '#00ff00'; pctx.fillRect(0, 0, CW, CH)
+      const sprite = canvasOf(source.width, source.height)
+      sprite.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(source.rgba.buffer, source.rgba.byteOffset, source.rgba.byteLength), source.width, source.height), 0, 0)
+      pctx.imageSmoothingQuality = 'high'; pctx.drawImage(sprite, px, py, pw, ph)
+      const blob = plate.convertToBlob ? await plate.convertToBlob({ type: 'image/png' }) : await new Promise((resolve) => plate.toBlob(resolve, 'image/png'))
+      const stamp = Date.now().toString(36)
+      const first = new File([blob], 'foart_set_' + stamp + '_a.png', { type: 'image/png' }), last = new File([blob], 'foart_set_' + stamp + '_b.png', { type: 'image/png' })
+      // 2) 视频生成：和手动放首尾帧、点生成同一条路
+      say('正在生成角色动作：' + description.slice(0, 36) + (description.length > 36 ? '…' : ''))
+      const host = U.createUploadHost(root)
+      await host.place({ destination: U.destinationById('first_frame'), file: first, kind: 'image', name: first.name })
+      await host.place({ destination: U.destinationById('last_frame'), file: last, kind: 'image', name: last.name })
+      let gen = root.NovaFlowAiSequenceGeneration
+      if (gen.status()?.state === 'running') throw new Error('已有视频任务在执行，请等它做完')
+      const before = new Set((gen.resources() || []).map((r) => r.id)), initial = gen.status(), started = Date.now()
+      const prompt = description + ' Fixed camera, no zoom, no camera movement. The solid flat green screen background is completely static with no colour or lighting change.'
+      // the clip must have the plate's own size: otherwise the page's last size crops the plate (a wide scene came back portrait)
+      try { gen.setRequest({ size: { width: CW, height: CH } }) } catch {}
+      await sleep(700)
+      gen.setRequest({ action: 'generate_video', target: 'video', prompt, seconds: Math.max(1, Math.min(6, Number(seconds) || 3)), loop: true })
+      await sleep(200)
+      await root.NovaFlowAiSequenceGeneration.submit(signal || undefined)
+      let resource = null
+      for (let i = 0; i < 900 && !resource; i++) {
+        if (signal && signal.aborted) { try { await root.NovaFlowAiSequenceGeneration.cancel?.() } catch {} throw new Error('已停止') }
+        await sleep(1000)
+        gen = root.NovaFlowAiSequenceGeneration
+        const status = gen.status()
+        if (status?.state === 'error' && JSON.stringify(status) !== JSON.stringify(initial)) throw new Error(status.message || '角色视频没有生成出来')
+        // only what THIS task produced counts (the two frames just placed are resources too)
+        const fresh = status?.promptId && status.promptId !== initial?.promptId
+        const produced = fresh ? (gen.resources() || []).filter((r) => !before.has(r.id) && (r.promptId === status.promptId || String(r.id).startsWith(status.promptId + ':'))) : []
+        if (status?.state === 'done' && produced.length) resource = produced[produced.length - 1]
+        if (!fresh && status?.state !== 'running' && Date.now() - started > 20000) throw new Error('视频任务没有启动，请检查算力节点')
+      }
+      if (!resource) throw new Error('角色视频等了太久没有出来')
+      // 任务刚报完成时成片可能还在往页面里收：等它到（最多 40 秒），再不行就取资源卡 / 画板上正在放的那段
+      let video = null, why = ''
+      for (let i = 0; i < 20 && !video; i++) {
+        for (const resolve of [bridge.resolveMediaResource, bridge.resolveVideoResource]) {
+          if (video || typeof resolve !== 'function') continue
+          try {
+            const found = await resolve.call(bridge, resource.id)
+            video = found?.blob || found?.file || root.NovaFlowWebRuntime?.fileForToken?.(found?.localPath) || null
+            if (!video && (found?.objectUrl || found?.url)) video = await (await fetch(found.objectUrl || found.url)).blob()
+          } catch (error) { why = String(error?.message || error) }
+        }
+        if (!video) {
+          const card = [...document.querySelectorAll('[data-novaflow-ai-resource-card="1"]')].find((el) => el.getAttribute('data-novaflow-ai-resource-id') === resource.id)
+          const src = card?.querySelector('video')?.currentSrc || card?.querySelector('video')?.src || ''
+          if (/^blob:|^https?:/.test(src)) { try { const got = await fetch(src); if (got.ok) video = await got.blob() } catch {} }
+        }
+        if (!video) await sleep(2000)
+      }
+      if (!video) throw new Error('生成的角色视频读不出来' + (why ? '：' + why : ''))
+      // 3) 逐帧读出来（24 帧/秒）
+      const element = document.createElement('video'); element.muted = true; element.playsInline = true; element.src = URL.createObjectURL(video)
+      await new Promise((resolve, reject) => { element.onloadeddata = resolve; element.onerror = () => reject(new Error('角色视频解不开')) })
+      const W = element.videoWidth, H = element.videoHeight, fps = 24, count = Math.max(2, Math.round(element.duration * fps))
+      if (Math.abs(W / H - CW / CH) > 0.03) throw new Error('角色视频的尺寸没有按垫板来（' + W + '×' + H + '），没法对回原图')
+      const work = canvasOf(W, H), wctx = work.getContext('2d', { willReadFrequently: true }), frames = [], shots = []
+      for (let i = 0; i < count; i++) {
+        element.currentTime = Math.min(element.duration - 0.001, (i + 0.5) / fps)
+        await new Promise((resolve) => { element.onseeked = resolve })
+        wctx.drawImage(element, 0, 0, W, H)
+        const data = wctx.getImageData(0, 0, W, H)
+        frames.push({ width: W, height: H, data: data.data })
+        const png = work.convertToBlob ? await work.convertToBlob({ type: 'image/png' }) : await new Promise((resolve) => work.toBlob(resolve, 'image/png'))
+        shots.push({ bytes: new Uint8Array(await png.arrayBuffer()), decodedFrameIndex: i, mediaTime: i / fps, timeSec: i / fps })
+      }
+      URL.revokeObjectURL(element.src)
+      // 4) 视频抠图（AI 抠图）：蒙版来自抠图节点（没有节点时软件会在浏览器里跑同一个模型）
+      say('正在抠出角色（视频抠图）…')
+      const masked = await api.aiSeqRembgBatch({ jobId: 'foart-set-' + stamp, kind: 'video', fps, totalFrames: count, rendererDecodedFrames: shots, rendererFrameWidth: W, rendererFrameHeight: H, returnMaskOnly: true, video: { fileName: 'foart_set_' + stamp + '.mp4' } })
+      if (!masked?.ok || !masked.alphaBytes) throw new Error(masked?.error || '视频抠图没有做出来')
+      const stride = W * H, entries = new Map(), masks = new Map()
+      frames.forEach((frame, i) => { entries.set(i, { frame }); masks.set(i, new Uint8ClampedArray(masked.alphaBytes.buffer, masked.alphaBytes.byteOffset + i * stride, stride)) })
+      const sequence = { frames: entries, masks, maskWidth: W, maskHeight: H }, profile = matting.prepareSequenceReference(sequence)
+      const cut = []
+      let x0 = W, y0 = H, x1 = -1, y1 = -1
+      for (const [i, entry] of entries) {
+        const result = matting.matte(entry.frame, { enabled: true, preserveShadow: false, cleanEdges: true, edgeDecolor: true, sheerMaterial: false, subjectMask: { data: masks.get(i), width: W, height: H }, requireSubjectMask: true, sequenceProfile: profile, sequence })
+        const rgba = result ? new Uint8Array(result.data) : new Uint8Array(stride * 4)
+        for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (rgba[(y * W + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+        cut.push(rgba)
+      }
+      if (x1 < x0) throw new Error('抠出来是空的')
+      x0 = Math.max(0, x0 - 4); y0 = Math.max(0, y0 - 4); x1 = Math.min(W - 1, x1 + 4); y1 = Math.min(H - 1, y1 + 4)
+      // 5) 裁到整段的并集，缩回原图大小，每秒 15 张
+      const cw = x1 - x0 + 1, ch = y1 - y0 + 1, back = (source.width / pw) * (CW / W), outFps = 15
+      const picked = Array.from({ length: Math.max(3, Math.round((count - 1) / fps * outFps)) }, (_, j) => Math.min(count - 1, Math.round(j * fps / outFps)))
+      const full = canvasOf(W, H), fctx = full.getContext('2d')
+      const out = picked.map((q) => {
+        fctx.putImageData(new ImageData(new Uint8ClampedArray(cut[q].buffer), W, H), 0, 0)
+        const piece = canvasOf(cw, ch); piece.getContext('2d').drawImage(full, x0, y0, cw, ch, 0, 0, cw, ch)
+        return pictureOf(piece, back)
+      })
+      const sx = CW / W
+      return { frames: out, fps: outFps, dx: ((x0 + x1 + 1) / 2 * sx - (px + pw / 2)) * (source.width / pw), dy: ((y0 + y1 + 1) / 2 * sx - (py + ph / 2)) * (source.width / pw) }
+    }
     return { picture, screen, sweep, effect, clip, write, say }
   }
 

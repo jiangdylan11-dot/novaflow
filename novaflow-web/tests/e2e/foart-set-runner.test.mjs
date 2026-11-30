@@ -44,12 +44,13 @@ test('every kind on the checklist becomes its own project with the right layers 
   // one-shot effect: 1.3 s at 15 pictures a second, ends empty
   const remove = json('symbol_remove').animations.symbol_remove.slots.burst.attachment
   assert.equal(remove.length, 21); assert.equal(remove.at(-1).name, null); assert.equal(remove.at(-1).time, 1.3)
-  assert.deepEqual(calls.effect[0], { description: 'a frame of pink sugar glass lights up, then dissolves into sugar dust', loop: false, seconds: 1.3, around: null, retry: 0 })
+  assert.deepEqual(calls.effect[0], { description: 'a frame of pink sugar glass lights up, then dissolves into sugar dust', loop: false, seconds: 1.3, around: null, size: 44, retry: 0 })   // generic: sized by the symbols' cell (40x44 pictures)
   // two-layer loop: both slots in one animation, each returning to its first picture
   const ready = json('reel_ready')
   assert.deepEqual(ready.slots.map((s) => s.name), ['light', 'pattern'])
   for (const slot of ['light', 'pattern']) { const keys = ready.animations.reel_ready.slots[slot].attachment; assert.equal(keys.at(-1).name, keys[0].name); assert.equal(keys.at(-1).time, 1) }
   assert.ok(calls.effect[1].around && !calls.effect[2].around)
+  assert.deepEqual([calls.effect[1].size, calls.effect[2].size], [0, 44])
   // symbol: one slot, a picture per symbol, land / win / remove
   const symbol = json('symbol')
   assert.deepEqual(Object.keys(symbol.skins[0].attachments.sym), ['H1', 'H2'])

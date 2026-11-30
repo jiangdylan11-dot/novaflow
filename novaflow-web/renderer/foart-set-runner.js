@@ -5,7 +5,7 @@
 //   const result = await FoartSetRunner.run(items, env, { onItem })
 //   env = {
 //     picture(psd, path)            -> { rgba, width, height, cx, cy }   输出倍率下的图和它在界面里的中心
-//     effect({ description, loop, seconds, around, retry }) -> { frames:[图], blend, dx, dy, scale }  生成一层特效（dx,dy = 相对 around 中心）
+//     effect({ description, loop, seconds, around, size, retry }) -> { frames:[图], blend, dx, dy, scale }  生成一层特效（dx,dy = 相对 around 中心）
 //     sweep(picture)                -> { frames:[图] }                   这张图上的扫光（和图同心）
 //     clip({ description, seconds, loop, source }) -> { frames:[图], dx, dy, fps }  角色动作，抠好的序列
 //     screen()                      -> { rgba, width, height } | null    真实界面（自检发白用）
@@ -68,7 +68,8 @@
           made.push({ layer, slot: layer.name, loop: false })
           continue
         }
-        const out = await env.effect({ description: layer.description, loop: layer.loop, seconds, around, retry: state.retry[layer.name] || 0 })
+        const size = around || typeof state.cell !== 'function' ? 0 : await state.cell()   // 通用特效按这款游戏的格子大小出
+        const out = await env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry: state.retry[layer.name] || 0 })
         const frames = thin(out.frames, seconds), times = spread(frames.length, seconds, layer.loop)
         const blend = (state.blend[layer.name]) || layer.blend || out.blend || 'additive'
         const fixed = state.fade[layer.name] ? frames.map((f) => need('FoartSpineCheck').fadeEdge(f)) : frames
@@ -99,13 +100,21 @@
       return { project: p, loops, cutouts, anchor: source }
     },
     /** 弹窗：组里每个图层一根骨骼，进场（大的光片放大淡入、其余依次弹出）→ 循环（呼吸 / 浮动 / 明暗）→ 退场；可带角色动作和特效层。 */
-    async popup(item, env, S) {
+    async popup(item, env, S, state = { blend: {} }) {
       const p = S.create(item.project), layers = []
       for (const path of item.source) layers.push({ path, name: (path.split('/').pop() || 'layer').replace(/[^A-Za-z0-9_]/g, '_') || 'layer', picture: await env.picture(item.psd, path) })
       const cx = layers.reduce((s, l) => s + l.picture.cx, 0) / layers.length, cy = layers.reduce((s, l) => s + l.picture.cy, 0) / layers.length
       const widest = Math.max(...layers.map((l) => l.picture.width))
       p.bone('all')
-      const used = new Set(), L = 2
+      // 里面会动的角色：动作写了 @哪一层 的，用那一层的图去生成 + 抠图；循环的那个定下 loop 的长度
+      const byPath = (path) => layers.find((l) => l.path === path)
+      const clips = []
+      for (const action of item.actions || []) {
+        const layer = byPath(action.on)
+        if (layer) clips.push({ action, layer, out: await env.clip({ description: action.description, seconds: action.seconds, loop: action.loop, source: layer.picture }) })
+      }
+      const moving = clips.find((c) => c.action.loop)
+      const used = new Set(), L = moving ? moving.out.frames.length / (moving.out.fps || 15) : 2
       layers.forEach((l, i) => {
         let name = l.name; while (used.has(name)) name += '_' + i; used.add(name); l.slot = name
         const big = l.picture.width >= widest * 0.8 && i < layers.length / 2
@@ -119,8 +128,31 @@
         else p.keys('loop', name, 'translate', [[0, 0, 0], [L / 2, 0, 8], [L, 0, 0]])
         p.color('out', name, [[0, 'ffffffff'], [0.35, 'ffffff00']])
       })
+      const cutouts = []
+      for (const c of clips) {
+        const fps = c.out.fps || 15, slot = c.layer.slot
+        const names = c.out.frames.map((frame, i) => p.attachment(slot, slot + '_' + c.action.name + '_' + String(i).padStart(2, '0'), frame, { x: c.out.dx || 0, y: -(c.out.dy || 0) }))
+        p.attach(c === moving ? 'loop' : c.action.name, slot, [...names.map((n, i) => [i / fps, n]), [names.length / fps, slot]])
+        cutouts.push(...names)
+      }
+      // 特效层：扫光贴在它那一层上；生成的（金币、彩带、光…）围着某一层或铺在整个弹窗上。循环的进 loop，一次性的进 in。
+      for (const layer of item.layers || []) {
+        const on = byPath(layer.around), bone = on ? on.slot : 'all'
+        let name = layer.name; while (used.has(name)) name += '_fx'; used.add(name)
+        if (layer.make === 'sweep') {
+          if (!on) continue
+          const out = await env.sweep(on.picture), keys = p.sequenceSlot(name, bone, out.frames, { blend: 'additive', fps: 30 })
+          p.attach('loop', name, [...keys, [out.frames.length / 30, null]])
+          continue
+        }
+        const seconds = layer.loop ? L : layer.seconds || 1.3
+        const out = await env.effect({ description: layer.description, loop: layer.loop, seconds, around: on ? on.picture : null, size: on ? 0 : Math.round(widest * 0.6), retry: 0 })
+        const frames = thin(out.frames, seconds), times = spread(frames.length, seconds, layer.loop)
+        const keys = p.sequenceSlot(name, bone, frames, { blend: state.blend[name] || layer.blend || out.blend || 'additive', times: times.slice(0, -1).map((k) => k[0]), scale: out.scale || 1, x: out.dx || 0, y: -(out.dy || 0) })
+        p.attach(layer.loop ? 'loop' : 'in', name, [...keys, [times[times.length - 1][0], layer.loop ? keys[0][1] : null]])
+      }
       p.keys('out', 'all', 'scale', p.ease(0, 0.35, [1, 1], [0.8, 0.8], 'in'))
-      return { project: p, loops: {}, cutouts: [], anchor: { cx, cy, width: widest, height: 0 }, store: (region) => { const l = layers.find((x) => x.slot === region); return l && l.picture.width >= widest * 0.8 ? 0.5 : 1 } }
+      return { project: p, loops: {}, cutouts, anchor: { cx, cy, width: widest, height: 0 }, store: (region) => { const l = layers.find((x) => x.slot === region); return l && l.picture.width >= widest * 0.8 ? 0.5 : 1 } }
     },
   }
   makers.scene = makers.character
@@ -159,12 +191,26 @@
    */
   async function run(items, env, options = {}) {
     const done = [], failed = [], say = env.say || (() => {})
+    // 格子大小 = 清单里图标那一项的图的中位边长；通用特效（不围着哪张图）按它定大小。没有图标项 = 用默认大小。
+    let cell = null
+    const cellOf = async () => {
+      if (cell !== null) return cell
+      cell = 0
+      const symbols = items.find((i) => i.kind === 'symbol' && i.psd && i.source && i.source.length)
+      if (!symbols) return cell
+      try {
+        const sides = []
+        for (const path of symbols.source.slice(0, 12)) { const picture = await env.picture(symbols.psd, path); sides.push(Math.max(picture.width, picture.height)) }
+        sides.sort((x, y) => x - y); cell = sides[sides.length >> 1] || 0
+      } catch { cell = 0 }
+      return cell
+    }
     for (const [index, item] of items.entries()) {
       if (options.signal && options.signal.aborted) { failed.push({ item, reason: '已停止' }); continue }
       options.onItem?.({ index, total: items.length, item, stage: 'start' })
       say('（' + (index + 1) + ' / ' + items.length + '）正在做：' + item.name)
       try {
-        const state = { fade: {}, blend: {}, retry: {} }
+        const state = { fade: {}, blend: {}, retry: {}, cell: cellOf }
         const { built, fixes, issues } = await buildChecked(item, env, state)
         const files = []
         const result = await built.project.write({ pages: options.pages === 'webp' ? 'webp' : 'png', store: built.store, signal: options.signal, write: async (name, data) => { files.push(name); await env.write(item.project, name, data) } })

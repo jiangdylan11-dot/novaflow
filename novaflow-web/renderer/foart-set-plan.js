@@ -135,9 +135,10 @@
         return l
       })
       item.actions = (Array.isArray(raw.actions) ? raw.actions : []).map((action, i) => {
-        const a = { name: String(action.name || '').trim(), description: String(action.description || '').trim(), seconds: Number(action.seconds) || 3, loop: Boolean(action.loop) }
+        const a = { name: String(action.name || '').trim(), description: String(action.description || '').trim(), seconds: Number(action.seconds) || 3, loop: Boolean(action.loop), on: action.on ? String(action.on) : '' }
         if (!/^[a-z][a-z0-9_]{0,30}$/.test(a.name)) problems.push(at + '第 ' + (i + 1) + ' 个动作的名字要用小写英文：' + a.name)
         if (!a.description || CHINESE.test(a.description)) problems.push(at + '第 ' + (i + 1) + ' 个动作的描述要写英文')
+        if (['popup', 'transition'].includes(item.kind) && !item.source.includes(a.on)) problems.push(at + '第 ' + (i + 1) + ' 个动作没有说是弹窗里的哪一层在动（@图层路径，要在这一项的图层里）')
         if (a.seconds < 1 || a.seconds > 6) problems.push(at + '第 ' + (i + 1) + ' 个动作的时长要在 1～6 秒')
         return a
       })
@@ -176,12 +177,12 @@
     '内容里的每一段用 ; 隔开，三种写法：',
     '  G 层名 loop|once 秒数: 英文描述 @围着的图层路径      生成一层特效（@ 可省略 = 通用，不带图）',
     '  S 层名 @图层路径                                      这张图上的扫光',
-    '  A 动作名 秒数 loop|once: 英文描述                     角色的一个动作（动作名小写英文）',
+    '  A 动作名 秒数 loop|once: 英文描述 @图层路径            角色的一个动作（动作名小写英文；popup 里必须写 @ 是哪一层在动）',
     '要求：',
     '1. 文档里「动画」「特效」两部分的每一条都要有对应的项；文档没写清表现的由你设计。',
     '2. 有参考工程时照它的做法：它的同类特效有几层，这里也做几层，每层画不同的东西（底框纹样、光帘、粒子、火焰、光环…），并带这款游戏自己的图案元素。不要每个都只是一圈描边光。',
     '3. 图标消除只做一个通用的 effect，所有图标共用。',
-    '4. 大奖、总结算、转场这类弹窗用 popup：整体进场、循环、退场；里面的角色要动就加 A 动作，金币等可加 G 层。',
+    '4. 大奖、总结算、转场这类弹窗用 popup：整体进场、循环、退场；里面的角色要动就加 A 动作并写 @角色那一层，金币、彩带等加 G 层，标题上的光加 S 层。',
     '5. 英文描述只写要画什么（形状、材质、颜色、怎么动），不写「不要什么」；循环的写 a steady loop，一次性的写 once, then fades。',
     '6. symbol 写出所有图标图层；character / scene 写角色所在的组；按钮类的常亮提示用 sweep。',
   ].join('\n')
@@ -222,7 +223,7 @@
         let m
         if ((m = /^G\s+(\S+)\s+(loop|once)\s+(\d+(?:\.\d+)?)\s*[:：]\s*(.+?)(?:\s*@\s*(.+))?$/i.exec(part))) item.layers.push({ name: m[1], make: 'generate', loop: m[2].toLowerCase() === 'loop', seconds: Number(m[3]), description: m[4].trim(), around: (m[5] || '').trim() })
         else if ((m = /^S\s+(\S+)\s*@\s*(.+)$/i.exec(part))) item.layers.push({ name: m[1], make: 'sweep', around: m[2].trim() })
-        else if ((m = /^A\s+(\S+)\s+(\d+(?:\.\d+)?)\s+(loop|once)\s*[:：]\s*(.+)$/i.exec(part))) item.actions.push({ name: m[1], seconds: Number(m[2]), loop: m[3].toLowerCase() === 'loop', description: m[4].trim() })
+        else if ((m = /^A\s+(\S+)\s+(\d+(?:\.\d+)?)\s+(loop|once)\s*[:：]\s*(.+?)(?:\s*@\s*(.+))?$/i.exec(part))) item.actions.push({ name: m[1], seconds: Number(m[2]), loop: m[3].toLowerCase() === 'loop', description: m[4].trim(), on: (m[5] || '').trim() })
         else if (part !== '-') item.notes = ((item.notes || '') + ' ' + part).trim()
       }
       items.push(item)
