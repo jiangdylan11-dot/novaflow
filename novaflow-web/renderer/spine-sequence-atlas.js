@@ -4,14 +4,24 @@
   // Alpha threshold 2 like Spine's packer: cutout exports carry alpha 1-2 noise over the whole background, which
   // would otherwise stretch a 350px sprite's trim box to the full frame.
   const defaults = Object.freeze({ maxWidth: 2048, maxHeight: 2048, trim: true, alphaThreshold: 2,
-    paddingX: 2, paddingY: 2, duplicatePadding: true, bleed: true, premultiplyAlpha: false, dedupe: true, scale: 100 });
+    paddingX: 2, paddingY: 2, duplicatePadding: true, bleed: true, premultiplyAlpha: true, dedupe: true, scale: 100 });
   const integer = (value, fallback, min, max) => Math.max(min, Math.min(max, Math.round(Number.isFinite(Number(value)) ? Number(value) : fallback)));
   function normalizeSettings(input = {}) {
     return { maxWidth: integer(input.maxWidth, 2048, 64, 4096), maxHeight: integer(input.maxHeight, 2048, 64, 4096),
       trim: input.trim !== false, alphaThreshold: integer(input.alphaThreshold, 2, 0, 254),
       paddingX: integer(input.paddingX, 2, 0, 32), paddingY: integer(input.paddingY, 2, 0, 32),
-      duplicatePadding: input.duplicatePadding !== false, bleed: input.bleed !== false, premultiplyAlpha: input.premultiplyAlpha === true, dedupe: input.dedupe !== false, scale: integer(input.scale, 100, 10, 100) };
+      duplicatePadding: input.duplicatePadding !== false, bleed: input.bleed !== false, premultiplyAlpha: input.premultiplyAlpha !== false, dedupe: input.dedupe !== false, scale: integer(input.scale, 100, 10, 100) };
   }
+  // 预乘 is on by default (user 2026-11-30: 预乘默认开启才对). Saved 图集打包设置 from before carry the old default
+  // (off); they are switched on once per browser, after which an unticked box is the user's own choice.
+  try {
+    const store = root.localStorage, KEY = 'novaflow.sequenceAtlas.settings.v1', DONE = 'novaflow.sequenceAtlas.pmaDefaultOn';
+    if (store && !store.getItem(DONE)) {
+      const saved = store.getItem(KEY);
+      if (saved) { const o = JSON.parse(saved); if (o && o.premultiplyAlpha === false) { o.premultiplyAlpha = true; store.setItem(KEY, JSON.stringify(o)); } }
+      store.setItem(DONE, '1');
+    }
+  } catch { /* storage blocked */ }
   function safeName(value) {
     let name = String(value || '').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_').replace(/\.[a-z0-9]{1,8}$/i, '').replace(/[. ]+$/g, '').trim().slice(0, 80) || 'sequence';
     if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = '_' + name;
@@ -325,20 +335,18 @@
   }
   // A 叠加 (additive) page: the pictures laid over black (colour × alpha), opaque. Additive blending adds the
   // colour times its alpha, which is exactly this colour at alpha 1, so the page shows the same in Spine.
-  const JPEG_QUALITY = 0.95;
+  // Full-resolution colour (4:4:4, renderer/jpeg-encode-444.js): the canvas encoder's 4:2:0 smears thin bright colour.
+  const JPEG_QUALITY = 95;
   async function encodeJpeg(rgba, width, height, quality = JPEG_QUALITY, checkpoint = createCooperator()) {
-    const black = new Uint8ClampedArray(rgba.length);
-    for (let i = 0; i < rgba.length; i += 4) {
+    const J = root.NovaFlowJpeg444;
+    if (!J) throw new Error('JPG 编码器没有加载');
+    const black = new Uint8Array(width * height * 3);
+    for (let i = 0, o = 0; i < rgba.length; i += 4, o += 3) {
       if ((i & 262143) === 0) await checkpoint();
       const a = rgba[i + 3];
-      black[i] = Math.round(rgba[i] * a / 255); black[i + 1] = Math.round(rgba[i + 1] * a / 255); black[i + 2] = Math.round(rgba[i + 2] * a / 255); black[i + 3] = 255;
+      black[o] = Math.round(rgba[i] * a / 255); black[o + 1] = Math.round(rgba[i + 1] * a / 255); black[o + 2] = Math.round(rgba[i + 2] * a / 255);
     }
-    const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(width, height) : typeof document !== 'undefined' ? Object.assign(document.createElement('canvas'), { width, height }) : null;
-    if (!canvas) throw new Error('当前环境不能写 JPG 图集');
-    canvas.getContext('2d').putImageData(new ImageData(black, width, height), 0, 0);
-    const blob = canvas.convertToBlob ? await canvas.convertToBlob({ type: 'image/jpeg', quality }) : await new Promise((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(Error('JPG 图集编码失败')), 'image/jpeg', quality));
-    if (blob.type !== 'image/jpeg') throw new Error('当前浏览器不能写 JPG 图集');
-    return new Uint8Array(await blob.arrayBuffer());
+    return J.encode(black, width, height, quality, checkpoint);
   }
   function makeAtlas(pages, settings, version = '4.1') {
     return pages.map(page => [page.fileName, `size: ${page.width},${page.height}`, 'format: RGBA8888', 'filter: Linear,Linear', 'repeat: none',

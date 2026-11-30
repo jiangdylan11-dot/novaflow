@@ -51,7 +51,7 @@ test('default exports only named JSON and original rectangular images, including
 
 test('trim offsets reconstruct every pixel and the official 3.8 runtime keeps world positions', async () => {
   const sources = [[frame(17, 9, 3, 5), 17, 9], [frame(17, 9, 12, 2, [50, 80, 100, 200]), 17, 9], [frame(17, 9, -1), 17, 9]];
-  const { files, json } = await output({ baseName: 'smoke', version: '3.8', fps: 10, packed: true, settings: { maxWidth: 64, maxHeight: 64 } }, sources);
+  const { files, json } = await output({ baseName: 'smoke', version: '3.8', fps: 10, packed: true, settings: { maxWidth: 64, maxHeight: 64, premultiplyAlpha: false } }, sources);
   assert.equal([...files.keys()].some(name => name.startsWith('images/')), false);
   const { spine, atlas } = await runtime('3.8', files.get('smoke.atlas'), files);
   for (let i = 0; i < sources.length; i++) {
@@ -386,4 +386,10 @@ test('keepAttachmentSize: a picture stored at 1/10 keeps the attachment size it 
   assert.deepEqual([kept.dark.width, kept.dark.height, kept.glow.width, kept.glow.height, kept.fresh.width, kept.fresh.height], [756, 1638, 400, 300, 20, 10]);
   const old = (await output({ baseName: 'k', version: '4.2', packed: true, json: json(), settings: { dedupe: false } }, pics)).json.skins[0].attachments.s;
   assert.deepEqual([old.dark.width, old.dark.height], [76, 164]);
+});
+
+test('预乘 is on by default; an explicit false still packs straight pages', () => {
+  assert.equal(pack.defaults.premultiplyAlpha, true);
+  assert.equal(pack.normalizeSettings({}).premultiplyAlpha, true);
+  assert.equal(pack.normalizeSettings({ premultiplyAlpha: false }).premultiplyAlpha, false);
 });

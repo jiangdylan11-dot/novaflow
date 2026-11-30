@@ -77,20 +77,19 @@ test('串联成一个 follows the dialog order and leaves unticked animations ou
 })
 
 test('叠加 slots: pictures only additive slots draw go on black-backed JPG pages; a picture a normal slot also draws stays PNG',async()=>{
-  const f=fixture(),painted=[]
+  const f=fixture()
   f.state.json.slots=[{name:'art',bone:'one.v1Bone',attachment:'pic'},{name:'glow',bone:'one.v1Bone',attachment:'glow',blend:'additive'},{name:'tinted',bone:'one.v1Bone',attachment:'dk',blend:'additive',dark:'000000'},{name:'shine',bone:'one.v1Bone',attachment:'pic',blend:'additive'}]
   f.state.json.skins[0].attachments={art:{pic:{path:'pic',width:2,height:2}},glow:{glow:{width:2,height:2}},tinted:{dk:{width:2,height:2}},shine:{pic:{path:'pic',width:2,height:2}}}
   f.projects[1].exported=false
-  const saved={O:globalThis.OffscreenCanvas,I:globalThis.ImageData}
-  globalThis.ImageData=class{constructor(d,w,h){this.data=d;this.width=w;this.height=h}}
-  globalThis.OffscreenCanvas=class{constructor(w,h){this.width=w;this.height=h}getContext(){return{putImageData:(img)=>painted.push(img)}}async convertToBlob(o){return new Blob([new Uint8Array([0xff,0xd8,0xff,0xd9])],{type:o.type})}}
-  try { await f.export() } finally { globalThis.OffscreenCanvas=saved.O; globalThis.ImageData=saved.I }
+  require('../../renderer/jpeg-encode-444.js')
+  await f.export()
   const atlas=f.files.get('one.v1.atlas'), pages=atlas.split(/\n(?=\S+\.(?:png|jpg)\n)/).map(b=>({page:b.trim().split('\n')[0],regions:[...b.matchAll(/^(\w+)$/gm)].map(m=>m[1])}))
   assert.deepEqual(pages,[{page:'one.v1.png',regions:['pic','dk']},{page:'one.v1_2.jpg',regions:['glow']}])
   assert(f.files.has('one.v1_2.jpg'))
-  // over black: colour × alpha, opaque
-  assert.equal(painted.length,1);const px=painted[0].data,i=[...px].findIndex((v,k)=>k%4===0&&v>0)
-  assert.equal(px[i],200);assert.equal(px[i+3],255)
+  // a real JPG with full-resolution colour: SOF0 with three components sampled 1x1
+  const jpg=Buffer.from(f.files.get('one.v1_2.jpg')),sof=jpg.indexOf(Buffer.from([0xff,0xc0]))
+  assert.equal(jpg.readUInt16BE(0),0xffd8);assert.equal(jpg.readUInt16BE(jpg.length-2),0xffd9);assert(sof>0)
+  assert.deepEqual([...jpg.subarray(sof+9,sof+10)],[3]);assert.deepEqual([jpg[sof+11],jpg[sof+14],jpg[sof+17]],[0x11,0x11,0x11])
 })
 
 test('WEBP: the PNG pages and atlas go through SPINE 图集转换 (premultiplied, alphaMode pma, preset compact) and only its output is written',async()=>{
