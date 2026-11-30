@@ -14,6 +14,7 @@
     format('atlas', 'tool', ['text/plain','application/octet-stream',''], IMAGE_MAX_BYTES, '24MB'),
     format('json', 'tool', ['application/json','text/plain',''], IMAGE_MAX_BYTES, '24MB'),
     format('skel', 'tool', ['application/octet-stream',''], IMAGE_MAX_BYTES, '24MB'),
+    format('docx', 'tool', ['application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/octet-stream',''], IMAGE_MAX_BYTES, '24MB'),
     format('psd', 'tool', ['image/vnd.adobe.photoshop','application/x-photoshop','application/photoshop','application/psd','image/psd','application/octet-stream',''], PSD_MAX_BYTES, '2GB'),
     format('gif', 'video', ['image/gif'], MEDIA_MAX_BYTES, '64MB'),
     format('avi', 'tool', ['video/x-msvideo','video/avi',''], MEDIA_MAX_BYTES, '64MB'),

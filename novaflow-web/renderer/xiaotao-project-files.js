@@ -64,12 +64,21 @@
       try { const doc = await root.FoartPsd.read(file); return { kind: 'psd', doc, text: root.FoartPsd.summary(doc) } }
       catch (error) { return { kind: 'psd', text: '', error: String(error?.message || error) } }
     }
+    // a Word requirements document: its headings, paragraphs and tables as text (foart-docx-reader.js)
+    if (ext === 'docx') {
+      if (!root.FoartDocx) return { kind: 'doc', text: '', error: 'Word 文档读取模块未加载' }
+      try { const doc = await root.FoartDocx.read(file, { limit: 6000 }); return { kind: 'doc', text: 'Word 文档（' + doc.headings.length + ' 个标题）：\n' + doc.text, headings: doc.headings } }
+      catch (error) { return { kind: 'doc', text: '', error: String(error?.message || error) } }
+    }
     if (ext === 'atlas') { const pages = atlasPages(await file.text()); return { kind: 'atlas', text: '', atlasPages: pages.pages, regions: pages.regions } }
     if (ext === 'json') {
       const base = baseOf(file.name).toLowerCase()
       const atlasFile = siblings.find(item => extOf(item?.name) === 'atlas' && baseOf(item.name).toLowerCase() === base)
       const summary = spineSummary(await file.text(), atlasFile ? await atlasFile.text() : '')
-      return summary.ok ? { kind: 'spine', text: summary.text, spine: summary } : { kind: '', text: '' }
+      if (!summary.ok) return { kind: '', text: '' }
+      // layer by layer (how many layers each animation has, frames, loop, blend, size, bone moves): what a new set is modelled on
+      const layers = root.FoartSetPlan?.referenceBreakdown ? root.FoartSetPlan.referenceBreakdown(await file.text()) : null
+      return { kind: 'spine', text: summary.text + (layers?.ok && layers.text ? ('\n逐层：\n' + layers.text).slice(0, 1400) : ''), spine: summary, layers: layers?.animations || [] }
     }
     return { kind: '', text: '' }
   }

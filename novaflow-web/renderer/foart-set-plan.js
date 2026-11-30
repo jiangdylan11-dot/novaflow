@@ -167,7 +167,70 @@
     return [head, ...rows, '共 ' + checked.items.length + ' 项，要生成 ' + n.effects + ' 段特效、' + n.videos + ' 段角色视频'].filter(Boolean).join('\n')
   }
 
-  const api = Object.freeze({ referenceBreakdown, judgeScale, checkPlan, generationCount, describePlan, KINDS })
+  // ---- 让模型写清单：一次调用，回一行一项的紧凑格式（回答只有两千来个 token，写不下啰嗦的 JSON）----------------
+  const RULES = [
+    '你在给一款游戏排「整套动画特效」的制作清单。只输出清单，一行一项，不要解释、不要 Markdown。',
+    '每行：做法 | 工程名 | 中文名 | PSD 文件名 | 图层或组的路径（多个用 ; 隔开，没有写 -） | 内容',
+    '做法只有：symbol（图标自身动作）、effect（生成的特效层）、character（角色动作）、popup（弹窗整体动画）、scene（场景）、sweep（图上的扫光）、transition（转场）。',
+    '工程名：小写英文、数字、下划线。图层路径必须照抄下面 PSD 说明里的名字，用 / 连接组和图层。',
+    '内容里的每一段用 ; 隔开，三种写法：',
+    '  G 层名 loop|once 秒数: 英文描述 @围着的图层路径      生成一层特效（@ 可省略 = 通用，不带图）',
+    '  S 层名 @图层路径                                      这张图上的扫光',
+    '  A 动作名 秒数 loop|once: 英文描述                     角色的一个动作（动作名小写英文）',
+    '要求：',
+    '1. 文档里「动画」「特效」两部分的每一条都要有对应的项；文档没写清表现的由你设计。',
+    '2. 有参考工程时照它的做法：它的同类特效有几层，这里也做几层，每层画不同的东西（底框纹样、光帘、粒子、火焰、光环…），并带这款游戏自己的图案元素。不要每个都只是一圈描边光。',
+    '3. 图标消除只做一个通用的 effect，所有图标共用。',
+    '4. 大奖、总结算、转场这类弹窗用 popup：整体进场、循环、退场；里面的角色要动就加 A 动作，金币等可加 G 层。',
+    '5. 英文描述只写要画什么（形状、材质、颜色、怎么动），不写「不要什么」；循环的写 a steady loop，一次性的写 once, then fades。',
+    '6. symbol 写出所有图标图层；character / scene 写角色所在的组；按钮类的常亮提示用 sweep。',
+  ].join('\n')
+  /** PSD 的图层路径清单（给模型照抄用）：组后面带 /，隐藏的标（隐）；太长就先丢最深的层。doc = FoartPsd.read 的结果。 */
+  function psdOutline(doc, limit = 1500) {
+    const layers = (doc && doc.layers) || []
+    const depthOf = (l) => String(l.path || '').split('/').length
+    for (let depth = Math.max(1, ...layers.map(depthOf)); depth >= 1; depth--) {
+      const text = layers.filter((l) => depthOf(l) <= depth).map((l) => l.path + (l.kind === 'group' ? '/' : '') + (l.shown === false ? '（隐）' : '')).join('，')
+      if (text.length <= limit || depth === 1) return text.slice(0, limit)
+    }
+    return ''
+  }
+  /**
+   * 给模型的一条消息（≤ limit 字）。psds 里每个给 doc（FoartPsd 文档）或 summary（现成文字）。parts：{ request（用户原话）, doc（文档文字）, psds:[{ name, summary }], reference（逐层拆解文字）, scale }
+   */
+  function planRequest({ request = '', doc = '', psds = [], reference = '', scale = null } = {}, limit = 11800) {
+    const head = RULES + '\n\n用户的话：' + String(request).slice(0, 300) + (scale ? '\n输出倍率：PSD ÷ ' + scale.divide : '')
+    const ref = reference ? '\n\n【参考工程，逐层】\n' + String(reference).slice(0, 2200) : ''
+    let room = limit - head.length - ref.length - 40
+    const docText = '\n\n【需求文档】\n' + String(doc).slice(0, Math.max(1500, Math.min(5000, room - 2500)))
+    room -= docText.length
+    const each = Math.max(400, Math.floor(room / Math.max(1, psds.length)) - 30)
+    const psdText = psds.length ? '\n\n【PSD】\n' + psds.map((p) => p.name + (p.width ? '（' + p.width + '×' + p.height + '）' : '') + '：\n' + (p.doc ? psdOutline(p.doc, each) : String(p.summary || '').slice(0, each))).join('\n') : ''
+    return (head + docText + ref + psdText).slice(0, limit)
+  }
+  /** 模型回的清单（一行一项）→ plan 对象；读不懂的行记在 skipped 里。 */
+  function parsePlanText(text) {
+    const items = [], skipped = []
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      const line = raw.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').trim()
+      if (!line || /^```/.test(line)) continue
+      const cells = line.split('|').map((c) => c.trim())
+      if (cells.length < 6 || !KINDS.includes(cells[0].toLowerCase())) { if (cells.length >= 3) skipped.push(line.slice(0, 80)); continue }
+      const [kind, project, name, psd, source] = cells, body = cells.slice(5).join('|')
+      const item = { id: 'item' + (items.length + 1), kind: kind.toLowerCase(), project, name, psd: /^[-—无]?$/.test(psd) ? '' : psd, source: /^[-—无]?$/.test(source) ? [] : source.split(/[;；]/).map((s) => s.trim()).filter(Boolean), layers: [], actions: [] }
+      for (const part of body.split(/[;；]/).map((s) => s.trim()).filter(Boolean)) {
+        let m
+        if ((m = /^G\s+(\S+)\s+(loop|once)\s+(\d+(?:\.\d+)?)\s*[:：]\s*(.+?)(?:\s*@\s*(.+))?$/i.exec(part))) item.layers.push({ name: m[1], make: 'generate', loop: m[2].toLowerCase() === 'loop', seconds: Number(m[3]), description: m[4].trim(), around: (m[5] || '').trim() })
+        else if ((m = /^S\s+(\S+)\s*@\s*(.+)$/i.exec(part))) item.layers.push({ name: m[1], make: 'sweep', around: m[2].trim() })
+        else if ((m = /^A\s+(\S+)\s+(\d+(?:\.\d+)?)\s+(loop|once)\s*[:：]\s*(.+)$/i.exec(part))) item.actions.push({ name: m[1], seconds: Number(m[2]), loop: m[3].toLowerCase() === 'loop', description: m[4].trim() })
+        else if (part !== '-') item.notes = ((item.notes || '') + ' ' + part).trim()
+      }
+      items.push(item)
+    }
+    return { items, skipped }
+  }
+
+  const api = Object.freeze({ referenceBreakdown, judgeScale, checkPlan, generationCount, describePlan, planRequest, parsePlanText, psdOutline, KINDS })
   if (typeof module === 'object' && module.exports) module.exports = api
   root.FoartSetPlan = api
 })(typeof window === 'undefined' ? globalThis : window)

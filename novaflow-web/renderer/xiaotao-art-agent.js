@@ -1334,7 +1334,7 @@
     // travels with the file, so any brain can answer about it and the planner can name its layers or animations.
     async function describeProjectFiles() {
       const files=root.FoartXiaotaoFiles;if(typeof files?.describe!=='function')return;
-      const fresh=state.staged.filter(item=>item.status==='ready'&&item.described===undefined&&/\.(?:psd|json|atlas)$/i.test(item.name));
+      const fresh=state.staged.filter(item=>item.status==='ready'&&item.described===undefined&&/\.(?:psd|json|atlas|docx)$/i.test(item.name));
       const siblings=state.staged.map(item=>item.file);
       for(const item of fresh){
         item.described='';
@@ -1343,7 +1343,7 @@
         if(read.atlasPages)item.atlasPages=read.atlasPages;
         if(!read.text)continue;
         item.described=read.text;item.projectKind=read.kind;if(read.doc)item.psd=read.doc;
-        note('已读取 '+item.name+'：'+read.text.split('\n')[0].replace(/^PSD /,'').replace(/^Spine 工程/,'Spine 工程'));
+        note('已读取 '+item.name+'：'+(read.kind==='doc'?'需求文档，'+(read.headings||[]).slice(0,12).join('、')+((read.headings||[]).length>12?' …':''):read.text.split('\n')[0].replace(/^PSD /,'').replace(/^Spine 工程/,'Spine 工程')));
       }
       // a Spine project is only whole with its atlas and the atlas's pages: say what is missing before any work starts
       for(const item of fresh.filter(entry=>entry.projectKind==='spine')){

@@ -60,7 +60,7 @@ function load() {
 await test('dialog filters are only the slot formats, and the IPC handler uses that same list', () => {
   const { api } = load();
   const filters = api.dialogFilters();
-  assert.equal(JSON.stringify(filters[0].extensions), JSON.stringify(['atlas', 'json', 'skel', 'psd', 'gif', 'avi', 'mkv', 'png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'webm', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac']));
+  assert.equal(JSON.stringify(filters[0].extensions), JSON.stringify(['atlas', 'json', 'skel', 'docx', 'psd', 'gif', 'avi', 'mkv', 'png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'webm', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac']));
   assert.equal(JSON.stringify(filters.map(item => item.name)), JSON.stringify(['参考资源', '图片', '视频', '音频']));
 });
 

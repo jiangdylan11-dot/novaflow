@@ -1,0 +1,104 @@
+// 照清单逐项做 (foart-set-runner.js): each checklist item becomes one multi-layer Spine project; the result is checked
+// in the game screen, what can be fixed is fixed (edge fade, normal blend, one reseed), a failed item does not stop the rest.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+import vm from 'node:vm'
+
+const renderer = join(dirname(fileURLToPath(import.meta.url)), '../../renderer')
+for (const name of ['spine-sequence-atlas.js', 'foart-spine-assemble.js', 'foart-spine-check.js', 'foart-set-plan.js', 'foart-set-runner.js']) vm.runInThisContext(readFileSync(join(renderer, name), 'utf8'), { filename: name })
+const R = globalThis.FoartSetRunner, P = globalThis.FoartSetPlan
+
+const flat = (w, h, [r, g, b, a], at = {}) => { const rgba = new Uint8Array(w * h * 4); for (let i = 0; i < rgba.length; i += 4) { rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a } return { rgba, width: w, height: h, cx: 100, cy: 100, ...at } }
+const disc = (size, reach, colour = [255, 200, 90]) => { const p = flat(size, size, [...colour, 0]); for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) p.rgba[(y * size + x) * 4 + 3] = Math.round(255 * Math.max(0, 1 - Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2 * reach))); return p }
+
+function fakeEnv(overrides = {}) {
+  const files = new Map(), calls = { effect: [], clip: [], sweep: 0 }
+  return { files, calls, env: {
+    picture: async (psd, path) => flat(40, 44, [200, 80, 120, 255], { cx: path.includes('H2') ? 160 : 100 }),
+    effect: async (request) => { calls.effect.push(request); return { frames: Array.from({ length: 39 }, () => disc(64, 0.8)), blend: 'additive', dx: 0, dy: 0 } },
+    sweep: async () => { calls.sweep += 1; return { frames: Array.from({ length: 6 }, () => disc(60, 0.7, [255, 255, 255])) } },
+    clip: async (request) => { calls.clip.push(request); return { frames: Array.from({ length: 30 }, () => flat(50, 40, [150, 220, 150, 255])), dx: 2, dy: -3, fps: 15 } },
+    screen: async () => null,
+    write: async (project, name, data) => { files.set(project + '/' + name, data) },
+    ...overrides,
+  } }
+}
+const items = () => P.checkPlan(P.parsePlanText([
+  'effect | symbol_remove | 图标消除 | - | - | G burst once 1.3: a frame of pink sugar glass lights up, then dissolves into sugar dust',
+  'symbol | symbol | 图标动作 | main.psd | icon/H1/H1; icon/H2/H2 | -',
+  'effect | reel_ready | 重点轴 | main.psd | - | G light loop 1: a tall column of warm pink light, a steady loop @icon/H1/H1 ; G pattern loop 1: a column of candy stripe ornaments, a steady loop',
+  'sweep | buy_sweep | 购买按钮扫光 | main.psd | btn/buy | -',
+  'character | main_scene | 主界面角色 | main.psd | BG/char | A idle 2 loop: the penguin sips its drink ; A win 2 once: the dinosaur hops',
+  'popup | bigwin_popup | 大奖 | win.psd | big/bgfx; big/char; big/title | -',
+].join('\n'))).items
+
+test('every kind on the checklist becomes its own project with the right layers and animations', async () => {
+  const { env, files, calls } = fakeEnv()
+  const result = await R.run(items(), env, { pages: 'png' })
+  assert.deepEqual(result.failed, [])
+  const by = Object.fromEntries(result.done.map((d) => [d.item.project, d]))
+  const json = (name) => JSON.parse(files.get(name + '/' + name + '.json'))
+  // one-shot effect: 1.3 s at 15 pictures a second, ends empty
+  const remove = json('symbol_remove').animations.symbol_remove.slots.burst.attachment
+  assert.equal(remove.length, 21); assert.equal(remove.at(-1).name, null); assert.equal(remove.at(-1).time, 1.3)
+  assert.deepEqual(calls.effect[0], { description: 'a frame of pink sugar glass lights up, then dissolves into sugar dust', loop: false, seconds: 1.3, around: null, retry: 0 })
+  // two-layer loop: both slots in one animation, each returning to its first picture
+  const ready = json('reel_ready')
+  assert.deepEqual(ready.slots.map((s) => s.name), ['light', 'pattern'])
+  for (const slot of ['light', 'pattern']) { const keys = ready.animations.reel_ready.slots[slot].attachment; assert.equal(keys.at(-1).name, keys[0].name); assert.equal(keys.at(-1).time, 1) }
+  assert.ok(calls.effect[1].around && !calls.effect[2].around)
+  // symbol: one slot, a picture per symbol, land / win / remove
+  const symbol = json('symbol')
+  assert.deepEqual(Object.keys(symbol.skins[0].attachments.sym), ['H1', 'H2'])
+  assert.deepEqual(Object.keys(symbol.animations).sort(), ['idle', 'land', 'remove', 'win'])
+  // sweep, character clips (each action its own animation, closed on its first picture), popup in / loop / out
+  assert.equal(calls.sweep, 1)
+  assert.deepEqual(Object.keys(json('main_scene').animations), ['idle', 'win'])
+  assert.equal(json('main_scene').animations.idle.slots.chars.attachment.at(-1).name, 'idle_00')
+  assert.deepEqual(json('main_scene').skins[0].attachments.chars.idle_00, { width: 50, height: 40, x: 2, y: 3 })
+  assert.deepEqual(Object.keys(json('bigwin_popup').animations).sort(), ['in', 'loop', 'out'])
+  assert.equal(json('bigwin_popup').slots.length, 3)
+  assert.ok([...files.keys()].some((k) => k.startsWith('bigwin_popup/') && k.endsWith('.atlas')))
+  assert.match(R.report(result), /✓ 重点轴 → reel_ready（2 层，reel_ready 1 秒）/)
+  assert.equal(by.symbol.fixes.length, 0)
+})
+
+test('what the check finds is fixed on its own: cut edge faded, pumping loop redone once, blow-out to normal blend', async () => {
+  const bright = flat(200, 200, [190, 160, 250, 255])
+  let n = 0
+  const { env, files, calls } = fakeEnv({
+    screen: async () => bright,
+    effect: async (request) => {
+      calls.effect.push(request)
+      if (/cut/.test(request.description)) return { frames: Array.from({ length: 20 }, () => disc(64, 1.7)), blend: 'additive' }
+      if (/pump/.test(request.description)) return { frames: Array.from({ length: 15 }, (_, i) => disc(64, request.retry ? 0.8 : i % 2 ? 0.9 : 0.4)), blend: 'additive' }
+      return { frames: Array.from({ length: 15 }, () => disc(160, 3, [255, 240, 250])), blend: 'additive' }
+    },
+  })
+  const list = P.checkPlan(P.parsePlanText([
+    'effect | a_cut | 切边 | - | - | G rays once 1: cut rays burst',
+    'effect | b_pump | 忽大忽小 | - | - | G ring loop 1: pump ring, a steady loop',
+    'effect | c_white | 发白 | main.psd | - | G sheet loop 1: a sheet of pale light, a steady loop @icon/H1/H1',
+  ].join('\n'))).items
+  const result = await R.run(list, env, { pages: 'png' })
+  const by = Object.fromEntries(result.done.map((d) => [d.item.project, d]))
+  assert.match(by.a_cut.fixes.join(), /rays 边缘被切，已往边上淡出/)
+  assert.match(by.b_pump.fixes.join(), /ring 循环忽大忽小，已换一个种子重做/)
+  assert.equal(calls.effect.filter((c) => /pump/.test(c.description)).map((c) => c.retry).join(), '0,1')
+  assert.match(by.c_white.fixes.join(), /sheet 在亮底上发白，已改成正常混合/)
+  assert.equal(JSON.parse(files.get('c_white/c_white.json')).slots[0].blend, undefined)
+  assert.deepEqual(by.b_pump.issues, [])
+})
+
+test('one item that cannot be made is reported and the rest still come out', async () => {
+  const { env } = fakeEnv({ clip: async () => { throw new Error('没有在线的算力节点') } })
+  const seen = []
+  const result = await R.run(items(), env, { pages: 'png', onItem: (e) => seen.push(e.stage) })
+  assert.equal(result.done.length, 5)
+  assert.deepEqual(result.failed.map((f) => [f.item.project, f.reason]), [['main_scene', '没有在线的算力节点']])
+  assert.match(R.report(result), /✗ 主界面角色 没做出来：没有在线的算力节点/)
+  assert.equal(seen.filter((s) => s === 'failed').length, 1)
+})

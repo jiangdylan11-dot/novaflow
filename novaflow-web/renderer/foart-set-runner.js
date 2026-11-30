@@ -1,0 +1,191 @@
+// 照清单逐项做（2026-11-30）。清单（foart-set-plan.js 校验过的 items）里每一项做成一个多层 Spine 工程：
+// 取图、生成特效层、扫光、角色动作这些「怎么做出来」由 env 提供（页面里接软件现有功能，测试里用假的），
+// 这里只管：每种做法怎么搭骨骼和关键帧、序列怎么排时间、做完放进界面自检、能修的自动修、不行重做一次。
+//
+//   const result = await FoartSetRunner.run(items, env, { onItem })
+//   env = {
+//     picture(psd, path)            -> { rgba, width, height, cx, cy }   输出倍率下的图和它在界面里的中心
+//     effect({ description, loop, seconds, around, retry }) -> { frames:[图], blend, dx, dy, scale }  生成一层特效（dx,dy = 相对 around 中心）
+//     sweep(picture)                -> { frames:[图] }                   这张图上的扫光（和图同心）
+//     clip({ description, seconds, loop, source }) -> { frames:[图], dx, dy, fps }  角色动作，抠好的序列
+//     screen()                      -> { rgba, width, height } | null    真实界面（自检发白用）
+//     write(project, fileName, data)                                     写文件
+//     say(text)                                                          进度
+//   }
+;(function (root) {
+  'use strict'
+  const HALF_CELL = 0.5
+  const need = (name) => { const m = root[name]; if (!m) throw new Error('模块没有加载：' + name); return m }
+
+  /** 一段序列按时长排：count 张图铺满 seconds 秒；循环的最后回到第一张。返回 [[t, i]]。 */
+  function spread(count, seconds, loop) {
+    const keys = []
+    const step = seconds / count
+    for (let i = 0; i < count; i++) keys.push([Math.round(i * step * 1000) / 1000, i])
+    if (loop) keys.push([Math.round(seconds * 1000) / 1000, 0]); else keys.push([Math.round(seconds * 1000) / 1000, -1])
+    return keys
+  }
+  /** 生成出来的帧太多就按时长抽：每秒 fps 张（默认 15）。 */
+  function thin(frames, seconds, fps = 15) {
+    const want = Math.max(3, Math.min(frames.length, Math.round(seconds * fps)))
+    if (want >= frames.length) return frames
+    return Array.from({ length: want }, (_, i) => frames[Math.min(frames.length - 1, Math.round(i * frames.length / want))])
+  }
+  function squashLand(p, animation, bone, k = 1) {
+    p.keys(animation, bone, 'scale', [[0, 1, 1], [0.07, 1 + 0.14 * k, 1 - 0.16 * k], [0.17, 1 - 0.05 * k, 1 + 0.07 * k], [0.27, 1 + 0.02 * k, 1 - 0.02 * k], [0.37, 1, 1]])
+    p.keys(animation, bone, 'translate', [[0, 0, 0], [0.07, 0, 0], [0.17, 0, 7 * k], [0.27, 0, 0]])
+  }
+
+  // ---- 每种做法 ------------------------------------------------------------------------------------------------
+  const makers = {
+    /** 图标自身：落下回弹 land / 中奖跳动 win / 消除 remove，所有图标是同一个插槽的可换图。 */
+    async symbol(item, env, S) {
+      const p = S.create(item.project), pictures = []
+      for (const path of item.source) pictures.push({ path, name: path.split('/').pop(), picture: await env.picture(item.psd, path) })
+      const tall = Math.max(...pictures.map((x) => x.picture.height))
+      p.bone('base', { y: -tall * HALF_CELL }); p.bone('mid', { parent: 'base', y: tall * HALF_CELL })
+      p.slot('sym', 'mid', pictures[0].picture, { region: pictures[0].name })
+      for (const x of pictures.slice(1)) p.attachment('sym', x.name, x.picture)
+      p.still('idle'); squashLand(p, 'land', 'base')
+      p.keys('win', 'mid', 'scale', [...p.ease(0, 0.12, [1, 1], [1.13, 1.13]), ...p.ease(0.12, 0.27, [1.13, 1.13], [1, 1], 'io').slice(1), ...p.ease(0.27, 0.4, [1, 1], [1.07, 1.07]).slice(1), ...p.ease(0.4, 0.55, [1.07, 1.07], [1, 1], 'io').slice(1), [1, 1, 1]])
+      p.keys('win', 'mid', 'rotate', [[0, 0], [0.12, 4], [0.27, -3], [0.4, 2], [0.55, 0], [1, 0]])
+      p.keys('remove', 'mid', 'scale', [...p.ease(0, 0.08, [1, 1], [1.2, 1.2]), ...p.ease(0.08, 0.2, [1.2, 1.2], [0.2, 0.2], 'in').slice(1)])
+      p.color('remove', 'sym', [[0, 'ffffffff'], [0.08, 'ffffffff'], [0.2, 'ffffff00']])
+      return { project: p, loops: {}, cutouts: [], anchor: pictures[0].picture }
+    },
+    /** 特效：每层一个插槽，同一个动画里一起播；循环层首尾相接，一次性的播完就没。 */
+    async effect(item, env, S, state) {
+      const p = S.create(item.project), animation = item.project, made = []
+      let anchor = null
+      for (const layer of item.layers) {
+        const around = layer.around ? await env.picture(item.psd, layer.around) : null
+        anchor = anchor || around
+        const seconds = layer.seconds || (layer.loop ? 1 : 1.3)
+        if (layer.make === 'sweep') {
+          const out = await env.sweep(around)
+          const keys = p.sequenceSlot(layer.name, 'root', out.frames, { blend: 'additive', times: spread(out.frames.length, seconds, false).slice(0, -1).map((k) => k[0]) })
+          p.attach(animation, layer.name, [...keys, [seconds, null]])
+          made.push({ layer, slot: layer.name, loop: false })
+          continue
+        }
+        const out = await env.effect({ description: layer.description, loop: layer.loop, seconds, around, retry: state.retry[layer.name] || 0 })
+        const frames = thin(out.frames, seconds), times = spread(frames.length, seconds, layer.loop)
+        const blend = (state.blend[layer.name]) || layer.blend || out.blend || 'additive'
+        const fixed = state.fade[layer.name] ? frames.map((f) => need('FoartSpineCheck').fadeEdge(f)) : frames
+        const keys = p.sequenceSlot(layer.name, 'root', fixed, { blend, times: times.slice(0, -1).map((k) => k[0]), scale: out.scale || 1, x: out.dx || 0, y: -(out.dy || 0) })
+        p.attach(animation, layer.name, [...keys, [times[times.length - 1][0], layer.loop ? keys[0][1] : null]])
+        made.push({ layer, slot: layer.name, loop: layer.loop })
+      }
+      return { project: p, loops: { [animation]: made.some((m) => m.loop) }, cutouts: [], anchor }
+    },
+    /** 图上的扫光：一个叠加插槽，扫一次停一会儿，循环用。 */
+    async sweep(item, env, S) {
+      const p = S.create(item.project), picture = await env.picture(item.psd, item.source[0]), out = await env.sweep(picture)
+      const keys = p.sequenceSlot('sweep', 'root', out.frames, { blend: 'additive', fps: 30 })
+      p.attach('sweep', 'sweep', [...keys, [out.frames.length / 30, null], [2, null]])
+      return { project: p, loops: {}, cutouts: [], anchor: picture }
+    },
+    /** 角色动作：每个动作一段抠好的序列，同一个插槽换图；循环动作首尾相接。 */
+    async character(item, env, S) {
+      const p = S.create(item.project), source = await env.picture(item.psd, item.source[0])
+      p.bone('chars'); p.slot('chars', 'chars', null)
+      const loops = {}, cutouts = []
+      for (const action of item.actions) {
+        const out = await env.clip({ description: action.description, seconds: action.seconds, loop: action.loop, source })
+        const fps = out.fps || 15, names = out.frames.map((frame, i) => p.attachment('chars', action.name + '_' + String(i).padStart(2, '0'), frame, { x: out.dx || 0, y: -(out.dy || 0) }))
+        p.attach(action.name, 'chars', [...names.map((n, i) => [i / fps, n]), [names.length / fps, names[0]]])
+        loops[action.name] = false; cutouts.push(...names)
+      }
+      return { project: p, loops, cutouts, anchor: source }
+    },
+    /** 弹窗：组里每个图层一根骨骼，进场（大的光片放大淡入、其余依次弹出）→ 循环（呼吸 / 浮动 / 明暗）→ 退场；可带角色动作和特效层。 */
+    async popup(item, env, S) {
+      const p = S.create(item.project), layers = []
+      for (const path of item.source) layers.push({ path, name: (path.split('/').pop() || 'layer').replace(/[^A-Za-z0-9_]/g, '_') || 'layer', picture: await env.picture(item.psd, path) })
+      const cx = layers.reduce((s, l) => s + l.picture.cx, 0) / layers.length, cy = layers.reduce((s, l) => s + l.picture.cy, 0) / layers.length
+      const widest = Math.max(...layers.map((l) => l.picture.width))
+      p.bone('all')
+      const used = new Set(), L = 2
+      layers.forEach((l, i) => {
+        let name = l.name; while (used.has(name)) name += '_' + i; used.add(name); l.slot = name
+        const big = l.picture.width >= widest * 0.8 && i < layers.length / 2
+        p.bone(name, { parent: 'all', x: l.picture.cx - cx, y: cy - l.picture.cy }); p.slot(name, name, l.picture)
+        const t0 = Math.min(0.6, 0.05 + 0.07 * i), t1 = t0 + 0.4
+        if (big) p.keys('in', name, 'scale', [[0, 0.6, 0.6], [t0, 0.6, 0.6], ...p.ease(t0, t1, [0.6, 0.6], [1, 1]).slice(1)])
+        else p.keys('in', name, 'scale', [[0, 0, 0], [t0, 0, 0], ...p.ease(t0, t1, [0, 0], [1, 1], 'back').slice(1)])
+        p.color('in', name, [[0, 'ffffff00'], [t0, 'ffffff00'], [Math.min(t1, t0 + 0.15), 'ffffffff']])
+        if (big) p.color('loop', name, [[0, 'ffffffff'], [L / 2, 'ffffffcc'], [L, 'ffffffff']])
+        else if (i % 2) p.keys('loop', name, 'scale', [...p.ease(0, L / 2, [1, 1], [1.03, 1.03], 'io'), ...p.ease(L / 2, L, [1.03, 1.03], [1, 1], 'io').slice(1)])
+        else p.keys('loop', name, 'translate', [[0, 0, 0], [L / 2, 0, 8], [L, 0, 0]])
+        p.color('out', name, [[0, 'ffffffff'], [0.35, 'ffffff00']])
+      })
+      p.keys('out', 'all', 'scale', p.ease(0, 0.35, [1, 1], [0.8, 0.8], 'in'))
+      return { project: p, loops: {}, cutouts: [], anchor: { cx, cy, width: widest, height: 0 }, store: (region) => { const l = layers.find((x) => x.slot === region); return l && l.picture.width >= widest * 0.8 ? 0.5 : 1 } }
+    },
+  }
+  makers.scene = makers.character
+  makers.transition = makers.popup
+
+  // ---- 自检 + 修 ----------------------------------------------------------------------------------------------
+  const SAY = { 'edge-cut': '边缘被切', 'loop-pumps': '循环忽大忽小', 'blow-out': '在亮底上发白', 'dark-rim': '抠图有黑边', 'screen-rim': '边上留着幕布色' }
+  async function buildChecked(item, env, state) {
+    const S = need('FoartSpineAssemble'), C = need('FoartSpineCheck')
+    const make = makers[item.kind]
+    if (!make) throw new Error('这种做法还不会：' + item.kind)
+    const fixes = []
+    for (let round = 0; round < 3; round++) {
+      const built = await make(item, env, S, state)
+      const screen = typeof env.screen === 'function' ? await env.screen() : null
+      const anchor = built.anchor || {}
+      const target = screen && anchor.cx != null ? { width: screen.width, height: screen.height, originX: anchor.cx, originY: anchor.cy } : null
+      const found = C.inspect(built.project.json(), built.project.pictures(), { loops: built.loops, cutouts: built.cutouts, ...(target ? { background: screen, target } : {}) })
+      if (found.ok) return { built, fixes, issues: [] }
+      let changed = false
+      for (const issue of found.issues) {
+        const slot = (built.project.json().slots.find((s) => issue.where.startsWith(s.name + '_') || issue.where === s.name || issue.where.endsWith(' / ' + s.name)) || {}).name
+        if (issue.fix === 'fade-edge' && slot && !state.fade[slot]) { state.fade[slot] = true; changed = true; fixes.push(slot + ' ' + SAY[issue.kind] + '，已往边上淡出') }
+        else if (issue.fix === 'normal-blend') {
+          for (const s of built.project.json().slots) if ((s.blend || 'normal') !== 'normal' && !state.blend[s.name]) { state.blend[s.name] = 'normal'; changed = true; fixes.push(s.name + ' ' + SAY[issue.kind] + '，已改成正常混合') }
+        } else if (issue.fix === 'regenerate' && slot && !(state.retry[slot] > 0)) { state.retry[slot] = 1; changed = true; fixes.push(slot + ' ' + SAY[issue.kind] + '，已换一个种子重做') }
+      }
+      if (!changed) return { built, fixes, issues: found.issues.map((i) => (SAY[i.kind] || i.kind) + '：' + i.where) }
+    }
+    return { built: await make(item, env, S, state), fixes, issues: ['修了两轮还有问题，请看一下成品'] }
+  }
+
+  /**
+   * 跑整张清单。options：onItem({ index, total, item, stage })；pages 'png'（默认，用户 2026-11-30：图集出 PNG）|'webp'；signal。
+   * 一项失败不拖累其余：记下原因继续。返回 { done:[{ item, files, fixes, issues, summary }], failed:[{ item, reason }] }。
+   */
+  async function run(items, env, options = {}) {
+    const done = [], failed = [], say = env.say || (() => {})
+    for (const [index, item] of items.entries()) {
+      if (options.signal && options.signal.aborted) { failed.push({ item, reason: '已停止' }); continue }
+      options.onItem?.({ index, total: items.length, item, stage: 'start' })
+      say('（' + (index + 1) + ' / ' + items.length + '）正在做：' + item.name)
+      try {
+        const state = { fade: {}, blend: {}, retry: {} }
+        const { built, fixes, issues } = await buildChecked(item, env, state)
+        const files = []
+        const result = await built.project.write({ pages: options.pages === 'webp' ? 'webp' : 'png', store: built.store, signal: options.signal, write: async (name, data) => { files.push(name); await env.write(item.project, name, data) } })
+        done.push({ item, files, fixes, issues, summary: built.project.summary(), pages: result.pages })
+        options.onItem?.({ index, total: items.length, item, stage: 'done', fixes, issues })
+      } catch (error) {
+        failed.push({ item, reason: String(error?.message || error) })
+        options.onItem?.({ index, total: items.length, item, stage: 'failed', reason: String(error?.message || error) })
+      }
+    }
+    return { done, failed }
+  }
+  /** 跑完以后说给用户的话。 */
+  function report(result) {
+    const lines = result.done.map((d) => '✓ ' + d.item.name + ' → ' + d.item.project + '（' + d.summary.slots.length + ' 层，' + d.summary.animations.map((a) => a.name + ' ' + a.seconds + ' 秒').join('、') + '）' +
+      (d.fixes.length ? '；自动修了：' + d.fixes.join('，') : '') + (d.issues.length ? '；还要你看一下：' + d.issues.join('，') : ''))
+    for (const f of result.failed) lines.push('✗ ' + f.item.name + ' 没做出来：' + f.reason)
+    return lines.join('\n')
+  }
+
+  const api = Object.freeze({ run, report, spread, thin, kinds: Object.keys(makers) })
+  if (typeof module === 'object' && module.exports) module.exports = api
+  root.FoartSetRunner = api
+})(typeof window === 'undefined' ? globalThis : window)

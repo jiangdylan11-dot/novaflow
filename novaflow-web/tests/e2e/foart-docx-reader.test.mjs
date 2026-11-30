@@ -46,3 +46,21 @@ test('a long document is cut with a note', async () => {
   const doc = await D.read(zip([['word/document.xml', long]]), { limit: 500 })
   assert.ok(doc.text.length < 540 && doc.text.endsWith('后面的没有读）'))
 })
+
+test('桃子 describes a staged docx and a Spine project layer by layer', async () => {
+  for (const name of ['foart-set-plan.js', 'xiaotao-project-files.js']) vm.runInThisContext(readFileSync(join(renderer, name), 'utf8'), { filename: name })
+  const F = globalThis.FoartXiaotaoFiles
+  const bytes = zip([['word/document.xml', document]])
+  const doc = await F.describe({ name: '需求.docx', arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) })
+  assert.equal(doc.kind, 'doc')
+  assert.deepEqual(doc.headings, ['动画', 'SCATTER符号', '特效'])
+  assert.ok(doc.text.includes('棒棒糖正反旋转各两圈'))
+  const spine = JSON.stringify({ skeleton: { spine: '4.2.19' }, bones: [{ name: 'root' }], slots: [{ name: 'fx', bone: 'root', blend: 'additive' }],
+    skins: [{ name: 'default', attachments: { fx: { a: { width: 40, height: 30 }, b: { width: 40, height: 30 }, c: { width: 40, height: 30 } } } }],
+    animations: { loop: { slots: { fx: { attachment: [{ name: 'a' }, { time: 0.1, name: 'b' }, { time: 0.2, name: 'c' }, { time: 0.3, name: 'a' }] } } } } })
+  const read = await F.describe({ name: 'btn.json', text: async () => spine })
+  assert.match(read.text, /逐层：\n动画 loop（0\.3 秒，1 层）：fx=序列 3 帧 循环 additive 40×30/)
+  assert.equal(read.layers[0].layers[0].loop, true)
+  const upload = readFileSync(join(renderer, 'xiaotao-upload.js'), 'utf8'), agent = readFileSync(join(renderer, 'xiaotao-art-agent.js'), 'utf8')
+  assert.ok(upload.includes("format('docx', 'tool'") && agent.includes('psd|json|atlas|docx'))
+})

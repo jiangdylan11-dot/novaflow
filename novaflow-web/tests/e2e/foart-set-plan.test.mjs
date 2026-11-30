@@ -85,3 +85,29 @@ test('a checklist that cannot be carried out says why, item by item', () => {
   for (const part of ['生成描述要写英文', '不要写「不要什么」', '图层不在 main.psd 里：icon/H9/H9', '动作的名字要用小写英文', '工程名要用小写英文、数字、下划线：Big-Win', '没有说用 PSD 里的哪个图层', '做法不认识：magic']) assert.ok(all.includes(part), part + '\n' + all)
   assert.deepEqual(P.checkPlan({ items: [] }).problems, ['清单是空的'])
 })
+
+test('the request to the model fits its limit and carries document, reference and layer names', () => {
+  const text = P.planRequest({ request: '按文档做全套动画特效', doc: '## 特效\n图标消除：消除特效（不循环）'.repeat(400), reference: '动画 end（1.3 秒，2 层）', psds: [{ name: 'main.psd', summary: 'icon/H1/H1 204×173'.repeat(300) }, { name: 'free.psd', summary: 'BOMB/BOMB 256×308' }], scale: { divide: 2 } })
+  assert.ok(text.length <= 11800)
+  for (const part of ['一行一项', '输出倍率：PSD ÷ 2', '【需求文档】', '【参考工程，逐层】\n动画 end', '【PSD】\nmain.psd：', 'free.psd：\nBOMB/BOMB', '图标消除只做一个通用的']) assert.ok(text.includes(part), part)
+})
+
+test("the model's compact lines become a checklist that passes the check", () => {
+  const reply = [
+    '1. effect | symbol_remove | 图标消除 | - | - | G burst once 1.3: a rounded square frame of pink sugar glass lights up, then dissolves into glittering sugar dust',
+    'symbol | symbol | 图标动作 | main.psd | icon/H1/H1; icon/H2/H2 | -',
+    'effect | reel_ready | 重点轴 | main.psd | - | G light loop 1: a tall column of warm pink light flowing upward, a steady loop @icon/H1/H1 ; G pattern loop 1: a tall glowing column of candy stripe ornaments, a steady loop',
+    'sweep | buy_sweep | 购买按钮扫光 | main.psd | BG/char | S shine @BG/char',
+    'character | main_scene | 主界面角色 | main.psd | BG/char | A idle 3 loop: the penguin sips its drink ; A win 4.4 once: the dinosaur hops happily',
+    '这一行不是清单 | 也不是 | 做法',
+  ].join('\n')
+  const parsed = P.parsePlanText(reply)
+  assert.equal(parsed.items.length, 5)
+  assert.deepEqual(parsed.skipped, ['这一行不是清单 | 也不是 | 做法'])
+  assert.deepEqual(parsed.items[2].layers.map((l) => [l.name, l.loop, l.seconds, l.around]), [['light', true, 1, 'icon/H1/H1'], ['pattern', true, 1, '']])
+  assert.deepEqual(parsed.items[3].layers[0], { name: 'shine', make: 'sweep', around: 'BG/char' })
+  assert.deepEqual(parsed.items[4].actions.map((a) => [a.name, a.seconds, a.loop]), [['idle', 3, true], ['win', 4.4, false]])
+  const checked = P.checkPlan(parsed, known)
+  assert.deepEqual(checked.problems, [])
+  assert.deepEqual(P.generationCount(checked.items), { effects: 3, videos: 2, total: 5 })
+})
