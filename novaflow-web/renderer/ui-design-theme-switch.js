@@ -185,12 +185,16 @@
   function redesignPrompt({ name, description, keepText, extra, inventory, anchored, provider, sketched = false, arrangement = null }) {
     // With a layout sketch the positions are in the sketch: the percent boxes are taken out of the
     // list, or the picture model writes them into the picture ("82 19 10" under every button, 2026-11-28).
-    const list = sketched ? neutralList(text(inventory).replace(/[ \t]*[［\[]\s*\d{1,4}(?:\s*[,，]\s*\d{1,4}){3}\s*[］\]]/g, ''), name) : text(inventory)
+    // "横向每行5个、纵向共1行、共5格" is a row of five, not a board: called a grid, it got the symbol-board
+    // wording and one row of icons was drawn as two or three (live 2.0.508; same prompt here 1 run in 4,
+    // said as "一排5个" 0 in 4).
+    const oneRow = value => value.replace(/横向每行\s*(\d{1,2})\s*个[、，,]?\s*纵向共?\s*1\s*行(?:[、，,]\s*共\s*\d{1,2}\s*格)?[，,]?/g, '一排$1个，')
+    const list = sketched ? neutralList(oneRow(text(inventory)).replace(/[ \t]*[［\[]\s*\d{1,4}(?:\s*[,，]\s*\d{1,4}){3}\s*[］\]]/g, ''), name) : text(inventory)
     if (!list) throw new Error('缺少界面功能清单')
     const style = sketched ? 2 : 1
     // Grid wording only when the screen has a grid: a lobby must not grow a symbol board.
     const hasGrid = /横向每行\s*\d+\s*个/.test(list)
-    const hasCast = /角色区|人物区|立绘|个角色|主角/.test(list)
+    const hasCast = /角色区|人物区|角色展示|人物形象|立绘|个角色|主角/.test(list)
     // The counts said out loud: with the sketch alone a row of five icons in a tall panel came back as
     // two rows of five (2026-11-30); naming each count and "一行/一列" drew one row on both seeds tried.
     const counts = sketched ? (sketchPlan(inventory) || []).filter(band => band.kind === 'row' || band.kind === 'column' || band.kind === 'grid')
@@ -253,7 +257,9 @@
       const validBox = box && box[2] > 0 && box[3] > 0 && box[0] + box[2] <= 101 && box[1] + box[3] <= 101 ? box : null
       const share = validBox ? validBox[3] : Number((/约占[^%0-9]{0,6}(\d{1,3})\s*%/.exec(line) || [])[1])
       if (!(share > 0)) continue
-      const grid = /横向每行\s*(\d{1,2})\s*个[^纵]{0,8}纵向共?\s*(\d{1,2})\s*行/.exec(line)
+      const board = /横向每行\s*(\d{1,2})\s*个[^纵]{0,8}纵向共?\s*(\d{1,2})\s*行/.exec(line)
+      // One row is a row of items, not a board (see oneRow in redesignPrompt).
+      const grid = board && Number(board[2]) > 1 ? board : null, single = board && !grid ? Number(board[1]) : 0
       // Item lists run left to right (a row) or top to bottom (a column of buttons).
       const order = /从左到右/.test(line) ? '从左到右' : /从上到下/.test(line) ? '从上到下' : ''
       // Items tagged 【按钮】/【显示】 are split at the tags: their own wording has commas ("宝箱图标，右下角标注数字“6”").
@@ -262,8 +268,9 @@
         // "从左到右依次为五个奖励图标，分别是宝箱…“6”、药水…“6”": the piece that only announces the list is not a sixth item.
         .filter((item, index, all) => !(index === 0 && all.length > 2 && !/[“"]/.test(item) && all.slice(1).every(other => /[“"]/.test(other)) && /^(?:依次|分别|共|一共|排列)?[为是有]?.{0,12}[个种格枚张项]/.test(item)))
         .map(item => item.replace(/^(?:分别是|分别为|依次是|依次为)/, '')) : []
+      if (single && list.length !== single) list.splice(0, list.length, ...Array.from({ length: single }, (_, index) => list[index] || `第${index + 1}个`))
       const items = list.length
-      const kind = grid ? 'grid' : items > 1 ? (order === '从上到下' ? 'column' : 'row') : /角色区|人物区|立绘|个角色|主角/.test(line) && !/按钮/.test(line) ? 'cast' : 'bar'
+      const kind = grid ? 'grid' : single > 1 ? 'row' : items > 1 ? (order === '从上到下' ? 'column' : 'row') : /角色区|人物区|角色展示|人物形象|立绘|个角色|主角/.test(line) && !/按钮/.test(line) ? 'cast' : 'bar'
       const label = text(line.split(/[（(：:［\[]/)[0]).slice(0, 20) || '区域'
       bands.push({ share, box: validBox, kind, label, text: line.replace(/[［\[][^］\]]*[］\]]/, '').slice(0, 200), items: list, cols: grid ? Number(grid[1]) : kind === 'column' ? 1 : items, rows: grid ? Number(grid[2]) : kind === 'column' ? items : 1 })
     }
@@ -316,7 +323,7 @@
       // and an empty area came back filled with more grid cells. Simple figure silhouettes say
       // "people stand here" without a frame. 布局编辑 blocks carry the name only in purpose.
       const label = `${block.name || ''} ${block.purpose || ''}`
-      if (/角色区|人物区|立绘|个角色|主角/.test(label)) {
+      if (/角色区|人物区|角色展示|人物形象|立绘|个角色|主角/.test(label)) {
         const count = Math.max(1, Math.min(6, Number((/(\d)\s*个角色/.exec(label) || [])[1]) || 1))
         const slot = block.width / count, figureH = block.height * .92, headR = Math.min(slot * .18, figureH * .09)
         ctx.fillStyle = '#8e8e8e'

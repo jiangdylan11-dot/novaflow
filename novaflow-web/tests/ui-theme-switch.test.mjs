@@ -134,7 +134,7 @@ test('a sketched redesign carries no percent boxes into the prompt, and one row 
   assert.match(sketched, /各区域的位置和大小按图1草图里的区块/);
   assert.match(sketched, /标题横幅：“胜利”【显示】/);
   assert.match(api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', inventory }), /［30,6,40,16］/, 'without a sketch the boxes are the positions');
-  const cells = api.sketchBlocks(api.sketchPlan(inventory), 1280, 720).filter(block => /^符号格/.test(block.name));
+  const cells = api.sketchBlocks(api.sketchPlan(inventory), 1280, 720).filter(block => /^奖励面板/.test(block.name));
   assert.equal(cells.length, 5);
   for (const cell of cells) assert.ok(cell.height <= cell.width * 1.36 && cell.width <= cell.height * 1.36, `${cell.width}x${cell.height} is a strip, not a cell`);
   assert.ok(new Set(cells.map(cell => cell.y)).size === 1 && cells[0].y > 720 * 0.2, 'the row sits inside its region');
@@ -269,4 +269,20 @@ test('wishes that name new icon objects are not passed to the picture model (fiv
   const reskin = api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', keepLayout: true, note });
   assert.doesNotMatch(reskin, /船舵|罗盘/);assert.match(reskin, /用户补充要求：深海蓝/);
   assert.doesNotMatch(api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', keepLayout: true, note: '图标换成金币' }), /用户补充要求/);
+});
+
+test('a board of one row is a row: no symbol-board wording, one row of blocks (live 2.0.508 drew three rows)', () => {
+  // The read live 2.0.508 gave, word for word.
+  const live = '这是一张横版游戏结算界面。\n胜利标题栏［225,10,775,280］：【显示】胜利文字“胜利”。\n奖励展示区［130,308,848,650］：横向每行5个、纵向共1行、共5格，从左到右依次为宝箱图标配数字“6”、紫色药水瓶图标配数字“6”、短剑图标配数字“3”、蓝色钻石图标配数字“3”、卷轴图标配数字“2”。\n底部操作按钮区［285,758,698,905］：从左到右为【按钮】再来一次“再来一次”、【按钮】确定“确定”。\n角色展示区［805,360,999,960］：1个Q版小巫师人物形象。';
+  const plan = api.sketchPlan(live);
+  assert.deepEqual(plan.map(band => band.kind), ['bar', 'row', 'row', 'cast']);
+  assert.equal(plan[1].cols, 5);assert.match(plan[1].items[0], /^宝箱图标/);
+  const prompt = api.buildPrompt({ theme: { name: '赛博朋克' }, provider: 'local', inventory: live, sketched: true });
+  assert.doesNotMatch(prompt, /横向每行|纵向共|网格严格|网格装进/);
+  assert.match(prompt, /奖励展示区：一排5个，从左到右依次为宝箱图标配数字“6”/);
+  assert.match(prompt, /奖励展示区一共只有 5 个、只排成 1 行/);
+  // a real board keeps its wording, and a one-row board without a list still gets its cells
+  assert.match(api.buildPrompt({ theme: { name: '冰雪' }, provider: 'local', sketched: true, inventory: '标题［30,6,40,10］【显示】\n符号盘［10,20,80,60］：横向每行5个、纵向共3行' }), /网格严格按清单/);
+  const bare = api.sketchPlan('标题［30,6,40,10］【显示】\n道具栏［10,40,80,20］：横向每行4个、纵向共1行');
+  assert.equal(bare[1].kind, 'row');assert.equal(api.sketchBlocks(bare, 1280, 720).filter(block => /^道具栏/.test(block.name)).length, 4);
 });
