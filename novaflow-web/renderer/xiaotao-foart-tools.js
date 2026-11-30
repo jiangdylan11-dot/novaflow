@@ -713,8 +713,11 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       const layout=['reskin','follow','free'].includes(op.layout)?op.layout:'follow';
       onStatus('正在按主题重画界面…');
       const batch=keepLayout=>theme.runBatch({screens,themes,keepText:op.keepText!==false,keepLayout,variety:false,useSketch:layout!=='free',note:String(op.note||''),signal:signal||new root.AbortController().signal,onProgress:onStatus,requireSketch:true});
-      let outcome=await batch(layout==='reskin'),fellBack=false;
-      if(!outcome.done&&layout!=='reskin'&&!signal?.aborted&&!outcome.failed){onStatus('界面没读成，改为保留布局按主题重画…');outcome=await batch(true);fellBack=true;}
+      // A screen that could not be read is not drawn as 换皮 any more: that picture added icon rows, changed
+      // numbers and kept the old character (live 2.0.512). The user is told, and to try another model
+      // (Dylan 2026-11-30: 可以提示换模型); the reader is 桃子's selected online model.
+      const outcome=await batch(layout==='reskin'),fellBack=false;
+      if(!outcome.done&&layout!=='reskin'&&!signal?.aborted&&!outcome.failed)fail('这次没能读出界面内容，所以没有出图。当前在线模型没读成，请在桃子顶部换一个模型后再发一次；只想换材质不改造型，可以说“只换皮”。');
       if(!outcome.done)fail(outcome.error||'主题切换未生成图片');
       const outputs=(rt.state.results||[]).slice(0,outcome.done).map(item=>({id:item.id,name:item.name,width:item.width,height:item.height}));
       for(const item of outputs)themed.set(String(item.id),themedKey);

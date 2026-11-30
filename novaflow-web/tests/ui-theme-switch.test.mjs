@@ -303,3 +303,10 @@ test('a wish listing decorative objects ("点缀船锚、骷髅、金币与藏�
   assert.doesNotMatch(reskin, /船锚|骷髅|藏宝图/);
   assert.match(reskin, /用户补充要求：深棕旧木甲板与暗蓝海浪背景，面板为磨损皮革与古铜铆钉，整体保持原界面布局与文字不变/);
 });
+
+test('a screen that could not be read is not drawn as 换皮: 桃子 says so and suggests another model (Dylan 2026-11-30)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const tools = readFileSync(new URL('../renderer/xiaotao-foart-tools.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(tools, /outcome=await batch\(true\)/, 'the fallback picture added icon rows and kept the old character');
+  assert.match(tools, /!outcome\.done&&layout!=='reskin'&&!signal\?\.aborted&&!outcome\.failed\)fail\('这次没能读出界面内容，所以没有出图。当前在线模型没读成，请在桃子顶部换一个模型后再发一次/);
+});
