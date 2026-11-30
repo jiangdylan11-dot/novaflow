@@ -56,6 +56,7 @@ test('a popup with a moving character, coins, a flash and a title sweep: all in 
   const coins = json.animations.loop.slots.coins.attachment
   assert.equal(coins.at(-1).time, 3); assert.equal(coins.at(-1).name, coins[0].name)
   assert.deepEqual([calls.effect[0].around, calls.effect[0].size, calls.effect[0].seconds], [null, 180, 3])
+  assert.deepEqual([calls.effect[0].range, calls.effect[1].range], ['wide', 'standard'])       // full-popup layer wide, the one around the title standard
   assert.equal(json.slots.find((s) => s.name === 'coins').bone, 'all')
   // the one-shot flash plays in `in` around the title, and ends empty
   assert.equal(calls.effect[1].around.path, 'big/title')
