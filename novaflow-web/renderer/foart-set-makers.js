@@ -305,7 +305,81 @@
       const sx = CW / W
       return { frames: out, fps: outFps, dx: ((x0 + x1 + 1) / 2 * sx - (px + pw / 2)) * (source.width / pw), dy: ((y0 + y1 + 1) / 2 * sx - (py + ph / 2)) * (source.width / pw) }
     }
-    return { picture, screen, sweep, effect, clip, write, say }
+    /**
+     * 一次性的爆开 / 消除：用软件的视频生成，首帧 = 黑底上的主体（要碎的那张图；通用的就是一小团光），尾帧 = 全黑。
+     * 2026-11-30 实测（用户的想法：给模型画出范围）：只给首帧时模型把画面边当范围，一路炸到边；尾帧给了「最后什么都没有」，
+     * 它就让特效自己散开、自己收掉，不碰画面边，碎掉的也是这张图本身。返回和 effect 一样的东西。
+     */
+    async function burst({ description, seconds, around, size = 0 }) {
+      const U = need('NovaFlowXiaotaoUpload', '上传'); need('NovaFlowAiSequenceGeneration', '视频生成')
+      if (signal && signal.aborted) throw new Error('已停止')
+      const P = 512, S = 220, side = around ? Math.max(around.width, around.height) : Math.max(48, Math.round(size || neutral))
+      const plate = (withSubject) => {
+        const canvas = canvasOf(P, P), ctx = canvas.getContext('2d')
+        ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, P, P)
+        if (withSubject && around) {
+          const sprite = canvasOf(around.width, around.height), k = S / side
+          sprite.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(around.rgba.buffer, around.rgba.byteOffset, around.rgba.byteLength), around.width, around.height), 0, 0)
+          ctx.imageSmoothingQuality = 'high'; ctx.drawImage(sprite, P / 2 - around.width * k / 2, P / 2 - around.height * k / 2, around.width * k, around.height * k)
+        } else if (withSubject) {
+          const glow = ctx.createRadialGradient(P / 2, P / 2, 0, P / 2, P / 2, S / 2)
+          glow.addColorStop(0, 'rgba(255,255,255,1)'); glow.addColorStop(0.5, 'rgba(255,220,240,0.7)'); glow.addColorStop(1, 'rgba(255,200,230,0)')
+          ctx.fillStyle = glow; ctx.fillRect(0, 0, P, P)
+        }
+        return canvas.convertToBlob ? canvas.convertToBlob({ type: 'image/png' }) : new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+      }
+      const stamp = Date.now().toString(36)
+      const first = new File([await plate(true)], 'foart_burst_' + stamp + '_a.png', { type: 'image/png' }), last = new File([await plate(false)], 'foart_burst_' + stamp + '_b.png', { type: 'image/png' })
+      say('正在生成：' + description.slice(0, 40) + (description.length > 40 ? '…' : ''))
+      const host = U.createUploadHost(root)
+      await host.place({ destination: U.destinationById('first_frame'), file: first, kind: 'image', name: first.name })
+      await host.place({ destination: U.destinationById('last_frame'), file: last, kind: 'image', name: last.name })
+      let gen = root.NovaFlowAiSequenceGeneration
+      if (gen.status()?.state === 'running') throw new Error('已有视频任务在执行，请等它做完')
+      const before = new Set((gen.resources() || []).map((r) => r.id)), initial = gen.status(), started = Date.now()
+      try { gen.setRequest({ size: { width: P, height: P } }) } catch {}
+      await sleep(700)
+      gen.setRequest({ action: 'generate_video', target: 'video', prompt: description + ' Everything fades away to pure black at the end. Fixed camera, pure black background.', seconds: Math.max(1, Math.min(4, Math.round(Number(seconds) || 2))), loop: false })
+      await sleep(200)
+      await root.NovaFlowAiSequenceGeneration.submit(signal || undefined)
+      let resource = null
+      for (let i = 0; i < 900 && !resource; i++) {
+        if (signal && signal.aborted) { try { await root.NovaFlowAiSequenceGeneration.cancel?.() } catch {} throw new Error('已停止') }
+        await sleep(1000)
+        gen = root.NovaFlowAiSequenceGeneration
+        const status = gen.status()
+        if (status?.state === 'error' && JSON.stringify(status) !== JSON.stringify(initial)) throw new Error(status.message || '爆开的视频没有生成出来')
+        const fresh = status?.promptId && status.promptId !== initial?.promptId
+        const produced = fresh ? (gen.resources() || []).filter((r) => !before.has(r.id) && (r.promptId === status.promptId || String(r.id).startsWith(status.promptId + ':'))) : []
+        if (status?.state === 'done' && produced.length) resource = produced[produced.length - 1]
+        if (!fresh && status?.state !== 'running' && Date.now() - started > 20000) throw new Error('视频任务没有启动，请检查算力节点')
+      }
+      if (!resource) throw new Error('爆开的视频等了太久没有出来')
+      let video = null
+      for (let i = 0; i < 90 && !video; i++) {
+        if (signal && signal.aborted) throw new Error('已停止')
+        const card = [...document.querySelectorAll('[data-novaflow-ai-resource-card="1"]')].find((el) => { const id = el.getAttribute('data-novaflow-ai-resource-id') || ''; return id === resource.id || (resource.name && id.endsWith('::' + resource.name)) })
+        const src = card?.querySelector('video')?.currentSrc || card?.querySelector('video')?.src || ''
+        if (/^blob:|^https?:/.test(src)) { try { const got = await fetch(src); if (got.ok) video = await got.blob() } catch {} }
+        if (!video) await sleep(2000)
+      }
+      if (!video) throw new Error('生成的爆开视频读不出来')
+      const element = document.createElement('video'); element.muted = true; element.playsInline = true; element.src = URL.createObjectURL(video)
+      await new Promise((resolve, reject) => { element.onloadeddata = resolve; element.onerror = () => reject(new Error('爆开的视频解不开')) })
+      const W = element.videoWidth, H = element.videoHeight, fps = 15, count = Math.max(2, Math.round(element.duration * fps))
+      const work = canvasOf(W, H), wctx = work.getContext('2d', { willReadFrequently: true }), raw = []
+      for (let i = 0; i < count; i++) {
+        element.currentTime = Math.min(element.duration - 0.001, (i + 0.5) / fps)
+        await new Promise((resolve) => { element.onseeked = resolve })
+        wctx.drawImage(element, 0, 0, W, H)
+        raw.push({ rgba: new Uint8Array(wctx.getImageData(0, 0, W, H).data.buffer), width: W, height: H })
+      }
+      URL.revokeObjectURL(element.src)
+      const { frames, box } = keyFrames(raw, true)
+      const scale = side / (S * W / P)                                                     // 视频里的像素 → 输出像素（主体在视频里是 S 宽）
+      return { frames, blend: 'normal', scale, dx: ((box.x + box.w / 2) - box.W / 2) * scale, dy: ((box.y + box.h / 2) - box.H / 2) * scale, looped: false }
+    }
+    return { picture, screen, sweep, effect, burst, clip, write, say }
   }
 
   const api = Object.freeze({ create, keyFrames, pictureOf })

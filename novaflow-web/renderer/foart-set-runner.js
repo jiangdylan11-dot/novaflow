@@ -108,7 +108,7 @@
         // 一层生成失败（算力服务一时不应）先再试一次；还不行就跳过这一层，其余几层照做，不让整项白费（本机实跑：三层做好两层，第三层超时，整项作废）
         let out = null
         for (let attempt = 0; attempt < 2 && !out; attempt++) {
-          try { out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry })) }
+          try { out = await once(state, 'effect ' + layer.name + ' ' + retry, () => !layer.loop && layer.burst && typeof env.burst === 'function' ? env.burst({ description: layer.description, seconds, around, size }) : env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry })) }   // 首尾帧爆开（尾帧全黑，自己收住）先只在点名时用：范围是收住了，但整条实跑出来的画面偏糊、底下那团引子看得见，还没到能默认用的程度
           catch (error) { if (/已停止/.test(String(error?.message || error))) throw error; if (attempt) missed.push(layer.name + '（' + String(error?.message || error).slice(0, 40) + '）'); else await new Promise((done) => setTimeout(done, typeof env.pause === 'number' ? env.pause : 8000)) }
         }
         if (!out) continue

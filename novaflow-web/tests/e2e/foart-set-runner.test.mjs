@@ -174,3 +174,16 @@ test('a loop that does not close gets its tail folded over its head, without gen
   assert.match(result.done[0].fixes.join(), /halo 循环首尾接不上，已把结尾叠回开头/)
   assert.equal(calls.effect.length, 1); assert.deepEqual(result.done[0].issues, [])
 })
+
+// 2026-11-30 (Dylan's idea, proven on the machine): a one-shot burst made from a first frame and a black last frame
+// ends by itself inside the picture. One-shot layers go that way when the makers offer it; loops stay with the panel.
+test('a one-shot layer marked as a burst is made from a first frame and a black last frame; unmarked layers and loops are not', async () => {
+  const bursts = []
+  const { env, calls } = fakeEnv({ burst: async (request) => { bursts.push(request); return { frames: Array.from({ length: 20 }, (_, i) => disc(64, 0.9 * (1 - i / 20) + 0.05)), blend: 'normal', scale: 0.5 } } })
+  const list = P.checkPlan(P.parsePlanText('effect | mix | 混合 | - | - | G pop once 1: sugar grains burst outward ; G puff once 1: a puff of light ; G halo loop 1.5: a soft halo breathes, a steady loop')).items
+  list[0].layers[0].burst = true                                     // not on by default yet: the range holds, the picture is still soft
+  const result = await R.run(list, env)
+  assert.deepEqual(result.failed, [])
+  assert.deepEqual(bursts.map((b) => [b.description, b.seconds]), [['sugar grains burst outward', 1]])
+  assert.deepEqual(calls.effect.map((c) => c.description), ['a puff of light', 'a soft halo breathes, a steady loop'])
+})
