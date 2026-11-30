@@ -189,7 +189,9 @@
     // wording and one row of icons was drawn as two or three (live 2.0.508; same prompt here 1 run in 4,
     // said as "一排5个" 0 in 4).
     const oneRow = value => value.replace(/横向每行\s*(\d{1,2})\s*个[、，,]?\s*纵向共?\s*1\s*行(?:[、，,]\s*共\s*\d{1,2}\s*格)?[，,]?/g, '一排$1个，')
-    const list = sketched ? neutralList(oneRow(text(inventory)).replace(/[ \t]*[［\[]\s*\d{1,4}(?:\s*[,，]\s*\d{1,4}){3}\s*[］\]]/g, ''), name) : text(inventory)
+    // regionLines first: read as one long line, the character sat in the middle of it and kept its old
+    // description ("Q版魔法师…法师套装、头戴巫师帽") - the 海盗 redesign drew the witch again (live 2.0.508).
+    const list = sketched ? neutralList(oneRow(regionLines(inventory).join('\n')).replace(/[ \t]*[［\[]\s*\d{1,4}(?:\s*[,，]\s*\d{1,4}){3}\s*[］\]]/g, ''), name) : text(inventory)
     if (!list) throw new Error('缺少界面功能清单')
     const style = sketched ? 2 : 1
     // Grid wording only when the screen has a grid: a lobby must not grow a symbol board.
@@ -236,12 +238,15 @@
   // share of the height, the grid as N x M cells, button rows as one box per listed item, the
   // character area as an empty panel. It carries counts and positions only - no face, pose,
   // colour or style of the source - so img2img can lock the layout while the theme draws.
+  // One region per line, also when the reader wrote the whole screen on one line (several boxes in it).
+  const REGION_BOX = /[［\[]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[］\]]/
+  const regionLines = inventory => text(inventory).split(/\n+/).flatMap(line => (line.match(new RegExp(REGION_BOX.source, 'g')) || []).length > 1 ? line.split(/(?<=。)/) : [line]).map(text).filter(Boolean)
   function sketchPlan(inventory) {
     // The reader's answers vary from call to call (live 2.0.503, same screen, three calls): one region
     // per line or everything on one line; boxes as percent ［左,上,宽,高］, as [x1,y1,x2,y2] on 0-1000, or as
     // [x,y,w,h] on 0-1000. All three are read, or no sketch is drawn and the screen comes out invented.
-    const BOX = /[［\[]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[,，]\s*(\d{1,4})\s*[］\]]/
-    const lines = text(inventory).split(/\n+/).flatMap(line => (line.match(new RegExp(BOX.source, 'g')) || []).length > 1 ? line.split(/(?<=。)/) : [line]).map(text).filter(Boolean)
+    const BOX = REGION_BOX
+    const lines = regionLines(inventory)
     const boxes = lines.map(line => (BOX.exec(line) || []).slice(1, 5).map(Number)).filter(box => box.length === 4)
     const thousand = boxes.some(box => box.some(value => value > 100)) && boxes.every(box => box.every(value => value <= 1000))
     const asCorners = thousand && boxes.every(box => box[2] > box[0] && box[3] > box[1])

@@ -286,3 +286,11 @@ test('a board of one row is a row: no symbol-board wording, one row of blocks (l
   const bare = api.sketchPlan('标题［30,6,40,10］【显示】\n道具栏［10,40,80,20］：横向每行4个、纵向共1行');
   assert.equal(bare[1].kind, 'row');assert.equal(api.sketchBlocks(bare, 1280, 720).filter(block => /^道具栏/.test(block.name)).length, 4);
 });
+
+test('read as one long line, the character still becomes a new one for the theme (live 2.0.508 drew the witch again)', () => {
+  const live = '横版游戏胜利结算界面。胜利横幅[300,20,400,230]：【显示】金色飘带横幅，居中显示粗体文字“胜利”。奖励区[150,300,700,330]：从左到右依次为【显示】宝箱图标配白色数字“6”、【显示】紫色药水瓶图标配白色数字“6”。操作按钮区[290,785,410,145]：从左到右为【按钮】蓝色按钮，文字为“再来一次”、【按钮】黄色按钮，文字为“确定”。角色展示区[805,340,190,640]：1名Q版魔法师人物立绘，占界面右侧约15%宽度，人物身着法师套装、头戴巫师帽，呈站立姿态。';
+  const prompt = api.buildPrompt({ theme: { name: '海盗' }, provider: 'local', inventory: live, sketched: true });
+  assert.doesNotMatch(prompt, /魔法师|法师套装|巫师帽|金色飘带|蓝色按钮/);
+  assert.match(prompt, /角色展示区：1个角色立绘（按「海盗」主题重新设计的全新人物）/);
+  assert.match(prompt, /\n胜利横幅：【显示】横幅，居中显示粗体文字“胜利”。\n奖励区：/, 'one region per line');
+});
