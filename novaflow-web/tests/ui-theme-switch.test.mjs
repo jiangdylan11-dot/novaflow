@@ -310,3 +310,15 @@ test('a screen that could not be read is not drawn as 换皮: 桃子 says so and
   assert.doesNotMatch(tools, /outcome=await batch\(true\)/, 'the fallback picture added icon rows and kept the old character');
   assert.match(tools, /!outcome\.done&&layout!=='reskin'&&!signal\?\.aborted&&!outcome\.failed\)fail\('这次没能读出界面内容，所以没有出图。当前在线模型没读成，请在桃子顶部换一个模型后再发一次/);
 });
+
+test('the screen read gets 150 s from the online service, inside the 180 s the browser waits (evening reads took 60-85 s)', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const dir of ['../packages/shared/src/', '../supabase/functions/_art-shared/']) {
+    const assembly = readFileSync(new URL(dir + 'companion-operation-v3-assembly.mjs', import.meta.url), 'utf8');
+    assert.match(assembly, /SLOW_ONLINE_MODEL_TIMEOUT_MS=150000/);
+    assert.match(assembly, /long===true\?LONG_ONLINE_MODEL_TIMEOUT_MS:slow===true\?SLOW_ONLINE_MODEL_TIMEOUT_MS:ONLINE_MODEL_TIMEOUT_MS/);
+    assert.match(readFileSync(new URL(dir + 'xiaotao-operation-v3-chat.mjs', import.meta.url), 'utf8'), /intent\.kind==='ui-inventory'\?\{slow:true\}/);
+  }
+  const runtime = readFileSync(new URL('../renderer/novaflow-web-runtime.js', import.meta.url), 'utf8');
+  assert.match(runtime, /\['ui-layers','rig-layers'\]\.includes\(kind\)\?300000:180000,abort\.signal\)/, 'the browser must outwait the service');
+});
