@@ -1,0 +1,101 @@
+// 桃子的「整套动画特效」回合 (foart-set-turn.js): scale asked only when the evidence disagrees, ONE model call for the
+// checklist, one "开始" to run it all, a report and one zip at the end; anything else goes back to 桃子 untouched.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
+import { inflateRawSync } from 'node:zlib'
+import vm from 'node:vm'
+
+const renderer = join(dirname(fileURLToPath(import.meta.url)), '../../renderer')
+for (const name of ['spine-sequence-atlas.js', 'foart-spine-assemble.js', 'foart-spine-check.js', 'foart-set-plan.js', 'foart-set-runner.js', 'foart-set-turn.js']) vm.runInThisContext(readFileSync(join(renderer, name), 'utf8'), { filename: name })
+const T = globalThis.FoartSetTurn
+
+const flat = (w, h, c) => { const rgba = new Uint8Array(w * h * 4); for (let i = 0; i < rgba.length; i += 4) { rgba[i] = c[0]; rgba[i + 1] = c[1]; rgba[i + 2] = c[2]; rgba[i + 3] = 255 } return { rgba, width: w, height: h, cx: 100, cy: 100 } }
+const psdDoc = { width: 1512, height: 3276, layers: ['icon/H1/H1', 'icon/H2/H2', 'btn/buy'].map((path) => ({ path, kind: 'layer', shown: true })) }
+const REPLY = [
+  'symbol | symbol | 图标动作 | 主介面2倍.psd | icon/H1/H1; icon/H2/H2 | -',
+  'effect | symbol_remove | 图标消除 | - | - | G burst once 1.3: a frame of pink sugar glass lights up, then dissolves into sugar dust',
+  'sweep | buy_sweep | 购买按钮扫光 | 主介面2倍.psd | btn/missing | -',
+].join('\n')
+
+function fakeHost({ uploads, reply = REPLY } = {}) {
+  const said = [], asked = [], saved = [], progress = []
+  const host = {
+    uploads: () => uploads, ask: async (text) => { asked.push(text); if (reply instanceof Error) throw reply; return reply },
+    say: (text) => said.push(text), user: (text) => said.push('我：' + text), clearUploads: () => {}, busy: () => {}, progress: (text) => progress.push(text),
+    save: async (name, bytes) => saved.push({ name, bytes }),
+    makers: ({ write }) => ({ picture: async () => flat(40, 44, [200, 80, 120]), sweep: async () => ({ frames: [flat(40, 44, [255, 255, 255])] }), screen: async () => null, write,
+      effect: async () => ({ frames: Array.from({ length: 20 }, () => { const p = flat(64, 64, [255, 200, 90]); for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) p.rgba[(y * 64 + x) * 4 + 3] = Math.round(255 * Math.max(0, 1 - Math.hypot(x - 31.5, y - 31.5) / 26)); return p }), blend: 'additive' }) }),
+  }
+  return { host, said, asked, saved, progress }
+}
+const docx = { name: '需求.docx', summary: 'Word 文档（2 个标题）：\n## 特效\n图标消除：消除特效（不循环）' }
+
+test('a set request with files: one model call writes the checklist, 开始 runs it, a zip comes out', async () => {
+  const { host, said, asked, saved } = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }] })
+  const turn = T.create(host)
+  assert.equal(await turn.handle('按文档做全套动画特效'), true)
+  assert.equal(asked.length, 1)
+  assert.ok(asked[0].includes('【需求文档】\n## 特效') && asked[0].includes('icon/H1/H1') && asked[0].includes('输出倍率：PSD ÷ 2'))
+  assert.equal(turn.stage(), 'ready')
+  assert.match(said.at(-1), /^输出：PSD ÷ 2（宽 756），依据：文件名写着 2 倍\n1\. 图标动作（图标动作）→ symbol\n2\. 图标消除（特效）→ symbol_remove，1 层：burst 一次 1\.3 秒\n共 2 项，要生成 1 段特效、0 段角色视频/)
+  assert.match(said.at(-1), /有 1 项写得不能照做，先不做：.*btn\/missing/)
+  assert.match(said.at(-1), /要现在开始吗？$/)
+  assert.equal(await turn.handle('开始'), true)
+  assert.equal(asked.length, 1)                                       // no second model call
+  assert.match(said.at(-1), /^整套做完了：2 项成功。\n✓ 图标动作 → symbol/)
+  assert.match(said.at(-1), /已打包：foart_需求_动画特效\.zip（2 个工程，6 个文件）/)
+  assert.equal(turn.stage(), '')
+  // the zip really holds the projects (stored entries with a central directory)
+  const zip = saved[0].bytes, text = Buffer.from(zip).toString('latin1')
+  for (const name of ['symbol/symbol.json', 'symbol/symbol.atlas', 'symbol/symbol.png', 'symbol_remove/symbol_remove.json']) assert.ok(text.includes(name), name)
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength)
+  assert.equal(view.getUint32(zip.length - 22, true), 0x06054b50); assert.equal(view.getUint16(zip.length - 12, true), 6)
+  void inflateRawSync
+})
+
+test('the scale is asked once when name and document disagree, and the answer is used', async () => {
+  const { host, said, asked } = fakeHost({ uploads: [{ ...docx, summary: docx.summary + '\n游戏分辨率：720*1280' }, { name: '主介面2倍.psd', psd: { ...psdDoc, height: 2688 } }] })
+  const turn = T.create(host)
+  await turn.handle('把整套动画特效做出来')
+  assert.equal(asked.length, 0)
+  assert.match(said.at(-1), /倍率的依据对不上：按文件名是 PSD ÷ 2（宽 756），按文档分辨率是 PSD ÷ 2\.1（宽 720）。按哪个出？/)
+  assert.equal(await turn.handle('756'), true)
+  assert.equal(asked.length, 1)
+  assert.ok(asked[0].includes('输出倍率：PSD ÷ 2\n'))
+  assert.match(said.at(-1), /^输出：PSD ÷ 2（宽 756），依据：你定的/)
+  // 按文档 picks the other one
+  const second = fakeHost({ uploads: [{ ...docx, summary: docx.summary + '\n游戏分辨率：720*1280' }, { name: '主介面2倍.psd', psd: { ...psdDoc, height: 2688 } }] })
+  const turn2 = T.create(second.host)
+  await turn2.handle('做全套特效'); await turn2.handle('按文档')
+  assert.ok(second.asked[0].includes('输出倍率：PSD ÷ 2.1'))
+})
+
+test('what is not a set request, or a change of subject, goes back to 桃子', async () => {
+  const { host, said, asked } = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }] })
+  const turn = T.create(host)
+  assert.equal(await turn.handle('帮我画一张海报'), null)
+  assert.equal(await turn.handle('这个文档里有几条特效？'), null)
+  await turn.handle('按文档做全套动画特效')
+  assert.equal(await turn.handle('先帮我把图标抠出来'), null)        // not 开始: the checklist is dropped
+  assert.equal(turn.stage(), '')
+  await turn.handle('按文档做全套动画特效'); assert.equal(await turn.handle('算了'), true); assert.equal(said.at(-1), '好，这套先不做。')
+  assert.equal(asked.length, 2)
+  // a document alone: says what else is needed, no model call
+  const alone = fakeHost({ uploads: [docx] }), t2 = T.create(alone.host)
+  assert.equal(await t2.handle('按文档做全套动画特效'), true)
+  assert.match(alone.said.at(-1), /还需要这款游戏的 PSD/); assert.equal(alone.asked.length, 0)
+  // nothing handed over at all: not ours
+  assert.equal(await T.create(fakeHost({ uploads: [] }).host).handle('做全套动画特效'), null)
+})
+
+test('a failed model call or an unusable checklist starts nothing', async () => {
+  const failed = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }], reply: new Error('积分不足') }), turn = T.create(failed.host)
+  await turn.handle('按文档做全套动画特效')
+  assert.match(failed.said.at(-1), /清单没有写出来：积分不足。没有开始制作。/); assert.equal(turn.stage(), '')
+  const junk = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }], reply: '好的，我来为您规划。' }), t2 = T.create(junk.host)
+  await t2.handle('按文档做全套动画特效')
+  assert.match(junk.said.at(-1), /模型写的清单用不了/); assert.equal(junk.saved.length, 0)
+})

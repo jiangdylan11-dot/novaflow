@@ -56,6 +56,9 @@ test('a project carries bones, single and sequence slots, blends and every kind 
   for (const region of ['bomb', 'multiplier', 'explode_00', 'explode_03']) assert.match(atlas, new RegExp('^' + region + '$', 'm'))
   assert.deepEqual(json.skins[0].attachments.explode.explode_01, { width: 88, height: 88 })
   assert.equal(result.pictures, 6)
+  // premultiplied by default (additive layers need it in the game), and it can be turned off
+  assert.match(atlas, /^pma: true$/m); assert.equal(result.premultiplied, true)
+  assert.match((await written(bomb().p, { premultiply: false })).atlas, /^pma: false$/m)
   assert.equal(p.duration('trigger'), 0.72)
 })
 

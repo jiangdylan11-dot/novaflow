@@ -167,7 +167,8 @@
       /**
        * 写出工程：<name>.json + <name>.atlas + 页图。
        *   write(fileName, bytes|string)   必给
-       *   pages   'png'（默认）/ 'webp'（体积小；Spine 编辑器打不开 webp，运行时能用）
+       *   pages   'png'（默认，预乘）/ 'webp'（体积小、不预乘；Spine 编辑器打不开 webp，运行时能用）
+       *   premultiply  false = PNG 也不预乘
        *   store   { 图名: 0.1~1 } 或 (图名) => 比例：这张图存小，显示尺寸不变（大光片、背景）
        *   quality webp 质量 0~1（默认 0.88）
        */
@@ -179,7 +180,9 @@
         for (const s of slots) if (!Object.keys(attachments[s.name]).length) throw new Error('插槽「' + s.name + '」没有图片')
         const json = api.json(), files = []
         const storeOf = typeof options.store === 'function' ? options.store : (region) => (options.store || {})[region]
-        const pages = options.pages === 'webp' ? 'webp' : 'png'
+        // 预乘（atlas 里 pma: true）默认开：用户 2026-11-30「输出的东西需要是开预乘的，否则很多叠加效果就没了」。
+        // webp 页不做预乘（有损压缩会把预乘后的暗边压坏），所以要 webp 就是不预乘。
+        const pages = options.pages === 'webp' ? 'webp' : 'png', premultiply = pages === 'png' && options.premultiply !== false
         const write = async (fileName, data) => {
           if (/\.json$/.test(fileName)) data = JSON.stringify(json)      // 打包器会把附件尺寸改成图片尺寸：用自己的
           files.push(fileName)
@@ -187,7 +190,7 @@
         }
         const writer = A.createWriter({
           baseName: projectName, exactBaseName: true, packed: true, version: version.slice(0, 3), write, signal: options.signal,
-          settings: { ...(options.settings || {}), dedupe: false, scale: 100, premultiplyAlpha: false },
+          settings: { ...(options.settings || {}), dedupe: false, scale: 100, premultiplyAlpha: premultiply },
           ...(pages === 'webp' ? { pageFormat: 'webp', pageQuality: options.quality } : {}),
         })
         let stored = 0
@@ -203,7 +206,7 @@
           await writer.addRgba(rgba, width, height, region)
         }
         const result = await writer.finish(json)
-        return { name: projectName, files, pages: result.pages, pictures: pictures.size, storedSmaller: stored, format: pages, json }
+        return { name: projectName, files, pages: result.pages, pictures: pictures.size, storedSmaller: stored, format: pages, premultiplied: premultiply, json }
       },
     }
     return api

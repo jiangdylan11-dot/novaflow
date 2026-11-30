@@ -1,0 +1,135 @@
+// 桃子的「整套动画特效」回合（2026-11-30）。用户把需求文档 + PSD（+ 参考工程）给桃子，说一句「按文档做全套动画特效」：
+//   1. 倍率：按依据判断，依据打架才问一句
+//   2. 一次模型调用写清单（foart-set-plan.js），清单发在对话里，报要生成多少段
+//   3. 用户说开始 → 软件照清单逐项做（foart-set-runner.js），不再调模型；做完报告 + 打包下载
+// 这里只管对话怎么走；模型调用、发消息、取文件都由桃子（xiaotao-art-agent.js）传进来，所以能单独测。
+//   const turn = FoartSetTurn.create(host)
+//   await turn.handle(message)  ->  null（不是这件事，交回桃子）| true（已处理）
+//   host = { uploads(), ask(text) -> 模型的回答, say(text), user(text), clearUploads(), makers(options) -> env, save(name, bytes), busy(on) }
+;(function (root) {
+  'use strict'
+  const WANTS = /(?:整套|全套|一整套|全部|所有)[^。！？\n]{0,14}(?:动画|动效|特效)|按(?:这份|这个)?(?:美术)?(?:需求)?(?:文档|策划案)[^。！？\n]{0,12}(?:做|制作|出|生成)/
+  const GO = /^(?:好的?|可以|行|嗯|是的?|对|确认|开始|开工|做吧|开始吧|开始做|就这样|没问题|ok)[。.!！\s]*$/i
+  const STOP = /^(?:不做了?|取消|算了|先不做|停|不用了)[。.!！\s]*$/
+  const extOf = (name) => (String(name || '').toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || ''
+  const baseOf = (name) => String(name || '').replace(/\.[^.]+$/, '')
+
+  /** 只存不压的 zip（工程文件本身已经是压过的图）。files: [{ name, bytes }] */
+  function zipStore(files) {
+    const crcTable = zipStore.table || (zipStore.table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 }))
+    const crc = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
+    const parts = [], central = []; let offset = 0
+    const head = (sig, fields) => { const b = new Uint8Array(4 + fields.reduce((s, f) => s + f[1], 0)), v = new DataView(b.buffer); v.setUint32(0, sig, true); let at = 4; for (const [value, size] of fields) { size === 2 ? v.setUint16(at, value, true) : v.setUint32(at, value >>> 0, true); at += size } return b }
+    for (const file of files) {
+      const name = new TextEncoder().encode(file.name), data = file.bytes instanceof Uint8Array ? file.bytes : new Uint8Array(file.bytes), sum = crc(data)
+      const local = head(0x04034b50, [[20, 2], [0x0800, 2], [0, 2], [0, 2], [0x21, 2], [sum, 4], [data.length, 4], [data.length, 4], [name.length, 2], [0, 2]])
+      central.push(head(0x02014b50, [[20, 2], [20, 2], [0x0800, 2], [0, 2], [0, 2], [0x21, 2], [sum, 4], [data.length, 4], [data.length, 4], [name.length, 2], [0, 2], [0, 2], [0, 2], [0, 2], [0, 4], [offset, 4]]), name)
+      parts.push(local, name, data); offset += local.length + name.length + data.length
+    }
+    const dirSize = central.reduce((s, b) => s + b.length, 0)
+    const end = head(0x06054b50, [[0, 2], [0, 2], [files.length, 2], [files.length, 2], [dirSize, 4], [offset, 4], [0, 2]])
+    const out = new Uint8Array(offset + dirSize + end.length); let at = 0
+    for (const b of [...parts, ...central, end]) { out.set(b, at); at += b.length }
+    return out
+  }
+
+  function create(host) {
+    let job = null
+    const P = () => root.FoartSetPlan, R = () => root.FoartSetRunner
+    const finish = (text) => { job = null; host.say(text); return true }
+
+    function gather() {
+      const all = host.uploads() || []
+      const docs = all.filter((u) => extOf(u.name) === 'docx' && u.summary), psds = all.filter((u) => /^ps[db]$/.test(extOf(u.name)) && u.psd)
+      const spines = all.filter((u) => extOf(u.name) === 'json' && u.projectKind === 'spine')
+      return { docs, psds, spines, all }
+    }
+    async function plan() {
+      const { docs, psds, reference, scale } = job
+      const request = P().planRequest({ request: job.request, doc: docs.map((d) => String(d.summary).replace(/^Word 文档[^\n]*\n/, '')).join('\n'), reference,
+        psds: psds.map((p) => ({ name: p.name, doc: p.psd, width: p.psd.width, height: p.psd.height })), scale })
+      host.busy(true)
+      let reply
+      try { reply = await host.ask(request) } catch (error) { host.busy(false); return finish('清单没有写出来：' + String(error?.message || error) + '。没有开始制作。') }
+      host.busy(false)
+      const parsed = P().parsePlanText(reply)
+      const known = { psds: Object.fromEntries(psds.map((p) => [p.name, p.psd.layers.map((l) => l.path)])) }
+      const checked = P().checkPlan(parsed, known)
+      // items that cannot be carried out are left out and named; the rest can still be made
+      const good = checked.items.filter((item) => !checked.problems.some((line) => line.includes('「' + item.name + '」')))
+      if (!good.length) return finish('模型写的清单用不了：' + (checked.problems.slice(0, 4).join('；') || '没有读到任何一项') + '。请再说一次，或把要求说具体一点。')
+      job.items = good; job.stage = 'ready'
+      const dropped = checked.items.length - good.length
+      host.say(P().describePlan({ ...checked, items: good }, scale) + (dropped ? '\n有 ' + dropped + ' 项写得不能照做，先不做：' + checked.problems.slice(0, 3).join('；') : '') +
+        '\n\n每一项做成一个 Spine 工程（PNG 图集），做完会放进真实界面自检，能修的自动修。特效和角色视频按实际生成次数结算。要现在开始吗？')
+      return true
+    }
+    async function runAll() {
+      const { items, psds, scale } = job, files = []
+      job.stage = 'run'; job.abort = typeof AbortController === 'function' ? new AbortController() : null
+      host.busy(true)
+      host.say('开始做，共 ' + items.length + ' 项。中途可以点停止，做完的不会丢。')
+      let result
+      try {
+        const env = host.makers({ psds: Object.fromEntries(psds.map((p) => [p.name, p.psd])), divide: scale.divide, signal: job.abort?.signal,
+          say: (text) => host.progress?.(text), write: async (project, name, data) => { files.push({ name: project + '/' + name, bytes: typeof data === 'string' ? new TextEncoder().encode(data) : data }) } })
+        result = await R().run(items, env, { signal: job.abort?.signal, onItem: (e) => { if (e.stage === 'done') host.progress?.('（' + (e.index + 1) + ' / ' + e.total + '）' + e.item.name + ' 做好了') } })
+      } catch (error) { host.busy(false); return finish('制作中断了：' + String(error?.message || error)) }
+      host.busy(false)
+      let saved = ''
+      if (files.length) {
+        const name = 'foart_' + (baseOf(job.docs[0]?.name || psds[0]?.name || '动画特效').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)) + '_动画特效.zip'
+        try { await host.save(name, zipStore(files)); saved = '\n\n已打包：' + name + '（' + result.done.length + ' 个工程，' + files.length + ' 个文件）' } catch (error) { saved = '\n\n打包没有成功：' + String(error?.message || error) }
+      }
+      return finish('整套做完了：' + result.done.length + ' 项成功' + (result.failed.length ? '，' + result.failed.length + ' 项没做出来' : '') + '。\n' + R().report(result) + saved)
+    }
+
+    /** 一条用户消息。不是这件事返回 null。 */
+    async function handle(message) {
+      const text = String(message || '').trim()
+      if (!P() || !R() || !text) return null
+      if (job?.stage === 'run') return null
+      if (job?.stage === 'scale') {
+        // 「按文件名 / 2 倍 / 756」「按文档 / 720 / 2.1」「原大」；说别的事就放下这件事
+        const m = /(\d{3,4})/.exec(text), width = job.psds[0].psd.width, times = /(\d(?:\.\d+)?)\s*倍/.exec(text) || /[÷/]\s*(\d(?:\.\d+)?)/.exec(text)
+        let divide = 0
+        if (times) divide = Number(times[1])
+        else if (m && Number(m[1]) <= width) divide = Math.round(width / Number(m[1]) * 1000) / 1000
+        else if (/原大|不缩|1\s*倍/.test(text)) divide = 1
+        else if (/文件名/.test(text)) divide = job.scale.divide
+        else if (/文档/.test(text)) divide = job.scale.other || job.scale.divide
+        if (!(divide >= 1 && divide <= 4)) { job = null; return null }
+        host.user(text)
+        job.scale = { divide, width: Math.round(width / divide), height: Math.round(job.psds[0].psd.height / divide), sure: true, reasons: ['你定的'] }
+        return plan()
+      }
+      if (job?.stage === 'ready') {
+        if (GO.test(text)) { host.user(text); return runAll() }
+        if (STOP.test(text)) { host.user(text); return finish('好，这套先不做。') }
+        job = null          // anything else is a new request: back to 桃子
+        return null
+      }
+      if (!WANTS.test(text)) return null
+      const found = gather()
+      if (!found.psds.length) { if (!found.docs.length) return null; host.user(text); host.say('需求文档读到了，还需要这款游戏的 PSD（界面、图标、弹窗），有参考的 Spine 工程也一起给我。'); host.clearUploads?.(true); return true }
+      host.user(text)
+      const reference = found.spines.map((s) => P().referenceBreakdown(s.text || '', baseOf(s.name)).text).filter(Boolean).join('\n') || found.spines.map((s) => String(s.summary || '').split('逐层：\n')[1] || '').filter(Boolean).join('\n')
+      const docText = found.docs.map((d) => d.summary).join('\n')
+      const scale = P().judgeScale({ psds: found.psds.map((p) => ({ name: p.name, width: p.psd.width, height: p.psd.height })), docText })
+      job = { stage: 'plan', request: text, docs: found.docs, psds: found.psds, reference, scale }
+      host.clearUploads?.()
+      if (!scale.sure) {
+        const other = /PSD ÷ ([\d.]+)（宽 \d+）。按哪个出/.exec(scale.question || '')
+        if (other) job.scale = { ...scale, other: Number(other[1]) }
+        job.stage = 'scale'; host.say(scale.question)
+        return true
+      }
+      return plan()
+    }
+    return { handle, stage: () => job?.stage || '', stop: () => { job?.abort?.abort() }, reset: () => { job = null } }
+  }
+
+  const api = Object.freeze({ create, zipStore, WANTS })
+  if (typeof module === 'object' && module.exports) module.exports = api
+  root.FoartSetTurn = api
+})(typeof window === 'undefined' ? globalThis : window)

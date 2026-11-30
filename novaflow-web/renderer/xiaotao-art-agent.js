@@ -2558,6 +2558,32 @@
         +'。'+(done.length?job.items.some(item=>item.kind==='project')?'工程都留在动画里，原文件没有改动。':'结果在仓库里，原文件没有改动。':'')+(used>0?'这次一共用了 '+used+' 积分。':'');
       state.status='';return folderSay(reply);
     }
+    // 整套动画特效的回合（foart-set-turn.js）。对话怎么走在那个模块里；这里把桃子的手交给它：
+    // 带来的文件、一次在线模型调用（和读句子那次同一条路、同样结算）、发消息、打包下载。
+    let setTurnApi=null;
+    function setTurn(message){
+      const T=root.FoartSetTurn;if(!T||!root.FoartSetRunner||!root.FoartSetMakers)return null;
+      if(!setTurnApi)setTurnApi=T.create({
+        uploads:()=>[...state.staged.filter(item=>item.status==='ready').map(item=>({name:item.name,file:item.file,summary:item.described||'',projectKind:item.projectKind,psd:item.psd})),...lastUploads],
+        ask:async text=>{
+          const chat=api()?.artAgentChat;
+          if(state.provider!=='api'||typeof chat!=='function')throw new Error('写清单要用在线模型，请先在上方切换到在线模型');
+          const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
+          const response=await chat({requestId:root.crypto.randomUUID(),provider:'api',...selectedModelPayload(state.modelId),...selectedPricingPayload(),mode:'chat',promptLanguage:'zh-CN',message:text,history:[],artContext:{},readingOnly:true,images:[],uploads:[]});
+          collectBilling(billing,response);
+          if(response?.ok!==true||typeof response?.data?.reply!=='string')throw new Error(response?.error||'在线模型没有回答');
+          return response.data.reply;
+        },
+        say:text=>{state.messages.push({role:'assistant',content:text});state.error='';notify();},
+        user:text=>pushUser(text),
+        clearUploads:()=>{lastUploads=[...state.staged.filter(item=>item.status==='ready').map(item=>({kind:item.kind,name:item.name,file:item.file,mimeType:item.mimeType,...(item.described?{summary:item.described,projectKind:item.projectKind}:{}),...(item.psd?{psd:item.psd}:{})})),...lastUploads.filter(old=>!state.staged.some(item=>item.name===old.name))];state.staged=[];notify();},
+        busy:on=>{state.pending=!!on;state.status=on?'正在处理整套动画特效…':'';notify();},
+        progress:text=>{state.status=String(text||'');notify();},
+        makers:options=>root.FoartSetMakers.create(options),
+        save:async(name,bytes)=>{const url=root.URL.createObjectURL(new Blob([bytes],{type:'application/zip'})),link=root.document.createElement('a');link.href=url;link.download=name;root.document.body.appendChild(link);link.click();link.remove();root.setTimeout(()=>root.URL.revokeObjectURL(url),60000);},
+      });
+      return setTurnApi.handle(message);
+    }
     async function send(message, {includeResult = false, recordMessage = true, folderItem = false} = {}) {
       if (retired) return false;
       if (CHAT_MODELS[state.modelId]?.retired) {state.error=CHAT_MODELS[state.modelId]?.detail||'该线路已移除';state.status='未提交，不扣积分';notify();return false;}
@@ -2569,6 +2595,8 @@
       // sentence (live 2.0.407: after "本地", "用本地模型分别做出来" was answered with "请把5张图上传给我").
       const priorOpen=!folderItem&&(!!pendingIntent||!!state.error);
       if(!folderItem){if(folderJob?.stage==='run'||folderJob?.stage==='list')return false;const routed=await folderTurn(message);if(routed!==null)return routed;}
+      // 整套动画特效（需求文档 + PSD → 清单 → 逐项制作）：自己的回合，不是这件事就原样往下走
+      if(!folderItem&&recordMessage){const made=await setTurn(message);if(made!==null)return made;}
       if(!folderItem&&String(message||'').trim()){const carried=priorOpen?lastUploads.filter(item=>item.kind==='image'&&item.file):[];const batch=await pictureBatchTurn(String(message).trim(),carried);if(batch!==null)return batch;}
       if(message && state.promptSourceCancelledNotice){state.status=state.status.replace(state.promptSourceCancelledNotice,'').trim();state.promptSourceCancelledNotice='';}
       if (!message) {if ((state.staged || []).length) {state.messages.push({role:'assistant',content:'请先说明这些文件的用途，再发送'}); state.error = ''; notify();} return false;}
@@ -3459,6 +3487,7 @@
     function subscribeBusinessModel(listener){if(typeof listener!=='function')throw Error('invalid listener');businessModelListeners.add(listener);return ()=>businessModelListeners.delete(listener);}
     async function stop() {
       if(folderJob?.stage==='run')folderJob.stop=true;
+      if(setTurnApi?.stage()==='run'){setTurnApi.stop();state.status='正在停止，做完手上这一项就停…';notify();return;}
       if(foartAbort){if(activeFoartBilling?.inFlight)publishBilling(activeFoartBilling);foartAbort.abort();state.status='正在停止本次工具等待…';const requestId=activeRequest;if(requestId)await api()?.artAgentStop?.({requestId,provider:state.provider});notify();return;}
       if(promptAbort) {state.status='正在停止本次提示词优化…';promptAbort.abort();notify();return;}
       if(mediaAbort) {state.status='正在停止本次音视任务…';mediaAbort.abort();notify();return;}
