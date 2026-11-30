@@ -159,7 +159,11 @@
       light.push(sum / (f.width * f.height)); reach.push(x1 >= x0 ? x1 - x0 + 1 : 0)
     }
     const swing = (list) => { const hi = Math.max(...list), lo = Math.min(...list); return hi > 0 ? (hi - lo) / hi : 0 }
-    return { lightSwing: swing(light), reachSwing: swing(reach), light, reach }
+    // 一呼一吸的光本来就有明暗（脉冲、呼吸）：那不算毛病。算毛病的是「接不上」（最后一张回到第一张时跳一下）和「闪」（相邻两张忽明忽暗）。
+    const hi = Math.max(...light, 0), steps = light.slice(1).map((v, i) => Math.abs(v - light[i])).sort((x, y) => x - y)
+    const typical = hi > 0 && steps.length ? steps[steps.length >> 1] / hi : 0
+    const seam = hi > 0 && light.length > 2 ? Math.abs(light[light.length - 1] - light[0]) / hi : 0
+    return { lightSwing: swing(light), reachSwing: swing(reach), seam, flicker: typical, light, reach }
   }
   /** 画进界面以后有多少地方发白了（叠加在亮底上）：特效盖到的像素里，三个通道都顶到 250 而底图没有的占比。 */
   function blowOut(rendered, background) {
@@ -196,11 +200,11 @@
     return { count, dark: count ? dark / count : 0, green: count ? green / count : 0, magenta: count ? magenta / count : 0 }
   }
 
-  const LIMITS = { edgeAlpha: 24, lightSwing: 0.3, reachSwing: 0.15, blowOut: 0.25, darkRim: 0.12, screenRim: 0.08 }
+  const LIMITS = { edgeAlpha: 24, lightSwing: 0.3, reachSwing: 0.15, loopSeam: 0.25, loopFlicker: 0.3, loopVanish: 0.97, blowOut: 0.25, darkRim: 0.12, screenRim: 0.08 }
   /**
    * 整个工程查一遍。options：
    *   background / target   真实界面截图和骨架落点（给了才查发白）
-   *   loops                 { 动画名: true } 哪些动画是循环（查稳不稳）
+   *   loops                 { 动画名: true | [插槽名] } 哪些动画（或其中哪几层）是循环：查接不接得上、闪不闪
    *   cutouts               [图名…] 或 (图名) => bool：哪些图是抠出来的主体（查黑边 / 幕布色）
    * 返回 { ok, issues: [{ kind, where, value, fix }] }，fix 是能自动修的办法名。
    */
@@ -222,6 +226,7 @@
       if (!on) continue
       const a = (json.animations || {})[name] || {}
       for (const [slot, lines] of Object.entries(a.slots || {})) {
+        if (Array.isArray(on) && !on.includes(slot)) continue                    // 只查循环的那几层：一次性的层从亮到灭是正常的
         const names = [...new Set((lines.attachment || []).map((k) => k.name).filter(Boolean))]
         if (names.length < 3) continue
         const att = new Map()
@@ -229,7 +234,7 @@
         const frames = names.map((n) => pictures.get(att.get(n))).filter(Boolean)
         if (frames.length < 3 || frames.some((f) => isCutout([...pictures].find(([, p]) => p === f)?.[0]))) continue
         const s = loopSteadiness(frames)
-        if (s.lightSwing > LIMITS.lightSwing || s.reachSwing > LIMITS.reachSwing) issues.push({ kind: 'loop-pumps', where: name + ' / ' + slot, value: Math.max(s.lightSwing, s.reachSwing), fix: 'regenerate' })
+        if ((s.seam > LIMITS.loopSeam && s.seam > 3 * s.flicker) || s.flicker > LIMITS.loopFlicker || s.lightSwing > LIMITS.loopVanish) issues.push({ kind: 'loop-pumps', where: name + ' / ' + slot, value: Math.max(s.lightSwing, s.reachSwing), fix: 'regenerate' })
       }
     }
     if (options.background && options.target) {

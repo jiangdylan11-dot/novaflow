@@ -106,3 +106,17 @@ test('one item that cannot be made is reported and the rest still come out', asy
   assert.match(R.report(result), /✗ 主界面角色 没做出来：没有在线的算力节点/)
   assert.equal(seen.filter((s) => s === 'failed').length, 1)
 })
+
+// Live run 2026-11-30: every breathing glow was "redone with another seed" and still reported, and a one-shot layer that
+// simply fades was called a pumping loop. A smooth pulse that closes is a loop; a layer that plays once is not checked.
+test('a breathing loop and a one-shot layer are left alone; nothing is generated twice', async () => {
+  const { env, calls } = fakeEnv({ effect: async (request) => {
+    calls.effect.push(request)
+    const n = 16, frames = Array.from({ length: n }, (_, i) => disc(64, request.loop ? 0.6 + 0.3 * Math.sin(i / n * Math.PI * 2) : 0.9 * (1 - i / n) + 0.05))
+    return { frames, blend: 'additive' }
+  } })
+  const list = P.checkPlan(P.parsePlanText('effect | spin_fx | 按钮特效 | - | - | G idle loop 2: a soft pink glow breathes, a steady loop ; G click once 0.5: a quick flash, once, then fades')).items
+  const result = await R.run(list, env)
+  assert.deepEqual([result.done[0].fixes, result.done[0].issues], [[], []])
+  assert.equal(calls.effect.length, 2)
+})

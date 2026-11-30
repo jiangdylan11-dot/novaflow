@@ -81,7 +81,7 @@
         p.attach(animation, layer.name, [...keys, [times[times.length - 1][0], layer.loop ? keys[0][1] : null]])
         made.push({ layer, slot: layer.name, loop: layer.loop })
       }
-      return { project: p, loops: { [animation]: made.some((m) => m.loop) }, cutouts: [], anchor }
+      return { project: p, loops: { [animation]: made.filter((m) => m.loop).map((m) => m.slot) }, cutouts: [], anchor }
     },
     /** 图上的扫光：一个叠加插槽，扫一次停一会儿，循环用。 */
     async sweep(item, env, S) {

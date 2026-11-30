@@ -55,11 +55,13 @@
   function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110 } = {}) {
     const k = 1 / (Number(divide) || 1), cache = new Map()
     const docOf = (name) => { const doc = psds[name] || (Object.keys(psds).length === 1 ? Object.values(psds)[0] : null); if (!doc) throw new Error('没有这个 PSD：' + name); return doc }
+    // 清单里写的是完整路径：先按路径一字不差地找。只按名字「像不像」去找会拿错层（本机实跑：spin/spin_btn 拿成了加号按钮）。
+    const layerAt = (doc, path) => { const exact = (doc.layers || []).filter((l) => l.path === path && l.width && l.height); return exact.length ? exact : need('FoartPsd', 'PSD 读取').find(doc, path) }
     async function picture(psd, path) {
       if (Array.isArray(path)) return path.length === 1 ? picture(psd, path[0]) : together(psd, path)
       const key = psd + '\n' + path
       if (cache.has(key)) return cache.get(key)
-      const P = need('FoartPsd', 'PSD 读取'), doc = docOf(psd), found = P.find(doc, path)
+      const P = need('FoartPsd', 'PSD 读取'), doc = docOf(psd), found = layerAt(doc, path)
       if (!found.length) throw new Error('PSD 里没有这个图层：' + path)
       const drawn = await P.render(doc, found[0].id), pic = pictureOf(drawn.canvas, k)
       const out = { ...pic, cx: (drawn.left + drawn.canvas.width / 2) * k, cy: (drawn.top + drawn.canvas.height / 2) * k, psd, path }
@@ -71,7 +73,7 @@
       const key = psd + '\n' + paths.join('\n')
       if (cache.has(key)) return cache.get(key)
       const P = need('FoartPsd', 'PSD 读取'), doc = docOf(psd), parts = []
-      for (const path of paths) { const found = P.find(doc, path); parts.push({ picture: await picture(psd, path), depth: found.length ? doc.layers.indexOf(found[0]) : 0 }) }
+      for (const path of paths) { const found = layerAt(doc, path); parts.push({ picture: await picture(psd, path), depth: found.length ? doc.layers.indexOf(found[0]) : 0 }) }
       parts.sort((a, b) => b.depth - a.depth)                                             // PSD 从上到下排：排在后面的先画
       const x0 = Math.floor(Math.min(...parts.map((q) => q.picture.cx - q.picture.width / 2))), y0 = Math.floor(Math.min(...parts.map((q) => q.picture.cy - q.picture.height / 2)))
       const width = Math.ceil(Math.max(...parts.map((q) => q.picture.cx + q.picture.width / 2))) - x0, height = Math.ceil(Math.max(...parts.map((q) => q.picture.cy + q.picture.height / 2))) - y0

@@ -2568,6 +2568,8 @@
         ask:async text=>{
           const chat=api()?.artAgentChat;
           if(state.provider!=='api'||typeof chat!=='function')throw new Error('写清单要用在线模型，请先在上方切换到在线模型');
+          // 一份报价只活 60 秒，清单要连着问好几次（一个 PSD 一次）：快到期就先续一份，否则后面几次会被「价格已变化」退回（线上实测）
+          const quote=currentPricingPolicy();if(!quote||quote.expiresAt-Date.now()<25000)await refreshPricingPolicy();
           const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
           const response=await chat({requestId:root.crypto.randomUUID(),provider:'api',...selectedModelPayload(state.modelId),...selectedPricingPayload(),mode:'chat',promptLanguage:'zh-CN',message:text,history:[],artContext:{},readingOnly:true,images:[],uploads:[]});
           collectBilling(billing,response);
