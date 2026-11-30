@@ -51,12 +51,27 @@
       // 每次只带这一个 PSD 的图层，并告诉它前面已经排了哪些工程，不重复。
       const parsed = { items: [], skipped: [] }, errors = []
       host.busy(true)
+      // 题材先看图定下来：只凭图层名猜会猜错（线上实测：糖果游戏里有图层叫 Syringe，模型就排出了「医疗十字纹」「淡蓝药液」）。
+      if (job.theme === undefined) {
+        job.theme = ''
+        try {
+          const main = psds.find((p) => /主|main/i.test(p.name)) || psds[0]
+          const shot = typeof host.screen === 'function' ? await host.screen(main.psd) : ''
+          if (shot) {
+            host.progress?.('正在看主界面，定题材和纹样')
+            const reply = String(await host.ask('这是一款游戏的主界面。请只用一行回答，格式：题材 | 纹样1; 纹样2; 纹样3; 纹样4 | 主色。' +
+              '题材用中文几个字。纹样用英文短语，写这个画面自己有的花纹和质感（例如 candy stripe pattern, lollipop swirl pattern, sugar crystal grains, glossy jelly highlight），不要写完整的实物。主色用英文（例如 pink, purple, warm gold）。只输出这一行。', [shot]) || '').trim().split(/\r?\n/)[0]
+            if (reply.split('|').length === 3 && reply.length <= 300) job.theme = reply
+          }
+        } catch { job.theme = '' }
+        if (!job) return true
+      }
       for (const [index, one] of psds.entries()) {
         const part = psds.length < 2 ? '' : '这次只写用到「' + one.name + '」的项（共 ' + psds.length + ' 个 PSD，这是第 ' + (index + 1) + ' 个）。' +
           (index ? '不用 PSD 的通用项前面已经写过，这次不写。' : '不用 PSD 的通用项（如图标消除）也写在这次。') +
           (parsed.items.length ? '已经排好的工程名，不要重复：' + parsed.items.map((item) => item.project).join('、') : '')
         if (psds.length > 1) host.progress?.('正在排清单（' + (index + 1) + ' / ' + psds.length + '）：' + one.name)
-        const request = P().planRequest({ request: job.request, doc: docText, reference, scale, part, psds: [{ name: one.name, doc: one.psd, width: one.psd.width, height: one.psd.height }] })
+        const request = P().planRequest({ request: job.request, doc: docText, reference, scale, part, theme: job.theme, psds: [{ name: one.name, doc: one.psd, width: one.psd.width, height: one.psd.height }] })
         try {
           const got = P().parsePlanText(await host.ask(request))
           for (const item of got.items) if (!parsed.items.some((had) => had.project === item.project)) parsed.items.push({ ...item, id: 'item' + (parsed.items.length + 1) })
@@ -73,7 +88,7 @@
       if (!good.length) return finish('模型写的清单用不了：' + (checked.problems.slice(0, 4).join('；') || '没有读到任何一项') + '。请再说一次，或把要求说具体一点。')
       job.items = good; job.stage = 'ready'
       const dropped = checked.items.length - good.length
-      host.say(P().describePlan({ ...checked, items: good }, scale) + (dropped ? '\n有 ' + dropped + ' 项写得不能照做，先不做：' + checked.problems.slice(0, 3).join('；') : '') +
+      host.say((job.theme ? '题材和纹样（看主界面定的）：' + job.theme + '\n' : '') + P().describePlan({ ...checked, items: good }, scale) + (dropped ? '\n有 ' + dropped + ' 项写得不能照做，先不做：' + checked.problems.slice(0, 3).join('；') : '') +
         (errors.length ? '\n这几个 PSD 的清单没有写出来，先不做：' + errors.join('；') : '') +
         '\n\n每一项做成一个 Spine 工程（PNG 图集），做完会放进真实界面自检，能修的自动修。特效和角色视频按实际生成次数结算。要现在开始吗？')
       return true
@@ -91,8 +106,9 @@
     // seeEffect：看着要围的那张图，把描述重写成只讲光效的一句英文。judgeEffect：看做出来的三帧，跑题就说原因（空 = 没毛病）。
     const seeEffect = async (dataUrl, intent) => {
       try {
-        const reply = String(await host.ask('这是游戏里的一个画面元素。要围着它做这个特效：' + String(intent).slice(0, 300) +
-          '\n请写一句英文，给特效生成模型用：只写光、光环、流光、粒子这类抽象发光效果的形状、颜色和运动；颜色和这个元素协调，贴着它的轮廓；画面里只出现光效本身；只写要画什么，不要用 no、without 这类否定说法；40 个单词以内；只输出这一句英文，不要解释。', [dataUrl]) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
+        const reply = String(await host.ask('这是游戏里的一个画面元素。' + (job?.theme ? '这款游戏的题材、纹样和主色：' + job.theme + '。' : '') + '要围着它做一层特效，这一层要画的是：' + String(intent).slice(0, 300) +
+          '\n请把这句改写成一句给特效生成模型用的英文。必须保留这一层原本要画的东西（它是光帘就还是光帘，是纹样、颗粒、光焰、冲击波就还是那个），不要改成别的效果，也不要都写成一圈柔光；' +
+          '按图把颜色写得和这个元素协调，把形状写成贴着或围着它的轮廓；纹样写成花纹和质感，不要写成完整的实物；只写要画什么，不要用 no、without 这类否定说法；40 个单词以内；只输出这一句英文，不要解释。', [dataUrl]) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
           .replace(/,?\s*\b(?:no|without)\b[^,.;]*/gi, '')                          // 模型还是爱加一句 no solid shapes：生成模型看到 no X 反而会画 X
         return reply.length >= 12 && reply.length <= 500 && !/[㐀-鿿]/.test(reply) ? reply.replace(/\s+/g, ' ') : ''
       } catch { return '' }

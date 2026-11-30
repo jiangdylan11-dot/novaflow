@@ -200,14 +200,18 @@
     '层名、动作名用小写英文和下划线。没有内容写 -。',
     '要求：',
     '1. 文档里「动画」「特效」两部分的每一条都要有对应的项；文档没写清表现的由你设计。',
-    '2. 有参考工程时照它的做法：它的同类特效有几层，这里也做几层，每层画不同的东西（底框纹样、光帘、粒子、火焰、光环…），并带这款游戏自己的图案元素。不要每个都只是一圈描边光。',
+    '2. 每个 effect 做 2～4 层 G，每层画不同的东西、各司其职，不要只有一层，也不要每层都是一圈描边光。有参考工程时层数和分工照它；没有时照这套行业做法：',
+    '   图标消除 = 一块带纹样的底片亮起 + 化成一团向外散开的粉尘颗粒；图标中奖 = 沿轮廓流动的光 + 背后慢转的放射光 + 零星闪点；',
+    '   重点轴（等待最后一轴）= 一道竖直的光帘 + 一列向上滚动的纹样 + 向上飘的颗粒；赢分条 / 总赢取 = 沿条流动的光焰 + 一道扫过的高光 + 迸出的火星；',
+    '   旋转按钮 = 绕按钮流动的光环 + 呼吸的光晕，点击另加一圈迸开的冲击波；矩阵幕布 = 一幅自上而下落下的纹样帘 + 帘边的亮线；弹窗 = 放射光 + 飘带或彩纸 + 金币雨。',
+    '   先从文档和 PSD 的图层名定出这款游戏的题材，选 3～5 个它自己的标志性纹样（例如糖果题材：糖纸条纹、棒棒糖旋涡纹、糖霜颗粒、果冻高光），每个 effect 至少有一层用上其中一种纹样。纹样写成花纹和质感（striped pattern, swirl pattern, sugar crystal grains），不要写成一颗完整的实物。',
     '3. 图标消除只做一个通用的 effect，所有图标共用。',
     '4. 一个弹窗（大奖、总结算）或转场只写一项 popup / transition：图层路径写它那个组；进场、循环、退场软件自动做，不要写成 A。它里面的角色要动，就在这一项里加 A 并 @角色那一层；要金币雨、彩带，在这一项里加 G；标题的光加 S @标题那一层。不要把弹窗里的角色、金币、底光、标题另开成别的项。',
     '5. G 只用来生成 PSD 里没有的新特效。PSD 里已经画好的图层（底光、水流、漂浮物、气泡）不要用 G 重画：要它们缓慢浮动就列进 scene 项的图层路径里，软件自动让它们动。',
     '6. 英文描述只写要画什么（形状、材质、颜色、怎么动），不写「不要什么」；循环的写 a steady loop，一次性的写 once, then fades。',
     '7. symbol 写出所有图标图层，一项就够；character 的图层路径写这个角色的所有图层，同一个角色的几个动作写在同一项里（多个 A）；按钮类的常亮提示用 sweep。',
     '8. 你看不到图：A 的英文描述只写怎么动（动作、幅度、节奏），主语一律写 the character 或 the characters，不要写它是男是女、是什么动物、什么颜色、手里拿什么。写错了视频会把角色画成别的东西。',
-    '9. 回答有长度上限，写超了整张清单作废：一次最多 12 项，每段英文描述不超过 30 个单词。',
+    '9. 回答有长度上限，写超了整张清单作废：一次最多 12 项，每段英文描述不超过 22 个单词。',
   ].join('\n')
   /** PSD 的图层路径清单（给模型照抄用）：组后面带 /，隐藏的标（隐）；太长就先丢最深的层。doc = FoartPsd.read 的结果。 */
   function psdOutline(doc, limit = 1500) {
@@ -222,8 +226,9 @@
   /**
    * 给模型的一条消息（≤ limit 字）。psds 里每个给 doc（FoartPsd 文档）或 summary（现成文字）。part = 分批写时这一批的范围（一句话）。parts：{ request（用户原话）, doc（文档文字）, psds:[{ name, summary }], reference（逐层拆解文字）, scale }
    */
-  function planRequest({ request = '', doc = '', psds = [], reference = '', scale = null, part = '' } = {}, limit = 11800) {
-    const head = RULES + '\n\n用户的话：' + String(request).slice(0, 300) + (scale ? '\n输出倍率：PSD ÷ ' + scale.divide : '') + (part ? '\n' + part : '')
+  function planRequest({ request = '', doc = '', psds = [], reference = '', scale = null, part = '', theme = '' } = {}, limit = 11800) {
+    const head = RULES + '\n\n用户的话：' + String(request).slice(0, 300) + (scale ? '\n输出倍率：PSD ÷ ' + scale.divide : '') + (part ? '\n' + part : '') +
+      (theme ? '\n这款游戏的题材、标志性纹样和主色已经看图定好，照用，不要另想：' + String(theme).slice(0, 300) : '')
     const ref = reference ? '\n\n【参考工程，逐层】\n' + String(reference).slice(0, 2200) : ''
     let room = limit - head.length - ref.length - 40
     const docText = '\n\n【需求文档】\n' + String(doc).slice(0, Math.max(1500, Math.min(5000, room - 2500)))
