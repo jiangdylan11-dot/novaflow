@@ -322,3 +322,14 @@ test('the screen read gets 150 s from the online service, inside the 180 s the b
   const runtime = readFileSync(new URL('../renderer/novaflow-web-runtime.js', import.meta.url), 'utf8');
   assert.match(runtime, /\['ui-layers','rig-layers'\]\.includes\(kind\)\?300000:180000,abort\.signal\)/, 'the browser must outwait the service');
 });
+
+test('a read the hosting platform cut off (HTTP 546 at ~85 s, shown as 这次没有拿到在线结果) is tried once more too', async () => {
+  // Live 2.0.515: the page turns the 546 into this text, readInventory throws it, and the next read went through.
+  const good = '按钮区：【按钮】“确定”';
+  let calls = 0;
+  const value = await api.readInventoryChecked({}, {}, async () => { if (++calls === 1) throw new Error('这次没有拿到在线结果，可以再试一次。'); return good });
+  assert.equal(value, good);assert.equal(calls, 3, 'one retry, then the usual second read');
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../renderer/ui-design-theme-switch.js', import.meta.url), 'utf8');
+  assert.match(source, /if \(!s\?\.ok \|\| !text\(s\.inventory\)\) throw new Error\(|if \(!result\?\.ok \|\| !text\(result\.inventory\)\) throw new Error\(/, 'every failed read reaches the retry as a thrown error');
+});
