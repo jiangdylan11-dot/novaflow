@@ -2565,13 +2565,17 @@
       const T=root.FoartSetTurn;if(!T||!root.FoartSetRunner||!root.FoartSetMakers)return null;
       if(!setTurnApi)setTurnApi=T.create({
         uploads:()=>[...state.staged.filter(item=>item.status==='ready').map(item=>({name:item.name,file:item.file,summary:item.described||'',projectKind:item.projectKind,psd:item.psd})),...lastUploads],
-        ask:async text=>{
+        ask:async(text,pictures=[])=>{
           const chat=api()?.artAgentChat;
           if(state.provider!=='api'||typeof chat!=='function')throw new Error('写清单要用在线模型，请先在上方切换到在线模型');
           // 一份报价只活 60 秒，清单要连着问好几次（一个 PSD 一次）：快到期就先续一份，否则后面几次会被「价格已变化」退回（线上实测）
           const quote=currentPricingPolicy();if(!quote||quote.expiresAt-Date.now()<25000)await refreshPricingPolicy();
           const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
-          const response=await chat({requestId:root.crypto.randomUUID(),provider:'api',...selectedModelPayload(state.modelId),...selectedPricingPayload(),mode:'chat',promptLanguage:'zh-CN',message:text,history:[],artContext:{},readingOnly:true,images:[],uploads:[]});
+          // 带图问（让它看着角色图写动作）：要这条线路能看图，并且和 readTurn 一样带上会话守卫
+          const pricing=selectedPricingPayload(),guard=pictures.length?api()?.captureFoartSessionGuard?.():null;
+          if(pictures.length&&(pricing.operationVisionBillingV3!==true||typeof guard!=='function'||guard()!==true))throw new Error('这条线路现在不能看图');
+          const images=await Promise.all(pictures.map(async(dataUrl,index)=>({dataUrl:await readerThumb(dataUrl),role:'attachment',source:index+1,name:'picture'+(index+1)+'.png'})));
+          const response=await chat({requestId:root.crypto.randomUUID(),provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'zh-CN',message:text,history:[],artContext:{},readingOnly:true,images,uploads:[],...(images.length?{imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true}:{})});
           collectBilling(billing,response);
           if(response?.ok!==true||typeof response?.data?.reply!=='string')throw new Error(response?.error||'在线模型没有回答');
           return response.data.reply;

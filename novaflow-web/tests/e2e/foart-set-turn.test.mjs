@@ -116,3 +116,20 @@ test('several PSDs: one model call each, told what is already planned; one call 
   assert.match(said.at(-1), /这几个 PSD 的清单没有写出来，先不做：转场2倍\.psd：本次回复未完成/)
   assert.equal(turn.stage(), 'ready')
 })
+
+// Local run 2026-11-30: the checklist model cannot see pictures and wrote "green girl / blue boy"; the video then drew a
+// human girl in place of the blue dinosaur. Before a character video is made, the online model looks at the picture.
+test('the run hands the makers a look() that asks the model with the character picture and keeps only a usable English sentence', async () => {
+  const { host } = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }] })
+  let look = null; const pictureAsks = []
+  const plain = host.makers; host.makers = (options) => { look = options.look; return plain(options) }
+  const turn = T.create(host)
+  await turn.handle('按文档做全套动画特效'); await turn.handle('开始')
+  assert.equal(typeof look, 'function')
+  host.ask = async (text, pictures) => { pictureAsks.push([text, pictures]); return '"The blue baby dinosaur bounces lightly and waves its arms."' }
+  assert.equal(await look('data:image/png;base64,AAAA', 'green girl drinks juice'), 'The blue baby dinosaur bounces lightly and waves its arms.')
+  assert.ok(pictureAsks[0][0].includes('green girl drinks juice') && pictureAsks[0][0].includes('不要添加图里没有的'))
+  assert.deepEqual(pictureAsks[0][1], ['data:image/png;base64,AAAA'])
+  host.ask = async () => '好的，这是一只蓝色的小恐龙。'; assert.equal(await look('data:image/png;base64,AAAA', 'cheer'), '')
+  host.ask = async () => { throw new Error('这条线路现在不能看图') }; assert.equal(await look('data:image/png;base64,AAAA', 'cheer'), '')
+})

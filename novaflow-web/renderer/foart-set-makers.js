@@ -52,7 +52,7 @@
     return { frames, box: { x: x0, y: y0, w, h, W, H } }
   }
 
-  function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110 } = {}) {
+  function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110, look = null } = {}) {
     const k = 1 / (Number(divide) || 1), cache = new Map()
     const docOf = (name) => { const doc = psds[name] || (Object.keys(psds).length === 1 ? Object.values(psds)[0] : null); if (!doc) throw new Error('没有这个 PSD：' + name); return doc }
     // 清单里写的是完整路径：先按路径一字不差地找。只按名字「像不像」去找会拿错层（本机实跑：spin/spin_btn 拿成了加号按钮）。
@@ -179,7 +179,15 @@
       let gen = root.NovaFlowAiSequenceGeneration
       if (gen.status()?.state === 'running') throw new Error('已有视频任务在执行，请等它做完')
       const before = new Set((gen.resources() || []).map((r) => r.id)), initial = gen.status(), started = Date.now()
-      const prompt = description + ' Fixed camera, no zoom, no camera movement. The solid flat green screen background is completely static with no colour or lighting change.'
+      // 写清单的模型看不到图，会把角色说成别的东西（本机实跑：写了 green girl / blue boy，视频就把小恐龙画成了真人女孩）。
+      // 所以把「是谁」的词换成 character，并先交代：就是画面里这几个角色，样子不变，只做动作。
+      // 有能看图的模型：让它看着这张角色图重写动作（只说图里有的）。没有，才用清单里那句并换掉「是谁」的词。
+      let seen = ''
+      if (typeof look === 'function') {
+        try { const file = await pngFile(source, 'character.png'); seen = await look(await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file) }), description) } catch { seen = '' }
+      }
+      const motion = seen || String(description).replace(/\b(?:girl|boy|woman|man|lady|guy|kid|child|person|human|people)(s?)\b/gi, 'character$1')
+      const prompt = 'The exact same characters as in the picture keep their design, shape, colours and props unchanged, and only move: ' + motion + ' Fixed camera, no zoom, no camera movement. The solid flat green screen background is completely static with no colour or lighting change.'
       // the clip must have the plate's own size: otherwise the page's last size crops the plate (a wide scene came back portrait)
       try { gen.setRequest({ size: { width: CW, height: CH } }) } catch {}
       await sleep(700)

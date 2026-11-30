@@ -78,6 +78,15 @@
         '\n\n每一项做成一个 Spine 工程（PNG 图集），做完会放进真实界面自检，能修的自动修。特效和角色视频按实际生成次数结算。要现在开始吗？')
       return true
     }
+    // 写清单的模型看不到图，角色动作的英文是它猜的（实跑：把蓝色小恐龙写成 girl，视频就画成了真人）。
+    // 所以真要生成角色视频之前，让在线模型看着这张角色图，把动作重写成一句只说图里有的东西的英文。看不了图就返回空，用原来那句。
+    const look = async (dataUrl, intent) => {
+      try {
+        const reply = String(await host.ask('这是游戏里的一张角色图。请写一句英文，给视频生成模型用，让图里的角色做这个动作：' + String(intent).slice(0, 300) +
+          '\n要求：按你在图里真实看到的样子称呼角色和道具（几个角色、什么颜色、什么动物或物件）；不要添加图里没有的人物、动物或道具；只写动作、幅度和节奏；30 个单词以内；只输出这一句英文，不要解释。', [dataUrl]) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
+        return reply.length >= 12 && reply.length <= 400 && !/[㐀-鿿]/.test(reply) ? reply.replace(/\s+/g, ' ') : ''
+      } catch { return '' }
+    }
     async function runAll() {
       const { items, psds, scale } = job, files = []
       job.stage = 'run'; job.abort = typeof AbortController === 'function' ? new AbortController() : null
@@ -86,6 +95,7 @@
       let result
       try {
         const env = host.makers({ psds: Object.fromEntries(psds.map((p) => [p.name, p.psd])), divide: scale.divide, signal: job.abort?.signal,
+          look,
           say: (text) => host.progress?.(text), write: async (project, name, data) => { files.push({ name: project + '/' + name, bytes: typeof data === 'string' ? new TextEncoder().encode(data) : data }) } })
         result = await R().run(items, env, { signal: job.abort?.signal, onItem: (e) => { if (e.stage === 'done') host.progress?.('（' + (e.index + 1) + ' / ' + e.total + '）' + e.item.name + ' 做好了') } })
       } catch (error) { host.busy(false); return finish('制作中断了：' + String(error?.message || error)) }
