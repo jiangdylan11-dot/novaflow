@@ -377,3 +377,13 @@ test('叠加 pictures go on their own black-backed JPG pages (pma false), the 4.
   assert.equal(read.findRegion('g2').page.pma, false);
   assert.equal(read.findRegion('n1').page.pma, true);
 });
+
+test('keepAttachmentSize: a picture stored at 1/10 keeps the attachment size it shows at; without it the picture size wins', async () => {
+  const json = () => ({ skeleton: { spine: '4.2.19' }, bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root', attachment: 'dark' }],
+    skins: [{ name: 'default', attachments: { s: { dark: { width: 756, height: 1638 }, glow: { type: 'mesh', width: 400, height: 300, uvs: [], triangles: [], vertices: [], hull: 0 }, fresh: {} } } }], animations: {} });
+  const pics = [[frame(76, 164, 3, 3), 76, 164, 'dark'], [frame(40, 30, 3, 3), 40, 30, 'glow', { keepWhitespace: true }], [frame(20, 10, 3, 3), 20, 10, 'fresh']];
+  const kept = (await output({ baseName: 'k', version: '4.2', packed: true, json: json(), keepAttachmentSize: true, settings: { dedupe: false } }, pics)).json.skins[0].attachments.s;
+  assert.deepEqual([kept.dark.width, kept.dark.height, kept.glow.width, kept.glow.height, kept.fresh.width, kept.fresh.height], [756, 1638, 400, 300, 20, 10]);
+  const old = (await output({ baseName: 'k', version: '4.2', packed: true, json: json(), settings: { dedupe: false } }, pics)).json.skins[0].attachments.s;
+  assert.deepEqual([old.dark.width, old.dark.height], [76, 164]);
+});

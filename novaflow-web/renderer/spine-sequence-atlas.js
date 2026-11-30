@@ -87,7 +87,7 @@
   // two keys on the same frame cannot both show, so the later one stays.
   const GRID = 30;
   const onGrid = time => Math.round(Math.round((Number(time) || 0) * GRID) / GRID * 1e4) / 1e4;
-  const nextFrame = time => Math.round(Math.max(0, Math.ceil((Number(time) || 0) * GRID - 1e-4)) / GRID * 1e4) / 1e4;
+  const nextFrame = time => Math.round(Math.max(0, Math.ceil((Number(time) || 0) * GRID - 0.02)) / GRID * 1e4) / 1e4;
   const snapKeys = keys => keys.reduce((out, key) => {
     const item = { ...key, time: nextFrame(key.time) };
     if (out.length && out[out.length - 1].time === item.time) out[out.length - 1] = item; else out.push(item);
@@ -367,7 +367,10 @@
         ? { attachments: { default: { slot: { [attachment]: { sequence: unique.length === frames.length ? sequence : holdSequence(sequence, frames) } } } } }
         : { slots: { slot: { attachment: timeline } } } } };
   }
-  function normalizeSkeleton(json, frames, packed) {
+  // keepSize: an authored skeleton (the editor's export) keeps each attachment's own width / height - that is the size
+  // it shows at; the picture may be stored smaller (a big glow or background packed at 1/10) and Spine stretches it.
+  function normalizeSkeleton(json, frames, packed, keepSize = false) {
+    const sized = (a) => keepSize && Number(a.width) > 0 && Number(a.height) > 0;
     const skeleton = typeof json === 'string' ? JSON.parse(json) : JSON.parse(JSON.stringify(json));
     skeleton.skeleton = { ...skeleton.skeleton, fps: GRID, images: packed ? './' : 'images/' };
     if (!Array.isArray(skeleton.skins)) skeleton.skins = Object.entries(skeleton.skins || {}).map(([name, attachments]) => ({ name, attachments }));
@@ -377,12 +380,12 @@
       if (attachment.sequence) {
         const members = frames.filter(frame => frame.prefix === path), unique = members.filter(frame => frame.unique !== false);
         if (!members.length) continue;
-        attachment.width = members[0].originalWidth; attachment.height = members[0].originalHeight;
+        if (!sized(attachment)) { attachment.width = members[0].originalWidth; attachment.height = members[0].originalHeight; }
         if (unique.length !== members.length) { attachment.sequence.count = unique.length; sequences.set(`${skin.name}/${slotName}/${name}`, members); }
       } else {
         const frame = byName.get(path);
         if (!frame) continue;
-        attachment.width = frame.originalWidth; attachment.height = frame.originalHeight;
+        if (!sized(attachment)) { attachment.width = frame.originalWidth; attachment.height = frame.originalHeight; }
         if (frame.region !== path) attachment.path = frame.region;
         regionOf.set(`${slotName}/${name}`, frame.region);
       }
@@ -554,7 +557,7 @@
       await checkpoint();
       if (finished || (!frames.length && !(json && (typeof json === 'string' || json.bones?.length)))) throw new Error('没有可导出的序列帧');
       if (packed) { await flush(); await checkpoint(); await options.write(`${baseName}.atlas`, makeAtlas(pages, settings, options.version)); }
-      const skeleton = json ? normalizeSkeleton(json, frames, packed) : makeSkeleton({ ...options, baseName, frames, packed });
+      const skeleton = json ? normalizeSkeleton(json, frames, packed, options.keepAttachmentSize === true) : makeSkeleton({ ...options, baseName, frames, packed });
       // Normalization uses the editor's array skins internally; restore the 3.7 wire format last.
       if (String(skeleton.skeleton?.spine).startsWith('3.7') && Array.isArray(skeleton.skins))
         skeleton.skins = Object.fromEntries(skeleton.skins.map(skin => [skin.name, skin.attachments || {}]));

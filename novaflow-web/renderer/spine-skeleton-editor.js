@@ -4522,7 +4522,8 @@
     const held = new Map()
     const pageWrite = webp ? async (name, bytes) => { if (/\.(png|atlas)$/i.test(name) && !name.includes('/')) held.set(name, bytes); else await write(name, bytes) } : write
     const settings = { ...opts.settings, dedupe: false, ...(webp ? { premultiplyAlpha: true } : {}) }
-    const writer = A.createWriter({ baseName: opts.name, exactBaseName: !!opts.exactBaseName, packed: !!opts.packed, skel, settings, version, write: pageWrite, signal: opts.signal })
+    // keepAttachmentSize: the attachments go out at the size the editor shows them, whatever size the picture is stored at
+    const writer = A.createWriter({ baseName: opts.name, exactBaseName: !!opts.exactBaseName, packed: !!opts.packed, skel, settings, version, write: pageWrite, signal: opts.signal, keepAttachmentSize: true })
     const imageCache = createExportImageCache(source, opts.signal)
     try {
     const missing = [], meshImages = meshImageNames(json)

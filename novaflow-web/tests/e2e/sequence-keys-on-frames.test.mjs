@@ -108,3 +108,14 @@ test('opening an old Foart sequence project re-lays its 1/16 s keys on whole fra
   assert.equal(spine.animations.a.slots.s.attachment[1].time, 1 / 16);
   assert.match(editorSource, /Attach\.normalizeToSpine38\(json\)\n    relayOldSequenceKeys\(json\)/);
 });
+
+test('keys written at 1/15 s with three decimals stay on their own frame (0.267 is frame 8, not 9)', async () => {
+  const json = { skeleton: { spine: '4.2.19' }, bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root' }],
+    skins: [{ name: 'default', attachments: { s: { a: { width: 2, height: 2 }, b: { width: 2, height: 2 }, c: { width: 2, height: 2 } } } }],
+    animations: { run: { slots: { s: { attachment: [{ name: null }, { time: 0.2, name: 'a' }, { time: 0.267, name: 'b' }, { time: 0.333, name: 'c' }, { time: 0.4, name: 'a' }] } } } } };
+  const files = new Map(), writer = globalThis.NovaFlowSequenceAtlas.createWriter({ baseName: 'k', version: '4.2', packed: true, settings: { dedupe: false }, write: async (n, d) => files.set(n, d) });
+  for (const n of ['a', 'b', 'c']) await writer.addRgba(new Uint8Array(16).fill(200), 2, 2, n);
+  await writer.finish(json);
+  const keys = JSON.parse(files.get('k.json')).animations.run.slots.s.attachment;
+  assert.deepEqual(keys.map((k) => [k.time ?? 0, k.name]), [[0, null], [0.2, 'a'], [0.2667, 'b'], [0.3333, 'c'], [0.4, 'a']]);
+});
