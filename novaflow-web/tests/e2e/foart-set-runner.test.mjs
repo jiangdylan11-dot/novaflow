@@ -35,6 +35,17 @@ const items = () => P.checkPlan(P.parsePlanText([
   'popup | bigwin_popup | 大奖 | win.psd | big/bgfx; big/char; big/title | -',
 ].join('\n'))).items
 
+// 2.0.526 live run: the checklist left out @ on the icon win glow and the result was a white ring over the heart
+test('a steady icon effect written without a picture is made around the first symbol; a button effect is not', async () => {
+  const { env, calls } = fakeEnv()
+  const list = items().filter((i) => i.kind === 'symbol')
+  const glow = (project, name) => ({ kind: 'effect', project, name, psd: list[0].psd, source: [], layers: [{ name: 'glow', make: 'effect', loop: true, seconds: 2, description: 'a soft glow' }] })
+  const result = await R.run([...list, glow('icon_win_glow', '图标中奖常亮'), glow('spin_idle', '旋转按钮待机')], env, { pages: 'png' })
+  assert.deepEqual(result.failed, [])
+  assert.ok(calls.effect[0].around && calls.effect[0].size === 0)
+  assert.ok(!calls.effect[1].around && calls.effect[1].size === 44)
+})
+
 test('every kind on the checklist becomes its own project with the right layers and animations', async () => {
   const { env, files, calls } = fakeEnv()
   const result = await R.run(items(), env, { pages: 'png' })
@@ -44,7 +55,7 @@ test('every kind on the checklist becomes its own project with the right layers 
   // one-shot effect: 1.3 s at 15 pictures a second, ends empty
   const remove = json('symbol_remove').animations.symbol_remove.slots.burst.attachment
   assert.equal(remove.length, 21); assert.equal(remove.at(-1).name, null); assert.equal(remove.at(-1).time, 1.3)
-  assert.deepEqual(calls.effect[0], { description: 'a frame of pink sugar glass lights up, then dissolves into sugar dust', loop: false, seconds: 1.3, around: null, size: 44, retry: 0, range: 'tight', hug: false })   // generic: sized by the symbols' cell (40x44 pictures)
+  assert.deepEqual(calls.effect[0], { description: 'a frame of pink sugar glass lights up, then dissolves into sugar dust', loop: false, seconds: 1.3, around: null, size: 44, retry: 0, range: 'tight' })   // generic: sized by the symbols' cell (40x44 pictures)
   // two-layer loop: both slots in one animation, each returning to its first picture
   const ready = json('reel_ready')
   assert.deepEqual(ready.slots.map((s) => s.name), ['light', 'pattern'])

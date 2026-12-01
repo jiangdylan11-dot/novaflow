@@ -83,8 +83,11 @@
       // 编排（参考工程的做法）：循环的几层用同一个周期，才接得上；一次性的几层一层接一层进场（各差 0.12 秒），
       // 每层自己一根骨骼：进场从小放大，末尾淡出；放射光慢慢转。几层同时从头硬播，看着就是一团乱（本机实跑的观感）。
       const period = Math.max(0, ...item.layers.filter((l) => l.loop && l.make !== 'sweep').map((l) => l.seconds || 1))
+      const onIcon = !item.layers.some((l) => l.around) && /图标|中奖|icon|symbol/i.test(item.name + ' ' + item.project)   // 只有图标自己的特效才围着图标；按钮、转轴上的不能套成图标的形状
       for (const layer of item.layers) {
-        const around = layer.around ? await env.picture(item.psd, layer.around) : null
+        // 一直亮着的图标光（中奖常亮）没写围着哪张图：就围着这款游戏的第一个图标做。不带图做出来是一个圆环 / 圆盘盖在图标上
+        // （正式站 2.0.526 实跑：桃子的清单漏写了 @，中奖光成了一个白圈压在爱心上）；围着真图标做才贴边、才是用户认可的那种。
+        const around = layer.around ? await env.picture(item.psd, layer.around) : onIcon && layer.loop && layer.make !== 'sweep' && typeof state.symbol === 'function' ? await state.symbol() : null
         anchor = anchor || around
         const seconds = layer.loop && layer.make !== 'sweep' ? period || 1 : layer.seconds || (layer.loop ? 1 : 1.3)
         if (layer.make === 'sweep') {
@@ -108,7 +111,7 @@
         // 一层生成失败（算力服务一时不应）先再试一次；还不行就跳过这一层，其余几层照做，不让整项白费（本机实跑：三层做好两层，第三层超时，整项作废）
         let out = null
         for (let attempt = 0; attempt < 2 && !out; attempt++) {
-          try { out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry, range: 'tight', hug: Boolean(layer.loop && !around) })) }   // 单个图标 / 按钮上的特效：范围紧贴，落在它自己那一格里
+          try { out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry, range: 'tight' })) }   // 单个图标 / 按钮上的特效：范围紧贴，落在它自己那一格里
           catch (error) { if (/已停止/.test(String(error?.message || error))) throw error; if (attempt) missed.push(layer.name + '（' + String(error?.message || error).slice(0, 40) + '）'); else await new Promise((done) => setTimeout(done, typeof env.pause === 'number' ? env.pause : 8000)) }
         }
         if (!out) continue
@@ -295,12 +298,21 @@
       sides.sort((x, y) => x - y); cell = sides[sides.length >> 1] || 0
       return cell
     }
+    let symbol
+    const symbolOf = async () => {
+      if (symbol !== undefined) return symbol
+      symbol = null
+      for (const symbols of items.filter((i) => i.kind === 'symbol' && i.psd && i.source && i.source.length)) {
+        try { symbol = await env.picture(symbols.psd, symbols.source[0]); break } catch { /* 读不出来就看下一项 */ }
+      }
+      return symbol
+    }
     for (const [index, item] of items.entries()) {
       if (options.signal && options.signal.aborted) { failed.push({ item, reason: '已停止' }); continue }
       options.onItem?.({ index, total: items.length, item, stage: 'start' })
       say('（' + (index + 1) + ' / ' + items.length + '）正在做：' + item.name)
       try {
-        const state = { fade: {}, blend: {}, retry: {}, close: {}, cell: cellOf }
+        const state = { fade: {}, blend: {}, retry: {}, close: {}, cell: cellOf, symbol: symbolOf }
         const { built, fixes, issues } = await buildChecked(item, env, state)
         const files = []
         const result = await built.project.write({ pages: options.pages === 'webp' ? 'webp' : 'png', store: built.store, signal: options.signal, write: async (name, data) => { files.push(name); await env.write(item.project, name, data) } })

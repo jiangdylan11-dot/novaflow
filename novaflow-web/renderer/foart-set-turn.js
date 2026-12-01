@@ -68,6 +68,7 @@
       }
       for (const [index, one] of psds.entries()) {
         const part = psds.length < 2 ? '' : '这次只写用到「' + one.name + '」的项（共 ' + psds.length + ' 个 PSD，这是第 ' + (index + 1) + ' 个）。' +
+          '只排画在这个 PSD 里的界面：文档里属于别的界面的条目（大奖、总结算、转场各有自己的 PSD）留给那个 PSD，不要拿这个 PSD 的图层去凑；弹窗要把它那个组里的角色、标题、底光图层都列上。' +
           (index ? '不用 PSD 的通用项前面已经写过，这次不写。' : '不用 PSD 的通用项（如图标消除）也写在这次。') +
           (parsed.items.length ? '已经排好的工程名，不要重复：' + parsed.items.map((item) => item.project).join('、') : '')
         if (psds.length > 1) host.progress?.('正在排清单（' + (index + 1) + ' / ' + psds.length + '）：' + one.name)

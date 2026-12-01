@@ -207,13 +207,13 @@
      * 特效版块生成一层。能看图的模型在两头把关：先看着要围的那张图把描述重写成只讲光效的一句（seeEffect），
      * 做完再看三帧，出现文字或无关物体就重做一次（judgeEffect）。两个都没有时照清单里那句直接做。
      */
-    async function effect({ description, loop, seconds, around, size = 0, retry = 0, judged = false, written = '', range = '', hug = false }) {
+    async function effect({ description, loop, seconds, around, size = 0, retry = 0, judged = false, written = '', range = '' }) {
       let wording = written, element = ''
       if (around && (typeof seeEffect === 'function' || typeof judgeEffect === 'function')) { try { element = await dataUrlOf(around) } catch { element = '' } }
       if (!wording && element && typeof seeEffect === 'function') { try { wording = await seeEffect(element, description) } catch { wording = '' } }
       // 一次出两个候选，让模型看着挑更好看的那个（同一句话两次出来的差别很大，只出一个就是碰运气）；重做的那次只出一个
       const count = !judged && typeof pickEffect === 'function' ? 2 : 1
-      const list = await effectOnce({ description: (judged ? 'Abstract glowing light and particles only. ' : '') + (wording || description), loop, seconds, around, size, retry, range, count, hug })
+      const list = await effectOnce({ description: (judged ? 'Abstract glowing light and particles only. ' : '') + (wording || description), loop, seconds, around, size, retry, range, count })
       let made = list[0]
       if (list.length > 1) {
         try { const sheets = []; for (const one of list) sheets.push(await sheetOf(one.frames)); const best = await pickEffect(sheets, description); if (list[best]) { made = list[best]; say('两个候选里挑了第 ' + (best + 1) + ' 个') } } catch { made = list[0] }
@@ -221,21 +221,18 @@
       if (!judged && typeof judgeEffect === 'function') {
         let why = ''
         try { why = await judgeEffect(await sheetOf(made.frames), description, element) } catch { why = '' }
-        if (why) { say('这条特效和要求不符（' + why + '），重做一次'); return effect({ description, loop, seconds, around, size, retry: retry + 1, judged: true, written: wording, range, hug }) }
+        if (why) { say('这条特效和要求不符（' + why + '），重做一次'); return effect({ description, loop, seconds, around, size, retry: retry + 1, judged: true, written: wording, range }) }
       }
       return made
     }
-    async function effectOnce({ description, loop, seconds, around, size = 0, retry = 0, range = '', count = 1, hug = false }) {
+    async function effectOnce({ description, loop, seconds, around, size = 0, retry = 0, range = '', count = 1 }) {
       const M = need('NovaFlowAifxMvp', '特效版块')
       if (signal && signal.aborted) throw new Error('已停止')
       await M.open(); await sleep(600)
       M.setMode('picture')
       const side = Math.max(48, Math.round(size || neutral))                                // 通用特效：格子大小（清单里图标的大小），没有就用默认
-      // hug：通用的「围着图标」的常亮特效（中奖光）。不给它看图时模型会把东西堆在正中间、盖住图标（本机实跑：一个粉色圆盘）。
-      // 给它一块和格子一样大的圆角浅色方块当主体，让它照着这块的轮廓在外圈做；特效版块会把方块本身从结果里去掉。
-      const tile = () => { const canvas = canvasOf(side, side), ctx = canvas.getContext('2d'), r = side * 0.2; ctx.fillStyle = '#d9cdf2'; ctx.beginPath(); ctx.moveTo(r, 0); ctx.arcTo(side, 0, side, side, r); ctx.arcTo(side, side, 0, side, r); ctx.arcTo(0, side, 0, 0, r); ctx.arcTo(0, 0, side, 0, r); ctx.closePath(); ctx.fill(); return pictureOf(canvas, 1) }
-      const shown = Boolean(around) || (hug && !around)
-      const base = around || (hug ? tile() : { rgba: new Uint8Array(side * side * 4).fill(255), width: side, height: side })
+      const shown = Boolean(around)
+      const base = around || { rgba: new Uint8Array(side * side * 4).fill(255), width: side, height: side }
       await M.clearTemplate?.()
       await M.loadSourceFiles([await pngFile(base, shown ? 'picture.png' : 'generic.png')])
       await sleep(1200)
