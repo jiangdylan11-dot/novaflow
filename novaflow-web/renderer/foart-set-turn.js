@@ -190,6 +190,14 @@
       }
       if (!WANTS.test(text)) return null
       const found = gather()
+      // 什么都没给、只说了要做整套：告诉他要给什么、接下来会怎么做（不让它掉到普通对话里被答成做不了或乱答）
+      if (!found.psds.length && !found.docs.length && /(?:整套|全套|一整套)[^。！？\n]{0,14}(?:动画|动效|特效)/.test(text)) {
+        host.user(text)
+        host.say('可以做。把这款游戏的需求文档（Word）和 PSD（主界面、图标、弹窗、转场）拖进来，有参考的 Spine 工程也一起给我，然后说一句「按文档做全套动画特效」。' +
+          '\n我会先看主界面定题材和纹样，排出一张清单给你确认；你说开始后逐项去做：图标动作、每个特效分几层去生成并挑好的那个、角色动作生成后抠图、弹窗进场循环退场，' +
+          '每一项做成一个 Spine 工程（PNG 预乘图集），做完放进真实界面自检，最后打成一个包。特效和角色视频按实际生成次数结算。')
+        return true
+      }
       if (!found.psds.length) { if (!found.docs.length) return null; host.user(text); host.say('需求文档读到了，还需要这款游戏的 PSD（界面、图标、弹窗），有参考的 Spine 工程也一起给我。'); host.clearUploads?.(true); return true }
       host.user(text)
       const reference = found.spines.map((s) => P().referenceBreakdown(s.text || '', baseOf(s.name)).text).filter(Boolean).join('\n') || found.spines.map((s) => String(s.summary || '').split('逐层：\n')[1] || '').filter(Boolean).join('\n')

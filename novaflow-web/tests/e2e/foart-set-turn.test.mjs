@@ -87,8 +87,12 @@ test('what is not a set request, or a change of subject, goes back to 桃子', a
   const alone = fakeHost({ uploads: [docx] }), t2 = T.create(alone.host)
   assert.equal(await t2.handle('按文档做全套动画特效'), true)
   assert.match(alone.said.at(-1), /还需要这款游戏的 PSD/); assert.equal(alone.asked.length, 0)
-  // nothing handed over at all: not ours
-  assert.equal(await T.create(fakeHost({ uploads: [] }).host).handle('做全套动画特效'), null)
+  // nothing handed over, the whole set asked for: 桃子 says what to give it and what it will do, no model call
+  const empty = fakeHost({ uploads: [] })
+  assert.equal(await T.create(empty.host).handle('做全套动画特效'), true)
+  assert.match(empty.said.at(-1), /^可以做。把这款游戏的需求文档（Word）和 PSD/); assert.equal(empty.asked.length, 0)
+  // an everyday sentence about "all effects" with nothing handed over is still not ours
+  assert.equal(await T.create(fakeHost({ uploads: [] }).host).handle('把所有特效都删掉'), null)
 })
 
 test('a failed model call or an unusable checklist starts nothing', async () => {
