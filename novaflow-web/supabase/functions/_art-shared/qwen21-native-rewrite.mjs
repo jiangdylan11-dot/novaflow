@@ -212,8 +212,11 @@ function explicitFacts(input,display,model){
     const alternatives=n===1?'|a|an':n===2?'|a pair of':'';
     if(!present.has(n)||!new RegExp('\\b(?:'+n+(english[n]?'|'+english[n]:'')+alternatives+')\\b','i').test(model))fail('Qwen 2.1 rewrite lost an explicit quantity');
   }
+  // A colour named inside a compound with another hue is that compound, not the base colour: 粉红色 = pink,
+  // 金黄色 = golden, 乳白色 = cream (live 2.0.517: 桃子's "粉红色爱心" was rejected 5 times for missing "red").
+  const HUE_PREFIX='粉金紫橙玫桃酒枣砖土米乳银象杏';
   for(const[color,word]of [['红色','red'],['蓝色','blue'],['绿色','green'],['白色','white'],['黑色','black'],['黄色','yellow'],['紫色','purple'],['橙色','orange'],['粉色','pink'],['灰色','gr[ae]y']]){
-    if(source.includes(color)&&(!display.includes(color[0])||!new RegExp('\\b'+word+'\\b','i').test(model)))fail('Qwen 2.1 rewrite lost an explicit color');
+    if(new RegExp('(?<!['+HUE_PREFIX+'])'+color,'u').test(source)&&(!display.includes(color[0])||!new RegExp('\\b'+word+'\\b','i').test(model)))fail('Qwen 2.1 rewrite lost an explicit color');
   }
   for(const[place,word]of [['左下角','(?:lower|bottom)[ -]left'],['右下角','(?:lower|bottom)[ -]right'],['左上角','(?:upper|top)[ -]left'],['右上角','(?:upper|top)[ -]right']]){
     if(source.includes(place)&&(!display.includes(place)||!new RegExp(word,'i').test(model)))fail('Qwen 2.1 rewrite lost an explicit position');
