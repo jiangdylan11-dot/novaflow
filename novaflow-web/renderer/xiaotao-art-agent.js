@@ -2242,7 +2242,7 @@
             if(imageRunPlans.has(op)){drawingPending.length=0;receipt=await runImageRuns(imageRunPlans.get(op),signal,message);}
             else if(['image_optimize','image_generate'].includes(op.action)){
               if(op.generationMode!=='txt2img'&&op.useResult!==true)await placeDrawingPending();
-              receipt=op.action==='image_generate'?await generationChecked('image',()=>plannerDrawingPrompt(op,message,{asIs:intent?.go===true}),message,signal):await plannerDrawingPrompt(op,message,{asIs:intent?.go===true});
+              receipt=op.action==='image_generate'?await generationChecked('image',reason=>plannerDrawingPrompt(op,reason?message+'\n上一张已经生成过，它的问题是：'+reason+'。这一张按原来的要求重写提示词，把这个问题改掉。':message,{asIs:!reason&&intent?.go===true}),message,signal):await plannerDrawingPrompt(op,message,{asIs:intent?.go===true});
               // "先画…然后做成视频": a finished picture is one step of the request, so the planner gets the next round.
               if(op.action==='image_generate'&&receipt?.phase==='completed'&&/然后|接着|之后|再把|再用|再做|做成|转成|导出|保存|配乐|配音|视频|动画/.test(positiveRequest))delete receipt.plannerPrompt;
             } else if(op.action==='effect_generate')receipt=await generationChecked('effect',()=>tools.execute(op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})}),message,signal);
@@ -2320,7 +2320,7 @@
     async function generationChecked(kind,run,message,signal){
       const check=root.NovaFlowXiaotaoResultCheck,ask=resultLooker();if(!check||!ask)return run();
       const looking='做好了，我先看一眼结果…';
-      let receipt;try{receipt=await check.withCheck({kind,run:async()=>{const r=await run();state.status=looking;notify();return r;},ask,intent:message,signal});}finally{if(state.status===looking){state.status='';notify();}}
+      let receipt;try{receipt=await check.withCheck({kind,run:async(reason)=>{const r=await run(reason);state.status=looking;notify();return r;},ask,intent:message,signal});}finally{if(state.status===looking){state.status='';notify();}}
       const tip=receipt?.checked&&!eyesAdvised?check.advice(state.modelId):'';
       if(tip){eyesAdvised=true;receipt={...receipt,checkNote:String(receipt.checkNote||'')+'\n'+tip};}
       return receipt;

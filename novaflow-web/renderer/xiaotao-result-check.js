@@ -210,7 +210,7 @@
     if (signal?.aborted) return { ...first, checked: 'redo-stopped', checkNote: '我看过了：' + reason + '。已停止，没有重做。' }
     from = count()
     let second
-    try { second = await run() } catch (error) {
+    try { second = await run(reason) } catch (error) {
       return { ...first, checked: 'redo-failed', checkNote: '我看过了：' + reason + '。重做没有成功（' + String(error?.message || error).slice(0, 60) + '），先留着这一个。' }
     }
     if (!made(second)) return { ...first, checked: 'redo-failed', checkNote: '我看过了：' + reason + '。重做没有出结果，先留着这一个。' }

@@ -85,10 +85,10 @@ test('two candidates: the selected one is off, the other is fine -> 桃子 picks
 test('a picture from 生图 is looked at with the first reference, and redone once when the subject is wrong', async () => {
   let made = 0
   sandbox.__NovaFlowArtGenerate = { selectedResult: () => made ? { imageUrl: 'data:image/png;base64,R' + made } : null, references: () => [{ dataUrl: 'data:image/png;base64,REF' }] }
-  const run = async () => { made++; return { action: 'image_generate', phase: 'completed', message: '已生成' } }
+  const reasons = [], run = async (reason) => { made++; reasons.push(reason); return { action: 'image_generate', phase: 'completed', message: '已生成' } }
   const replies = ['REDO：主体画成了猫', 'OK'], asks = []
   const r = await C.withCheck({ kind: 'image', run, ask: async (text, pictures) => { asks.push({ text, n: pictures.length }); return replies.shift() }, intent: '画一只小狗' })
-  assert.equal(made, 2); assert.equal(r.checked, 'redone'); assert.match(r.checkNote, /主体画成了猫/)
+  assert.equal(made, 2); assert.equal(r.checked, 'redone'); assert.match(r.checkNote, /主体画成了猫/); assert.deepEqual(reasons, [undefined, '主体画成了猫'])
   assert.equal(asks[0].n, 2); assert.match(asks[0].text, /刚生成的一张图/); assert.match(asks[0].text, /多手指/)
 })
 
@@ -110,7 +110,7 @@ test('advice only for the models measured weak at reading pictures', () => {
 test('the agent sends effects, pictures and videos through the look with the user own model, and shows the note', () => {
   const agent = readFileSync(join(renderer, 'xiaotao-art-agent.js'), 'utf8')
   assert.ok(agent.includes("op.action==='effect_generate')receipt=await generationChecked('effect',"))
-  assert.ok(agent.includes("generationChecked('image',()=>plannerDrawingPrompt"))
+  assert.ok(agent.includes("generationChecked('image',reason=>plannerDrawingPrompt"))
   assert.ok(agent.includes("receipt=await generationChecked('video',"))
   assert.ok(agent.includes("summarizeRow(row)+(row?.checkNote?'\\n'+row.checkNote:'')"))
   assert.match(agent, /function resultLooker\(\)[\s\S]{0,1200}selectedModelPayload\(state\.modelId\)/)
