@@ -104,16 +104,39 @@
       .filter(item => !state.items.some(old => old.slot === item.slot && old.text === item.text));
   }
 
+  // ---- 经验库：用户亲自采用的结果，记下当时真正用的那句描述 -------------------------------
+  // 2026-12-01 桃子优化方案 C（Dylan 定：只收他亲自采用的结果）。存的仍是一行文字（记忆服务只收文字、≤120 字），
+  // 同一类要求（同一版块 + 同样的说法）新的替换旧的，最多留 RECIPE_LIMIT 条，免得挤掉偏好。
+  const RECIPE = 'recipe.', RECIPE_LIMIT = 6;
+  const RECIPE_LABEL = {effects:'特效', image:'生图', video:'视频'};
+  const isRecipe = item => String(item?.slot || '').startsWith(RECIPE);
+  function fromAdoptedWork({surface, request, description} = {}) {
+    const label = RECIPE_LABEL[surface];
+    const topic = tidy(request).replace(/^(?:请|帮我|给我|麻烦)+/, '').slice(0, 18);
+    const used = tidy(description);
+    if (!label || !topic || used.length < 4 || unsafe(topic + used)) return null;
+    const head = '采用过的' + label + '写法（' + topic + '）：';
+    const text = head + (used.length > 120 - head.length ? used.slice(0, 119 - head.length) + '…' : used);
+    return {category: surface === 'video' ? 'video' : 'art', slot: RECIPE + surface + '.' + hash(topic), text, source: 'adopted'};
+  }
+  /** 经验库超过 RECIPE_LIMIT 条时删掉最旧的。 */
+  async function trimRecipes() {
+    const recipes = state.items.filter(isRecipe).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    for (const old of recipes.slice(RECIPE_LIMIT)) await remove(old.id);
+  }
+
   // ---- what the model reads ----------------------------------------------------------
   function summaryText(items = state.items) {
     const usable = state.enabled ? items.filter(item => item && item.text) : [];
     if (!usable.length) return '';
     const lines = [];
     for (const category of ORDER) {
-      const texts = usable.filter(item => item.category === category).map(item => item.text);
+      const texts = usable.filter(item => item.category === category && !isRecipe(item)).map(item => item.text);
       if (texts.length) lines.push('- ' + LABELS[category] + '：' + texts.join('；'));
     }
-    return (MEMORY_HEAD + '之前确认过的习惯，按这些来；我这次说的和它冲突时以这次为准）：\n' + lines.join('\n')).slice(0, 700);
+    const recipes = usable.filter(isRecipe).map(item => item.text);
+    if (recipes.length) lines.push('- 我亲自采用过的结果当时是这样写的（遇到同类要求时照这个方向写，按这次的要求改，不要照抄）：' + recipes.join('；'));
+    return (MEMORY_HEAD + '之前确认过的习惯，按这些来；我这次说的和它冲突时以这次为准）：\n' + lines.join('\n')).slice(0, 1100);
   }
   // The memory travels as the first exchange of the history, so online models,
   // the tool planner and the local model all read it the same way.
@@ -174,6 +197,6 @@
   }
   const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 
-  root.NovaFlowXiaotaoMemory = Object.freeze({LABELS, ORDER, LIMIT, explicitMemory, classify, fromAdoption, summaryText, stripMemory, withMemory, withMemoryText,
+  root.NovaFlowXiaotaoMemory = Object.freeze({LABELS, ORDER, LIMIT, explicitMemory, classify, fromAdoption, fromAdoptedWork, trimRecipes, RECIPE_LIMIT, summaryText, stripMemory, withMemory, withMemoryText,
     load, save, remove, clear, setEnabled, subscribe, snapshot, ready:() => state.available && state.enabled});
 })(typeof globalThis !== 'undefined' ? globalThis : window);

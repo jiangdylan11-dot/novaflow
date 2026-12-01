@@ -2831,8 +2831,12 @@
         pushUser(message);
         if(pureNegative&&state.provider==='api')pendingIntent={surface:'foart',mode:'',foart:true,message:requestMessage};
         state.messages.push({role:'assistant',content:purePositive ? '好，这一版的效果就按你的评价保留。' : '明白，这一版还没达到要求。告诉我主要想改哪里，我接着改。'}); notify();
-        const learned=purePositive&&memoryApi()?.ready?.()?memoryApi().fromAdoption?.(state.history)||[]:[];
-        if(learned.length)void memoryApi().save(learned).then(kept=>{if(!retired&&kept.length){state.messages.push(memoryNote(kept));notify();}}).catch(()=>{});
+        // 经验库：这次采用的是哪个版块做出来的、当时真正用的那句描述（特效描述 / 生图或视频的提示词）
+        const work=purePositive&&memoryApi()?.ready?.()&&state.activeTask?.status==='completed'?(()=>{try{const task=state.activeTask,surface=task.surface==='effects'?'effects':task.surface==='video'?'video':['image','drawing'].includes(task.surface)?'image':'';
+          const description=surface==='effects'?root.NovaFlowAifxMvp?.getState?.()?.supplement:surface?activePromptSource()?.pagePrompt:'';
+          return memoryApi().fromAdoptedWork?.({surface,request:task.baseRequest,description})||null;}catch{return null;}})():null;
+        const learned=purePositive&&memoryApi()?.ready?.()?[...(memoryApi().fromAdoption?.(state.history)||[]),...(work?[work]:[])]:[];
+        if(learned.length)void memoryApi().save(learned).then(async kept=>{if(work)await memoryApi().trimRecipes?.();return kept;}).then(kept=>{if(!retired&&kept.length){state.messages.push(memoryNote(kept));notify();}}).catch(()=>{});
         return true;
       }
       if (/^(?:请)?(?:开始|开启|新建|重新开始)?(?:一个)?新对话[。.!！]?$|^(?:请)?(?:清空|重置)(?:当前)?对话[。.!！]?$/.test(message)) {reset(); return true;}
