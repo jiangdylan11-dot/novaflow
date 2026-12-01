@@ -60,6 +60,19 @@
     return [...head, ...frames.slice(k, n - k)]
   }
 
+  /**
+   * 能不能「围着这张图」去生成：一个完整的东西（图标、按钮、标题）才行。散开或镂空的一片（满屏的金币层、转轴的格子、底光）
+   * 给特效版块当主体，会被重画成一个大徽章、一个光圈或一堆色块（正式站 2.0.530 实跑：大奖的金币雨成了一枚大星星圆牌，
+   * 矩阵幕布成了一圈白方块）。这种就不带图做，只照它的大小和位置铺。limit = 多宽以上算「一片」。
+   */
+  const whole = (picture, limit) => {
+    if (!picture) return false
+    if (limit && Math.max(picture.width, picture.height) > limit) return false
+    const step = Math.max(1, Math.floor(Math.sqrt(picture.width * picture.height / 4096)))
+    let filled = 0, total = 0
+    for (let y = 0; y < picture.height; y += step) for (let x = 0; x < picture.width; x += step) { total++; if (picture.rgba[(y * picture.width + x) * 4 + 3] > 40) filled++ }
+    return total > 0 && filled / total >= 0.35
+  }
   const makers = {
     /** 图标自身：落下回弹 land / 中奖跳动 win / 消除 remove，所有图标是同一个插槽的可换图。 */
     async symbol(item, env, S) {
@@ -106,12 +119,14 @@
           made.push({ layer, slot: layer.name, loop: false })
           continue
         }
-        const size = around || typeof state.cell !== 'function' ? 0 : await state.cell()   // 通用特效按这款游戏的格子大小出
+        const cell = typeof state.cell === 'function' ? await state.cell() : 0
+        const hug = whole(around, cell ? cell * 3.2 : 0)                                    // 围着它做，还是只照它的大小铺
+        const size = hug ? 0 : around ? Math.max(around.width, around.height) : cell       // 通用特效按这款游戏的格子大小出
         const retry = state.retry[layer.name] || 0
         // 一层生成失败（算力服务一时不应）先再试一次；还不行就跳过这一层，其余几层照做，不让整项白费（本机实跑：三层做好两层，第三层超时，整项作废）
         let out = null
         for (let attempt = 0; attempt < 2 && !out; attempt++) {
-          try { out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry, range: 'tight' })) }   // 单个图标 / 按钮上的特效：范围紧贴，落在它自己那一格里
+          try { out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around: hug ? around : null, size, retry, range: 'tight' })) }   // 单个图标 / 按钮上的特效：范围紧贴，落在它自己那一格里
           catch (error) { if (/已停止/.test(String(error?.message || error))) throw error; if (attempt) missed.push(layer.name + '（' + String(error?.message || error).slice(0, 40) + '）'); else await new Promise((done) => setTimeout(done, typeof env.pause === 'number' ? env.pause : 8000)) }
         }
         if (!out) continue
@@ -218,13 +233,14 @@
           continue
         }
         const seconds = layer.loop ? L : layer.seconds || 1.3
-        const out = await once(state, 'effect ' + name, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around: on ? on.picture : null, size: on ? 0 : Math.round(widest * 0.6), retry: 0, range: on ? 'standard' : 'wide' }))   // 弹窗里的：围着某一层的标准，铺满弹窗的要宽
+        const hug = Boolean(on) && whole(on.picture, widest * 0.85)                // 标题、角色可以围着做；满屏的金币层、底光只照它的位置铺
+        const out = await once(state, 'effect ' + name, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around: hug ? on.picture : null, size: hug ? 0 : Math.round(widest * 0.6), retry: 0, range: hug ? 'standard' : 'wide' }))   // 弹窗里的：围着某一层的标准，铺满弹窗的要宽
         const frames = thin(out.frames, seconds), times = spread(frames.length, seconds, layer.loop)
-        const keys = p.sequenceSlot(name, bone, frames, { blend: state.blend[name] || layer.blend || (on ? out.blend : 'normal') || 'additive', times: times.slice(0, -1).map((k) => k[0]), scale: out.scale || 1, x: out.dx || 0, y: -(out.dy || 0) })
+        const keys = p.sequenceSlot(name, bone, frames, { blend: state.blend[name] || layer.blend || (hug ? out.blend : 'normal') || 'additive', times: times.slice(0, -1).map((k) => k[0]), scale: out.scale || 1, x: out.dx || 0, y: -(out.dy || 0) })
         p.attach(layer.loop ? 'loop' : 'in', name, [...keys, [times[times.length - 1][0], layer.loop ? keys[0][1] : null]])
         // 铺满弹窗的那层压在弹窗自己的底光上：叠加会被底光冲白（实跑：金币成了白片），所以用正常混合
         // 层次：围着某一层的垫在它正下面；铺满弹窗的（金币雨、彩带）垫在底光之上、角色和标题之下，不挡字
-        const front = on || layers.find((l) => !l.big)
+        const front = (hug ? on : null) || layers.find((l) => !l.big)
         if (front) p.place(name, { below: front.slot })
         p.color('out', name, [[0, 'ffffffff'], [0.35, 'ffffff00']])
       }

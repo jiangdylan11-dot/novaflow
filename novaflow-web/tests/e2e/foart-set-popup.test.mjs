@@ -145,3 +145,17 @@ test('a line that names a sweep scheme is still carried out (outline light from 
   // the checklist rules do not send the model that way: light on icons, buttons and titles stays generated unless the user says otherwise
   assert.ok(!P.planRequest({}).includes('edge-stardust') && !P.planRequest({}).includes('一律用 S'))
 })
+
+// 2.0.530 live run: coin rain written @ the popup's screen-wide coin layer came back as one big star medallion with a ring
+test('a generated layer pointed at a scattered or screen-wide layer is laid over it, not made around it', async () => {
+  const { env, calls } = fakeEnv()
+  const scattered = { rgba: new Uint8Array(280 * 280 * 4), width: 280, height: 280, path: 'big/coins' }
+  for (let i = 0; i < 280 * 280; i += 9) scattered.rgba[i * 4 + 3] = 255                    // a few coins dotted over a wide area
+  const picture = env.picture; env.picture = async (psd, path) => path === 'big/coins' ? scattered : picture(psd, path)
+  const line = 'popup | bigwin_popup | 大奖 | win.psd | big/bgfx; big/coins; big/char; big/title | G rain loop 2: golden coins fall across the screen @big/coins; G flash once 1: a burst of light behind the title @big/title'
+  const result = await R.run(P.checkPlan(P.parsePlanText(line)).items, env)
+  assert.deepEqual(result.failed, [])
+  assert.deepEqual([calls.effect[0].around, calls.effect[0].range], [null, 'wide'])
+  assert.ok(calls.effect[0].size > 0)
+  assert.equal(calls.effect[1].around.path, 'big/title')
+})
