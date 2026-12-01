@@ -9412,7 +9412,6 @@
     if (!state.layerTicked) state.layerTicked = new Set(imageLayers(false, true).map((l) => `${l.skin}|${l.slot}|${l.name}`))
     return state.layerTicked
   }
-  const shownLayerIds = () => new Set(imageLayers(false, true).map((l) => `${l.skin}|${l.slot}|${l.name}`))
   const tickedLayers = (withPaths) => { const T = layerTicks(); return attachmentLayers(withPaths).filter((l) => T.has(l.id)) }
 
   /** Several layers in one undo step; each step works on the project the last one left. */
@@ -9828,8 +9827,8 @@
       h('strong', { class: 'ld-title' }, kind === 'mesh' ? '智能蒙皮' : '智能权重'),
       h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${layers.length}`),
-      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「只看已使用」开着时只勾正在显示的）', onclick: () => { const sh = shownLayerIds(); for (const l of layers) if (!state.usedOnly || sh.has(l.id)) T.add(l.id); renderLayerDock() } }, '全选'),
-      h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { const sh = shownLayerIds(); for (const l of layers) if (!state.usedOnly || sh.has(l.id)) T.delete(l.id); renderLayerDock() } }, '清空'),
+      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「只看已使用」开着时只勾正在显示的）', onclick: () => { for (const l of layers) T.add(l.id); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { for (const l of layers) T.delete(l.id); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }), ...treeTools(), h('span', { class: 'ld-sep' }),
       ...setupDockTools(kind),
       h('span', { class: 'sp' }),
@@ -9842,10 +9841,9 @@
     const seen = new Map()
     for (const l of layers) { const k = dirOf(l) + l.name; seen.set(k, (seen.get(k) || 0) + 1) }
     const items = layers.map((l) => ({ ...l, name: dirOf(l) + (seen.get(dirOf(l) + l.name) > 1 ? `${l.name}（${l.slot}${l.skin !== 'default' ? ' · ' + l.skin : ''}）` : l.name), att: l.name, usedName: l.picture }))
-    const shown = shownLayerIds()
     renderPictureTree(grid, 'layers:' + kind, items, {
       only: 'input[type=checkbox]',
-      used: (it) => shown.has(it.id),
+      used: () => true,
       isOn: (it) => T.has(it.id), setOn: (it, on) => { if (on) T.add(it.id); else T.delete(it.id) },
       focus: L0 ? (items.find((it) => it.slot === L0.slot && it.att === L0.name && it.skin === L0.skin) || {}).name : null,
       card: (l, j, on) => {
@@ -10220,9 +10218,18 @@
     return pictureList ? pictureList.items : null
   }
   /** the pictures on the stage now (the slots' current attachments) */
+  /**
+   * 只看已使用 = every picture the project uses (Dylan 2026-12-01: 显示所有已经作用的内容, 根目录内所有):
+   * any attachment of any skin, the frames of a 4.x sequence too - not only what this frame shows
+   */
   function usedPictureNames() {
     const out = new Set()
-    if (rt.skeleton) for (const slot of rt.skeleton.slots) { const a = slot.getAttachment(); if (a && (a.path || a.name)) out.add(a.path || a.name) }
+    const json = state.json
+    if (!json) return out
+    for (const name of attachmentPictureNames(json)) out.add(name)
+    const SV = window.NovaFlowSpineVersion
+    const stash = SV && json[SV.STASH]
+    for (const seq of Object.values((stash && stash.sequences) || {})) for (const f of sequenceFrameNames(seq)) out.add(f)
     return out
   }
   /** the pictures the tree lists now (只看已使用 = the used ones only) */
@@ -10255,12 +10262,12 @@
     input.click()
   }
   /** 只看已使用 (H): only the pictures on the stage now; a view, the ticks stay */
-  function toggleUsedOnly() { state.usedOnly = !state.usedOnly; renderLayerDock(); status(state.usedOnly ? '只看已使用的图片（H 切换）' : '显示全部图片（H 切换）') }
+  function toggleUsedOnly() { state.usedOnly = !state.usedOnly; renderLayerDock(); status(state.usedOnly ? '只看工程里用到的图片（H 切换）' : '显示全部图片（H 切换）') }
   const treeDockOpen = () => ['resize', 'mesh', 'weights', 'sequence', 'sweep', 'loop'].includes(state.leftOpen)
   function treeTools() {
     return [
       h('button', { class: 'tg', title: '把电脑里的图片导进工程的图片文件夹（根目录），马上出现在下面的目录里', onclick: () => importPicturesToTree(false) }, '导入图片…'),
-      h('button', { class: 'tg', 'aria-pressed': String(!!state.usedOnly), 'data-used-only': '1', title: (state.usedOnly ? '开着：只显示画面里正在使用的图片' : '关着：显示全部图片') + '（快捷键 H 切换）；只影响显示，已勾的不变', onclick: toggleUsedOnly }, state.usedOnly ? '只看已使用 · 开' : '只看已使用'),
+      h('button', { class: 'tg', 'aria-pressed': String(!!state.usedOnly), 'data-used-only': '1', title: (state.usedOnly ? '开着：只显示工程里用到的图片（全部文件夹一起列出）' : '关着：显示图片文件夹里的全部图片') + '（快捷键 H 切换）；只影响显示，已勾的不变', onclick: toggleUsedOnly }, state.usedOnly ? '只看已使用 · 开' : '只看已使用'),
       h('button', { class: 'tg', title: '重新读取图片文件夹（在电脑里加、删、改了图片之后）', onclick: refreshPictureTree }, '刷新'),
     ]
   }
@@ -10321,7 +10328,7 @@
         cb, h('span', { class: 'ld-dico', html: ICON.folder }),
         h('span', { class: 'ld-nc' }, h('span', { class: 'ld-n' }, d.name), h('span', { class: 'ld-c' }, `${n ? n + ' / ' : ''}${count} 张`))))
     })
-    if (used && !rows.length) grid.append(h('div', { class: 'hint' }, '画面里没有正在显示的图片：按 H 或点「只看已使用」显示全部'))
+    if (used && !rows.length) grid.append(h('div', { class: 'hint' }, '工程里还没有用到图片：按 H 或点「只看已使用」显示全部'))
     if (!single) tickGrid(grid, key, {
       only,
       count: () => rows.length,
