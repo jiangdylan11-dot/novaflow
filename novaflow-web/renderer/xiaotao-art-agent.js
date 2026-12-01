@@ -1736,7 +1736,8 @@
         const tool=video?(result.modeLabel||'视频生成'):result.action==='generate_music'?'音乐生成':'音效生成';
         return '已调用'+tool+'工具，生成 '+outputs.length+(video?' 个新视频。':' 段音频。')+'\n实际文件：'+outputs.map(item=>(item.name||item.id)+(Number(item.seconds)>0?'（'+Number(Number(item.seconds).toFixed(2))+' 秒）':'')).join('、');
       };
-      const summarize=rows=>rows.map(row=>row.action==='image_generate'?imageReceipt(row)
+      const summarize=rows=>rows.map(row=>summarizeRow(row)+(row?.checkNote?'\n'+row.checkNote:'')).join('\n');
+      const summarizeRow=row=>(row.action==='image_generate'?imageReceipt(row)
         :row.action==='image_optimize'?row.phase==='applied'?'已按当前模型优化并写入提示词':row.message||'已打开原有优化入口，尚未应用结果'
         :row.action==='use_result'?'已将上次真实成图设为修改输入：'+row.name
         :row.action==='media'?row.results.map(r=>r.action?.startsWith('generate_')?mediaGenerationReceipt(r):r.action==='save_mix'?'已将实际混音保存到资源列表：'+r.name+'（'+Number(r.seconds||0).toFixed(2)+' 秒）':r.fileName?'导出完成：'+r.fileName:r.action==='optimize_video_prompt'?'已优化并写入'+r.modeLabel+'提示词':'已执行音视操作：'+({trim:'裁切',split:'分割',move:'移动',rate:'变速',volume:'音量调整',fade:'淡入淡出',duplicate:'复制片段',remove:'移除片段',import_resource:'导入时间轴',save_mix:'保存实际混音资源',select_clip:'选择片段',loops:'片段循环',track_gain:'音轨音量',track_mute:'静音',track_solo:'独奏',clip_transform:'画面变换',clip_visibility:'画面显示',play:'播放',pause:'暂停',seek:'调整播放位置'}[r.action]||r.action)).join('\n')
@@ -1745,7 +1746,7 @@
         :row.action==='effect_generate'?row.message||'特效生成完成：'+row.outputs.map(o=>o.id+'，'+o.frames+' 帧').join('；')
         :row.action==='effect_export'?row.message
         :row.action==='art_action'?row.plannerPrompt?row.message:row.fileName?'已发起文件下载：'+row.fileName:row.phase==='completed'?'已完成'+(row.label||row.name)+'，实际结果已更新':row.phase==='returned'?'美工工具已返回：'+row.message:'已打开'+(row.label||row.name)
-        :row.action==='open'?row.message:row.action==='set_control'?'已设置'+row.control+'：'+row.value:row.action==='draw'?(row.surface==='animation'?row.message:'已绘制选区'):row.message||'已操作'+row.control).join('\n');
+        :row.action==='open'?row.message:row.action==='set_control'?'已设置'+row.control+'：'+row.value:row.action==='draw'?(row.surface==='animation'?row.message:'已绘制选区'):row.message||'已操作'+row.control);
       const onStatus=text=>{state.status=text;notify();};
       const toolBinding=(context,controlIds)=>{
         const mediaActive=!!context.media?.active,audioOnly=mediaActive&&context.media.sub==='audio';
@@ -2241,10 +2242,12 @@
             if(imageRunPlans.has(op)){drawingPending.length=0;receipt=await runImageRuns(imageRunPlans.get(op),signal,message);}
             else if(['image_optimize','image_generate'].includes(op.action)){
               if(op.generationMode!=='txt2img'&&op.useResult!==true)await placeDrawingPending();
-              receipt=await plannerDrawingPrompt(op,message,{asIs:intent?.go===true});
+              receipt=op.action==='image_generate'?await generationChecked('image',()=>plannerDrawingPrompt(op,message,{asIs:intent?.go===true}),message,signal):await plannerDrawingPrompt(op,message,{asIs:intent?.go===true});
               // "先画…然后做成视频": a finished picture is one step of the request, so the planner gets the next round.
               if(op.action==='image_generate'&&receipt?.phase==='completed'&&/然后|接着|之后|再把|再用|再做|做成|转成|导出|保存|配乐|配音|视频|动画/.test(positiveRequest))delete receipt.plannerPrompt;
-            } else receipt=await tools.execute(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
+            } else if(op.action==='effect_generate')receipt=await generationChecked('effect',()=>tools.execute(op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})}),message,signal);
+            else if(op.action==='media'&&op.operation?.action==='generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await generationChecked('video',()=>tools.execute(framed,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})}),message,signal);}
+            else receipt=await tools.execute(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
             receipts.push(receipt);if(!['set_control','activate_control','open'].includes(op.action))finishedOps.add(opKey(op,current));
             if(receipt?.phase==='completed'&&(op.action==='image_generate'||op.action==='media'&&op.operation?.action==='generate_video'))markPromptUsed(op.action==='media'?'video':'image');
             // A finished generation with nothing queued after it needs no paid planner round to say so.
@@ -2298,6 +2301,30 @@
     const folderAskDone=()=>{for(const row of state.messages)if(row.folderAsk)row.folderAsk=false;};
     const folderNoun=kind=>kind==='image'?'这张图':kind==='video'?'这个视频':kind==='audio'?'这段音频':kind==='project'?'这个工程':'这个文件';
     const FOLDER_PROJECT=/\.(?:foart|nfproj|json|skel)$/i;
+    // 做完先看一眼（xiaotao-result-check.js）：用用户选的在线模型看图，这条线路不能看图就返回 null，不检查。
+    let eyesAdvised=false;
+    function resultLooker(){
+      const chat=api()?.artAgentChat;if(state.provider!=='api'||typeof chat!=='function'||!root.NovaFlowXiaotaoResultCheck)return null;
+      return async(text,pictures=[])=>{
+        const quote=currentPricingPolicy();if(!quote||quote.expiresAt-Date.now()<25000)await refreshPricingPolicy();
+        const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
+        const pricing=selectedPricingPayload(),guard=api()?.captureFoartSessionGuard?.();
+        if(pricing.operationVisionBillingV3!==true||typeof guard!=='function'||guard()!==true)return '';
+        const images=await Promise.all(pictures.map(async(dataUrl,index)=>({dataUrl:await readerThumb(dataUrl),role:'attachment',source:index+1,name:'picture'+(index+1)+'.jpg'})));
+        const response=await chat({requestId:root.crypto.randomUUID(),provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'zh-CN',message:text,history:[],artContext:{},readingOnly:true,images,uploads:[],imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true});
+        collectBilling(billing,response);
+        return response?.ok===true&&typeof response?.data?.reply==='string'?response.data.reply:'';
+      };
+    }
+    // kind = effect | image | video。看图的是用户选的模型；看不成（本地模型、线路不能看图）就照旧，不检查。
+    async function generationChecked(kind,run,message,signal){
+      const check=root.NovaFlowXiaotaoResultCheck,ask=resultLooker();if(!check||!ask)return run();
+      const looking='做好了，我先看一眼结果…';
+      let receipt;try{receipt=await check.withCheck({kind,run:async()=>{const r=await run();state.status=looking;notify();return r;},ask,intent:message,signal});}finally{if(state.status===looking){state.status='';notify();}}
+      const tip=receipt?.checked&&!eyesAdvised?check.advice(state.modelId):'';
+      if(tip){eyesAdvised=true;receipt={...receipt,checkNote:String(receipt.checkNote||'')+'\n'+tip};}
+      return receipt;
+    }
     async function folderTurn(message) {
       const files=folderApi();if(!files||!message)return null;
       const hit=(state.staged||[]).length?null:files.find(message);
