@@ -206,7 +206,8 @@ function explicitFacts(input,display,model){
   const source=withoutPictureRequest(replace?changes:input.currentPrompt+'\n'+changes);
   const numbers={'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10};
   const english=['zero','one','two','three','four','five','six','seven','eight','nine','ten'];
-  const quantities=text=>[...text.matchAll(/(\d+|[一二两三四五六七八九十])\s*(?:只|个|位|名|辆|座|张|件|本|朵|棵|把|艘|枚)/gu)].map(m=>numbers[m[1]]??Number(m[1])).concat(/一对/.test(text)?[2]:[]);
+  // 一个 / 一颗 / 一粒 are the same count: the rewrite may say 一颗爱心 for 一个爱心 (live 2.0.525: rejected as a lost quantity).
+  const quantities=text=>[...text.matchAll(/(\d+|[一二两三四五六七八九十])\s*(?:只|个|位|名|辆|座|张|件|本|朵|棵|把|艘|枚|颗|粒|块|根|条|头|匹|面|盏)/gu)].map(m=>numbers[m[1]]??Number(m[1])).concat(/一对/.test(text)?[2]:[]);
   const present=new Set(quantities(withoutPictureRequest(display)));for(const n of quantities(source)){
     const alternatives=n===1?'|a|an':n===2?'|a pair of':'';
     if(!present.has(n)||!new RegExp('\\b(?:'+n+(english[n]?'|'+english[n]:'')+alternatives+')\\b','i').test(model))fail('Qwen 2.1 rewrite lost an explicit quantity');

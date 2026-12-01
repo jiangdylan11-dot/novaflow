@@ -17,3 +17,8 @@ test('a plain colour still has to survive the rewrite', () => {
   assert.throws(() => run('一颗红色爱心，游戏图标风格。', '一颗红色爱心，游戏图标风格。', 'A glossy pink heart, game icon style, centered, clean background.'), /lost an explicit color/)
   assert.throws(() => run('一只蓝色的小鸟站在树枝上。', '一只小鸟站在树枝上。', 'A small blue bird standing on a branch, soft light.'), /lost an explicit color/)
 })
+
+test('一个 in the request and 一颗 in the rewrite are the same count', () => {
+  assert.doesNotThrow(() => run('画一个糖果风格的老虎机爱心图标，游戏图标风格。', '游戏图标风格，一颗糖果风格的老虎机爱心图标。', 'Game icon style, a candy style slot machine heart icon, glossy, centered.'))
+  assert.throws(() => run('画三颗爱心糖果。', '画一颗爱心糖果。', 'One heart candy, game icon style, centered on a clean background.'), /lost an explicit quantity/)
+})
