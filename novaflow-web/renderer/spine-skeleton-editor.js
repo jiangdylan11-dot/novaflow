@@ -10297,7 +10297,9 @@
       }
       for (const it of node.files) rows.push({ it, depth, up })
     }
-    walk(root, 0, [])
+    // 只看已使用 (Dylan 2026-12-01): the used pictures all at once, no folders to open
+    if (used) for (const it of all(root).sort((x, y) => coll.compare(x.name, y.name))) rows.push({ it, depth: 0, up: [] })
+    else walk(root, 0, [])
     const onOf = (row) => row.dir ? row.dir.all.length > 0 && row.dir.all.every(isOn) : isOn(row.it)
     rows.forEach((row, j) => {
       if (!row.dir) { const el = card(row.it, j, isOn(row.it)); el.setAttribute('data-tick', String(j)); grid.append(el); return }
