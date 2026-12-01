@@ -52,7 +52,7 @@
     return { frames, box: { x: x0, y: y0, w, h, W, H } }
   }
 
-  function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110, look = null, seeEffect = null, judgeEffect = null } = {}) {
+  function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110, look = null, seeEffect = null, judgeEffect = null, polishEffect = null, pickEffect = null } = {}) {
     const k = 1 / (Number(divide) || 1), cache = new Map()
     const docOf = (name) => { const doc = psds[name] || (Object.keys(psds).length === 1 ? Object.values(psds)[0] : null); if (!doc) throw new Error('没有这个 PSD：' + name); return doc }
     // 清单里写的是完整路径：先按路径一字不差地找。只按名字「像不像」去找会拿错层（本机实跑：spin/spin_btn 拿成了加号按钮）。
@@ -145,7 +145,15 @@
       let wording = written, element = ''
       if (around && (typeof seeEffect === 'function' || typeof judgeEffect === 'function')) { try { element = await dataUrlOf(around) } catch { element = '' } }
       if (!wording && element && typeof seeEffect === 'function') { try { wording = await seeEffect(element, description) } catch { wording = '' } }
-      const made = await effectOnce({ description: (judged ? 'Abstract glowing light and particles only. ' : '') + (wording || description), loop, seconds, around, size, retry, range })
+      // 不围着哪张图的层（通用的爆开、粉尘、光帘）：清单里那句很短，交给模型按特效师的写法改写得讲究些（质感、层次、怎么出现怎么结束）
+      if (!wording && !around && typeof polishEffect === 'function') { try { wording = await polishEffect(description) } catch { wording = '' } }
+      // 一次出两个候选，让模型看着挑更好看的那个（同一句话两次出来的差别很大，只出一个就是碰运气）；重做的那次只出一个
+      const count = !judged && typeof pickEffect === 'function' ? 2 : 1
+      const list = await effectOnce({ description: (judged ? 'Abstract glowing light and particles only. ' : '') + (wording || description), loop, seconds, around, size, retry, range, count })
+      let made = list[0]
+      if (list.length > 1) {
+        try { const sheets = []; for (const one of list) sheets.push(await sheetOf(one.frames)); const best = await pickEffect(sheets, description); if (list[best]) { made = list[best]; say('两个候选里挑了第 ' + (best + 1) + ' 个') } } catch { made = list[0] }
+      }
       if (!judged && typeof judgeEffect === 'function') {
         let why = ''
         try { why = await judgeEffect(await sheetOf(made.frames), description, element) } catch { why = '' }
@@ -153,7 +161,7 @@
       }
       return made
     }
-    async function effectOnce({ description, loop, seconds, around, size = 0, retry = 0, range = '' }) {
+    async function effectOnce({ description, loop, seconds, around, size = 0, retry = 0, range = '', count = 1 }) {
       const M = need('NovaFlowAifxMvp', '特效版块')
       if (signal && signal.aborted) throw new Error('已停止')
       await M.open(); await sleep(600)
@@ -170,21 +178,26 @@
       if (picker && picker.value !== share) { picker.value = share; picker.dispatchEvent(new Event('change', { bubbles: true })); await sleep(600) }
       // a generic effect is made without the picture; one around a picture says so and the panel keeps the picture in view
       M.setSupplement((around ? '' : 'generic: ') + description + (retry ? ' ' : ''))
-      M.setCandidateCount(1)
+      M.setCandidateCount(count)
       const before = M.getState().candidates.length
       say('正在生成：' + description.slice(0, 40) + (description.length > 40 ? '…' : ''))
       await M.runProductionPipeline()
       for (let i = 0; i < 600 && M.getState().isGenerating; i++) { if (signal && signal.aborted) { M.cancel?.(); throw new Error('已停止') } await sleep(1000) }
-      const state = M.getState(), candidate = state.candidates[state.candidates.length - 1]
-      if (!candidate || state.candidates.length <= before && !candidate.frames?.length) throw new Error(state.detail || state.status || '特效没有生成出来')
-      const raw = []
-      for (const frame of candidate.frames) raw.push(pictureOf(await loadFrame(frame)))
-      const solid = candidate.blend === 'normal'
-      const { frames, box } = keyFrames(raw, solid)
-      const place = candidate.place || { x: 0.2, y: 0.2, w: 0.6, h: 0.6 }
-      const scale = base.width / (place.w * box.W)                                         // 生成画面的像素 → 输出像素
-      return { frames, blend: solid ? 'normal' : 'additive', scale,
-        dx: ((box.x + box.w / 2) - (place.x + place.w / 2) * box.W) * scale, dy: ((box.y + box.h / 2) - (place.y + place.h / 2) * box.H) * scale, looped: Boolean(candidate.looped) }
+      const state = M.getState(), all = state.candidates || []
+      const fresh = (all.length >= before + count ? all.slice(before) : all.slice(-count)).filter((c) => c && c.frames && c.frames.length)
+      if (!fresh.length) throw new Error(state.detail || state.status || '特效没有生成出来')
+      const list = []
+      for (const candidate of fresh) {
+        const raw = []
+        for (const frame of candidate.frames) raw.push(pictureOf(await loadFrame(frame)))
+        const solid = candidate.blend === 'normal'
+        const { frames, box } = keyFrames(raw, solid)
+        const place = candidate.place || { x: 0.2, y: 0.2, w: 0.6, h: 0.6 }
+        const scale = base.width / (place.w * box.W)                                       // 生成画面的像素 → 输出像素
+        list.push({ frames, blend: solid ? 'normal' : 'additive', scale,
+          dx: ((box.x + box.w / 2) - (place.x + place.w / 2) * box.W) * scale, dy: ((box.y + box.h / 2) - (place.y + place.h / 2) * box.H) * scale, looped: Boolean(candidate.looped) })
+      }
+      return list
     }
     /**
      * 角色动作：软件自己的视频生成（首帧 = 尾帧 = 原图垫绿幕，所以接回待机不跳）→ 视频抠图的 AI 抠图

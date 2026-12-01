@@ -159,6 +159,7 @@ test('layers are staged: one-shots enter one after another with a pop and a fade
   for (const n of ['flow', 'radiate', 'spark']) { const keys = win.slots[n].attachment; assert.equal(keys.at(-1).time, 2.5); assert.equal(keys.at(-1).name, keys[0].name) }
   assert.deepEqual(win.bones.radiate.rotate.map((k) => [k.time || 0, k.value || 0]), [[0, 0], [1.25, -180], [2.5, -360]])
   assert.ok(!win.bones.flow && !win.bones.spark)
+  assert.deepEqual(win.slots.radiate.rgba, [{ color: 'ffffff8c' }])                                       // the rays sit back at 55 %, the icon is not washed white
 })
 
 // Generated "loops" often do not close (the last picture jumps back to the first); another seed does not cure that.

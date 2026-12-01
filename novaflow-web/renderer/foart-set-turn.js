@@ -108,10 +108,30 @@
       try {
         const reply = String(await host.ask('这是游戏里的一个画面元素。' + (job?.theme ? '这款游戏的题材、纹样和主色：' + job.theme + '。' : '') + '要围着它做一层特效，这一层要画的是：' + String(intent).slice(0, 300) +
           '\n请把这句改写成一句给特效生成模型用的英文。必须保留这一层原本要画的东西（它是光帘就还是光帘，是纹样、颗粒、光焰、冲击波就还是那个），不要改成别的效果，也不要都写成一圈柔光；' +
-          '按图把颜色写得和这个元素协调，把形状写成贴着或围着它的轮廓；纹样写成花纹和质感，不要写成完整的实物；只写要画什么，不要用 no、without 这类否定说法；40 个单词以内；只输出这一句英文，不要解释。', [dataUrl]) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
+          STYLE + '；按图把颜色写得和这个元素协调，把形状写成贴着或围着它的轮廓；纹样写成花纹和质感，不要写成完整的实物；只写要画什么，不要用 no、without 这类否定说法；40 个单词以内；只输出这一句英文，不要解释。', [dataUrl]) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
           .replace(/,?\s*\b(?:no|without)\b[^,.;]*/gi, '')                          // 模型还是爱加一句 no solid shapes：生成模型看到 no X 反而会画 X
         return reply.length >= 12 && reply.length <= 500 && !/[㐀-鿿]/.test(reply) ? reply.replace(/\s+/g, ' ') : ''
       } catch { return '' }
+    }
+    const STYLE = '主体是发光的东西（光、流光、光环、放射光、发光的细小颗粒和闪点），质感通透、明亮、干净，边缘柔和带一点辉光；颗粒细小、有大有小、疏密有致；实心的物体只能是零星的小碎粒，不能有一大块'
+    // 不围着图的层：清单里只有一句短话。让模型按特效师的写法改写（用看图定下的题材和主色），画面讲究与否主要在这句话。
+    const polishEffect = async (intent) => {
+      try {
+        const reply = String(await host.ask('你是做休闲老虎机游戏特效的资深特效师。' + (job?.theme ? '这款游戏的题材、纹样和主色：' + job.theme + '。' : '') +
+          '把下面这一层特效的描述改写成一句给特效生成模型用的英文。要求：保留它原本要画的东西；' + STYLE + '；颜色用这款游戏的主色，可以带一点它的纹样；写清楚怎么出现、怎么运动、怎么结束；' +
+          '只写要画什么，不要用 no、without 这类否定说法；45 个单词以内；只输出这一句英文，不要解释。\n这一层：' + String(intent).slice(0, 300)) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
+          .replace(/,?\s*\b(?:no|without)\b[^,.;]*/gi, '')
+        return reply.length >= 12 && reply.length <= 600 && !/[㐀-鿿]/.test(reply) ? reply.replace(/\s+/g, ' ') : ''
+      } catch { return '' }
+    }
+    // 两个候选各三帧，让模型挑更好看的：返回 0 或 1（看不了图、答得不明白就用第一个）
+    const pickEffect = async (sheets, intent) => {
+      try {
+        const reply = String(await host.ask('这是同一层游戏特效的两个候选，每张图是一个候选的三帧（从左到右），第一张图是候选 1，第二张图是候选 2。这一层的要求是：' + String(intent).slice(0, 300) +
+          '\n请挑更好看的一个：更通透明亮、更干净、层次更好；没有文字和要求之外的实物；正中间没有被一大块东西盖住。只回答 1 或 2。', sheets.slice(0, 2)) || '')
+        const m = /[12]/.exec(reply)
+        return m && m[0] === '2' ? 1 : 0
+      } catch { return 0 }
     }
     const judgeEffect = async (dataUrl, intent, element = '') => {
       try {
@@ -130,7 +150,7 @@
       let result
       try {
         const env = host.makers({ psds: Object.fromEntries(psds.map((p) => [p.name, p.psd])), divide: scale.divide, signal: job.abort?.signal,
-          look, seeEffect, judgeEffect,
+          look, seeEffect, judgeEffect, polishEffect, pickEffect,
           say: (text) => host.progress?.(text), write: async (project, name, data) => { files.push({ name: project + '/' + name, bytes: typeof data === 'string' ? new TextEncoder().encode(data) : data }) } })
         result = await R().run(items, env, { signal: job.abort?.signal, onItem: (e) => { if (e.stage === 'done') host.progress?.('（' + (e.index + 1) + ' / ' + e.total + '）' + e.item.name + ' 做好了') } })
       } catch (error) { host.busy(false); return finish('制作中断了：' + String(error?.message || error)) }

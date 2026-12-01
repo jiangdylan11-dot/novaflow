@@ -124,7 +124,7 @@
         if (!layer.loop) {
           p.keys(animation, layer.name, 'scale', [[start, 0.72, 0.72], ...p.ease(start, start + 0.18, [0.72, 0.72], [1, 1]).slice(1)])
           p.color(animation, layer.name, [[start, 'ffffffff'], [start + seconds * 0.7, 'ffffffff'], [start + seconds, 'ffffff00']])
-        } else if (/radia|sunburst|(?:^|_)rays?(?:_|$)/i.test(layer.name)) p.keys(animation, layer.name, 'rotate', [[0, 0], [seconds / 2, -180], [seconds, -360]])
+        } else if (/radia|sunburst|(?:^|_)rays?(?:_|$)/i.test(layer.name)) { p.keys(animation, layer.name, 'rotate', [[0, 0], [seconds / 2, -180], [seconds, -360]]); p.color(animation, layer.name, [[0, 'ffffff8c']]) }   // 放射光是衬在后面的气氛，叠加在亮底上全亮会把图标盖成一片白：压到五成半
         made.push({ layer, slot: layer.name, loop: layer.loop })
       }
       if (!made.length) throw new Error(missed.length ? '每一层都没生成出来：' + missed[0] : '没有可做的层')
