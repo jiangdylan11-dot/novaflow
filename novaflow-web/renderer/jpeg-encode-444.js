@@ -3,7 +3,7 @@
  * colour resolution (4:2:0), which smears thin bright colour (candy stripes, sparks) on 叠加 atlas pages.
  * await NovaFlowJpeg444.encode(rgb or rgba bytes, width, height, quality 1-100, checkpoint?) -> Uint8Array (a .jpg file);
  * checkpoint (async) is awaited between bands of 8 rows so a big page does not hold the page up.
- * Standard IJG quantisation and Huffman tables, AAN float DCT.
+ * Standard IJG quantisation, Huffman tables built per picture, AAN float DCT.
  */
 (function (root) {
   'use strict';
@@ -13,25 +13,6 @@
     18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99];
   const CHR_Q = [17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
     99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99];
-  // Annex K Huffman tables: counts per code length 1..16, then the symbols
-  const DC_LUM = [[0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]];
-  const DC_CHR = [[0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]];
-  const AC_LUM = [[0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d], [
-    0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08,
-    0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28,
-    0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59,
-    0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
-    0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6,
-    0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2,
-    0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa]];
-  const AC_CHR = [[0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77], [
-    0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13, 0x22, 0x32, 0x81, 0x08, 0x14, 0x42, 0x91,
-    0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33, 0x52, 0xf0, 0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34, 0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26,
-    0x27, 0x28, 0x29, 0x2a, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58,
-    0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
-    0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4,
-    0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda,
-    0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa]];
   const AAN = [1, 1.387039845, 1.306562965, 1.175875602, 1, 0.785694958, 0.541196100, 0.275899379];
 
   function codes([counts, symbols]) {
@@ -39,7 +20,6 @@
     for (let len = 1; len <= 16; len++) { for (let i = 0; i < counts[len - 1]; i++) table.set(symbols[k++], [code++, len]); code <<= 1; }
     return table;
   }
-  const HUFF = { dcL: codes(DC_LUM), dcC: codes(DC_CHR), acL: codes(AC_LUM), acC: codes(AC_CHR) };
   function scaled(base, quality) {
     const q = Math.max(1, Math.min(100, Math.round(quality))), s = q < 50 ? 5000 / q : 200 - q * 2;
     return base.map((v) => Math.max(1, Math.min(255, Math.floor((v * s + 50) / 100))));
@@ -63,44 +43,51 @@
     d[o + 5 * s] = z13 + z2; d[o + 3 * s] = z13 - z2; d[o + s] = z11 + z4; d[o + 7 * s] = z11 - z4;
   }
 
-  async function encode(pixels, width, height, quality = 95, checkpoint = null) {
+  // Huffman tables built for this picture's own symbols (JPEG Annex K.2): the standard tables cost about a tenth more
+  function optimalTable(freq) {
+    const f = Float64Array.from(freq.concat([1])), size = new Int32Array(257), others = new Int32Array(257).fill(-1);
+    for (;;) {
+      let v1 = -1, v2 = -1;
+      for (let i = 0; i < 257; i++) if (f[i] > 0 && (v1 < 0 || f[i] <= f[v1])) v1 = i;
+      for (let i = 0; i < 257; i++) if (f[i] > 0 && i !== v1 && (v2 < 0 || f[i] <= f[v2])) v2 = i;
+      if (v2 < 0) break;
+      f[v1] += f[v2]; f[v2] = 0;
+      size[v1]++; while (others[v1] >= 0) { v1 = others[v1]; size[v1]++; }
+      others[v1] = v2;
+      size[v2]++; while (others[v2] >= 0) { v2 = others[v2]; size[v2]++; }
+    }
+    const bits = new Int32Array(33);
+    for (let i = 0; i < 257; i++) if (size[i]) bits[size[i]]++;
+    for (let i = 32; i > 16; i--) while (bits[i] > 0) { let j = i - 2; while (bits[j] === 0) j--; bits[i] -= 2; bits[i - 1]++; bits[j + 1] += 2; bits[j]--; }
+    let top = 16; while (bits[top] === 0) top--; bits[top]--;
+    const symbols = [];
+    for (let len = 1; len <= 32; len++) for (let v = 0; v < 256; v++) if (size[v] === len) symbols.push(v);
+    return [Array.from(bits.subarray(1, 17)), symbols];
+  }
+
+  async function encode(pixels, width, height, quality = 80, checkpoint = null) {
     const channels = pixels.length === width * height * 3 ? 3 : 4;
     const qL = scaled(LUM_Q, quality), qC = scaled(CHR_Q, quality), dL = divisors(qL), dC = divisors(qC);
-    let out = new Uint8Array(Math.max(4096, width * height)), n = 0;
-    const byte = (b) => { if (n >= out.length) { const g = new Uint8Array(out.length * 2); g.set(out); out = g; } out[n++] = b; };
-    const word = (w) => { byte(w >> 8 & 255); byte(w & 255); };
-    let acc = 0, bits = 0;
-    const put = ([code, len]) => {
-      acc = (acc << len) | code; bits += len;
-      while (bits >= 8) { const b = (acc >> (bits - 8)) & 255; byte(b); if (b === 255) byte(0); bits -= 8; acc &= (1 << bits) - 1; }
-    };
     const category = (v) => { let a = v < 0 ? -v : v, c = 0; while (a) { c++; a >>= 1; } return c; };
-    const value = (v, c) => [v < 0 ? v + (1 << c) - 1 : v, c];
-    // headers
-    word(0xffd8);
-    word(0xffe0); word(16); [0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0].forEach(byte);
-    word(0xffdb); word(132); byte(0); for (let i = 0; i < 64; i++) byte(qL[ZIGZAG.indexOf(i)]); byte(1); for (let i = 0; i < 64; i++) byte(qC[ZIGZAG.indexOf(i)]);
-    word(0xffc0); word(17); byte(8); word(height); word(width); byte(3);
-    [[1, 0x11, 0], [2, 0x11, 1], [3, 0x11, 1]].forEach(([id, s, t]) => { byte(id); byte(s); byte(t); });
-    word(0xffc4); word(2 + [DC_LUM, AC_LUM, DC_CHR, AC_CHR].reduce((s, [c, v]) => s + 17 + v.length, 0));
-    [[0x00, DC_LUM], [0x10, AC_LUM], [0x01, DC_CHR], [0x11, AC_CHR]].forEach(([cls, [c, v]]) => { byte(cls); c.forEach(byte); v.forEach(byte); });
-    word(0xffda); word(12); byte(3); byte(1); byte(0x00); byte(2); byte(0x11); byte(3); byte(0x11); byte(0); byte(63); byte(0);
-    // data
-    const Y = new Float64Array(64), U = new Float64Array(64), V = new Float64Array(64), zz = new Int32Array(64);
+    // pass 1: transform and quantise every block, count the symbols each table will code
+    const bw = Math.ceil(width / 8), bh = Math.ceil(height / 8), coeffs = new Int16Array(bw * bh * 3 * 64);
+    const freq = { dcL: new Array(256).fill(0), acL: new Array(256).fill(0), dcC: new Array(256).fill(0), acC: new Array(256).fill(0) };
+    const Y = new Float64Array(64), U = new Float64Array(64), V = new Float64Array(64);
     const prev = [0, 0, 0];
-    const block = (d, div, dc, ac, ci) => {
+    let at = 0;
+    const quantise = (d, div, ci, dc, ac) => {
       fdct(d);
-      for (let i = 0; i < 64; i++) zz[ZIGZAG[i]] = Math.round(d[i] * div[i]);
-      const diff = zz[0] - prev[ci]; prev[ci] = zz[0];
-      const c = category(diff); put(dc.get(c)); if (c) put(value(diff, c));
+      const o = at; at += 64;
+      for (let i = 0; i < 64; i++) coeffs[o + ZIGZAG[i]] = Math.round(d[i] * div[i]);
+      dc[category(coeffs[o] - prev[ci])]++; prev[ci] = coeffs[o];
       let run = 0;
       for (let i = 1; i < 64; i++) {
-        const v = zz[i];
+        const v = coeffs[o + i];
         if (!v) { run++; continue; }
-        while (run > 15) { put(ac.get(0xf0)); run -= 16; }
-        const s = category(v); put(ac.get((run << 4) | s)); put(value(v, s)); run = 0;
+        while (run > 15) { ac[0xf0]++; run -= 16; }
+        ac[(run << 4) | category(v)]++; run = 0;
       }
-      if (run) put(ac.get(0x00));
+      if (run) ac[0]++;
     };
     for (let by = 0; by < height; by += 8) { if (checkpoint) await checkpoint(); for (let bx = 0; bx < width; bx += 8) {
       for (let r = 0; r < 8; r++) {
@@ -112,9 +99,47 @@
           V[k] = 0.5 * R - 0.418688 * G - 0.081312 * B;
         }
       }
-      block(Y, dL, HUFF.dcL, HUFF.acL, 0); block(U, dC, HUFF.dcC, HUFF.acC, 1); block(V, dC, HUFF.dcC, HUFF.acC, 2);
+      quantise(Y, dL, 0, freq.dcL, freq.acL); quantise(U, dC, 1, freq.dcC, freq.acC); quantise(V, dC, 2, freq.dcC, freq.acC);
     } }
-    if (bits) put([(1 << (8 - bits)) - 1, 8 - bits]);
+    const tables = { dcL: optimalTable(freq.dcL), acL: optimalTable(freq.acL), dcC: optimalTable(freq.dcC), acC: optimalTable(freq.acC) };
+    const huff = { dcL: codes(tables.dcL), acL: codes(tables.acL), dcC: codes(tables.dcC), acC: codes(tables.acC) };
+    // pass 2: write
+    let out = new Uint8Array(Math.max(4096, width * height)), n = 0;
+    const byte = (b) => { if (n >= out.length) { const g = new Uint8Array(out.length * 2); g.set(out); out = g; } out[n++] = b; };
+    const word = (w) => { byte(w >> 8 & 255); byte(w & 255); };
+    let acc = 0, bits = 0;
+    const put = (code, len) => {
+      acc = (acc << len) | code; bits += len;
+      while (bits >= 8) { const b = (acc >> (bits - 8)) & 255; byte(b); if (b === 255) byte(0); bits -= 8; acc &= (1 << bits) - 1; }
+    };
+    const sym = (table, s) => { const [code, len] = table.get(s); put(code, len); };
+    const val = (v, c) => put(v < 0 ? v + (1 << c) - 1 : v, c);
+    word(0xffd8);
+    word(0xffe0); word(16); [0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0].forEach(byte);
+    word(0xffdb); word(132); byte(0); for (let i = 0; i < 64; i++) byte(qL[ZIGZAG.indexOf(i)]); byte(1); for (let i = 0; i < 64; i++) byte(qC[ZIGZAG.indexOf(i)]);
+    word(0xffc0); word(17); byte(8); word(height); word(width); byte(3);
+    [[1, 0x11, 0], [2, 0x11, 1], [3, 0x11, 1]].forEach(([id, s, t]) => { byte(id); byte(s); byte(t); });
+    const order = [[0x00, tables.dcL], [0x10, tables.acL], [0x01, tables.dcC], [0x11, tables.acC]];
+    word(0xffc4); word(2 + order.reduce((t, [, [, v]]) => t + 17 + v.length, 0));
+    order.forEach(([cls, [c, v]]) => { byte(cls); c.forEach(byte); v.forEach(byte); });
+    word(0xffda); word(12); byte(3); byte(1); byte(0x00); byte(2); byte(0x11); byte(3); byte(0x11); byte(0); byte(63); byte(0);
+    prev[0] = prev[1] = prev[2] = 0;
+    const blocks = bw * bh * 3;
+    for (let b = 0; b < blocks; b++) {
+      if (checkpoint && b % (bw * 24) === 0) await checkpoint();
+      const ci = b % 3, o = b * 64, dc = ci ? huff.dcC : huff.dcL, ac = ci ? huff.acC : huff.acL;
+      const diff = coeffs[o] - prev[ci]; prev[ci] = coeffs[o];
+      const c = category(diff); sym(dc, c); if (c) val(diff, c);
+      let run = 0;
+      for (let i = 1; i < 64; i++) {
+        const v = coeffs[o + i];
+        if (!v) { run++; continue; }
+        while (run > 15) { sym(ac, 0xf0); run -= 16; }
+        const s = category(v); sym(ac, (run << 4) | s); val(v, s); run = 0;
+      }
+      if (run) sym(ac, 0x00);
+    }
+    if (bits) put((1 << (8 - bits)) - 1, 8 - bits);
     word(0xffd9);
     return out.slice(0, n);
   }

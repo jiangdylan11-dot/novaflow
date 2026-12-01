@@ -336,7 +336,7 @@
   // A 叠加 (additive) page: the pictures laid over black (colour × alpha), opaque. Additive blending adds the
   // colour times its alpha, which is exactly this colour at alpha 1, so the page shows the same in Spine.
   // Full-resolution colour (4:4:4, renderer/jpeg-encode-444.js): the canvas encoder's 4:2:0 smears thin bright colour.
-  const JPEG_QUALITY = 95;
+  const JPEG_QUALITY = 80;
   async function encodeJpeg(rgba, width, height, quality = JPEG_QUALITY, checkpoint = createCooperator()) {
     const J = root.NovaFlowJpeg444;
     if (!J) throw new Error('JPG 编码器没有加载');
