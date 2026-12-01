@@ -86,3 +86,14 @@ assert.match(editor, /Ops\.resizeAttachmentPictures\(state\.json, sizes\)/)
 assert.match(editor, /loaded\.sessionGenerated \|\| loaded\.pendingWrite/)
 
 console.log('spine-picture-resize: ok')
+
+// --- 桃子: the plan contract knows resize_pictures (percent 1-99, optional attachments that exist)
+;(async () => {
+  const C = await import(require('url').pathToFileURL(path.join(ROOT, 'novaflow-web/packages/shared/src/foart-tool-plan.mjs')).href)
+  assert.ok(C.FOART_TOOL_SYSTEM.includes('resize_pictures'))
+  assert.ok(C.FOART_TOOL_SYSTEM.length < 35200, 'brief budget ' + C.FOART_TOOL_SYSTEM.length)
+  const tools = fs.readFileSync(R('xiaotao-foart-tools.js'), 'utf8')
+  assert.match(tools, /op\.operation==='resize_pictures'/)
+  assert.match(editor, /op\.operation === 'resize_pictures'\) return agentResizePictures\(op\)/)
+  console.log('spine-picture-resize (桃子 contract): ok')
+})().catch((e) => { console.error(e); process.exit(1) })
