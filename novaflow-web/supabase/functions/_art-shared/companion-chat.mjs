@@ -3,7 +3,7 @@
 import {isArtPromptLanguage,artPromptLanguageSystem} from './art-prompt-language.mjs';
 import {postRunningHubResponses} from './runninghub-llm.mjs';
 import {XIAOTAO_TEXT_SYSTEM,XIAOTAO_VISION_SYSTEM,estimateXiaotaoOnlineCredits,settleXiaotaoOnlineCredits,xiaotaoFileKind,tokenUsageRecord,xiaotaoOnlinePolicy,parseUsageUsd} from './feature-credits.mjs';
-import {FOART_TOOL_SYSTEM,validateFoartContext,readFoartPlan,foartPlanResponseFormat,foartUnsupportedMediaAnalysis} from './foart-tool-plan.mjs';
+import {FOART_TOOL_SYSTEM,foartToolSystemFor,validateFoartContext,readFoartPlan,foartPlanResponseFormat,foartUnsupportedMediaAnalysis} from './foart-tool-plan.mjs';
 import {isXiaotaoFlatRateModel} from './xiaotao-online-models.mjs';
 import {COMPANION_OUTPUT_TOKENS,companionPricingPolicy,companionQuoteFingerprint,isNewPricedModel} from './companion-pricing.mjs';
 export class CompanionError extends Error {constructor(status,message,code='companion-failed'){super(message);this.status=status;this.code=code;}}
@@ -62,7 +62,7 @@ export function companionInput(payload){
   if(kind==='image'||kind==='video'||kind==='audio')hasMedia=true;
   if(kind==='video'||kind==='audio')content.push({type:'input_text',text:`参考${kind==='video'?'视频':'音频'}：${String(file.name||'未命名').slice(0,180)}`});
  }
- const system=foart?FOART_TOOL_SYSTEM:hasMedia?XIAOTAO_VISION_SYSTEM:XIAOTAO_TEXT_SYSTEM;
+ const system=foart?foartToolSystemFor(foart,payload.message):hasMedia?XIAOTAO_VISION_SYSTEM:XIAOTAO_TEXT_SYSTEM;
  // Tool briefs enter the original Chinese semantic optimizer first. The
  // execution-language preference belongs to its later model compiler.
  const systemText=foart?system:artPromptLanguageSystem(system,payload.promptLanguage,{conversationOnly:true});
