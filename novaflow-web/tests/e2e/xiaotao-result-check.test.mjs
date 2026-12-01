@@ -10,7 +10,7 @@ import vm from 'node:vm'
 const renderer = join(dirname(fileURLToPath(import.meta.url)), '../../renderer')
 const fakeCanvas = () => ({ width: 0, height: 0, getContext: () => ({ fillRect() {}, drawImage() {} }), toDataURL: () => 'data:image/jpeg;base64,AAAA' })
 class FakeImage { set src(v) { this.width = 100; this.height = 80; setTimeout(() => this.onload && this.onload(), 0) } }
-const sandbox = { document: { createElement: () => fakeCanvas(), querySelectorAll: () => [] }, Image: FakeImage, console, setTimeout }
+const sandbox = { document: { createElement: () => fakeCanvas(), querySelectorAll: () => [], querySelector: () => null }, Image: FakeImage, console, setTimeout }
 sandbox.window = sandbox
 vm.createContext(sandbox)
 vm.runInContext(readFileSync(join(renderer, 'xiaotao-result-check.js'), 'utf8'), sandbox, { filename: 'xiaotao-result-check.js' })
@@ -126,4 +126,21 @@ test('an effect placed around a picture is judged on the composite AND on the ef
   const r = await C.effectWithCheck({ run, ask: async (text, pictures) => { asks.push({ text, n: pictures.length }); return 'OK' }, intent: '中奖特效' })
   assert.equal(r.checked, 'ok'); assert.equal(asks[0].n, 3)
   assert.match(asks[0].text, /第三张图是同样三帧的特效层本身/); assert.match(asks[0].text, /被原图挡住的也算/); assert.match(asks[0].text, /发光的光环、光圈、光线、光点是特效本身，不算/)
+})
+
+test('the switch clicks the result row under the current picture in the 特效 resource list (the old candidate strip is hidden)', async () => {
+  const state = { mode: 'picture', icon: { cut: { width: 80, height: 70 } }, supplement: '中奖光', candidates: [], selectedCandidate: 0 }
+  sandbox.NovaFlowAifxMvp = { isOpen: () => true, getState: () => state }
+  // resource list: [other picture card][its row] [current card][row 0][row 1]
+  const el = (attrs, click) => ({ attrs, getAttribute: (k) => attrs[k] ?? null, hasAttribute: (k) => k in attrs, click, nextElementSibling: null })
+  const list = [el({ 'data-res-id': 'a', 'data-current': '0' }), el({ 'data-res-kind': 'layer' }, () => { throw new Error('wrong row') }),
+    el({ 'data-res-id': 'b', 'data-current': '1' }), el({ 'data-res-kind': 'layer' }, () => { state.selectedCandidate = 0 }), el({ 'data-res-kind': 'layer' }, () => { state.selectedCandidate = 1 })]
+  list.forEach((node, i) => { node.nextElementSibling = list[i + 1] || null })
+  sandbox.document.querySelector = (sel) => sel === '.aifx-res-card[data-res-id][data-current="1"]' ? list[2] : null
+  const run = async () => { state.candidates.push({ frames: [frame, frame, frame] }, { frames: [frame, frame, frame] }); state.selectedCandidate = 0; return { action: 'effect_generate', phase: 'completed' } }
+  const replies = ['REDO：爱心外多出一圈黑色实心描边。', 'OK']
+  const r = await C.effectWithCheck({ run, ask: async () => replies.shift(), intent: '中奖特效' })
+  sandbox.document.querySelector = () => null
+  assert.equal(state.selectedCandidate, 1); assert.equal(r.checked, 'switched')
+  assert.match(r.checkNote, /第 1 个候选爱心外多出一圈黑色实心描边，已换成第 2 个/)
 })

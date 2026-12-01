@@ -77,7 +77,7 @@
       '都没有就只回答 OK；有任何一条就回答 REDO：再加一句不超过 20 个字的中文原因。'
     let reply = ''
     try { reply = String(await ask(text, [element, shown, raw].filter(Boolean)) || '').trim() } catch { return null }
-    if (/^\W*REDO/i.test(reply)) return reply.replace(/^\W*REDO[:：\s]*/i, '').replace(/\s+/g, ' ').slice(0, 40) || '和要求不符'
+    if (/^\W*REDO/i.test(reply)) return reply.replace(/^\W*REDO[:：\s]*/i, '').replace(/\s+/g, ' ').replace(/[。.！!，,；;：:\s]+$/u, '').slice(0, 40) || '和要求不符'
     return /^\W*OK(?![A-Za-z])/i.test(reply) ? '' : null
   }
 
@@ -154,10 +154,23 @@
     }
     return canvas
   }
-  /** 点特效版块候选行里的第 index 个（版块自己的按钮，和用户点一样）。 */
+  /**
+   * 点特效版块右侧资源列表里、当前素材下面的第 index 个结果（和用户点一样）。旧的候选横排已经不显示了
+   * （2.0.525 线上：找不到按钮，只能说「在候选里点它」）。
+   */
+  function effectRow(index) {
+    const doc = root.document
+    const card = doc.querySelector('.aifx-res-card[data-res-id][data-current="1"]')
+    if (card) {
+      const rows = []
+      for (let next = card.nextElementSibling; next && !next.hasAttribute('data-res-id'); next = next.nextElementSibling) if (next.getAttribute('data-res-kind') === 'layer') rows.push(next)
+      if (rows[index]) return rows[index]
+    }
+    const badge = [...doc.querySelectorAll('.aifx-candidate-index')].find((b) => b.textContent.trim() === String(index + 1))
+    return badge?.closest('button') || badge?.parentElement || null
+  }
   async function selectEffect(index) {
-    const badge = [...root.document.querySelectorAll('.aifx-candidate-index')].find((b) => b.textContent.trim() === String(index + 1))
-    const button = badge?.closest('button') || badge?.parentElement
+    const button = effectRow(index)
     if (!button) return false
     button.click()
     for (let i = 0; i < 20 && effectState()?.selectedCandidate !== index; i++) await sleep(50)

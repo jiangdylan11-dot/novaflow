@@ -2186,6 +2186,10 @@
           if(attempts>2){stuck=true;continue;}
           if((forbidsGeneration(message)||/只优化|只修改提示词/.test(message))&&plan.operations.some(op=>['image_generate','effect_generate'].includes(op.action)||op.action==='media'&&op.operation?.action?.startsWith('generate_')))fail('本次未授权生成，未提交任务');
           const receiptsBefore=receipts.length;let standingOnly=0;
+          // 规划模型常把「点特效版块的生成特效按钮」当成生成（2.0.517/2.0.525 线上，豆包：写好描述后 activate_control 生成特效，
+          // 被工具拒绝后整轮报错停下、规划费照扣）。这个按钮就是 effect_generate：直接换成它，走正常的生成和看一眼。
+          if(plan.status==='act'&&plan.operations.some(op=>op.action==='activate_control')){const controls=tools.capture().controls;
+            plan={...plan,operations:plan.operations.map(op=>op.action==='activate_control'&&/^生成特效/.test(controls.find(c=>c.id===op.controlId)?.label||'')?{action:'effect_generate'}:op)};}
           for(const op of plan.operations){
             if(signal.aborted)fail('Foart 操作已停止');
             // No size named anywhere in this task: the video takes its first picture's size, shape kept.
@@ -2251,6 +2255,8 @@
             receipts.push(receipt);if(!['set_control','activate_control','open'].includes(op.action))finishedOps.add(opKey(op,current));
             if(receipt?.phase==='completed'&&(op.action==='image_generate'||op.action==='media'&&op.operation?.action==='generate_video'))markPromptUsed(op.action==='media'?'video':'image');
             // A finished generation with nothing queued after it needs no paid planner round to say so.
+            // 特效也一样（2.0.525 线上：生成完又花 0.64 分规划一轮，只为了说「做好了」）。
+            if(op.action==='effect_generate'&&receipt?.phase==='completed'&&!/然后|接着|之后|导出|下载|保存|另存|Spine|序列帧|视频|工程/i.test(positiveRequest))receipt.plannerPrompt=true;
             if(op.action==='media'&&/^(?:generate_|optimize_video_prompt$)/.test(op.operation?.action||'')&&receipt.phase==='completed'&&!/然后|接着|之后|导出|保存|裁|剪|配乐|配音|加音|合成/.test(positiveRequest.replace(/^[\s，,。]*(?:然后|接着|之后)/,'')))receipt.plannerPrompt=true;
             if(receipt.phase==='review'&&receipt.optimization?.reviewRequired===true){
               if(typeof receipt.prompt!=='string'||typeof receipt.modelPrompt!=='string'||typeof receipt.reviewId!=='string'||!selectionStillCurrent())fail('优化草稿或模型状态无效，未应用。');
