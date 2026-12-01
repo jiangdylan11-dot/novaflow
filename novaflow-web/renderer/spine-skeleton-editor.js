@@ -4038,7 +4038,8 @@
     grid.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return
       const card = cardAt(e.target)
-      if (!card || (only && !e.target.closest(only)) || (!only && e.target.closest('button, select, input:not([type=checkbox])'))) return
+      // with `only`, Shift on the card's body ranges the ticks as well (the plain click is the card's own)
+      if (!card || (only && !e.target.closest(only) && !(e.shiftKey && !e.target.closest('button, select, input'))) || (!only && e.target.closest('button, select, input:not([type=checkbox])'))) return
       e.preventDefault()
       const n = count(), i = Number(card.dataset.tick)
       const a = tickAnchors.get(key)
@@ -9822,7 +9823,7 @@
             else batchEdit([L], '自动权重', (j, x) => weighOneLayer(j, x), () => enterWeightEdit(L))
           } }, '权重')
       grid.append(h('div', { class: 'ld-card', 'data-on': L0 && L0.slot === l.slot ? '1' : null, 'data-tick': String(grid.childElementCount), title: l.slot,
-        onclick: () => select({ kind: 'att', skin: l.skin, slot: l.slot, name: l.name }, false, { noReveal: false }),
+        onclick: (e) => { if (e.shiftKey) return; tickAnchors.set('layers:' + kind, { i: Number(e.currentTarget.dataset.tick), value: true }); select({ kind: 'att', skin: l.skin, slot: l.slot, name: l.name }, false, { noReveal: false }) },
         // the card under the pointer lights its layer up on the stage, as hovering the layer does
         onmouseenter: () => { state.hoverImg = l.slot }, onmouseleave: () => { if (state.hoverImg === l.slot) state.hoverImg = null } },
         h('input', { type: 'checkbox', checked: on, title: '勾选 = 参与自动蒙皮 / 自动权重（两个面板是同一个勾选）；Shift 点选一段，按住拖动连选',
@@ -9852,48 +9853,46 @@
   }
 
   /**
-   * 素材缩放's cards: one per picture the attachments show (top layer first), its pixel size now →
-   * after. A card picks a layer showing it; the checkbox ticks (Shift / drag runs, as everywhere).
+   * 素材缩放's cards are 智能蒙皮's layer cards (Dylan 2026-12-01: 为什么显示的东西不一样): one per
+   * layer showing a picture, same order, names and thumbnails. A ticked layer takes every picture its
+   * attachments use (all skins, sequence frames too), so a frame-by-frame layer shrinks as a whole.
    */
-  function resizePictureList() {
-    const json = state.json, out = []
-    const SV = window.NovaFlowSpineVersion
-    const stash = SV && json[SV.STASH]
-    const byName = new Map()
-    const add = (skin, slot, key, a) => {
-      const type = a && (a.type || 'region')
-      if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') return
-      const name = pictureOf(key, a)
-      const region = name && rt.atlas && rt.atlas.findRegion(name)
-      if (!region) return
-      const seq = stash && stash.sequences && stash.sequences[`${skin}/${slot}/${key}`]
-      let item = byName.get(name)
-      if (!item) {
-        item = { name, region, width: region.originalWidth || region.width, height: region.originalHeight || region.height, uses: 0, first: { skin, slot, name: key }, frames: 0 }
-        byName.set(name, item)
-        out.push(item)
+  function resizeLayerList() {
+    const json = state.json
+    return imageLayers(false).map((l) => {
+      const pics = new Set()
+      for (const sk of json.skins) for (const [key, a] of Object.entries((sk.attachments || {})[l.slot] || {})) {
+        const type = a && (a.type || 'region')
+        if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') continue
+        const pic = pictureOf(key, a)
+        if (pic && rt.atlas && rt.atlas.findRegion(pic)) pics.add(pic)
       }
-      if (seq) item.frames = sequenceFrameNames(seq).length
-      item.uses++
-    }
-    const top = rt.skeleton ? rt.skeleton.drawOrder.slice().reverse().map((s) => s.data.name) : (json.slots || []).map((s) => s.name)
-    for (const slot of top) for (const sk of json.skins) for (const [key, a] of Object.entries((sk.attachments || {})[slot] || {})) add(sk.name, slot, key, a)
+      const r = l.region
+      return { ...l, pictures: [...pics], width: r ? r.originalWidth || r.width : 0, height: r ? r.originalHeight || r.height : 0 }
+    }).filter((l) => l.pictures.length)
+  }
+  /** the layers picked on the stage or in the tree (slot names) */
+  function pickedLayerSlots() {
+    const out = new Set(state.multiSlots || [])
+    const sel = state.sel
+    if (sel && (sel.kind === 'att' || sel.kind === 'slot')) out.add(sel.kind === 'att' ? sel.slot : sel.name)
+    for (const a of state.multiAtts || []) if (a && a.slot) out.add(a.slot)
     return out
   }
 
   function renderResizeDock(dock) {
     const keep = dock.querySelector('.ld-grid') ? dock.querySelector('.ld-grid').scrollTop : 0
     dock.textContent = ''
-    const items = resizePictureList()
+    const layers = resizeLayerList()
     const T = state.resizeTicked || (state.resizeTicked = new Set())
-    for (const n of [...T]) if (!items.some((it) => it.name === n)) T.delete(n)
+    for (const n of [...T]) if (!layers.some((l) => l.slot === n)) T.delete(n)
     const pct = RESIZE_RATIOS.includes(state.resizeRatio) ? state.resizeRatio : (state.resizeRatio = 50)
-    const ticked = items.filter((it) => T.has(it.name))
-    const go = setupDockAction('确认缩放', '勾选的图片按比例重新存成小图；用到它们的附件（所有皮肤）用自身缩放补回去，画面不变。可以撤销（Ctrl+Z），图片文件在保存工程时写入', async () => {
-      if (!ticked.length) throw new Error('先勾选要缩放的图片（画面下方的图片卡片）')
+    const ticked = layers.filter((l) => T.has(l.slot))
+    const go = setupDockAction('确认缩放', '勾选图层用到的图片按比例重新存成小图；用到它们的附件（所有皮肤）用自身缩放补回去，画面不变。可以撤销（Ctrl+Z），图片文件在保存工程时写入', async () => {
+      if (!ticked.length) throw new Error('先勾选要缩放的图层（画面下方的图层卡片）')
       const busy = splitBusy('正在缩放素材…')
       try {
-        const r = await resizePictures(ticked.map((it) => it.name), state.resizeRatio, (t) => busy.update(t))
+        const r = await resizePictures([...new Set(ticked.flatMap((l) => l.pictures))], state.resizeRatio, (t) => busy.update(t))
         // done: the ticks go, so a second click does not shrink the same pictures again
         T.clear(); renderLayerDock()
         return r.text
@@ -9902,12 +9901,11 @@
     go.setAttribute('data-resize-go', '1')
     if (!ticked.length) go.disabled = true
     const L0 = layerSel()
-    const picked = L0 ? pictureOf(L0.name, attOf(state.json, L0.skin, L0.slot, L0.name)) : null
     dock.append(h('div', { class: 'ld-hd' },
       h('strong', { class: 'ld-title' }, '素材缩放'),
       h('span', { class: 'ld-sep' }),
-      h('span', {}, `已选 ${ticked.length} / ${items.length}`),
-      h('button', { class: 'tg', onclick: () => { for (const it of items) T.add(it.name); renderLayerDock() } }, '全选'),
+      h('span', {}, `已选 ${ticked.length} / ${layers.length}`),
+      h('button', { class: 'tg', onclick: () => { for (const l of layers) T.add(l.slot); renderLayerDock() } }, '全选'),
       h('button', { class: 'tg', title: '全部取消勾选', onclick: () => { T.clear(); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }),
       h('label', { class: 'ld-f', title: '缩放后图片的像素尺寸是现在的多少' }, '比例',
@@ -9917,31 +9915,30 @@
       h('span', { class: 'sp' }),
       h('button', { class: 'xx', title: '关闭（左边的架设工具一起收起）', onclick: () => { state.leftClosedByUser = 'resize'; state.leftOpen = null; renderLeft(); refresh() } }, '×')))
     const grid = h('div', { class: 'ld-grid' })
-    items.forEach((it, j) => {
+    layers.forEach((l, j) => {
       const c = h('canvas', { width: 32, height: 32 })
-      drawRegionThumb(c, it.region)
-      const nw = Math.max(1, Math.round(it.width * pct / 100)), nh = Math.max(1, Math.round(it.height * pct / 100))
-      // short, so the name keeps its room: the size now, or where a ticked one goes
-      const note = T.has(it.name) ? `→ ${nw}×${nh}` : `${it.width}×${it.height}`
-      grid.append(h('div', { class: 'ld-card', 'data-on': picked === it.name ? '1' : null, 'data-tick': String(j), 'data-picture': it.name,
-        title: `${it.name}\n${it.width}×${it.height} 像素${it.uses > 1 ? `，${it.uses} 个附件用到` : ''}${it.frames ? `，序列 ${it.frames} 帧一起缩放` : ''}`,
-        onclick: () => select({ kind: 'att', ...it.first }, false, { noReveal: false }),
-        onmouseenter: () => { state.hoverImg = it.first.slot }, onmouseleave: () => { if (state.hoverImg === it.first.slot) state.hoverImg = null } },
-        h('input', { type: 'checkbox', checked: T.has(it.name), title: '勾选 = 参与素材缩放；Shift 点选一段，按住拖动连选', onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
-        c, h('span', { class: 'ld-n' }, shortName(it.name)), h('span', { class: 'ld-c' }, note)))
+      if (l.region) drawRegionThumb(c, l.region)
+      const nw = Math.max(1, Math.round(l.width * pct / 100)), nh = Math.max(1, Math.round(l.height * pct / 100))
+      const many = l.pictures.length > 1 ? ` · ${l.pictures.length} 张` : ''
+      const note = (T.has(l.slot) ? `→ ${nw}×${nh}` : `${l.width}×${l.height}`) + many
+      // the whole card ticks (Shift 点选一段, 按住拖动连选): picking the picture is what this card is for
+      grid.append(h('div', { class: 'ld-card', 'data-on': L0 && L0.slot === l.slot ? '1' : null, 'data-tick': String(j), 'data-slot': l.slot,
+        title: `${l.slot}\n${l.width}×${l.height} 像素${l.pictures.length > 1 ? `，这一层用到 ${l.pictures.length} 张图，一起缩放` : ''}`,
+        onmouseenter: () => { state.hoverImg = l.slot }, onmouseleave: () => { if (state.hoverImg === l.slot) state.hoverImg = null } },
+        h('input', { type: 'checkbox', checked: T.has(l.slot), title: '勾选 = 参与素材缩放；Shift 点选一段，按住拖动连选', onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
+        c, h('span', { class: 'ld-n' }, l.slot), h('span', { class: 'ld-c' }, note)))
     })
     tickGrid(grid, 'layers:resize', {
-      only: 'input[type=checkbox]',
-      count: () => items.length,
-      get: (j) => T.has(items[j].name),
-      set: (j, on) => { if (on) T.add(items[j].name); else T.delete(items[j].name) },
+      count: () => layers.length,
+      get: (j) => T.has(layers[j].slot),
+      set: (j, on) => { if (on) T.add(layers[j].slot); else T.delete(layers[j].slot) },
       paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) cb.checked = on },
       done: renderLayerDock,
     })
     dock.append(grid)
     grid.scrollTop = keep
     const card = grid.querySelector('.ld-card[data-on="1"]')
-    const now = picked || ''
+    const now = L0 ? L0.slot : ''
     if (card && dock.dataset.last !== now) {
       const g = grid.getBoundingClientRect(), r = card.getBoundingClientRect()
       if (r.top < g.top) grid.scrollTop += r.top - g.top - 4
@@ -14884,7 +14881,7 @@
       if (open) {
         if (state.mode !== 'setup') setMode('setup')
         state.meshEdit = null; state.weightEdit = null; state.leftOpen = 'resize'
-        state.resizeTicked = new Set(pickedLayerImages())
+        state.resizeTicked = pickedLayerSlots()
         const dock = document.getElementById('layerDock'); if (dock) dock.dataset.last = ''
       } else if (state.leftOpen === kind) state.leftOpen = null
     } else if (kind === 'bones') {
@@ -16153,7 +16150,7 @@
     restoreWeights: () => runBatch(tickedOf().filter((l) => l.mesh), '还原原始权重', unweighOneLayer),
     autoRig,
     /** 素材缩放: pictures (names) stored at `percent` % of their size, the stage unchanged; no names = the ticked cards */
-    resizePictures: (names, percent) => resizePictures(names || [...(state.resizeTicked || [])], percent == null ? state.resizeRatio || 50 : percent),
+    resizePictures: (names, percent) => resizePictures(names || [...new Set(resizeLayerList().filter((l) => (state.resizeTicked || new Set()).has(l.slot)).flatMap((l) => l.pictures))], percent == null ? state.resizeRatio || 50 : percent),
     /** whether 自动架设 would replace a rig that animations already use */
     rigUsed: () => !!(state.json && state.json.bones.length > 1 && Object.values(state.json.animations || {}).some((a) => a && a.bones && Object.keys(a.bones).length)),
     restoreProject: () => { if (state.initialJson && state.initialJson !== state.json) edit('已还原为导入时的工程', () => ({ json: state.initialJson })) },
