@@ -579,6 +579,15 @@
   /* 素材缩放: folder rows across the grid (root folders, sub-folders), the pictures below them */
   .ld-dir{grid-column:1/-1;display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;border-radius:6px;cursor:pointer;color:rgba(255,255,255,.82);font-size:12px;min-width:0}
   .ld-dir:hover{background:#222}
+  /* the picture tree, one folder at a time (as the image picker): path on top, folder cards beside the pictures */
+  .ld-crumbs{grid-column:1/-1;display:flex;align-items:center;gap:2px;height:28px;font-size:12px;color:rgba(255,255,255,.5);min-width:0}
+  .ld-crumbs .ld-crumb{height:24px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:rgba(255,255,255,.72);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+  .ld-crumbs .ld-crumb:hover{background:#222;color:#fff}
+  .ld-crumbs .ld-crumb:last-of-type:not(.up){color:#fff}
+  .ld-crumbs .ld-crumb.up{margin-left:auto}
+  .ld-crumbs .ld-crumb-sep{color:#555}
+  .ld-card.ld-folder .ld-dico{display:inline-flex;width:32px;height:32px;flex:0 0 32px;align-items:center;justify-content:center;color:#d9b45a;background:#1d1d1d;border-radius:4px}
+  .ld-card.ld-folder .ld-dico svg{width:22px;height:22px}
   .ld-card .ld-nc{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
   .ld-card .ld-nc .ld-c{font-size:10px}
   .ld-dir input{accent-color:#22c98a;margin:0;flex:0 0 auto}

@@ -4040,6 +4040,8 @@
       const card = cardAt(e.target)
       // with `only`, Shift on the card's body ranges the ticks as well (the plain click is the card's own)
       if (!card || (only && !e.target.closest(only) && !(e.shiftKey && !e.target.closest('button, select, input'))) || (!only && e.target.closest('button, select, input:not([type=checkbox])'))) return
+      // a folder card opens on a plain click; only its checkbox (or Shift) ticks it
+      if (card.hasAttribute('data-folder-open') && !e.shiftKey && !e.target.closest('input')) return
       e.preventDefault()
       const n = count(), i = Number(card.dataset.tick)
       const a = tickAnchors.get(key)
@@ -10190,7 +10192,6 @@
   // shared by all: 导入图片… (into the folder's root, like the 图片 node's), 只看已使用 (H) and 刷新.
   // Each tool keeps its own row of settings, its card buttons and its action.
   let pictureList = null, pictureListPending = null
-  const treeOpen = new Set() // open folders, shared by the six
   /** every picture: the image folder's files (all folders down) and the atlas's; null while the first read runs */
   function projectPictures() {
     const key = frameRootKey() + '|' + state.atlasText.length + '|' + (state.pictureListGen || 0) + '|' + activeProject + '|' + (state.folderKey || '')
@@ -10244,8 +10245,8 @@
         if (!names.length) { status('没有可导入的图片（PNG / JPG / WebP）'); return }
         ensureAtlas(); applyJson(state.json)
         state.history.push(before); state.future = []
-        // the new pictures show: their folders open
-        for (const n of names) { const parts = n.split('/'); for (let i = 1; i < parts.length; i++) treeOpen.add(parts.slice(0, i).join('/')) }
+        // the tree shows the folder the new pictures are in
+        state.treeAt = names[0].includes('/') ? names[0].slice(0, names[0].lastIndexOf('/')) : ''
         state.pictureListGen = (state.pictureListGen || 0) + 1
         status(`已导入 ${names.length} 张图片`, 'ok')
         refresh()
@@ -10287,31 +10288,38 @@
     const all = (node) => [...node.files, ...[...node.dirs.values()].flatMap(all)]
     const sortNode = (node) => { node.files.sort((x, y) => coll.compare(x.name, y.name)); node.all = all(node).filter(usable); for (const d of node.dirs.values()) sortNode(d) }
     sortNode(root)
-    if (focus) { const parts = focus.split('/'); for (let i = 1; i < parts.length; i++) treeOpen.add(parts.slice(0, i).join('/')) }
-    const rows = []
-    const walk = (node, depth, up) => {
-      for (const d of [...node.dirs.values()].sort((x, y) => coll.compare(x.name, y.name))) {
-        const at = rows.length
-        rows.push({ dir: d, depth, up })
-        if (treeOpen.has(d.path)) walk(d, depth + 1, [...up, at])
-      }
-      for (const it of node.files) rows.push({ it, depth, up })
+    // Dylan 2026-12-01 (这样的形式更直观合适, the image picker's): one folder at a time - its folders are
+    // cards beside its pictures, a folder card opens it, the path on top goes back
+    const nodeAt = (path) => { let node = root; for (const part of String(path || '').split('/').filter(Boolean)) { node = node.dirs.get(part); if (!node) return null } return node }
+    if (focus && focus.includes('/')) state.treeAt = focus.slice(0, focus.lastIndexOf('/'))
+    if (!nodeAt(state.treeAt)) state.treeAt = ''
+    const here = used ? root : nodeAt(state.treeAt)
+    const go = (path) => { state.treeAt = path; grid.scrollTop = 0; renderLayerDock() }
+    if (!used) {
+      const parts = String(state.treeAt || '').split('/').filter(Boolean)
+      const crumbs = h('div', { class: 'ld-crumbs' }, h('button', { class: 'ld-crumb', 'data-crumb': '', onclick: () => go('') }, '根目录'))
+      parts.forEach((part, i) => crumbs.append(h('span', { class: 'ld-crumb-sep' }, '/'), h('button', { class: 'ld-crumb', 'data-crumb': parts.slice(0, i + 1).join('/'), onclick: () => go(parts.slice(0, i + 1).join('/')) }, part)))
+      if (parts.length) crumbs.append(h('button', { class: 'ld-crumb up', title: '回到上一层', onclick: () => go(parts.slice(0, -1).join('/')) }, '返回上一层'))
+      grid.append(crumbs)
     }
+    const rows = []
     // 只看已使用 (Dylan 2026-12-01): the used pictures all at once, no folders to open
-    if (used) for (const it of all(root).sort((x, y) => coll.compare(x.name, y.name))) rows.push({ it, depth: 0, up: [] })
-    else walk(root, 0, [])
+    if (used) for (const it of all(root).sort((x, y) => coll.compare(x.name, y.name))) rows.push({ it })
+    else {
+      for (const d of [...here.dirs.values()].sort((x, y) => coll.compare(x.name, y.name))) rows.push({ dir: d })
+      for (const it of here.files) rows.push({ it })
+    }
     const onOf = (row) => row.dir ? row.dir.all.length > 0 && row.dir.all.every(isOn) : isOn(row.it)
     rows.forEach((row, j) => {
       if (!row.dir) { const el = card(row.it, j, isOn(row.it)); el.setAttribute('data-tick', String(j)); grid.append(el); return }
       const d = row.dir, n = d.all.filter(isOn).length, count = all(d).length
       const cb = h('input', { type: 'checkbox', checked: n > 0 && n === d.all.length, disabled: !d.all.length || !!single, title: single ? '这里只选一张图' : '勾选 = 这个文件夹里的图片全部勾上', onclick: (e) => { e.stopPropagation(); e.preventDefault() } })
       cb.indeterminate = n > 0 && n < d.all.length
-      const flip = () => { if (treeOpen.has(d.path)) treeOpen.delete(d.path); else treeOpen.add(d.path); renderLayerDock() }
-      grid.append(h('div', { class: 'ld-dir', 'data-tick': String(j), 'data-folder': d.path, style: `padding-left:${8 + row.depth * 18}px`, title: d.path,
-        // where the card's own click picks (only / single), the folder row's click folds it
-        onclick: only || single ? (e) => { if (!e.shiftKey && !e.target.closest('input')) flip() } : null },
-        h('button', { class: 'ld-fold', title: treeOpen.has(d.path) ? '收起' : '展开', html: treeOpen.has(d.path) ? ICON.down : ICON.right, onclick: (e) => { e.stopPropagation(); flip() } }),
-        cb, h('span', { class: 'ld-dico', html: ICON.folder }), h('span', { class: 'ld-n' }, d.name), h('span', { class: 'ld-c' }, `${n ? n + ' / ' : ''}${count} 张`)))
+      // the card opens the folder; its checkbox ticks everything in it
+      grid.append(h('div', { class: 'ld-card ld-folder', 'data-tick': String(j), 'data-folder': d.path, 'data-folder-open': '1', title: `${d.path}\n点开看里面的图`,
+        onclick: (e) => { if (!e.shiftKey && !e.target.closest('input')) go(d.path) } },
+        cb, h('span', { class: 'ld-dico', html: ICON.folder }),
+        h('span', { class: 'ld-nc' }, h('span', { class: 'ld-n' }, d.name), h('span', { class: 'ld-c' }, `${n ? n + ' / ' : ''}${count} 张`))))
     })
     if (used && !rows.length) grid.append(h('div', { class: 'hint' }, '画面里没有正在显示的图片：按 H 或点「只看已使用」显示全部'))
     if (!single) tickGrid(grid, key, {
@@ -10320,7 +10328,6 @@
       get: (j) => onOf(rows[j]),
       set: (j, on) => { for (const it of rows[j].dir ? rows[j].dir.all : [rows[j].it]) if (usable(it)) setOn(it, on) },
       paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) { cb.checked = on; cb.indeterminate = false } },
-      inside: (j, lo, hi) => rows[j].up.some((k) => k >= lo && k <= hi),
       done: renderLayerDock,
     })
     return rows.filter((r) => r.it).map((r) => r.it)
@@ -10368,8 +10375,9 @@
   function frameCardsReset(kind, tick) {
     if (kind === 'sweep') state.sweepTicked = new Set(tick || [])
     else state.seqTicked = new Set(tick || [])
-    // the new pictures show: their folders open
-    for (const n of tick || []) { const parts = String(n).split('/'); for (let i = 1; i < parts.length; i++) treeOpen.add(parts.slice(0, i).join('/')) }
+    // the tree shows the folder the new pictures are in
+    const first = (tick || [])[0]
+    if (first) state.treeAt = String(first).includes('/') ? String(first).slice(0, String(first).lastIndexOf('/')) : ''
     state.pictureListGen = (state.pictureListGen || 0) + 1
   }
   /** the picked layers' pictures (a slot → its setup picture, an attachment → its picture) */
