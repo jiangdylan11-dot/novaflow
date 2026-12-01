@@ -120,7 +120,7 @@ test('a character painted on several layers is animated as one picture', async (
 
 // 2026-11-30: light that hugs an existing icon / button / title is computed from that picture's own outline by the
 // 特效扫光 schemes (clean, on the shape) instead of being generated (a blob over the icon).
-test('S with a named scheme makes a looping outline light from the picture itself, in effects, popups and sweep items', async () => {
+test('a line that names a sweep scheme is still carried out (outline light from the picture itself), though the rules do not ask for it', async () => {
   const sweeps = [], files = new Map()
   const env = { picture: async (psd, path) => flat(60, 60, [200, 80, 120, 255], { path }), screen: async () => null,
     sweep: async (picture, options = {}) => { sweeps.push([picture.path, options.scheme || 'base']); return { frames: Array.from({ length: options.frames || 12 }, () => disc(60)) } },
@@ -142,5 +142,6 @@ test('S with a named scheme makes a looping outline light from the picture itsel
   assert.equal(buy.at(-1).name, buy[0].name)
   const title = JSON.parse(files.get('title_light/title_light.json')).animations.sweep.slots.sweep.attachment
   assert.equal(title.at(-1).name, null)                                   // no scheme named: one pass, as before
-  assert.ok(P.planRequest({}).includes('edge-stardust=星尘拖尾') && P.planRequest({}).includes('一律用 S'))
+  // the checklist rules do not send the model that way: light on icons, buttons and titles stays generated unless the user says otherwise
+  assert.ok(!P.planRequest({}).includes('edge-stardust') && !P.planRequest({}).includes('一律用 S'))
 })
