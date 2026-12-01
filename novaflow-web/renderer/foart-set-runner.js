@@ -113,7 +113,11 @@
         }
         if (!out) continue
         const frames = thin(out.frames, seconds)
-        const blend = (state.blend[layer.name]) || layer.blend || out.blend || 'additive'
+        // 画的是实体（颗粒、碎片、珠子、彩纸、金币）的层用正常混合，颜色和质感才留得住；光才叠加。
+        // 一个特效里叠加的层只让第一层全亮，后面的压到六成：三层叠加摞在同一处就是一片白（用户：「也不能全是这样的曝光叠加处理」）。
+        const solid = /\b(?:grains?|beads?|chips?|shards?|pieces?|crumbs?|coins?|confetti|petals?|candies|candy bits|sprinkles|bubbles?)\b/i.test(layer.description || '')
+        const blend = (state.blend[layer.name]) || layer.blend || (solid ? 'normal' : out.blend) || 'additive'
+        const dim = blend === 'additive' && made.some((m) => m.blend === 'additive')
         const closed = layer.loop && state.close && state.close[layer.name] ? closeLoop(frames) : frames
         const fixed = state.fade[layer.name] ? closed.map((f) => need('FoartSpineCheck').fadeEdge(f)) : closed
         const times = spread(fixed.length, seconds, layer.loop)
@@ -125,7 +129,8 @@
           p.keys(animation, layer.name, 'scale', [[start, 0.72, 0.72], ...p.ease(start, start + 0.18, [0.72, 0.72], [1, 1]).slice(1)])
           p.color(animation, layer.name, [[start, 'ffffffff'], [start + seconds * 0.7, 'ffffffff'], [start + seconds, 'ffffff00']])
         } else if (/radia|sunburst|(?:^|_)rays?(?:_|$)/i.test(layer.name)) { p.keys(animation, layer.name, 'rotate', [[0, 0], [seconds / 2, -180], [seconds, -360]]); p.color(animation, layer.name, [[0, 'ffffff8c']]) }   // 放射光是衬在后面的气氛，叠加在亮底上全亮会把图标盖成一片白：压到五成半
-        made.push({ layer, slot: layer.name, loop: layer.loop })
+        if (dim && layer.loop && !/radia|sunburst|(?:^|_)rays?(?:_|$)/i.test(layer.name)) p.color(animation, layer.name, [[0, 'ffffff99']])
+        made.push({ layer, slot: layer.name, loop: layer.loop, blend })
       }
       if (!made.length) throw new Error(missed.length ? '每一层都没生成出来：' + missed[0] : '没有可做的层')
       return { project: p, loops: { [animation]: made.filter((m) => m.loop).map((m) => m.slot) }, cutouts: [], anchor, missed }

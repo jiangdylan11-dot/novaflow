@@ -210,7 +210,7 @@ test('the makers get polishEffect() and pickEffect(): an artist rewrite on the t
   await turn.handle('按文档做全套动画特效'); await turn.handle('开始')
   // asked while the set is being made: the theme read from the main screen is in the question, the "no X" tail is cut
   assert.equal(polished, 'Translucent purple light blooms with a faint lollipop swirl, then fine glowing sugar grains drift outward, slow down and twinkle out.')
-  assert.ok(asks[0][0].includes('糖果消消乐 | lollipop swirl pattern') && asks[0][0].includes('质感通透、明亮、干净') && asks[0][0].includes('这一层：a frame of pink sugar glass lights up'))
+  assert.ok(asks[0][0].includes('糖果消消乐 | lollipop swirl pattern') && asks[0][0].includes('白色只用在很小的高光上，不要大面积曝光发白') && asks[0][0].includes('这一层：a frame of pink sugar glass lights up'))
   assert.deepEqual(asks[0][1], [])
   const picks = []
   host.ask = async (text, pictures) => { picks.push(pictures); return '2' }

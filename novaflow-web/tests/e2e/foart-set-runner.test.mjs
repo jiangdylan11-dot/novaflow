@@ -175,3 +175,14 @@ test('a loop that does not close gets its tail folded over its head, without gen
   assert.match(result.done[0].fixes.join(), /halo 循环首尾接不上，已把结尾叠回开头/)
   assert.equal(calls.effect.length, 1); assert.deepEqual(result.done[0].issues, [])
 })
+
+// 2026-12-01 Dylan on the all-glow version: "也不能全是这样的曝光叠加处理". Three additive layers on one spot are a white disc.
+test('a layer of solid things is blended normally, and only the first additive layer of an effect is at full strength', async () => {
+  const { env, files } = fakeEnv({ effect: async (request) => ({ frames: Array.from({ length: 16 }, (_, i) => disc(64, 0.6 + 0.2 * Math.sin(i / 16 * Math.PI * 2))), blend: 'additive' }) })
+  const list = P.checkPlan(P.parsePlanText('effect | win | 中奖 | - | - | G flow loop 2: a ribbon of pink light flows around the outline ; G beads loop 2: small glossy candy beads drift in a loose ring ; G spark loop 2: tiny coloured sparkles twinkle')).items
+  await R.run(list, env)
+  const json = JSON.parse(files.get('win/win.json'))
+  assert.deepEqual(json.slots.map((s) => [s.name, s.blend || 'normal']), [['flow', 'additive'], ['beads', 'normal'], ['spark', 'additive']])
+  assert.equal(json.animations.win.slots.flow.rgba, undefined)
+  assert.deepEqual(json.animations.win.slots.spark.rgba, [{ color: 'ffffff99' }])       // the second additive layer sits at 60 %
+})
