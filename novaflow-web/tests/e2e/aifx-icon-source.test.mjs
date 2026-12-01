@@ -158,7 +158,7 @@ test('a generated layer can be trimmed out, stored and sent on; a picture\'s mot
   assert.ok(runtime.includes('editor.receiveEffectFrames(files, { name, write: fresh })'))
   const editor = readFileSync(path.join(renderer, 'spine-skeleton-editor.js'), 'utf8')
   assert.match(editor, /receiveEffectFrames: async \(files, options = \{\}\) => \{/)
-  assert.match(editor, /frameCardsReset\('sequence'\)\s+state\.leftOpen = 'sequence'/)
+  assert.match(editor, /frameCardsReset\('sequence', names\)\s+state\.leftOpen = 'sequence'/)
   // 存入模板库 / 精调 sit in the dock; a tuned motion wins over the sentence until another is chosen
   const dock = runtime.slice(runtime.indexOf('<section class="aifx-dock"'), runtime.indexOf('<section class="aifx-timeline">'))
   for (const mark of ['data-action="save-result-template"', 'data-action="send-result-skeleton"']) assert.ok(dock.includes(mark), mark)

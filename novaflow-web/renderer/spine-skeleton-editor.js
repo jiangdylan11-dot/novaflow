@@ -417,8 +417,8 @@
     if (p.operation === 'replace') detachProjectFile()
     if (p.replace && projects[activeProject]) dropProjectRuntime(projects[activeProject].id)
     state.initialJson = state.json
-    state.unticked = new Set()
-    state.frameSet = null; state.frameUnticked = { sequence: new Set(), sweep: new Set() }; state.sweepTicked = new Set(); state.sweepStart = 0; state.sweepEnd = 0; state.sweepGen = null
+    state.unticked = new Set(); state.layerTicked = null
+    state.frameSet = null; state.frameUnticked = { sequence: new Set(), sweep: new Set() }; state.sweepTicked = new Set(); state.seqTicked = new Set(); state.resizeTicked = new Set(); state.sweepStart = 0; state.sweepEnd = 0; state.sweepGen = null
     state.imgOpen = new Set(); state.imgSel = new Map(); imgTree = { key: '', nodes: new Map(), pending: new Set() }
     frameRoot = null; frameRootPending = null; frameThumbs.clear()
     state.frameBone = state.json.bones.some((b) => b.name === 'root') ? 'root' : (state.json.bones[0] || {}).name || ''
@@ -451,7 +451,7 @@
   // (undo included) until they are picked again. They can be renamed, moved and deleted.
   const PROJECT_KEYS = ['name', 'fileName', 'json', 'atlasText', 'atlasName', 'atlasChanged', 'images', 'audio', 'audioFolder', 'audioVersions', 'pendingAudioFolder', 'addedImages', 'history', 'future', 'offset',
     'mode', 'anim', 'frame', 'skin', 'sel', 'multi', 'multiSlots', 'multiAtts', 'attachmentAnchor', 'multiSkins', 'skinAnchor', 'multiCons', 'hiddenBones', 'hiddenSlots', 'collapsed', 'sections',
-    'initialJson', 'unticked', 'frameSet', 'frameUnticked', 'sweepTicked', 'imgOpen', 'imageFolder', 'folderKey', 'pendingFolder', 'projectAccessContext', 'pma', 'atlasPma', 'frameBone', 'sweepStart', 'sweepEnd',
+    'initialJson', 'unticked', 'layerTicked', 'seqTicked', 'resizeTicked', 'frameSet', 'frameUnticked', 'sweepTicked', 'imgOpen', 'imageFolder', 'folderKey', 'pendingFolder', 'projectAccessContext', 'pma', 'atlasPma', 'frameBone', 'sweepStart', 'sweepEnd',
     'sweepGen', 'seqGap', 'selHistory', 'selIdx', 'groups', 'alwaysName', 'unselectable', 'dopeExtra', 'vsel', 'imageFolderGen', 'projectDirectory', 'projectAccessRoot', 'projectImageRefs', 'imagePath', 'imagePathFolder', 'imagePathExternal']
   const projects = [] // { id, snap }: the picked project's snap is null (state holds it)
   let activeProject = -1, projectSerial = 0
@@ -9376,7 +9376,42 @@
     }
     return out
   }
-  const tickedLayers = (withPaths) => imageLayers(false, withPaths).filter((l) => !state.unticked.has(l.slot))
+  /**
+   * 智能蒙皮 / 智能权重 list every attachment (Dylan 2026-12-01: 理论上就是应该显示全部的), not only
+   * the one each slot shows: all skins, top layer first. One tick per attachment, shared by both.
+   */
+  function attachmentLayers(withPaths) {
+    const out = []
+    if (!rt.skeleton || !rt.data) return out
+    const order = rt.skeleton.drawOrder.slice().reverse().map((s) => s.data.index)
+    const skins = rt.data.skins
+    for (const index of order) {
+      const slot = rt.skeleton.slots[index]
+      for (const skin of skins) for (const e of skin.getAttachments()) {
+        if (e.slotIndex !== index) continue
+        const att = e.attachment
+        if (withPaths && att instanceof spine.PathAttachment) {
+          const set = new Set()
+          if (att.bones) for (let i = 0; i < att.bones.length;) { const c = att.bones[i++]; for (let k = 0; k < c; k++) set.add(att.bones[i++]) }
+          out.push({ id: `${skin.name}|${slot.data.name}|${e.name}`, slot: slot.data.name, skin: skin.name, name: e.name, mesh: false, path: true, verts: att.worldVerticesLength / 2, bones: set.size, region: null, picture: null, bone: slot.data.boneData.name })
+          continue
+        }
+        const mesh = att instanceof spine.MeshAttachment
+        if (!mesh && !(att instanceof spine.RegionAttachment)) continue
+        let bones = 0
+        if (mesh && att.bones) { const set = new Set(); for (let i = 0; i < att.bones.length;) { const c = att.bones[i++]; for (let k = 0; k < c; k++) set.add(att.bones[i++]) } bones = set.size }
+        out.push({ id: `${skin.name}|${slot.data.name}|${e.name}`, slot: slot.data.name, skin: skin.name, name: e.name, mesh, verts: mesh ? att.worldVerticesLength / 2 : 0, bones, region: att.region, picture: att.path || att.name || e.name, bone: slot.data.boneData.name })
+      }
+    }
+    return out
+  }
+  /** the ticks: per attachment; the first time, the attachments on the stage now (what the cards used to be) */
+  function layerTicks() {
+    if (!state.layerTicked) state.layerTicked = new Set(imageLayers(false, true).map((l) => `${l.skin}|${l.slot}|${l.name}`))
+    return state.layerTicked
+  }
+  const shownLayerIds = () => new Set(imageLayers(false, true).map((l) => `${l.skin}|${l.slot}|${l.name}`))
+  const tickedLayers = (withPaths) => { const T = layerTicks(); return attachmentLayers(withPaths).filter((l) => T.has(l.id)) }
 
   /** Several layers in one undo step; each step works on the project the last one left. */
   function batchEdit(layers, label, each, after) {
@@ -9783,62 +9818,65 @@
     if (kind === 'resize') { renderResizeDock(dock); return }
     const keep = dock.querySelector('.ld-grid') ? dock.querySelector('.ld-grid').scrollTop : 0
     dock.textContent = ''
-    const layers = imageLayers(false, kind === 'weights')
-    const U = state.unticked
-    const ticked = layers.filter((l) => !U.has(l.slot))
+    const layers = attachmentLayers(kind === 'weights')
+    const T = layerTicks()
+    const ticked = layers.filter((l) => T.has(l.id))
     const L0 = layerSel()
     dock.append(h('div', { class: 'ld-hd' },
       h('strong', { class: 'ld-title' }, kind === 'mesh' ? '智能蒙皮' : '智能权重'),
       h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${layers.length}`),
-      h('button', { class: 'tg', onclick: () => { U.clear(); renderLayerDock() } }, '全选'),
-      h('button', { class: 'tg', title: '全部取消勾选', onclick: () => { U.clear(); for (const l of layers) U.add(l.slot); renderLayerDock() } }, '清空'),
-      h('span', { class: 'ld-sep' }),
+      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「只看已使用」开着时只勾正在显示的）', onclick: () => { const sh = shownLayerIds(); for (const l of layers) if (!state.usedOnly || sh.has(l.id)) T.add(l.id); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { const sh = shownLayerIds(); for (const l of layers) if (!state.usedOnly || sh.has(l.id)) T.delete(l.id); renderLayerDock() } }, '清空'),
+      h('span', { class: 'ld-sep' }), ...treeTools(), h('span', { class: 'ld-sep' }),
       ...setupDockTools(kind),
       h('span', { class: 'sp' }),
       // × closes the cards and folds the 自动蒙皮 / 自动权重 panel on the left
       h('button', { class: 'xx', title: '关闭（左边的架设工具一起收起）', onclick: () => { state.leftClosedByUser = kind; state.leftOpen = null; renderLeft(); refresh() } }, '×')))
     const grid = h('div', { class: 'ld-grid' })
-    for (const l of layers) {
-      const c = h('canvas', { width: 32, height: 32 })
-      if (l.region) drawRegionThumb(c, l.region)
-      else if (l.path) {
-        // a path has no picture: its curve as the thumbnail
-        const g = c.getContext('2d')
-        g.strokeStyle = '#ff8a1f'; g.lineWidth = 2.2; g.lineCap = 'round'
-        g.beginPath(); g.moveTo(5, 25); g.bezierCurveTo(10, 4, 22, 28, 27, 7); g.stroke()
-      }
-      const on = !U.has(l.slot)
-      const count = kind === 'mesh' ? (l.mesh ? String(l.verts) : '') : (l.bones ? `${l.bones} 骨` : '')
-      const editBtn = kind === 'mesh'
-        ? h('button', { class: 'ld-btn', title: l.mesh ? '在画面里改这一层的网格' : '按默认密度生成这一层的网格，然后打开编辑', onclick: (e) => {
-            e.stopPropagation()
-            const L = { skin: l.skin, slot: l.slot, name: l.name }
-            if (l.mesh) enterMeshEdit({ kind: 'att', ...L })
-            else batchEdit([L], '自动蒙皮', meshOneLayer, () => enterMeshEdit({ kind: 'att', ...L }))
-          } }, '编辑')
-        : h('button', { class: 'ld-btn', title: l.bones ? '在画面里刷这一层的权重' : '先自动求解这一层的权重，然后打开权重编辑', onclick: (e) => {
-            e.stopPropagation()
-            const L = { skin: l.skin, slot: l.slot, name: l.name }
-            if (l.bones) enterWeightEdit(L)
-            else batchEdit([L], '自动权重', (j, x) => weighOneLayer(j, x), () => enterWeightEdit(L))
-          } }, '权重')
-      grid.append(h('div', { class: 'ld-card', 'data-on': L0 && L0.slot === l.slot ? '1' : null, 'data-tick': String(grid.childElementCount), title: l.slot,
-        onclick: (e) => { if (e.shiftKey) return; tickAnchors.set('layers:' + kind, { i: Number(e.currentTarget.dataset.tick), value: true }); select({ kind: 'att', skin: l.skin, slot: l.slot, name: l.name }, false, { noReveal: false }) },
-        // the card under the pointer lights its layer up on the stage, as hovering the layer does
-        onmouseenter: () => { state.hoverImg = l.slot }, onmouseleave: () => { if (state.hoverImg === l.slot) state.hoverImg = null } },
-        h('input', { type: 'checkbox', checked: on, title: '勾选 = 参与自动蒙皮 / 自动权重（两个面板是同一个勾选）；Shift 点选一段，按住拖动连选',
-          onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
-        c, h('span', { class: 'ld-n' }, l.slot), h('span', { class: 'ld-c' }, count), editBtn))
-    }
-    // the card picks its layer; the checkbox ticks, with Shift / drag runs as everywhere (tickGrid)
-    tickGrid(grid, 'layers:' + kind, {
+    // the tree is the pictures' folders: an attachment sits in its picture's folder, named by its own
+    // name (its slot's when two share it); a path has no picture and sits at the root
+    const dirOf = (l) => (l.picture && l.picture.includes('/') ? l.picture.slice(0, l.picture.lastIndexOf('/') + 1) : '')
+    const seen = new Map()
+    for (const l of layers) { const k = dirOf(l) + l.name; seen.set(k, (seen.get(k) || 0) + 1) }
+    const items = layers.map((l) => ({ ...l, name: dirOf(l) + (seen.get(dirOf(l) + l.name) > 1 ? `${l.name}（${l.slot}${l.skin !== 'default' ? ' · ' + l.skin : ''}）` : l.name), att: l.name, usedName: l.picture }))
+    const shown = shownLayerIds()
+    renderPictureTree(grid, 'layers:' + kind, items, {
       only: 'input[type=checkbox]',
-      count: () => layers.length,
-      get: (j) => !U.has(layers[j].slot),
-      set: (j, on) => { if (on) U.delete(layers[j].slot); else U.add(layers[j].slot) },
-      paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) cb.checked = on },
-      done: renderLayerDock,
+      used: (it) => shown.has(it.id),
+      isOn: (it) => T.has(it.id), setOn: (it, on) => { if (on) T.add(it.id); else T.delete(it.id) },
+      focus: L0 ? (items.find((it) => it.slot === L0.slot && it.att === L0.name && it.skin === L0.skin) || {}).name : null,
+      card: (l, j, on) => {
+        const c = h('canvas', { width: 32, height: 32 })
+        if (l.region) drawRegionThumb(c, l.region)
+        else if (l.path) {
+          // a path has no picture: its curve as the thumbnail
+          const g = c.getContext('2d')
+          g.strokeStyle = '#ff8a1f'; g.lineWidth = 2.2; g.lineCap = 'round'
+          g.beginPath(); g.moveTo(5, 25); g.bezierCurveTo(10, 4, 22, 28, 27, 7); g.stroke()
+        }
+        const L = { skin: l.skin, slot: l.slot, name: l.att }
+        const count = kind === 'mesh' ? (l.mesh ? `${l.verts} 顶点` : '图片') : (l.bones ? `${l.bones} 骨` : l.mesh ? '未绑定' : '图片')
+        const editBtn = kind === 'mesh'
+          ? h('button', { class: 'ld-btn', title: l.mesh ? '在画面里改这一层的网格' : '按默认密度生成这一层的网格，然后打开编辑', onclick: (e) => {
+              e.stopPropagation()
+              if (l.mesh) enterMeshEdit({ kind: 'att', ...L })
+              else batchEdit([L], '自动蒙皮', meshOneLayer, () => enterMeshEdit({ kind: 'att', ...L }))
+            } }, '编辑')
+          : h('button', { class: 'ld-btn', title: l.bones ? '在画面里刷这一层的权重' : '先自动求解这一层的权重，然后打开权重编辑', onclick: (e) => {
+              e.stopPropagation()
+              if (l.bones) enterWeightEdit(L)
+              else batchEdit([L], '自动权重', (j2, x) => weighOneLayer(j2, x), () => enterWeightEdit(L))
+            } }, '权重')
+        return h('div', { class: 'ld-card', 'data-on': L0 && L0.slot === l.slot && L0.name === l.att ? '1' : null, title: `${l.att}\n插槽 ${l.slot}${l.skin !== 'default' ? ' · 皮肤 ' + l.skin : ''}${l.picture && l.picture !== l.att ? '\n图片 ' + l.picture : ''}`,
+          onclick: (e) => { if (e.shiftKey) return; tickAnchors.set('layers:' + kind, { i: Number(e.currentTarget.dataset.tick), value: true }); select({ kind: 'att', ...L }, false, { noReveal: false }) },
+          // the card under the pointer lights its layer up on the stage, as hovering the layer does
+          onmouseenter: () => { state.hoverImg = l.slot }, onmouseleave: () => { if (state.hoverImg === l.slot) state.hoverImg = null } },
+          h('input', { type: 'checkbox', checked: on, title: '勾选 = 参与自动蒙皮 / 自动权重（两个面板是同一个勾选）；Shift 点选一段，按住拖动连选',
+            onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
+          // the tree's own label: the attachment's name, its slot added when two share it
+          c, h('span', { class: 'ld-nc' }, h('span', { class: 'ld-n' }, l.name.split('/').pop()), h('span', { class: 'ld-c' }, count)), editBtn)
+      },
     })
     dock.append(grid)
     grid.scrollTop = keep
@@ -9853,52 +9891,30 @@
     dock.dataset.last = now
   }
 
-  /**
-   * 素材缩放 lists every picture the attachments show (Dylan 2026-12-01: 理论上就是应该显示全部的，
-   * 也应该有根目录和子目录), in the folders of their names: folders first, then the pictures of the
-   * folder, a folder folds and its tick covers everything under it.
-   */
-  function resizePictureTree() {
-    const json = state.json, byName = new Map()
-    for (const sk of json.skins) for (const [slot, map] of Object.entries(sk.attachments || {})) for (const [key, a] of Object.entries(map || {})) {
+  /** 素材缩放: the picture tree; a picture the attachments use counts its uses (one not in the project yet cannot be shrunk) */
+  function resizeUses() {
+    const uses = new Map()
+    for (const sk of state.json.skins) for (const [slot, map] of Object.entries(sk.attachments || {})) for (const [key, a] of Object.entries(map || {})) {
       const type = a && (a.type || 'region')
       if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') continue
       const name = pictureOf(key, a)
-      const region = name && rt.atlas && rt.atlas.findRegion(name)
-      if (!region) continue
-      let it = byName.get(name)
-      if (!it) byName.set(name, it = { name, region, width: region.originalWidth || region.width, height: region.originalHeight || region.height, uses: 0, first: { skin: sk.name, slot, name: key } })
-      it.uses++
+      if (!uses.has(name)) uses.set(name, { n: 0, first: { skin: sk.name, slot, name: key } })
+      uses.get(name).n++
     }
-    const root = { path: '', name: '', dirs: new Map(), files: [] }
-    for (const it of byName.values()) {
-      const parts = it.name.split('/')
-      let node = root
-      for (let i = 0; i < parts.length - 1; i++) {
-        const path = parts.slice(0, i + 1).join('/')
-        if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { path, name: parts[i], dirs: new Map(), files: [] })
-        node = node.dirs.get(parts[i])
-      }
-      node.files.push(it)
-    }
-    const coll = new Intl.Collator('zh', { numeric: true })
-    const all = (node) => [...node.files, ...[...node.dirs.values()].flatMap(all)]
-    const sortNode = (node) => { node.files.sort((x, y) => coll.compare(x.name, y.name)); node.all = all(node); for (const d of node.dirs.values()) sortNode(d) }
-    sortNode(root)
-    return { root, count: byName.size }
+    return uses
   }
 
   function renderResizeDock(dock) {
     const keep = dock.querySelector('.ld-grid') ? dock.querySelector('.ld-grid').scrollTop : 0
     dock.textContent = ''
-    const { root, count } = resizePictureTree()
+    const items = projectPictures()
     const T = state.resizeTicked || (state.resizeTicked = new Set())
-    for (const n of [...T]) if (!root.all.some((it) => it.name === n)) T.delete(n)
-    const open = state.resizeOpen || (state.resizeOpen = new Set())
+    const regionOf = (it) => rt.atlas && rt.atlas.findRegion(it.name)
+    const usable = (it) => !!regionOf(it)
     const pct = RESIZE_RATIOS.includes(state.resizeRatio) ? state.resizeRatio : (state.resizeRatio = 50)
-    const ticked = root.all.filter((it) => T.has(it.name))
+    const ticked = (items || []).filter((it) => T.has(it.name) && usable(it))
     const go = setupDockAction('确认缩放', '勾选的图片按比例重新存成小图；用到它们的附件（所有皮肤）用自身缩放补回去，画面不变。可以撤销（Ctrl+Z），图片文件在保存工程时写入', async () => {
-      if (!ticked.length) throw new Error('先勾选要缩放的图片（画面下方的图片卡片）')
+      if (!ticked.length) throw new Error('先勾选要缩放的图片（画面下方的图片目录）')
       const busy = splitBusy('正在缩放素材…')
       try {
         const r = await resizePictures(ticked.map((it) => it.name), state.resizeRatio, (t) => busy.update(t))
@@ -9911,64 +9927,40 @@
     if (!ticked.length) go.disabled = true
     const L0 = layerSel()
     const picked = L0 ? pictureOf(L0.name, attOf(state.json, L0.skin, L0.slot, L0.name)) : null
-    // a picked layer opens the folders down to its picture
-    if (picked && dock.dataset.last !== picked) { const parts = picked.split('/'); for (let i = 1; i < parts.length; i++) open.add(parts.slice(0, i).join('/')) }
-    dock.append(h('div', { class: 'ld-hd' },
+    const head = h('div', { class: 'ld-hd' },
       h('strong', { class: 'ld-title' }, '素材缩放'),
       h('span', { class: 'ld-sep' }),
-      h('span', {}, `已选 ${ticked.length} / ${count}`),
-      h('button', { class: 'tg', onclick: () => { for (const it of root.all) T.add(it.name); renderLayerDock() } }, '全选'),
-      h('button', { class: 'tg', title: '全部取消勾选', onclick: () => { T.clear(); renderLayerDock() } }, '清空'),
-      h('span', { class: 'ld-sep' }),
+      h('span', {}, `已选 ${ticked.length} / ${(items || []).filter(usable).length}`),
+      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「只看已使用」开着时只勾正在显示的）', onclick: () => { for (const it of listedPictures(items)) if (usable(it)) T.add(it.name); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { for (const it of listedPictures(items)) T.delete(it.name); renderLayerDock() } }, '清空'),
+      h('span', { class: 'ld-sep' }), ...treeTools(), h('span', { class: 'ld-sep' }),
       h('label', { class: 'ld-f', title: '缩放后图片的像素尺寸是现在的多少' }, '比例',
         h('select', { class: 'ld-sel', 'data-resize-ratio': '1', onchange: (e) => { state.resizeRatio = Number(e.target.value); renderLayerDock() } },
           RESIZE_RATIOS.map((v) => h('option', { value: String(v), selected: v === pct }, v + '%')))),
       go,
       h('span', { class: 'sp' }),
-      h('button', { class: 'xx', title: '关闭（左边的架设工具一起收起）', onclick: () => { state.leftClosedByUser = 'resize'; state.leftOpen = null; renderLeft(); refresh() } }, '×')))
-    // the rows on show, in order: a folder row, then (open) its sub-folders and its pictures
-    const rows = []
-    const walk = (node, depth, up) => {
-      for (const d of [...node.dirs.values()]) {
-        const at = rows.length
-        rows.push({ dir: d, depth, up })
-        if (open.has(d.path)) walk(d, depth + 1, [...up, at])
-      }
-      for (const it of node.files) rows.push({ it, depth, up })
-    }
-    walk(root, 0, [])
-    const tickedOf = (row) => row.dir ? row.dir.all.every((it) => T.has(it.name)) : T.has(row.it.name)
+      h('button', { class: 'xx', title: '关闭（左边的架设工具一起收起）', onclick: () => { state.leftClosedByUser = 'resize'; state.leftOpen = null; renderLeft(); refresh() } }, '×'))
+    dock.append(head)
     const grid = h('div', { class: 'ld-grid' })
-    rows.forEach((row, j) => {
-      if (row.dir) {
-        const d = row.dir, n = d.all.filter((it) => T.has(it.name)).length
-        const cb = h('input', { type: 'checkbox', checked: n === d.all.length, title: '勾选 = 这个文件夹里的图片全部参与素材缩放', onclick: (e) => { e.stopPropagation(); e.preventDefault() } })
-        cb.indeterminate = n > 0 && n < d.all.length
-        grid.append(h('div', { class: 'ld-dir', 'data-tick': String(j), 'data-folder': d.path, style: `padding-left:${8 + row.depth * 18}px`, title: d.path },
-          h('button', { class: 'ld-fold', title: open.has(d.path) ? '收起' : '展开', html: open.has(d.path) ? ICON.down : ICON.right, onclick: (e) => { e.stopPropagation(); if (open.has(d.path)) open.delete(d.path); else open.add(d.path); renderLayerDock() } }),
-          cb, h('span', { class: 'ld-dico', html: ICON.folder }), h('span', { class: 'ld-n' }, d.name), h('span', { class: 'ld-c' }, `${n ? n + ' / ' : ''}${d.all.length} 张`)))
-        return
-      }
-      const it = row.it
-      const c = h('canvas', { width: 32, height: 32 })
-      drawRegionThumb(c, it.region)
-      const nw = Math.max(1, Math.round(it.width * pct / 100)), nh = Math.max(1, Math.round(it.height * pct / 100))
-      grid.append(h('div', { class: 'ld-card', 'data-on': picked === it.name ? '1' : null, 'data-tick': String(j), 'data-picture': it.name,
-        title: `${it.name}\n${it.width}×${it.height} 像素${it.uses > 1 ? `，${it.uses} 个附件用到` : ''}`,
-        onmouseenter: () => { state.hoverImg = it.first.slot }, onmouseleave: () => { if (state.hoverImg === it.first.slot) state.hoverImg = null } },
-        h('input', { type: 'checkbox', checked: T.has(it.name), title: '勾选 = 参与素材缩放；Shift 点选一段，按住拖动连选', onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
-        // name over size, so a frame's full name stays readable
-        c, h('span', { class: 'ld-nc' }, h('span', { class: 'ld-n' }, shortName(it.name)), h('span', { class: 'ld-c' }, T.has(it.name) ? `${it.width}×${it.height} → ${nw}×${nh}` : `${it.width}×${it.height}`))))
-    })
-    tickGrid(grid, 'layers:resize', {
-      count: () => rows.length,
-      get: (j) => tickedOf(rows[j]),
-      set: (j, on) => { for (const it of rows[j].dir ? rows[j].dir.all : [rows[j].it]) { if (on) T.add(it.name); else T.delete(it.name) } },
-      paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) { cb.checked = on; cb.indeterminate = false } },
-      // a row inside a folder the run covers follows its folder, not its own old tick
-      inside: (j, lo, hi) => rows[j].up.some((k) => k >= lo && k <= hi),
-      done: renderLayerDock,
-    })
+    if (!items) grid.append(h('div', { class: 'hint' }, '读取图片文件夹…'))
+    else {
+      const uses = resizeUses()
+      renderPictureTree(grid, 'layers:resize', items, {
+        isOn: (it) => T.has(it.name), setOn: (it, on) => { if (on) T.add(it.name); else T.delete(it.name) }, usable,
+        focus: picked && dock.dataset.last !== picked ? picked : null,
+        card: (it, j, on) => {
+          const r = regionOf(it), u = uses.get(it.name)
+          const w = r ? r.originalWidth || r.width : 0, hh = r ? r.originalHeight || r.height : 0
+          const nw = Math.max(1, Math.round(w * pct / 100)), nh = Math.max(1, Math.round(hh * pct / 100))
+          return h('div', { class: 'ld-card', 'data-on': picked === it.name ? '1' : null, 'data-picture': it.name, 'data-off': r ? null : '1',
+            title: `${it.name}${r ? `\n${w}×${hh} 像素` : '\n还没放进工程：用到它之后才能缩放'}${u && u.n > 1 ? `，${u.n} 个附件用到` : ''}`,
+            onmouseenter: () => { if (u) state.hoverImg = u.first.slot }, onmouseleave: () => { if (u && state.hoverImg === u.first.slot) state.hoverImg = null } },
+            h('input', { type: 'checkbox', checked: on && !!r, disabled: !r, title: '勾选 = 参与素材缩放；Shift 点选一段，按住拖动连选', onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
+            frameThumb(it),
+            h('span', { class: 'ld-nc' }, h('span', { class: 'ld-n' }, shortName(it.name)), h('span', { class: 'ld-c' }, !r ? '未使用' : on ? `${w}×${hh} → ${nw}×${nh}` : `${w}×${hh}`)))
+        },
+      })
+    }
     dock.append(grid)
     grid.scrollTop = keep
     const card = grid.querySelector('.ld-card[data-on="1"]')
@@ -10190,6 +10182,148 @@
     }, (r) => { const name = r && r.attachment; if (name && madeSlot) { state.sel = { kind: 'att', skin: 'default', slot: madeSlot, name }; revealInTree(state.sel) } })
   }
 
+  // ---------- 图片目录树: one picture tree for the stage-card tools (Dylan 2026-12-01)
+  //
+  // 素材缩放 / 智能蒙皮 / 智能权重 / 序列K帧 / 特效扫光 / 循环运动 show the same pictures the same
+  // way: every picture of the project's image folder (and of the atlas), in their folders, folders
+  // fold, a folder's tick covers all under it (half-ticked when partly), Shift / drag runs. On top,
+  // shared by all: 导入图片… (into the folder's root, like the 图片 node's), 只看已使用 (H) and 刷新.
+  // Each tool keeps its own row of settings, its card buttons and its action.
+  let pictureList = null, pictureListPending = null
+  const treeOpen = new Set() // open folders, shared by the six
+  /** every picture: the image folder's files (all folders down) and the atlas's; null while the first read runs */
+  function projectPictures() {
+    const key = frameRootKey() + '|' + state.atlasText.length + '|' + (state.pictureListGen || 0) + '|' + activeProject + '|' + (state.folderKey || '')
+    if (pictureList && pictureList.key === key) return pictureList.items
+    if (!pictureListPending || pictureListPending.key !== key) {
+      const p = { key }
+      pictureListPending = p
+      ;(async () => {
+        const out = new Map()
+        const walk = async (node, depth) => {
+          const l = await folderRead(node.list())
+          for (const f of l.files) { const name = folderPictureName(f); if (!out.has(name) && !INTERNAL_PICTURE.test(name.split('/').pop())) out.set(name, { name, rel: f.rel, file: f.file, region: f.region }) }
+          for (const d of l.dirs) if (depth < 12) await walk(d, depth + 1)
+        }
+        try { await walk(imageFolder(), 0) } catch { /* a folder that stopped answering: the atlas still lists */ }
+        for (const name of Attach.parseAtlas(state.atlasText).keys()) if (!out.has(name) && !INTERNAL_PICTURE.test(name.split('/').pop())) out.set(name, { name })
+        return [...out.values()]
+      })().then((items) => {
+        if (pictureListPending !== p) return
+        pictureListPending = null
+        pictureList = { key, items }
+        renderLayerDock()
+      })
+    }
+    // a re-read keeps the last list on show
+    return pictureList ? pictureList.items : null
+  }
+  /** the pictures on the stage now (the slots' current attachments) */
+  function usedPictureNames() {
+    const out = new Set()
+    if (rt.skeleton) for (const slot of rt.skeleton.slots) { const a = slot.getAttachment(); if (a && (a.path || a.name)) out.add(a.path || a.name) }
+    return out
+  }
+  /** the pictures the tree lists now (只看已使用 = the used ones only) */
+  function listedPictures(items) { if (!state.usedOnly) return items || []; const u = usedPictureNames(); return (items || []).filter((it) => u.has(it.name)) }
+  /** 刷新: the folder and the list read again */
+  function refreshPictureTree() {
+    state.pictureListGen = (state.pictureListGen || 0) + 1
+    const folder = state.imageFolder
+    if (folder && folder.live) refreshFolderPictures(state, folder).catch(() => 0).then(() => renderLayerDock())
+    else renderLayerDock()
+  }
+  /** 导入图片…: pictures (or a folder) into the image folder's root, in the project right away (the 图片 node's import) */
+  function importPicturesToTree(dir) {
+    const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true })
+    if (dir) input.webkitdirectory = true
+    input.onchange = async () => {
+      const before = snapshot()
+      try {
+        const names = await importIntoFolder(input.files, '')
+        if (!names.length) { status('没有可导入的图片（PNG / JPG / WebP）'); return }
+        ensureAtlas(); applyJson(state.json)
+        state.history.push(before); state.future = []
+        // the new pictures show: their folders open
+        for (const n of names) { const parts = n.split('/'); for (let i = 1; i < parts.length; i++) treeOpen.add(parts.slice(0, i).join('/')) }
+        state.pictureListGen = (state.pictureListGen || 0) + 1
+        status(`已导入 ${names.length} 张图片`, 'ok')
+        refresh()
+      } catch (e) { restore(before); status('导入图片失败：' + e.message, 'error') }
+    }
+    input.click()
+  }
+  /** 只看已使用 (H): only the pictures on the stage now; a view, the ticks stay */
+  function toggleUsedOnly() { state.usedOnly = !state.usedOnly; renderLayerDock(); status(state.usedOnly ? '只看已使用的图片（H 切换）' : '显示全部图片（H 切换）') }
+  const treeDockOpen = () => ['resize', 'mesh', 'weights', 'sequence', 'sweep', 'loop'].includes(state.leftOpen)
+  function treeTools() {
+    return [
+      h('button', { class: 'tg', title: '把电脑里的图片导进工程的图片文件夹（根目录），马上出现在下面的目录里', onclick: () => importPicturesToTree(false) }, '导入图片…'),
+      h('button', { class: 'tg', 'aria-pressed': String(!!state.usedOnly), 'data-used-only': '1', title: (state.usedOnly ? '开着：只显示画面里正在使用的图片' : '关着：显示全部图片') + '（快捷键 H 切换）；只影响显示，已勾的不变', onclick: toggleUsedOnly }, state.usedOnly ? '只看已使用 · 开' : '只看已使用'),
+      h('button', { class: 'tg', title: '重新读取图片文件夹（在电脑里加、删、改了图片之后）', onclick: refreshPictureTree }, '刷新'),
+    ]
+  }
+  /**
+   * The tree into `grid`: items [{ name, ... }], folders first then the pictures, sorted by name
+   * (frame numbers in order). `isOn(it)` / `setOn(it, on)` the ticks, `usable(it)` whether a picture
+   * can be ticked here, `card(it, j, on)` the picture's card (data-tick = j). Returns the pictures on show.
+   */
+  function renderPictureTree(grid, key, items, { isOn, setOn, usable = () => true, card, focus, only, used: usedOf, single }) {
+    const usedNames = state.usedOnly && !usedOf ? usedPictureNames() : null
+    const used = state.usedOnly ? (usedOf ? { has: (n) => usedOf(byName.get(n)) } : usedNames) : null
+    const byName = new Map(items.map((it) => [it.name, it]))
+    const coll = new Intl.Collator('zh', { numeric: true })
+    const root = { path: '', dirs: new Map(), files: [] }
+    for (const it of items) {
+      if (used && !used.has(it.name)) continue
+      const parts = it.name.split('/')
+      let node = root
+      for (let i = 0; i < parts.length - 1; i++) {
+        if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { path: parts.slice(0, i + 1).join('/'), name: parts[i], dirs: new Map(), files: [] })
+        node = node.dirs.get(parts[i])
+      }
+      node.files.push(it)
+    }
+    const all = (node) => [...node.files, ...[...node.dirs.values()].flatMap(all)]
+    const sortNode = (node) => { node.files.sort((x, y) => coll.compare(x.name, y.name)); node.all = all(node).filter(usable); for (const d of node.dirs.values()) sortNode(d) }
+    sortNode(root)
+    if (focus) { const parts = focus.split('/'); for (let i = 1; i < parts.length; i++) treeOpen.add(parts.slice(0, i).join('/')) }
+    const rows = []
+    const walk = (node, depth, up) => {
+      for (const d of [...node.dirs.values()].sort((x, y) => coll.compare(x.name, y.name))) {
+        const at = rows.length
+        rows.push({ dir: d, depth, up })
+        if (treeOpen.has(d.path)) walk(d, depth + 1, [...up, at])
+      }
+      for (const it of node.files) rows.push({ it, depth, up })
+    }
+    walk(root, 0, [])
+    const onOf = (row) => row.dir ? row.dir.all.length > 0 && row.dir.all.every(isOn) : isOn(row.it)
+    rows.forEach((row, j) => {
+      if (!row.dir) { const el = card(row.it, j, isOn(row.it)); el.setAttribute('data-tick', String(j)); grid.append(el); return }
+      const d = row.dir, n = d.all.filter(isOn).length, count = all(d).length
+      const cb = h('input', { type: 'checkbox', checked: n > 0 && n === d.all.length, disabled: !d.all.length || !!single, title: single ? '这里只选一张图' : '勾选 = 这个文件夹里的图片全部勾上', onclick: (e) => { e.stopPropagation(); e.preventDefault() } })
+      cb.indeterminate = n > 0 && n < d.all.length
+      const flip = () => { if (treeOpen.has(d.path)) treeOpen.delete(d.path); else treeOpen.add(d.path); renderLayerDock() }
+      grid.append(h('div', { class: 'ld-dir', 'data-tick': String(j), 'data-folder': d.path, style: `padding-left:${8 + row.depth * 18}px`, title: d.path,
+        // where the card's own click picks (only / single), the folder row's click folds it
+        onclick: only || single ? (e) => { if (!e.shiftKey && !e.target.closest('input')) flip() } : null },
+        h('button', { class: 'ld-fold', title: treeOpen.has(d.path) ? '收起' : '展开', html: treeOpen.has(d.path) ? ICON.down : ICON.right, onclick: (e) => { e.stopPropagation(); flip() } }),
+        cb, h('span', { class: 'ld-dico', html: ICON.folder }), h('span', { class: 'ld-n' }, d.name), h('span', { class: 'ld-c' }, `${n ? n + ' / ' : ''}${count} 张`)))
+    })
+    if (used && !rows.length) grid.append(h('div', { class: 'hint' }, '画面里没有正在显示的图片：按 H 或点「只看已使用」显示全部'))
+    if (!single) tickGrid(grid, key, {
+      only,
+      count: () => rows.length,
+      get: (j) => onOf(rows[j]),
+      set: (j, on) => { for (const it of rows[j].dir ? rows[j].dir.all : [rows[j].it]) if (usable(it)) setOn(it, on) },
+      paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) { cb.checked = on; cb.indeterminate = false } },
+      inside: (j, lo, hi) => rows[j].up.some((k) => k >= lo && k <= hi),
+      done: renderLayerDock,
+    })
+    return rows.filter((r) => r.it).map((r) => r.it)
+  }
+
   // ---------- 序列K帧 / 序列扫光 (动画工具): pictures as cards
   //
   // The cards hold pictures, not slots: the image folder's root by default (its pictures, no
@@ -10204,9 +10338,10 @@
   const frameRootKey = () => state.atlasText.length + '|' + (state.imageFolder ? 'folder' : 'atlas') + '|' + (state.imageFolderGen || 0)
   const frameUnticked = (kind) => state.frameUnticked[kind]
 
-  /** the pictures on the cards: the picked set, else the root folder's (while it loads: none) */
+  /** the pictures on the cards: the whole picture tree (Dylan 2026-12-01); null while it loads */
   function framePictures() {
-    if (state.frameSet) return state.frameSet
+    const all = projectPictures()
+    if (all) return all
     const key = frameRootKey()
     if (frameRoot && frameRoot.key === key) return frameRoot.files
     if (!frameRootPending || frameRootPending.key !== key) {
@@ -10223,16 +10358,17 @@
   }
   // 特效扫光 keeps the TICKED pictures and starts with none (user 2026-10-16: 每次进入不该全选，没选中图层就什么都不勾);
   // 序列K帧 keeps the unticked ones (a folder of frames is wanted whole)
-  const isTicked = (kind, name) => (kind === 'sweep' ? !!(state.sweepTicked && state.sweepTicked.has(name)) : !frameUnticked(kind).has(name))
-  function setTicked(kind, name, on) {
-    if (kind === 'sweep') { if (!state.sweepTicked) state.sweepTicked = new Set(); if (on) state.sweepTicked.add(name); else state.sweepTicked.delete(name) }
-    else if (on) frameUnticked(kind).delete(name)
-    else frameUnticked(kind).add(name)
-  }
+  // with the whole picture tree on the cards 序列K帧 starts empty too (a tree is not wanted all ticked)
+  const tickSet = (kind) => kind === 'sweep' ? (state.sweepTicked || (state.sweepTicked = new Set())) : (state.seqTicked || (state.seqTicked = new Set()))
+  const isTicked = (kind, name) => tickSet(kind).has(name)
+  function setTicked(kind, name, on) { if (on) tickSet(kind).add(name); else tickSet(kind).delete(name) }
   /** the cards now show `names` (null = the root folder): 序列K帧 ticks them all, 特效扫光 ticks `tick` (default none) */
   function frameCardsReset(kind, tick) {
     if (kind === 'sweep') state.sweepTicked = new Set(tick || [])
-    else frameUnticked(kind).clear()
+    else state.seqTicked = new Set(tick || [])
+    // the new pictures show: their folders open
+    for (const n of tick || []) { const parts = String(n).split('/'); for (let i = 1; i < parts.length; i++) treeOpen.add(parts.slice(0, i).join('/')) }
+    state.pictureListGen = (state.pictureListGen || 0) + 1
   }
   /** the picked layers' pictures (a slot → its setup picture, an attachment → its picture) */
   function pickedLayerImages() {
@@ -10248,7 +10384,12 @@
     return out
   }
   /** the pictures the tool writes: the ticked cards, in their order */
-  const frameFiles = (kind) => (framePictures() || []).filter((f) => isTicked(kind, f.name))
+  const frameFiles = (kind) => {
+    const coll = new Intl.Collator('zh', { numeric: true }), list = (framePictures() || []).filter((f) => isTicked(kind, f.name)), have = new Set(list.map((f) => f.name))
+    // pictures just made (the tree is still re-reading the folder) are in the atlas already
+    for (const n of tickSet(kind)) if (!have.has(n) && rt.atlas && rt.atlas.findRegion(n)) list.push({ name: n })
+    return list.sort((a, b) => coll.compare(a.name, b.name))
+  }
 
   function frameThumb(f) {
     const json = state.json, folder = state.imageFolder
@@ -10279,18 +10420,16 @@
     if (!bones.includes(state.frameBone)) state.frameBone = bones.includes('root') ? 'root' : bones[0] || ''
     const sel = h('select', { class: 'ld-sel', 'data-frame-bone': '1', title: '写入时勾选的图片挂到这根骨骼（已有插槽的位置不变，新图居中于骨骼）', onchange: (e) => { state.frameBone = e.target.value } },
       bones.map((b) => h('option', { value: b, selected: b === state.frameBone }, b)))
-    const title = kind === 'sequence' ? '序列K帧：从图片文件夹挑图' : '特效扫光：从图片文件夹挑图'
     const head = [
       h('strong', { class: 'ld-title' }, kind === 'sequence' ? '序列K帧' : '特效扫光'),
       h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${files.length}`),
-      h('button', { class: 'tg', onclick: () => { for (const f of files) setTicked(kind, f.name, true); renderLayerDock() } }, '全选'),
-      h('button', { class: 'tg', title: '全部取消勾选', onclick: () => { for (const f of files) setTicked(kind, f.name, false); renderLayerDock() } }, '清空'),
+      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「只看已使用」开着时只勾正在显示的）', onclick: () => { for (const f of listedPictures(files)) setTicked(kind, f.name, true); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { for (const f of listedPictures(files)) setTicked(kind, f.name, false); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }),
       h('label', { class: 'ld-f' }, '骨骼', sel),
       h('button', { class: 'tg', title: '在画面或工程树里点一根骨骼', onclick: () => startPick({ want: 'bone', text: '序列图片挂到哪根骨骼：点骨骼', done: (b) => { state.frameBone = b; renderLayerDock() } }) }, '点选'),
-      h('button', { class: 'tg', title: '打开工程的图片文件夹：进子文件夹后「添加所选」或「本文件夹全部」，卡片就换成那些图片；文件夹里没有的图可以用「导入图片 / 导入文件夹」加进来', onclick: () => openImagePicker(title, (names) => { state.frameSet = names.map((n) => ({ name: n })); frameCardsReset(kind, names); renderLayerDock() }, { multi: true }) }, '从文件夹添加…'),
-      state.frameSet ? h('button', { class: 'tg', title: '卡片回到根目录的图片', onclick: () => { state.frameSet = null; frameCardsReset(kind); renderLayerDock() } }, '根目录') : null,
+      h('span', { class: 'ld-sep' }), ...treeTools(),
       h('span', { class: 'ld-sep' }),
     ]
     let go = null
@@ -10320,22 +10459,19 @@
     dock.append(h('div', { class: 'ld-hd' }, ...head, h('span', { class: 'sp' }), ...[].concat(go),
       h('button', { class: 'xx', title: '关闭', onclick: () => { state.leftClosedByUser = kind; state.leftOpen = null; renderLeft(); refresh() } }, '×')))
     const grid = h('div', { class: 'ld-grid' })
-    let order = 0
-    files.forEach((f, i) => {
-      const on = isTicked(kind, f.name)
-      grid.append(h('div', { class: 'ld-card', title: f.name, 'data-tick': String(i) },
-        h('input', { type: 'checkbox', checked: on, title: '勾选 = 这张图是序列里的一帧（按顺序）；Shift 点选一段，按住拖动连选', onclick: (e) => e.preventDefault() }),
-        frameThumb(f), h('span', { class: 'ld-n' }, f.name.split('/').pop()), h('span', { class: 'ld-c' }, on ? `第 ${++order} 帧` : '')))
-    })
-    tickGrid(grid, 'frames:' + kind, {
-      count: () => files.length,
-      get: (j) => isTicked(kind, files[j].name),
-      set: (j, on) => setTicked(kind, files[j].name, on),
-      paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) cb.checked = on },
-      done: renderLayerDock,
+    // the frame numbers follow the ticked pictures' order (frameFiles)
+    const frameNo = new Map(frameFiles(kind).map((f, i) => [f.name, i + 1]))
+    if (pictures) renderPictureTree(grid, 'frames:' + kind, files, {
+      isOn: (f) => isTicked(kind, f.name), setOn: (f, on) => setTicked(kind, f.name, on),
+      card: (f, j, on) => {
+        const r = rt.atlas && rt.atlas.findRegion(f.name), w = r ? r.originalWidth || r.width : 0, hh = r ? r.originalHeight || r.height : 0
+        return h('div', { class: 'ld-card', title: f.name },
+          h('input', { type: 'checkbox', checked: on, title: '勾选 = 这张图是序列里的一帧（按顺序）；Shift 点选一段，按住拖动连选', onclick: (e) => e.preventDefault() }),
+          frameThumb(f), h('span', { class: 'ld-nc' }, h('span', { class: 'ld-n' }, f.name.split('/').pop()), h('span', { class: 'ld-c' }, on ? `第 ${frameNo.get(f.name)} 帧` : r ? `${w}×${hh}` : '')))
+      },
     })
     if (!pictures) grid.append(h('div', { class: 'hint' }, '读取图片文件夹…'))
-    else if (!files.length) grid.append(h('div', { class: 'hint' }, kind === 'sweep' ? '根目录里没有图片：用「从文件夹添加…」挑图（勾一张作底图点「生成特效」，或勾自己准备的序列图点「写入动画」）' : '根目录里没有图片：用「从文件夹添加…」挑图，或在弹框里「导入图片 / 导入文件夹」'))
+    else if (!files.length) grid.append(h('div', { class: 'hint' }, '工程里还没有图片：点「导入图片…」加进来'))
     dock.append(grid)
     grid.scrollTop = keep
   }
@@ -10383,8 +10519,7 @@
         pic ? h('span', { class: 'ld-sep' }) : null,
         h('label', { class: 'ld-f' }, '骨骼', sel),
         h('button', { class: 'tg', title: '在画面或工程树里点一根骨骼', onclick: () => startPick({ want: 'bone', text: '循环建在哪根骨骼下：点骨骼', done: (b) => { state.frameBone = b; renderLayerDock() } }) }, '点选'),
-        h('button', { class: 'tg', title: '打开工程的图片文件夹挑图（进子文件夹后「添加所选」）', onclick: () => openImagePicker('循环运动：从图片文件夹挑图', (names) => { state.frameSet = names.map((n) => ({ name: n })); state.loopPic = names[0] || null; renderLayerDock() }, { multi: true }) }, '从文件夹添加…'),
-        state.frameSet ? h('button', { class: 'tg', title: '卡片回到根目录的图片', onclick: () => { state.frameSet = null; renderLayerDock() } }, '根目录') : null,
+        h('span', { class: 'ld-sep' }), ...treeTools(),
         h('span', { class: 'ld-sep' }),
         num('rotate', '旋转', '°', { step: 1 }, '一份从 0 转到这个角度（负数 = 反向）；0 = 不转'),
         num('dx', '移动 X', null, { step: 1 }, '一份移动的距离（骨骼坐标）；0 = 不动'),
@@ -10399,15 +10534,18 @@
         h('button', { class: 'ld-go', title: '建骨骼和插槽，写入循环关键帧', onclick: writeLoop }, '写入动画'),
         h('button', { class: 'xx', title: '关闭', onclick: () => { state.leftClosedByUser = 'loop'; state.leftOpen = null; renderLeft(); refresh() } }, '×')))
     const grid = h('div', { class: 'ld-grid' })
-    for (const f of files) {
-      const on = f.name === pic
-      const choose = () => { state.loopPic = on ? null : f.name; renderLayerDock() }
-      grid.append(h('div', { class: 'ld-card', 'data-on': on ? '1' : null, title: f.name, onclick: choose },
-        h('input', { type: 'checkbox', checked: on, title: '用这张图做循环', onclick: (e) => { e.stopPropagation(); choose() } }),
-        frameThumb(f), h('span', { class: 'ld-n' }, f.name.split('/').pop()), h('span', { class: 'ld-c' }, on ? '循环' : '')))
-    }
+    if (pictures) renderPictureTree(grid, 'frames:loop', files, {
+      single: true, isOn: (f) => f.name === pic, setOn: () => {}, focus: pic,
+      card: (f, j, on) => {
+        const choose = () => { state.loopPic = on ? null : f.name; renderLayerDock() }
+        const r = rt.atlas && rt.atlas.findRegion(f.name), w = r ? r.originalWidth || r.width : 0, hh = r ? r.originalHeight || r.height : 0
+        return h('div', { class: 'ld-card', 'data-on': on ? '1' : null, title: f.name, onclick: choose },
+          h('input', { type: 'checkbox', checked: on, title: '用这张图做循环', onclick: (e) => { e.stopPropagation(); choose() } }),
+          frameThumb(f), h('span', { class: 'ld-nc' }, h('span', { class: 'ld-n' }, f.name.split('/').pop()), h('span', { class: 'ld-c' }, on ? '循环' : r ? `${w}×${hh}` : '')))
+      },
+    })
     if (!pictures) grid.append(h('div', { class: 'hint' }, '读取图片文件夹…'))
-    else if (!files.length) grid.append(h('div', { class: 'hint' }, '根目录里没有图片：用「从文件夹添加…」挑图，或在弹框里「导入图片 / 导入文件夹」'))
+    else if (!files.length) grid.append(h('div', { class: 'hint' }, '工程里还没有图片：点「导入图片…」加进来'))
     dock.append(grid)
     grid.scrollTop = keep
   }
@@ -14711,6 +14849,7 @@
       else if (k === 'b') setTool('pose')
       else if (k === 'p') setParentForSelection()
       else if (k === 'k') keyEdited()
+      else if (k === 'h' && treeDockOpen()) toggleUsedOnly()
     })
   }
 
@@ -16106,7 +16245,7 @@
         state.future = []
       } catch (e) { restore(before); throw new Error('序列帧进图片文件夹失败：' + e.message) }
       state.frameSet = names.map((n) => ({ name: n }))
-      frameCardsReset('sequence')
+      frameCardsReset('sequence', names)
       state.leftOpen = 'sequence'
       refresh()
       // 为这段特效新建的工程：直接写进动画，过来就能播
