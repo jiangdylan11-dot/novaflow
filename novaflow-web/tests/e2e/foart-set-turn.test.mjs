@@ -106,14 +106,15 @@ test('a failed model call or an unusable checklist starts nothing', async () => 
 
 test('several PSDs: one model call each, told what is already planned; one call failing does not lose the rest', async () => {
   const two = { width: 1512, height: 3276, layers: ['op 1', 'op 1/big', 'op 1/big/big_wz'].map((path) => ({ path, kind: path.split('/').length < 3 ? 'group' : 'layer', shown: true })) }
-  const replies = [REPLY.split('\n').slice(0, 2).join('\n'), new Error('本次回复未完成，已按实际用量结算。'), 'effect | symbol_remove | 重复的 | - | - | G again once 1: a pink burst\nsweep | title_sweep | 标题扫光 | 大奖2倍.psd | op 1/big/big_wz | -']
+  const replies = [REPLY.split('\n').slice(0, 2).join('\n'), new Error('本次回复未完成，已按实际用量结算。'), new Error('本次回复未完成，已按实际用量结算。'), 'effect | symbol_remove | 重复的 | - | - | G again once 1: a pink burst\nsweep | title_sweep | 标题扫光 | 大奖2倍.psd | op 1/big/big_wz | -']
   const { host, said, asked, progress } = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }, { name: '转场2倍.psd', psd: two }, { name: '大奖2倍.psd', psd: two }] })
   host.ask = async (text) => { asked.push(text); const reply = replies[asked.length - 1]; if (reply instanceof Error) throw reply; return reply }
   const turn = T.create(host)
   await turn.handle('按文档做全套动画特效')
-  assert.equal(asked.length, 3)
+  assert.equal(asked.length, 4)                                              // a call that fails is asked once more
+  assert.equal(asked[1], asked[2])
   assert.ok(asked[0].includes('这次只写用到「主介面2倍.psd」的项（共 3 个 PSD，这是第 1 个）') && asked[0].includes('icon/H1/H1') && !asked[0].includes('op 1/big/big_wz'))
-  assert.ok(asked[2].includes('已经排好的工程名，不要重复：symbol、symbol_remove') && asked[2].includes('不用 PSD 的通用项前面已经写过'))
+  assert.ok(asked[3].includes('已经排好的工程名，不要重复：symbol、symbol_remove') && asked[3].includes('不用 PSD 的通用项前面已经写过'))
   assert.deepEqual(progress.slice(0, 3), ['正在排清单（1 / 3）：主介面2倍.psd', '正在排清单（2 / 3）：转场2倍.psd', '正在排清单（3 / 3）：大奖2倍.psd'])
   // the repeated project is kept once; the PSD whose call failed is named
   assert.match(said.at(-1), /1\. 图标动作（图标动作）→ symbol\n2\. 图标消除（特效）→ symbol_remove[^\n]*\n3\. 标题扫光（扫光）→ title_sweep\n共 3 项/)
@@ -207,4 +208,20 @@ test('the makers get pickEffect() (a pick between two candidates by eye) and no 
   assert.ok(picks[0][0].includes('没有大面积曝光发白'))
   host.ask = async () => '候选 1 更好'; assert.equal(await given.pickEffect(['a', 'b'], 'x'), 0)
   host.ask = async () => { throw new Error('这条线路现在不能看图') }; assert.equal(await given.pickEffect(['a', 'b'], 'x'), 0)
+})
+
+// 2026-12-01: looking at the checklist the user said 「角色这次就别做了。我就想看下全套特效做的效果」
+test('with the checklist ready, "no characters" or "effects only" drops those items and asks again', async () => {
+  const { host, said } = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }] })
+  host.ask = async () => REPLY
+  const turn = T.create(host)
+  await turn.handle('按文档做全套动画特效')
+  const before = said.at(-1)
+  assert.equal(await turn.handle('角色这次就别做了'), true)
+  assert.equal(turn.stage(), 'ready')
+  assert.ok(!/（角色动作）/.test(said.at(-1)) && /要现在开始吗？/.test(said.at(-1)) && /角色这次不做/.test(said.at(-1)))
+  assert.ok(/0 段角色视频/.test(said.at(-1)))
+  if (/（角色动作）/.test(before)) assert.ok(/去掉了 [1-9]/.test(said.at(-1)))
+  assert.equal(await turn.handle('只做特效'), true)
+  assert.ok(!/（图标动作）|（场景）/.test(said.at(-1)))
 })

@@ -10,6 +10,8 @@
   'use strict'
   const WANTS = /(?:整套|全套|一整套|全部|所有)[^。！？\n]{0,14}(?:动画|动效|特效)|按(?:这份|这个)?(?:美术)?(?:需求)?(?:文档|策划案)[^。！？\n]{0,12}(?:做|制作|出|生成)/
   const GO = /^(?:好的?|可以|行|嗯|是的?|对|确认|开始|开工|做吧|开始吧|开始做|就这样|没问题|ok)[。.!！\s]*$/i
+  const NO_CHARACTER = /(?:不做|别做|不要|不用做?|跳过|先不做?|去掉)[^。！？\n]{0,6}(?:角色|人物)|(?:角色|人物)[^。！？\n]{0,10}(?:不做|别做|不要|不用|跳过|先不做?|去掉)/
+  const ONLY_EFFECTS = /只(?:做|要|跑|看)[^。！？\n]{0,6}特效/
   const STOP = /^(?:不做了?|取消|算了|先不做|停|不用了)[。.!！\s]*$/
   const extOf = (name) => (String(name || '').toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || ''
   const baseOf = (name) => String(name || '').replace(/\.[^.]+$/, '')
@@ -76,7 +78,10 @@
         if (psds.length > 1) host.progress?.('正在排清单（' + (index + 1) + ' / ' + psds.length + '）：' + one.name)
         const request = P().planRequest({ request: job.request, doc: docText, reference, scale, part, theme: job.theme, psds: [{ name: one.name, doc: one.psd, width: one.psd.width, height: one.psd.height }] })
         try {
-          const got = P().parsePlanText(await host.ask(request))
+          // 在线模型偶尔一次不返回（正式站实测：五个 PSD 里两个「这次没有返回结果，本次未扣费」，大奖弹窗和免费界面整块没排上）：再问一次
+          let reply
+          try { reply = await host.ask(request) } catch (error) { if (!job) throw error; reply = await host.ask(request) }
+          const got = P().parsePlanText(reply)
           for (const item of got.items) if (!parsed.items.some((had) => had.project === item.project)) parsed.items.push({ ...item, id: 'item' + (parsed.items.length + 1) })
           parsed.skipped.push(...got.skipped)
         } catch (error) { errors.push(one.name + '：' + String(error?.message || error)) }
@@ -180,6 +185,18 @@
       if (job?.stage === 'ready') {
         if (GO.test(text)) { host.user(text); return runAll() }
         if (STOP.test(text)) { host.user(text); return finish('好，这套先不做。') }
+        // 清单排好后先去掉一部分再做（用户 2026-12-01 对着清单说：「角色这次就别做了。我就想看下全套特效做的效果」）
+        const noCharacter = NO_CHARACTER.test(text), onlyEffects = ONLY_EFFECTS.test(text)
+        if (noCharacter || onlyEffects) {
+          host.user(text)
+          const before = job.items.length
+          job.items = job.items.filter((item) => item.kind !== 'character' && (!onlyEffects || ['effect', 'sweep', 'popup', 'transition'].includes(item.kind)))
+            .map((item) => ({ ...item, actions: [] }))                         // 弹窗、转场里的角色不动，其余照做
+          if (!job.items.length) return finish('去掉之后清单里没有要做的了，这套先不做。')
+          host.say('好，' + (onlyEffects ? '这次只做特效、扫光和弹窗，角色不动' : '角色这次不做，弹窗里的角色也不动') + '，去掉了 ' + (before - job.items.length) + ' 项。\n' +
+            P().describePlan({ items: job.items, problems: [] }, job.scale) + '\n要现在开始吗？')
+          return true
+        }
         job = null          // anything else is a new request: back to 桃子
         return null
       }
