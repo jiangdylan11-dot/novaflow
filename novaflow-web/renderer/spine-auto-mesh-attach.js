@@ -325,6 +325,54 @@
     return changed
   }
 
+  /**
+   * 素材缩放: straight-alpha RGBA shrunk to nw × nh by area averaging (each new pixel is the
+   * coverage-weighted mean of the old pixels under it), colour weighted by alpha so transparent
+   * pixels never bleed a dark or stray rim into the edge. Separable: rows first, then columns.
+   */
+  function resampleArea(src, w, h, nw, nh) {
+    nw = Math.max(1, Math.round(nw)); nh = Math.max(1, Math.round(nh))
+    const spans = (n, m) => {
+      const out = [], f = n / m
+      for (let i = 0; i < m; i++) {
+        const a = i * f, b = Math.min(n, (i + 1) * f), parts = []
+        for (let k = Math.floor(a); k < b; k++) { const wt = Math.min(b, k + 1) - Math.max(a, k); if (wt > 1e-9) parts.push(k, wt) }
+        out.push(parts)
+      }
+      return out
+    }
+    const xs = spans(w, nw), ys = spans(h, nh)
+    // premultiplied floats, rows shrunk: h × nw
+    const mid = new Float32Array(h * nw * 4)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < nw; x++) {
+        const parts = xs[x]
+        let r = 0, g = 0, bl = 0, al = 0, tw = 0
+        for (let k = 0; k < parts.length; k += 2) {
+          const i = (y * w + parts[k]) * 4, wt = parts[k + 1], av = src[i + 3] * wt
+          r += src[i] * av; g += src[i + 1] * av; bl += src[i + 2] * av; al += av; tw += wt
+        }
+        const o = (y * nw + x) * 4
+        mid[o] = r / tw; mid[o + 1] = g / tw; mid[o + 2] = bl / tw; mid[o + 3] = al / tw
+      }
+    }
+    const out = new Uint8ClampedArray(nw * nh * 4)
+    for (let y = 0; y < nh; y++) {
+      const parts = ys[y]
+      for (let x = 0; x < nw; x++) {
+        let r = 0, g = 0, bl = 0, al = 0, tw = 0
+        for (let k = 0; k < parts.length; k += 2) {
+          const i = (parts[k] * nw + x) * 4, wt = parts[k + 1]
+          r += mid[i] * wt; g += mid[i + 1] * wt; bl += mid[i + 2] * wt; al += mid[i + 3] * wt; tw += wt
+        }
+        const o = (y * nw + x) * 4, a = al / tw
+        if (a > 0) { out[o] = Math.round(r / tw / a); out[o + 1] = Math.round(g / tw / a); out[o + 2] = Math.round(bl / tw / a) }
+        out[o + 3] = Math.round(a)
+      }
+    }
+    return out
+  }
+
   /** True when a skeleton JSON looks like a PhotoshopToSpine export. */
   function looksLikePhotoshopExport(skeleton) {
     if (!skeleton || typeof skeleton !== 'object') return false
@@ -334,5 +382,5 @@
     return onlyRoot && !!skeleton.skins
   }
 
-  return { applyMeshes, meshAttachment, normalizeToSpine38, parseAtlas, retargetTrimmed, stripMeshes, hullEdges, imageKey, synthesizeAtlas, replacementFrame, looksLikePhotoshopExport }
+  return { applyMeshes, meshAttachment, normalizeToSpine38, parseAtlas, retargetTrimmed, stripMeshes, hullEdges, imageKey, synthesizeAtlas, resampleArea, replacementFrame, looksLikePhotoshopExport }
 })

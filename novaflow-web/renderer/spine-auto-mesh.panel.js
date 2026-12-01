@@ -50,6 +50,7 @@
   const BONES_PANEL_ID = 'bone-rigging'
   const BMARK = 'data-novaflow-bones-panel'
   const BTITLE = '骨架生成'
+  const RTITLE = '素材缩放'
 
   const state = {
     density: 22,
@@ -89,6 +90,7 @@
   state.open = false
   state.openWeights = false
   state.openBones = false
+  state.openResize = false
 
   /** alpha at or below this is background, same floor the mesh builder uses */
   const ALPHA_FLOOR = 8
@@ -4242,6 +4244,13 @@
       setOpen: (v) => { state.open = v; if (editorOn()) { window.NovaFlowSkeletonEditor.setPanel('mesh', v); return } placeLayerDock() }
     }
   }
+  /** 素材缩放 (Dylan 2026-12-01): its picture cards and ratio live in the editor's stage card only */
+  function resizeSpec() {
+    return {
+      isOpen: () => state.openResize,
+      setOpen: (v) => { state.openResize = v; if (editorOn()) window.NovaFlowSkeletonEditor.setPanel('resize', v) }
+    }
+  }
   function weightsSpec() {
     return {
       id: WEIGHTS_PANEL_ID, mark: WMARK, title: WTITLE, icon: 'fas fa-project-diagram', body: buildWeightsBody,
@@ -4257,9 +4266,9 @@
   // editor's layer dock), one tool open at a time, 动画工具 included.
   const SETUP_PANEL_ID = 'bone-setup-tools'
   const SMARK = 'data-novaflow-setup-tools-panel'
-  const SETUP_TOOLS = [['bones', BTITLE], ['mesh', TITLE], ['weights', WTITLE]]
+  const SETUP_TOOLS = [['bones', BTITLE], ['mesh', TITLE], ['weights', WTITLE], ['resize', RTITLE]]
   let setupSpecs = null
-  const specsOf = () => setupSpecs || (setupSpecs = { bones: bonesSpec(), mesh: meshSpec(), weights: weightsSpec() })
+  const specsOf = () => setupSpecs || (setupSpecs = { bones: bonesSpec(), mesh: meshSpec(), weights: weightsSpec(), resize: resizeSpec() })
   /** the open tool of 架设工具 (bones / mesh / weights), or null */
   const openSetupTool = () => { const S = specsOf(); for (const [k] of SETUP_TOOLS) if (S[k].isOpen()) return k; return null }
 
@@ -4272,7 +4281,7 @@
   function syncSetupOnlyPanels() {
     const anim = animModeOn()
     const S = specsOf()
-    if (anim) for (const k of ['bones', 'mesh']) if (S[k].isOpen()) S[k].setOpen(false)
+    if (anim) for (const k of ['bones', 'mesh', 'resize']) if (S[k].isOpen()) S[k].setOpen(false)
     syncSetupPanel()
   }
   /** the rows show what is open, and which tools 动画 mode leaves out */

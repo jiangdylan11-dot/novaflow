@@ -33,6 +33,7 @@ const SUITES = [
   { name: 'skeleton-stage-webgl-loss', file: 'e2e/skeleton-stage-webgl-loss.test.mjs', needs: [], timeoutMs: 90000 },
   { name: 'auto-pose-figure', file: 'e2e/auto-pose-figure.test.cjs', needs: [], timeoutMs: 60000 },
   { name: 'spine-version-convert', file: 'e2e/spine-version-convert.test.cjs', needs: [], timeoutMs: 120000 },
+  { name: 'spine-picture-resize', file: 'e2e/spine-picture-resize.test.cjs', needs: [], timeoutMs: 60000 },
   { name: 'ribbon-uniform-wave', file: 'e2e/ribbon-uniform-wave.test.mjs', needs: [], timeoutMs: 60000 },
   { name: 'runtime-launcher', file: 'e2e/runtime-launcher.test.mjs', needs: [], timeoutMs: 60000 },
   { name: 'tunnel-address', file: 'e2e/tunnel-address.test.mjs', needs: [], timeoutMs: 60000 },

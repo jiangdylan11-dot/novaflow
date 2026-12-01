@@ -887,6 +887,14 @@
       // (user 2026-11-17: Ctrl+S 要等 10 多秒 - three disk calls per picture on every save)
       const existsAt = async (rel) => { try { return onDisk.has(lower(projectPath(rel).join('/'))) } catch { return false } }
       let exists = await existsAt(path)
+      // 素材缩放: the picture shrunk in the editor goes over its own file; pages still holding the
+      // file's old pixels (an undo brings them back) are written in their turn when shown again
+      if (exists && source && current && current.pendingWrite) {
+        if (!await folder.write(path, await projectImageBlob(current))) throw new Error(`图片目录「${folder.name}」没有写入权限，无法保存缩放后的图片「${path}」`)
+        s.images = new Map(s.images)
+        for (const [key, im] of s.images) if (im !== current && im.sourceFolder === folder && im.sourcePath === path && !im.pendingWrite) s.images.set(key, { ...im, pendingWrite: true })
+        s.images.set(lower(fileName), { ...current, pendingWrite: false })
+      }
       if (generated) {
         const original = path, dot = original.lastIndexOf('.')
         for (let n = 2; exists; n++) { path = original.slice(0, dot) + '_' + n + original.slice(dot); exists = await existsAt(path) }
@@ -3495,7 +3503,7 @@
         for (const name of aliases.get(f.rel) || [folderPictureName(f)]) {
           if (!wanted.has(name)) continue
           const old = regions.get(name), loaded = old && target.images.get(lower(old.page))
-          if (loaded && loaded.sessionGenerated) continue
+          if (loaded && (loaded.sessionGenerated || loaded.pendingWrite)) continue
           const ref = folder.recordedPaths && (target.projectImageRefs || []).find((r) => old && lower(r.fileName) === lower(old.page))
           if (ref && lower(f.rel) !== lower(ref.path || ref.fileName)) continue
           if (loaded && loaded.sourceFolder === folder && loaded.sourcePath && loaded.sourcePath !== f.rel) continue
@@ -4288,6 +4296,105 @@
     const sk = state.json.skins.find((s) => s.name === skin)
     if (sk && (sk.attachments[slot] || {})[name]) return swapImage({ kind: 'att', skin, slot, name }, image)
     edit(`已给「${name}」放图：${image}`, (j) => Ops.fillPlaceholder(j, skin, slot, name, { path: image, ...(regionSize(image) || {}) }))
+  }
+
+  // ---------- 素材缩放 (架设工具)
+  //
+  // Dylan 2026-12-01: a picture is stored smaller and nothing on the stage changes. No parent bone
+  // and no mesh: a region takes the new pixel size and its own scale makes up the rest
+  // (Ops.resizeAttachmentPictures); a mesh keeps its vertices and UVs. Every attachment in every
+  // skin that shows the picture goes together, one undo step. A PNG from the image folder is
+  // written over its own file on the next save; any other becomes a picture of the project.
+  const RESIZE_RATIOS = [90, 80, 75, 70, 60, 50, 40, 33, 25, 20]
+
+  /** a picture alone on its page, the page being the whole file */
+  function singlePictureOf(regions, name) {
+    const r = regions.get(name)
+    if (!r) return null
+    const onPage = [...regions.values()].filter((x) => x.page === r.page)
+    return onPage.length === 1 && !r.rotate && !r.x && !r.y && r.w === r.origW && r.h === r.origH ? r : null
+  }
+
+  /**
+   * What one 素材缩放 covers: the picked pictures, every frame of a 4.x sequence one of them
+   * belongs to, and every other picture name read from the same file (one file, one size).
+   */
+  function resizeScope(names) {
+    const SV = window.NovaFlowSpineVersion
+    const stash = SV && state.json && state.json[SV.STASH]
+    const regions = Attach.parseAtlas(state.atlasText)
+    const out = new Set(names)
+    for (let pass = 0; pass < 3; pass++) {
+      for (const seq of Object.values((stash && stash.sequences) || {})) {
+        const frames = sequenceFrameNames(seq)
+        if (frames.some((f) => out.has(f))) for (const f of frames) out.add(f)
+      }
+      const files = new Set()
+      for (const n of out) {
+        const r = singlePictureOf(regions, n), im = r && state.images.get(lower(r.page))
+        if (im && im.sourceFolder && im.sourcePath) files.add(im.sourcePath)
+      }
+      if (files.size) for (const n of regions.keys()) {
+        const r = singlePictureOf(regions, n), im = r && state.images.get(lower(r.page))
+        if (im && im.sourcePath && files.has(im.sourcePath)) out.add(n)
+      }
+    }
+    return [...out].filter((n) => regions.has(n))
+  }
+
+  /**
+   * 素材缩放: the pictures stored at `percent` % of their pixel size (area-averaged). Resolves
+   * { pictures, regions, meshes, skipped, text }. `onStep(text)` hears each picture.
+   */
+  async function resizePictures(names, percent, onStep) {
+    if (!state.json) throw new Error('先在「工程管理」里新建或导入工程')
+    const ratio = Number(percent) / 100
+    if (!(ratio > 0 && ratio < 1)) throw new Error('缩放比例要在 1% 到 99% 之间')
+    if (state.mode !== 'setup') throw new Error('在「设置」模式下用')
+    const picks = [...new Set(names || [])]
+    if (!picks.length) throw new Error('先勾选要缩放的图片（画面下方的图片卡片）')
+    const json0 = state.json, atlas0 = state.atlasText
+    const regions = Attach.parseAtlas(state.atlasText)
+    const scope = resizeScope(picks)
+    const A = window.NovaFlowSequenceAtlas
+    const sizes = new Map(), pages = [], skipped = []
+    const taken = new Set([...state.images.keys(), ...[...regions.values()].map((r) => lower(r.page))])
+    let k = 1
+    for (const [i, name] of scope.entries()) {
+      if (onStep) onStep(`缩放图片 ${i + 1} / ${scope.length}：${shortName(name)}`)
+      await new Promise((r) => setTimeout(r, 0))
+      const px = await imageRgba(name)
+      if (!px) { skipped.push(name); continue }
+      const nw = Math.max(1, Math.round(px.width * ratio)), nh = Math.max(1, Math.round(px.height * ratio))
+      if (nw === px.width && nh === px.height) { skipped.push(name); continue }
+      const rgba = Attach.resampleArea(px.rgba, px.width, px.height, nw, nh)
+      const blob = new Blob([await A.encodePng(rgba, nw, nh, false)], { type: 'image/png' })
+      const single = singlePictureOf(regions, name), from = single && state.images.get(lower(single.page))
+      // a PNG of the image folder is the picture itself: the save writes over it
+      const file = from && from.sourceFolder && from.sourcePath && /\.png$/i.test(from.sourcePath) ? from : null
+      let fileName
+      do { fileName = `__foart_resize_${k++}/${name}.png` } while (taken.has(lower(fileName)))
+      taken.add(lower(fileName))
+      pages.push({ name, fileName, width: nw, height: nh, blob, img: await imageFromBlob(blob),
+        ...(file ? { sourceFolder: file.sourceFolder, sourcePath: file.sourcePath, pendingWrite: true } : { sessionGenerated: true }) })
+      sizes.set(name, { ow: px.width, oh: px.height, nw, nh })
+    }
+    if (!pages.length) throw new Error('没有能缩放的图片' + (skipped.length ? `（${skipped.map(shortName).join('、')} 读不到或已经太小）` : ''))
+    if (state.json !== json0 || state.atlasText !== atlas0) throw new Error('缩放时工程有了改动，请重新缩放')
+    const label = (r) => `素材缩放完成 · ${pages.length} 张图缩到 ${Math.round(ratio * 100)}% · ${r.regions + r.meshes} 个附件，画面不变` + (skipped.length ? `（${skipped.length} 张没缩放）` : '')
+    const res = edit(label, () => {
+      state.images = new Map(state.images)
+      for (const p of pages) {
+        const { name, width, height, ...im } = p
+        state.images.set(lower(p.fileName), { ...im, pma: false })
+      }
+      state.atlasText = withoutAtlasPictures(state.atlasText, new Set(pages.map((p) => p.name))).replace(/\s+$/, '') + '\n\n' + Attach.synthesizeAtlas(pages) + '\n'
+      state.atlasChanged = true; rt.atlasKey = null
+      frameThumbs.clear()
+      return Ops.resizeAttachmentPictures(state.json, sizes)
+    })
+    if (!res) throw new Error('素材缩放没有完成')
+    return { pictures: pages.length, regions: res.regions, meshes: res.meshes, skipped, text: label(res) }
   }
 
   function drawRegionThumb(canvas, r) {
@@ -9664,11 +9771,12 @@
   function renderLayerDock() {
     const dock = $('#layerDock')
     const frameTool = state.leftOpen === 'sequence' || state.leftOpen === 'sweep' || state.leftOpen === 'loop'
-    const kind = state.leftOpen === 'mesh' || state.leftOpen === 'weights' || frameTool ? state.leftOpen : null
+    const kind = state.leftOpen === 'mesh' || state.leftOpen === 'weights' || state.leftOpen === 'resize' || frameTool ? state.leftOpen : null
     const show = !!(kind && state.json && (frameTool ? animOn() : (state.mode === 'setup' || kind === 'weights')) && !state.meshEdit && !state.weightEdit)
     dock.hidden = !show
     if (!show) return
     if (frameTool) { if (kind === 'loop') renderLoopDock(dock); else renderFrameDock(dock, kind); return }
+    if (kind === 'resize') { renderResizeDock(dock); return }
     const keep = dock.querySelector('.ld-grid') ? dock.querySelector('.ld-grid').scrollTop : 0
     dock.textContent = ''
     const layers = imageLayers(false, kind === 'weights')
@@ -9739,6 +9847,112 @@
       else if (r.bottom > g.bottom) grid.scrollTop += r.bottom - g.bottom + 4
     }
     dock.dataset.last = now
+  }
+
+  /**
+   * 素材缩放's cards: one per picture the attachments show (top layer first), its pixel size now →
+   * after. A card picks a layer showing it; the checkbox ticks (Shift / drag runs, as everywhere).
+   */
+  function resizePictureList() {
+    const json = state.json, out = []
+    const SV = window.NovaFlowSpineVersion
+    const stash = SV && json[SV.STASH]
+    const byName = new Map()
+    const add = (skin, slot, key, a) => {
+      const type = a && (a.type || 'region')
+      if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') return
+      const name = pictureOf(key, a)
+      const region = name && rt.atlas && rt.atlas.findRegion(name)
+      if (!region) return
+      const seq = stash && stash.sequences && stash.sequences[`${skin}/${slot}/${key}`]
+      let item = byName.get(name)
+      if (!item) {
+        item = { name, region, width: region.originalWidth || region.width, height: region.originalHeight || region.height, uses: 0, first: { skin, slot, name: key }, frames: 0 }
+        byName.set(name, item)
+        out.push(item)
+      }
+      if (seq) item.frames = sequenceFrameNames(seq).length
+      item.uses++
+    }
+    const top = rt.skeleton ? rt.skeleton.drawOrder.slice().reverse().map((s) => s.data.name) : (json.slots || []).map((s) => s.name)
+    for (const slot of top) for (const sk of json.skins) for (const [key, a] of Object.entries((sk.attachments || {})[slot] || {})) add(sk.name, slot, key, a)
+    return out
+  }
+
+  function renderResizeDock(dock) {
+    const keep = dock.querySelector('.ld-grid') ? dock.querySelector('.ld-grid').scrollTop : 0
+    dock.textContent = ''
+    const items = resizePictureList()
+    const T = state.resizeTicked || (state.resizeTicked = new Set())
+    for (const n of [...T]) if (!items.some((it) => it.name === n)) T.delete(n)
+    const pct = RESIZE_RATIOS.includes(state.resizeRatio) ? state.resizeRatio : (state.resizeRatio = 50)
+    const ticked = items.filter((it) => T.has(it.name))
+    const go = setupDockAction('确认缩放', '勾选的图片按比例重新存成小图；用到它们的附件（所有皮肤）用自身缩放补回去，画面不变。可以撤销（Ctrl+Z），图片文件在保存工程时写入', async () => {
+      if (!ticked.length) throw new Error('先勾选要缩放的图片（画面下方的图片卡片）')
+      const busy = splitBusy('正在缩放素材…')
+      try {
+        const r = await resizePictures(ticked.map((it) => it.name), state.resizeRatio, (t) => busy.update(t))
+        // done: the ticks go, so a second click does not shrink the same pictures again
+        T.clear(); renderLayerDock()
+        return r.text
+      } finally { busy.end() }
+    })
+    go.setAttribute('data-resize-go', '1')
+    if (!ticked.length) go.disabled = true
+    const L0 = layerSel()
+    const picked = L0 ? pictureOf(L0.name, attOf(state.json, L0.skin, L0.slot, L0.name)) : null
+    dock.append(h('div', { class: 'ld-hd' },
+      h('strong', { class: 'ld-title' }, '素材缩放'),
+      h('span', { class: 'ld-sep' }),
+      h('span', {}, `已选 ${ticked.length} / ${items.length}`),
+      h('button', { class: 'tg', onclick: () => { for (const it of items) T.add(it.name); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '全部取消勾选', onclick: () => { T.clear(); renderLayerDock() } }, '清空'),
+      h('span', { class: 'ld-sep' }),
+      h('label', { class: 'ld-f', title: '缩放后图片的像素尺寸是现在的多少' }, '比例',
+        h('select', { class: 'ld-sel', 'data-resize-ratio': '1', onchange: (e) => { state.resizeRatio = Number(e.target.value); renderLayerDock() } },
+          RESIZE_RATIOS.map((v) => h('option', { value: String(v), selected: v === pct }, v + '%')))),
+      go,
+      h('span', { class: 'sp' }),
+      h('button', { class: 'xx', title: '关闭（左边的架设工具一起收起）', onclick: () => { state.leftClosedByUser = 'resize'; state.leftOpen = null; renderLeft(); refresh() } }, '×')))
+    const grid = h('div', { class: 'ld-grid' })
+    items.forEach((it, j) => {
+      const c = h('canvas', { width: 32, height: 32 })
+      drawRegionThumb(c, it.region)
+      const nw = Math.max(1, Math.round(it.width * pct / 100)), nh = Math.max(1, Math.round(it.height * pct / 100))
+      // short, so the name keeps its room: the size now, or where a ticked one goes
+      const note = T.has(it.name) ? `→ ${nw}×${nh}` : `${it.width}×${it.height}`
+      grid.append(h('div', { class: 'ld-card', 'data-on': picked === it.name ? '1' : null, 'data-tick': String(j), 'data-picture': it.name,
+        title: `${it.name}\n${it.width}×${it.height} 像素${it.uses > 1 ? `，${it.uses} 个附件用到` : ''}${it.frames ? `，序列 ${it.frames} 帧一起缩放` : ''}`,
+        onclick: () => select({ kind: 'att', ...it.first }, false, { noReveal: false }),
+        onmouseenter: () => { state.hoverImg = it.first.slot }, onmouseleave: () => { if (state.hoverImg === it.first.slot) state.hoverImg = null } },
+        h('input', { type: 'checkbox', checked: T.has(it.name), title: '勾选 = 参与素材缩放；Shift 点选一段，按住拖动连选', onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
+        c, h('span', { class: 'ld-n' }, shortName(it.name)), h('span', { class: 'ld-c' }, note)))
+    })
+    tickGrid(grid, 'layers:resize', {
+      only: 'input[type=checkbox]',
+      count: () => items.length,
+      get: (j) => T.has(items[j].name),
+      set: (j, on) => { if (on) T.add(items[j].name); else T.delete(items[j].name) },
+      paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) cb.checked = on },
+      done: renderLayerDock,
+    })
+    dock.append(grid)
+    grid.scrollTop = keep
+    const card = grid.querySelector('.ld-card[data-on="1"]')
+    const now = picked || ''
+    if (card && dock.dataset.last !== now) {
+      const g = grid.getBoundingClientRect(), r = card.getBoundingClientRect()
+      if (r.top < g.top) grid.scrollTop += r.top - g.top - 4
+      else if (r.bottom > g.bottom) grid.scrollTop += r.bottom - g.bottom + 4
+    }
+    dock.dataset.last = now
+  }
+
+  /** The app's shared working card (美工 拆图's), when the editor sits in the app; else nothing shows. */
+  function splitBusy(message) {
+    let card = null
+    try { const B = window.parent && window.parent !== window && window.parent.NovaFlowSpineSplitBridge; card = B && B.beginExternalBusy ? B.beginExternalBusy({ action: 'spineResize', message, detail: '' }) : null } catch { card = null }
+    return { update: (detail) => { try { if (card) card.update({ detail }) } catch { /* the app went away */ } }, end: () => { try { if (card) card.end() } catch { /* the app went away */ } } }
   }
 
   // ---------- 图片 (the tree's Images node)
@@ -14663,6 +14877,14 @@
       // 权重 opened with a mesh or a path picked: its card is the picked one (scrolled into view);
       // weight editing opens only from the card's 权重 / 编辑权重 (user 2026-10-13: no popup on open)
       if (open && kind === 'weights') { const dock = document.getElementById('layerDock'); if (dock) dock.dataset.last = '' }
+    } else if (kind === 'resize') {
+      // 素材缩放 (架设工具): the picture cards over the stage, in 设置; the picked layer's picture ticked
+      if (open) {
+        if (state.mode !== 'setup') setMode('setup')
+        state.meshEdit = null; state.weightEdit = null; state.leftOpen = 'resize'
+        state.resizeTicked = new Set(pickedLayerImages())
+        const dock = document.getElementById('layerDock'); if (dock) dock.dataset.last = ''
+      } else if (state.leftOpen === kind) state.leftOpen = null
     } else if (kind === 'bones') {
       // 骨架生成 (架设工具) runs 自动架设 right away: 设置, bones shown, no card (Dylan 2026-11-26)
       if (open) { state.leftOpen = null; if (state.mode !== 'setup') setMode('setup'); state.opt.boneVis = true }
@@ -15910,6 +16132,8 @@
     autoWeights: () => runBatch(tickedOf(), '自动权重', (j, L) => weighOneLayer(j, L)),
     restoreWeights: () => runBatch(tickedOf().filter((l) => l.mesh), '还原原始权重', unweighOneLayer),
     autoRig,
+    /** 素材缩放: pictures (names) stored at `percent` % of their size, the stage unchanged; no names = the ticked cards */
+    resizePictures: (names, percent) => resizePictures(names || [...(state.resizeTicked || [])], percent == null ? state.resizeRatio || 50 : percent),
     /** whether 自动架设 would replace a rig that animations already use */
     rigUsed: () => !!(state.json && state.json.bones.length > 1 && Object.values(state.json.animations || {}).some((a) => a && a.bones && Object.keys(a.bones).length)),
     restoreProject: () => { if (state.initialJson && state.initialJson !== state.json) edit('已还原为导入时的工程', () => ({ json: state.initialJson })) },

@@ -1865,6 +1865,38 @@
    * around its centre, UVs unchanged, so the new picture is not stretched into the old shape.
    * A linked mesh shares its parent's vertices and stays as it is.
    */
+  /**
+   * 素材缩放: pictures stored again at another pixel size, nothing on the stage moving. `sizes`:
+   * picture name → { ow, oh, nw, nh } (old and new pixel size). A region takes the new pixel size as
+   * its width / height and its own scale makes up the rest (Spine's attachment scale), so what it
+   * shows (width × scale) stays; a mesh / linked mesh keeps its vertices and UVs, only its recorded
+   * picture size follows. Every skin; a picture is matched as Spine reads it (path, name, key).
+   */
+  function resizeAttachmentPictures(input, sizes) {
+    const json = prepare(input)
+    const r6 = (v) => Math.round(v * 1e6) / 1e6
+    let regions = 0, meshes = 0
+    for (const sk of json.skins) for (const map of Object.values(sk.attachments || {})) for (const [key, att] of Object.entries(map || {})) {
+      const type = att && (att.type || 'region')
+      if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') continue
+      const s = sizes.get(att.path || att.name || key)
+      if (!s || !(s.ow > 0 && s.oh > 0 && s.nw > 0 && s.nh > 0)) continue
+      if (type === 'region') {
+        const aw = num(att.width, s.ow), ah = num(att.height, s.oh)
+        att.scaleX = r6(num(att.scaleX, 1) * aw / s.nw)
+        att.scaleY = r6(num(att.scaleY, 1) * ah / s.nh)
+        att.width = s.nw
+        att.height = s.nh
+        regions++
+      } else {
+        if (att.width != null) att.width = r6(num(att.width, s.ow) * s.nw / s.ow)
+        if (att.height != null) att.height = r6(num(att.height, s.oh) * s.nh / s.oh)
+        meshes++
+      }
+    }
+    return { json: tidy(json), regions, meshes }
+  }
+
   function fitAttachmentToImage(input, skin, slot, name, ow, oh, nw, nh) {
     const json = prepare(input)
     const map = attachmentsOf(json, skin, slot) || fail('这个皮肤里没有该插槽的附件')
@@ -3245,7 +3277,7 @@
     addSlot, addBoneForSlot, duplicateSlot, renameSlot, compensateImages, deleteSlot, setSlotProps, moveSlot,
     addRegionAttachment, setAttachmentProps, renameAttachment, deleteAttachment, transferAttachment,
     // keys
-    keyAttachment, keyColor, keyConstraint, keyBone, keyDeform, moveMeshVertices, setMesh, regionToMesh, meshToRegion, fitAttachmentToImage, boneKeys, removeKeyAt, slotKeys,
+    keyAttachment, keyColor, keyConstraint, keyBone, keyDeform, moveMeshVertices, setMesh, regionToMesh, meshToRegion, fitAttachmentToImage, resizeAttachmentPictures, boneKeys, removeKeyAt, slotKeys,
     reorderSlots, keyDrawOrder, decodeDrawOrder, encodeDrawOrder, keepDrawOrder, createClipping, setClipping, createBoundingBox, setBoundingBox,
     createPath, setPath, updatePathLengths, pathLengths,
     // dopesheet
