@@ -2621,6 +2621,8 @@
         // 整个 PSD 画成一张小图（给模型看主界面定题材）
         screen:async doc=>{const drawn=await root.FoartPsd.renderWhole(doc),from=drawn.canvas,k=Math.min(1,768/Math.max(from.width,from.height)),canvas=root.document.createElement('canvas');canvas.width=Math.max(1,Math.round(from.width*k));canvas.height=Math.max(1,Math.round(from.height*k));const g=canvas.getContext('2d');g.fillStyle='#ffffff';g.fillRect(0,0,canvas.width,canvas.height);g.drawImage(from,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',0.85);},
         makers:options=>root.FoartSetMakers.create(options),
+        // 做完一个工程就原样存进仓库映射的文件夹（<这一套>/<工程名>/文件）；仓库没连文件夹或没授权时回 ok:false，整套做完再走打包下载
+        store:async(path,files)=>{const warehouse=root.NovaFlowWebWarehouse;return typeof warehouse?.saveFolder==='function'?warehouse.saveFolder({path,files}):{ok:false,reason:'unavailable'};},
         save:async(name,bytes)=>{const url=root.URL.createObjectURL(new Blob([bytes],{type:'application/zip'})),link=root.document.createElement('a');link.href=url;link.download=name;root.document.body.appendChild(link);link.click();link.remove();root.setTimeout(()=>root.URL.revokeObjectURL(url),60000);},
       });
       return setTurnApi.handle(message);

@@ -225,3 +225,35 @@ test('with the checklist ready, "no characters" or "effects only" drops those it
   assert.equal(await turn.handle('只做特效'), true)
   assert.ok(!/（图标动作）|（场景）/.test(said.at(-1)))
 })
+
+// 2026-12-02 用户：「直接存入指定的仓库不就好了。这样不就不需要反复确认下载」
+test('each finished project goes into the warehouse folder as it is done; only what could not be stored is zipped', async () => {
+  const run = async (store) => {
+    const { host, said, saved } = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }] })
+    const put = []
+    if (store) host.store = async (path, files) => { put.push({ path, names: files.map((f) => f.name) }); return store(path) }
+    const turn = T.create(host)
+    await turn.handle('按文档做全套动画特效'); await turn.handle('开始')
+    return { said, saved, put }
+  }
+  const ok = await run(() => ({ ok: true }))
+  assert.ok(ok.put.length >= 4 && ok.saved.length === 0)
+  // the checklist is written into the set folder when the run starts, the result when it ends
+  assert.deepEqual([ok.put[0].path.length, ok.put[0].names, ok.put.at(-1).names], [1, ['制作清单.txt'], ['制作结果.txt']])
+  assert.ok(ok.put.filter((p) => p.path.length === 2).every((p) => p.path.length === 2 && /_动画特效_\d{4}_\d{4}$/.test(p.path[0]) && p.names.includes(p.path[1] + '.json') && p.names.includes(p.path[1] + '.atlas')))
+  assert.equal(new Set(ok.put.map((p) => p.path[0])).size, 1)
+  assert.match(ok.said.at(-1), /已存进仓库的文件夹「[^」]+_动画特效_\d{4}_\d{4}」：\d+ 个工程/)
+  assert.ok(!/已打包/.test(ok.said.at(-1)))
+  // no folder connected: the zip as before, and a word on how to skip the download next time
+  const none = await run(() => ({ ok: false, reason: 'disconnected' }))
+  assert.equal(none.saved.length, 1)
+  assert.match(none.said.at(-1), /已打包：foart_.*连接一个本地文件夹后，下次会做完一项就直接存进去/)
+  // a host without a warehouse at all behaves as it always did
+  const old = await run(null)
+  assert.equal(old.saved.length, 1); assert.match(old.said.at(-1), /已打包：/)
+  // one project failing to store: the rest stay in the warehouse, that one is zipped
+  let n = 0
+  const mixed = await run((path) => (path.length === 2 && ++n === 1 ? { ok: false, reason: 'error' } : { ok: true }))
+  assert.equal(mixed.saved.length, 1)
+  assert.match(mixed.said.at(-1), /已存进仓库的文件夹/); assert.match(mixed.said.at(-1), /另有 1 个没存进去，改成打包下载/)
+})

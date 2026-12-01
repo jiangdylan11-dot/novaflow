@@ -143,6 +143,38 @@
     }
     async function runAll() {
       const { items, psds, scale } = job, files = []
+      // 做完一项存一项：整套要一两个小时，只在最后打包下载的话，中途断了就全没了，下载还要人去点确认（用户 2026-12-02：
+      // 「直接存入指定的仓库不就好了」）。仓库接不上（没连文件夹 / 没授权）就照旧最后打包。
+      const stamp = (() => { const d = new Date(), two = (n) => String(n).padStart(2, '0'); return two(d.getMonth() + 1) + two(d.getDate()) + '_' + two(d.getHours()) + two(d.getMinutes()) })()
+      const setName = baseOf(job.docs[0]?.name || psds[0]?.name || '动画特效').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) + '_动画特效_' + stamp
+      const stored = [], unsaved = []
+      let storing = Promise.resolve(), storeWhy = ''
+      // 这一套的清单也放进同一个文件夹（用户 2026-12-02：「包括规划其实也是可以的。同项目都放一个文件夹里都行了」）：
+      // 开跑时就写下去，中途断了也知道原来要做什么；做完再补一份结果。
+      const note = (name, text) => {
+        if (typeof host.store !== 'function') return
+        storing = storing.then(async () => { try { await host.store([setName], [{ name, bytes: new TextEncoder().encode(text) }]) } catch { /* 清单存不进去不影响制作 */ } })
+      }
+      const planText = () => [
+        job.theme ? '题材和纹样：' + job.theme : '',
+        P().describePlan({ items, problems: [] }, scale), '',
+        ...items.map((item, i) => [(i + 1) + '. ' + item.name + ' → ' + item.project + (item.psd ? '（' + item.psd + '）' : ''),
+          item.source && item.source.length ? '   图层：' + item.source.join('；') : '',
+          ...(item.layers || []).map((l) => '   层 ' + l.name + '：' + (l.make === 'sweep' ? '扫光' : (l.loop ? '循环' : '一次') + (l.seconds ? ' ' + l.seconds + ' 秒' : '')) + (l.around ? ' @' + l.around : '') + (l.description ? '　' + l.description : '')),
+          ...(item.actions || []).map((act) => '   动作 ' + act.name + '：' + act.seconds + ' 秒' + (act.loop ? ' 循环' : '') + (act.on ? ' @' + act.on : '') + (act.description ? '　' + act.description : '')),
+        ].filter(Boolean).join('\n')),
+      ].filter((line) => line !== '').join('\n')
+      note('制作清单.txt', planText())
+      const keep = (project) => {
+        const mine = files.filter((file) => file.name.startsWith(project + '/'))
+        if (!mine.length) return
+        if (typeof host.store !== 'function') { unsaved.push(project); return }
+        storing = storing.then(async () => {
+          let got = null
+          try { got = await host.store([setName, project], mine.map((file) => ({ name: file.name.slice(project.length + 1), bytes: file.bytes }))) } catch (error) { got = { ok: false, error: String(error?.message || error) } }
+          if (got?.ok) stored.push(project); else { unsaved.push(project); storeWhy = storeWhy || got?.reason || got?.error || '' }
+        })
+      }
       job.stage = 'run'; job.abort = typeof AbortController === 'function' ? new AbortController() : null
       host.busy(true)
       host.say('开始做，共 ' + items.length + ' 项。中途可以点停止，做完的不会丢。')
@@ -152,13 +184,20 @@
           // polishEffect（把短描述改写成讲究的长句）先不交给制作：改写出来的几版，用户看了都说丑；他说好看的是清单里那种一句话说完整的短描述
           look, seeEffect, judgeEffect, pickEffect,
           say: (text) => host.progress?.(text), write: async (project, name, data) => { files.push({ name: project + '/' + name, bytes: typeof data === 'string' ? new TextEncoder().encode(data) : data }) } })
-        result = await R().run(items, env, { signal: job.abort?.signal, onItem: (e) => { if (e.stage === 'done') host.progress?.('（' + (e.index + 1) + ' / ' + e.total + '）' + e.item.name + ' 做好了') } })
+        result = await R().run(items, env, { signal: job.abort?.signal, onItem: (e) => { if (e.stage === 'done') { keep(e.item.project); host.progress?.('（' + (e.index + 1) + ' / ' + e.total + '）' + e.item.name + ' 做好了') } } })
       } catch (error) { host.busy(false); return finish('制作中断了：' + String(error?.message || error)) }
+      note('制作结果.txt', '共 ' + items.length + ' 项：' + result.done.length + ' 项成功' + (result.failed.length ? '，' + result.failed.length + ' 项没做出来' : '') + '\n' + R().report(result))
+      await storing
       host.busy(false)
       let saved = ''
-      if (files.length) {
+      if (stored.length) saved = '\n\n已存进仓库的文件夹「' + setName + '」：' + stored.length + ' 个工程，一个工程一个子文件夹，制作清单和结果说明也在里面。'
+      // 没存进仓库的（仓库没连文件夹、没授权、写入出错）照旧打包下载，不让结果丢
+      const loose = unsaved.length ? files.filter((file) => unsaved.includes(file.name.split('/')[0])) : []
+      if (stored.length && loose.length) saved += '\n另有 ' + unsaved.length + ' 个没存进去' + (storeWhy === 'permission' ? '（仓库需要恢复授权）' : '') + '，改成打包下载。'
+      if (loose.length) {
+        const files = loose
         const name = 'foart_' + (baseOf(job.docs[0]?.name || psds[0]?.name || '动画特效').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40)) + '_动画特效.zip'
-        try { await host.save(name, zipStore(files)); saved = '\n\n已打包：' + name + '（' + result.done.length + ' 个工程，' + files.length + ' 个文件）' } catch (error) { saved = '\n\n打包没有成功：' + String(error?.message || error) }
+        try { await host.save(name, zipStore(files)); saved += '\n\n已打包：' + name + '（' + new Set(files.map((file) => file.name.split('/')[0])).size + ' 个工程，' + files.length + ' 个文件）' + (stored.length ? '' : storeWhy === 'disconnected' ? '。在仓库里连接一个本地文件夹后，下次会做完一项就直接存进去，不用再下载。' : storeWhy === 'permission' ? '。仓库需要恢复授权，授权后下次会直接存进去。' : '') } catch (error) { saved += '\n\n打包没有成功：' + String(error?.message || error) }
       }
       return finish('整套做完了：' + result.done.length + ' 项成功' + (result.failed.length ? '，' + result.failed.length + ' 项没做出来' : '') + '。\n' + R().report(result) + saved)
     }

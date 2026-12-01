@@ -222,5 +222,16 @@ try {
   const direct = await later.save({ name: 'foart_video_edit.mp4', blob: new Blob(['edit-2'], { type: 'video/mp4' }) });
   check([direct.ok, direct.pending, /^Video_\d{8}_\d{3}\.mp4$/.test(direct.name)], [true, false, true]);
 
+  // 2026-12-02: 桃子's whole-set run saves each finished project into its own folder, names kept,
+  // instead of one zip download at the end (a reboot lost a two-hour run; the download needed confirming).
+  const kept = await later.saveFolder({ path: ['甜入心境_动画特效_1202_0130', 'icon_clear'], files: [{ name: 'icon_clear.json', bytes: new TextEncoder().encode('{"a":1}') }, { name: 'icon_clear.atlas', bytes: new TextEncoder().encode('icon_clear.png') }] });
+  check({ ...kept }, { ok: true, folder: '甜入心境_动画特效_1202_0130/icon_clear' });
+  check((await readdir(join(dir, '甜入心境_动画特效_1202_0130', 'icon_clear'))).sort(), ['icon_clear.atlas', 'icon_clear.json']);
+  check(await readFile(join(dir, '甜入心境_动画特效_1202_0130', 'icon_clear', 'icon_clear.json'), 'utf8'), '{"a":1}');
+  granted = false;
+  check((await later.saveFolder({ path: ['x'], files: [] })).reason, 'permission');
+  granted = true; await later.disconnect();
+  check((await later.saveFolder({ path: ['x'], files: [] })).reason, 'disconnected');
+
 } finally { await rm(dir, { recursive: true, force: true }); }
 console.log(checks + ' passed, 0 failed: local warehouse persistence and permissions');

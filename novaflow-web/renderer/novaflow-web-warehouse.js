@@ -304,6 +304,38 @@
     } catch (error) { lastError = '结果入库失败：' + error.message; tell(); return { ok: false, error: lastError }; }
   }
 
+  // A finished project (a Spine json + atlas + its pages) keeps its own file names and sits in its own
+  // folder under the mapped one: <folder>/<path...>/<files>. 桃子's whole-set run saves each project
+  // this way the moment it is done (2026-12-02: a two-hour run that only offered one download at the end
+  // lost everything to a reboot, and the download itself needed confirming). Nothing is renamed; the
+  // caller picks a path that is new. { ok, folder } or { ok: false, reason } when no folder can be written.
+  const folderPart = (name) => String(name || '').replace(/[<>:"|?*\\/\x00-\x1f]/g, '_').replace(/[. ]+$/g, '').slice(0, 80) || 'Foart';
+  async function saveFolder({ path = [], files = [] } = {}) {
+    await ready;
+    try {
+      return await enqueue(async () => {
+        if (db) {
+          const selected = await transaction('settings', 'readonly', store => store.get('directory')) || null;
+          if ((!selected || !directory || !directory.isSameEntry || !await directory.isSameEntry(selected))) folderTrail = [];
+          directory = selected;
+        }
+        if (!directory) return { ok: false, reason: 'disconnected' };
+        permission = await directory.queryPermission({ mode: 'readwrite' });
+        if (permission !== 'granted') { tell(); return { ok: false, reason: 'permission' }; }
+        let target = directory;
+        for (const part of path) target = await target.getDirectoryHandle(folderPart(part), { create: true });
+        for (const file of files) {
+          const handle = await target.getFileHandle(folderPart(file.name), { create: true });
+          const stream = await handle.createWritable();
+          try { await stream.write(file.bytes instanceof root.Blob ? file.bytes : new root.Blob([file.bytes])); await stream.close(); }
+          catch (error) { await stream.abort().catch(() => {}); throw error; }
+        }
+        if (panel && !panel.hidden) await refreshList();
+        return { ok: true, folder: path.map(folderPart).join('/') };
+      });
+    } catch (error) { return { ok: false, reason: 'error', error: String(error && error.message || error) }; }
+  }
+
   // Neither button is ever held "busy": Chrome can leave a permission request
   // unanswered without showing its prompt, and a flag kept for it made both
   // 恢复授权 and 连接 / 更换文件夹 do nothing at all (2026-11-24).
@@ -760,5 +792,5 @@
     await ready; await enqueue(async () => { await flushNow(); await refreshList(); }); tell();
     return { ok: true, result: { opened: true, mapped: !!directory } };
   }
-  root.NovaFlowWebWarehouse = { open, save, whenSaved, pendingNotice, connect, authorize, disconnect, openFolder, removeAsset, clearTemporary, ready };
+  root.NovaFlowWebWarehouse = { open, save, saveFolder, whenSaved, pendingNotice, connect, authorize, disconnect, openFolder, removeAsset, clearTemporary, ready };
 })(typeof window !== 'undefined' ? window : globalThis);
