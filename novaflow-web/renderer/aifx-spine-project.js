@@ -165,6 +165,49 @@
     return out
   }
 
+  /**
+   * The project's effect slot (the one an export writes: first additive sequence slot) played on black at `fps`, each
+   * tick showing the picture keyed at or before it, at the slot's stored size. It is the material 特效换风格 redraws
+   * when one finished project is changed by a sentence; buildSlotFrames({ same: true }) then puts the redrawn clip
+   * back picture for picture. Light on black = colour × alpha (what the additive slot adds to the screen).
+   */
+  async function sourceSequence(project, fps = MODEL_FPS) {
+    const slots = sequenceSlots(project)
+    const spec = slots.find((s) => s.blend === 'additive') || slots[0]
+    if (!spec) throw new Error('这个工程里没有序列帧插槽')
+    const W = spec.stored.width, H = spec.stored.height
+    const keys = spec.keys.slice().sort((a, b) => a.time - b.time)
+    const last = keys[keys.length - 1]
+    const end = spec.loop ? spec.duration : Math.max(spec.duration, (last ? last.time : 0) + 1 / fps)
+    const count = Math.max(2, Math.round(end * fps))
+    const cache = new Map()
+    const lightOf = async (name) => {
+      if (cache.has(name)) return cache.get(name)
+      const out = new Uint8ClampedArray(W * H * 4)
+      for (let i = 3; i < out.length; i += 4) out[i] = 255
+      if (name && spec.attachments[name]) {
+        const img = await regionRgba(project, spec.attachments[name].path)
+        const ox = Math.round((W - img.width) / 2), oy = Math.round((H - img.height) / 2)
+        for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+          const tx = x + ox, ty = y + oy
+          if (tx < 0 || ty < 0 || tx >= W || ty >= H) continue
+          const s = (y * img.width + x) * 4, d = (ty * W + tx) * 4, a = img.rgba[s + 3] / 255
+          out[d] = img.rgba[s] * a; out[d + 1] = img.rgba[s + 1] * a; out[d + 2] = img.rgba[s + 2] * a
+        }
+      }
+      cache.set(name, out)
+      return out
+    }
+    const frames = []
+    for (let j = 0; j < count; j++) {
+      const t = j / fps
+      let name = keys.length ? keys[0].name : null
+      for (const k of keys) if (k.time <= t + 1e-6) name = k.name
+      frames.push(await lightOf(name))
+    }
+    return { slot: spec.slot, width: W, height: H, fps, seconds: end, loop: spec.loop, blend: spec.blend, frames }
+  }
+
   // ---- frames ----------------------------------------------------------------------------------------------------
   /**
    * The new slot frames from the 特效 panel's result:
@@ -205,7 +248,14 @@
     const display = { width: even(2 * hx * k), height: even(2 * hy * k) }
     const ratio = spec.stored.width && spec.display.width ? spec.stored.width / spec.display.width : 1       // the old project stores its pictures smaller (or not)
     const stored = { width: Math.max(2, Math.round(display.width * ratio)), height: Math.max(2, Math.round(display.height * ratio)) }
-    const crop = { x: cx - hx, y: cy - hy, w: 2 * hx, h: 2 * hy }
+    let crop = { x: cx - hx, y: cy - hy, w: 2 * hx, h: 2 * hy }
+    // input.same: the frames are this very slot redrawn (特效换风格 of sourceSequence): the whole frame goes back at the
+    // old picture sizes, picture k at its own key time - the project only changes look, not size, place or timing
+    if (input.same) {
+      crop = { x: 0, y: 0, w: W, h: H }
+      display.width = spec.display.width; display.height = spec.display.height
+      stored.width = spec.stored.width; stored.height = spec.stored.height
+    }
     const fps = input.fps || MODEL_FPS, n = frames.length
     const period = spec.duration || (spec.keys[spec.keys.length - 1] || {}).time || 1
     // Every picture is ONE generated frame (the nearest one): a blend of two neighbours doubles the sparks and widens
@@ -218,7 +268,8 @@
     let s0 = 0
     // input.looped: the frames already are one closed round (the 特效 panel's steadyLoop) - nothing to choose or fade
     const closed = Boolean(spec.loop && input.looped)
-    if (spec.loop && !closed) {
+    const same = Boolean(input.same)
+    if (spec.loop && !closed && !same) {
       const from = Math.min(Math.round(n * 0.15), Math.max(0, n - 1 - L)), to = Math.max(from, n - 1 - L)
       // ... and the steadiest one: a window with a swell of light in it (the model's one-off puff) pumps once a round
       const light = frames.map((f) => { let sum = 0; for (let i = 0; i < f.rgba.length; i += 28) sum += Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]); return sum })
@@ -244,13 +295,15 @@
     // (judged by where the light sits, weighted by how bright it is: a few sparks drifting off do not count, a rim
     // or burst that spreads does)
     let notLoop = false
-    if (spec.loop && !closed) {
+    if (spec.loop && !closed && !same) {
       const spreadOf = (f) => { let sum = 0, far = 0; const st = Math.max(1, Math.round(W / 160)); for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) { const i = (y * W + x) * 4, v = Math.max(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]); if (v > 24) { sum += v; far += v * Math.max(Math.abs(x - cx) / Math.max(1, hx), Math.abs(y - cy) / Math.max(1, hy)) } } return { sum, far: sum ? far / sum : 0 } }
       const a = spreadOf(frames[s0]), b = spreadOf(frames[Math.min(n - 1, s0 + L)])
       notLoop = Math.abs(b.far - a.far) > 0.12 * Math.max(a.far, b.far) || Math.abs(b.sum - a.sum) > 0.2 * Math.max(a.sum, b.sum)
     }
     const Ls = Math.max(1, Math.min(L, Math.floor((n - 1) / 2)))      // source frames per round when flowing
     const pick = (t) => {
+      // the redrawn clip runs along the old one: time t of the old animation = the same share of the new clip
+      if (same) return { q: Math.min(n - 1, Math.round(t / period * n)) }
       if (closed) return { q: Math.round(t / period * n) % n }
       if (notLoop) {
         const q = Math.min(Ls - 1, Math.round(t / period * Ls))
@@ -586,7 +639,7 @@
       const k = Number(candidate.deliver) > 1 ? Number(candidate.deliver) : 1
       built = buildSlotFrames(project, target.slot, { frames, place: { x: 0, y: 0, w: 1, h: 1 }, picture: { width: W * k, height: H * k }, whole: true })
     } else {
-      built = buildSlotFrames(project, target.slot, { frames, place: candidate.place, picture: host.picture, looped: candidate.looped, blend: candidate.blend })
+      built = buildSlotFrames(project, target.slot, { frames, place: candidate.place, picture: host.picture, looped: candidate.looped, blend: candidate.blend, same: Boolean(host.same && host.project) })
     }
     const inner = candidate.inner && candidate.inner.length ? layerSlotFrames(project, built, await Promise.all(candidate.inner.map((f) => host.loadFrame(f))), { blend: candidate.innerBlend }) : null
     // Dylan 2026-11-29: 特效版块就不能用特效扫光，这个地方应该就是生成 - the panel never adds a software sweep slot;
@@ -616,5 +669,5 @@
     return { canceled: false, dir: pick.dir, files: result.files, report: sizeReport(result.sizes), slot: built.slot, frames: built.frames.length, fresh: Boolean(project.fresh), version: project.version, notLoop: built.notLoop }
   }
 
-  return { MODEL_FPS, parseAtlas, isProjectFiles, readProject, regionRgba, sequenceSlots, buildSlotFrames, sweepSlotFrames, layerSlotFrames, writeProject, sizeReport, keyBlack, keySolid, previewFrames, defaultProject, thumbnail, describe, exportFromPanel, previewFromPanel, wantsSweep }
+  return { MODEL_FPS, parseAtlas, isProjectFiles, readProject, regionRgba, sequenceSlots, sourceSequence, buildSlotFrames, sweepSlotFrames, layerSlotFrames, writeProject, sizeReport, keyBlack, keySolid, previewFrames, defaultProject, thumbnail, describe, exportFromPanel, previewFromPanel, wantsSweep }
 })

@@ -193,3 +193,38 @@ test('the slot takes the result own blend: a solid thing is written normal with 
   assert.equal(light.blend, 'additive')
   assert.ok(light.frames[0].rgba[mid + 3] < 90)
 })
+
+// Dylan 2026-12-02: one finished project + a sentence -> 桃子 redraws that project in 特效 (特效换风格) and writes it back
+test('a project changed by a sentence: its own slot is the material and the redraw goes back at the old sizes and times', async () => {
+  const project = await P.readProject(oldProject())
+  const seq = await P.sourceSequence(project, 24)
+  assert.equal(seq.slot, 'btn'); assert.equal(seq.width, 40); assert.equal(seq.height, 30)
+  assert.equal(seq.frames.length, Math.round(0.4 * 24), 'one picture per tick along the old loop')
+  const mid = seq.frames[0], p = ((5 + 2) * 40 + 7) * 4
+  assert.equal(mid[p + 3], 255, 'opaque frame on black'); assert.ok(mid[p + 1] > 100, 'the light of the old picture')
+  assert.equal(mid[3], 255); assert.equal(mid[0], 0, 'black where the old picture is empty')
+  // the redrawn clip comes back at another size (the model's), 10 frames
+  const frames = Array.from({ length: 10 }, (_, f) => { const rgba = new Uint8Array(80 * 60 * 4); for (let i = 0; i < rgba.length; i += 4) { rgba[i + 2] = 20 * f + 10; rgba[i + 3] = 255 } return { width: 80, height: 60, rgba } })
+  const built = P.buildSlotFrames(project, 'btn', { frames, same: true })
+  assert.deepEqual(built.display, { width: 50, height: 38 }); assert.deepEqual(built.stored, { width: 40, height: 30 })
+  assert.deepEqual(built.crop, { x: 0, y: 0, w: 80, h: 60 })
+  assert.equal(built.notLoop, false)
+  // picture k (key time 0.1 k) takes the frame at the same share of the new clip (additive light keyed: alpha = brightness)
+  assert.deepEqual(built.frames.map((f) => f.rgba[3]), [10, 70, 110, 150], "frames 0, 3, 5, 7 of 10")
+  const out = memory()
+  await P.writeProject(project, [built], out)
+  const json = JSON.parse(out.files['btn.json'])
+  assert.deepEqual(json.skins[0].attachments.btn.btn_02, { path: 'images/JPG/btn_02', width: 50, height: 38 })
+  assert.equal(json.slots[0].blend, 'additive')
+})
+
+test('桃子 takes a project and a sentence to the 特效 panel, not to a slot tint in 动画', () => {
+  const agent = readFileSync(join(renderer, 'xiaotao-art-agent.js'), 'utf8')
+  assert.match(runtime, /loadProjectSequence: \(\) => adoptProjectSequence\(\)/)
+  assert.match(runtime, /same: Boolean\(project && state\.source && state\.source\.fromProject === state\.spineProject\.id\)/)
+  assert.match(agent, /async function projectTurn\(message\)/)
+  assert.match(agent, /const changed=await projectTurn\(message\)/)
+  assert.match(agent, /M\.loadProjectSequence\(\)/)
+  assert.match(agent, /action:'effect_generate',mode:'restyle'/)
+  assert.match(agent, /action:'effect_export',format:'spine'/)
+})

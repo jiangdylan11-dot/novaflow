@@ -3491,7 +3491,12 @@
           })
         : []
       // In parts mode the init is the repainted clip itself: no grey-out, no single tint.
-      const tint = parts ? '' : accent
+      // 特效换风格只写了一句话、话里点了颜色（「颜色改成蓝色」）：垫底刷成这个颜色。灰垫底在这个力度下颜色回不来，
+      // 2026-12-02 线上实测：说了改成蓝色，两版都还是白的
+      // 桃子写成英文的描述带着用户原话里的颜色（setSupplement 的 colour），描述被改过就不再算
+      const handed = state.supplementColour && state.supplementColour.text === state.supplement ? state.supplementColour.colour : null
+      const saidColour = promptOnly && state.mode === 'restyle' && !state.icon && !state.motion ? restyle.splitSupplement(marked).colour || handed : null
+      const tint = parts ? '' : accent || (saidColour && saidColour.tint) || undefined
       let partsClip = null
       if (parts) {
         setStatus('按部分上色素材', assignmentText(assignment))
@@ -6774,6 +6779,30 @@
     if (keep) state.activeResource = keep
     return useSpineProject(entry)
   }
+  // 改一个做好的工程（桃子：上传一个特效工程 + 一句话）：工程里那条特效序列按自己的关键帧时间放成黑底视频，
+  // 作为「特效换风格」的素材；同一个工程是导出规格，导出时结果按原尺寸、原时间一张对一张写回（spineHost same）
+  const adoptProjectSequence = async (entry = state.spineProject) => {
+    const P = window.NovaFlowAifxSpineProject
+    if (!P || !entry || !entry.project) throw new Error('AI 特效：先放入一个 Spine 工程')
+    setStatus('正在合成', '把工程「' + entry.project.name + '」的序列帧放成黑底视频…')
+    refreshUi()
+    const seq = await P.sourceSequence(entry.project, SEQUENCE_FPS)
+    const canvases = seq.frames.map((rgba) => {
+      const canvas = document.createElement('canvas'); canvas.width = seq.width; canvas.height = seq.height
+      canvas.getContext('2d').putImageData(new ImageData(rgba, seq.width, seq.height), 0, 0)
+      return canvas
+    })
+    const blob = await recordClip(canvases, seq.width, seq.height, SEQUENCE_FPS)
+    await adoptSource(blob, entry.project.name + '.webm')
+    state.source.fromProject = entry.id
+    // 黑底特效，不是人物动作（特效贴满边时 isBlackPlate 可能看走眼）：setMode 顺带把素材认成黑底特效
+    setMode('restyle')
+    // adoptSource 把新素材设成了当前素材；规格还是这个工程
+    state.spineProject = entry
+    resourcesKey = ''
+    refreshUi()
+    return { slot: seq.slot, frames: seq.frames.length, seconds: seq.seconds, loop: seq.loop }
+  }
   const useSpineProject = (entry) => {
     state.spineProject = entry
     resourcesKey = ''
@@ -6796,7 +6825,7 @@
     const raw = candidate && candidate.rawInner ? { ...candidate, inner: candidate.rawInner } : candidate
     return {
       candidate: raw, picture, video: state.motion && state.source ? { width: state.source.width, height: state.source.height } : null,
-      project, description: state.supplement, name: options.name || (icon && icon.fileName) || (state.source && state.source.fileName) || 'effect', version: options.version,
+      project, same: Boolean(project && state.source && state.source.fromProject === state.spineProject.id), description: state.supplement, name: options.name || (icon && icon.fileName) || (state.source && state.source.fileName) || 'effect', version: options.version,
       loadFrame: (frame) => (typeof frame === 'string' ? CLIENT().loadImage(frame) : frame),
     }
   }
@@ -8311,8 +8340,14 @@
     // Debug and smoke-test surface: the preview server can drive the whole
     // panel through these without synthesising pointer events.
     setPresets: (ids) => { state.presets = (Array.isArray(ids) ? ids : [ids]).map(String).filter(Boolean).slice(0, MAX_MATERIALS); refreshUi() },
-    setStrength: (value) => { state.strength = Number(value); refreshUi() },
-    setSupplement: (value) => { state.supplement = String(value || ''); refreshUi() },
+    setStrength: (value) => { state.strength = value == null ? null : Number(value); refreshUi() },
+    // options.colour：中文原话里点的颜色（「颜色改成蓝色」），描述本身是英文时由它给特效换风格的垫底上色
+    setSupplement: (value, options = {}) => {
+      state.supplement = String(value || '')
+      const colour = options.colour ? RESTYLE()?.splitSupplement?.(String(options.colour))?.colour : null
+      state.supplementColour = colour ? { text: state.supplement, colour } : null
+      refreshUi()
+    },
     setShape: (value) => { state.shapeArchetype = String(value || ''); refreshUi() },
     detectedShape: () => ({
       archetype: state.shapeArchetype,
@@ -8328,6 +8363,7 @@
     selectCandidate,
     loadSourceBlob: (blob, fileName) => adoptSource(blob, fileName),
     loadSourceFiles: (files) => adoptTemplateFiles(files),
+    loadProjectSequence: () => adoptProjectSequence(),
     sequenceToBlackClip,
     loadStyleBlob: (blob, fileName) => adoptReference(blob, fileName),
     loadStyleFiles: (files) => adoptReferences(files),
