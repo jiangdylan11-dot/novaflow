@@ -144,3 +144,10 @@ test('the switch clicks the result row under the current picture in the 特效 r
   assert.equal(state.selectedCandidate, 1); assert.equal(r.checked, 'switched')
   assert.match(r.checkNote, /第 1 个候选爱心外多出一圈黑色实心描边，已换成第 2 个/)
 })
+
+test('the reason added to a picture redo carries no counting words (上一张 was read as "one picture" and the rewrite was refused for a lost quantity, live 2.0.525)', () => {
+  const agent = readFileSync(join(renderer, 'xiaotao-art-agent.js'), 'utf8')
+  const line = agent.split('\n').find((l) => l.includes("generationChecked('image',reason=>plannerDrawingPrompt"))
+  assert.ok(line); assert.match(line, /前面生成过的结果有这个问题/)
+  assert.doesNotMatch(line, /[一二两三四五六七八九十\d]\s*(?:张|个|颗|幅)/)
+})
