@@ -120,7 +120,11 @@
       if (!list) return bare.replace(/\s*\/+\s*$/, '')
       if (list.includes(bare)) return bare
       const want = loose(bare)
-      return list.find((p) => loose(p) === want) || bare
+      const same = list.find((p) => loose(p) === want)
+      if (same) return same
+      // 组写错、名字是对的（正式站实测：标题写成 op 4/TITLE_EN，真正在 UI/TITLE_EN）：整个 PSD 里只有一层叫这个名字，就是它
+      const leaf = want.split('/').pop(), named = list.filter((p) => loose(p).split('/').pop() === leaf)
+      return named.length === 1 ? named[0] : bare
     }
     // 组的下一级（PSD 里从上到下排，这里翻成从下到上 = 先画的在前）
     const kids = (psd, path) => ((known.psds || {})[psd] || []).filter((p) => p.startsWith(path + '/') && !p.slice(path.length + 1).includes('/')).reverse()
@@ -149,9 +153,10 @@
           else if (/\b(?:no|without|not|don'?t)\b/i.test(l.description)) problems.push(at + '第 ' + (i + 1) + ' 层的描述里不要写「不要什么」，只写要什么')
         }
         if (l.blend && !['normal', 'additive', 'screen'].includes(l.blend)) problems.push(at + '第 ' + (i + 1) + ' 层的混合模式不认识：' + l.blend)
-        if (l.around && item.psd && !hasLayer(item.psd, l.around)) problems.push(at + '第 ' + (i + 1) + ' 层围着的图层不在 PSD 里：' + l.around)
+        // 一层点错了图层：扫光没图可扫就去掉这一层，生成的就当通用的做；不因为这一层把整项（一个弹窗、一个转场）作废
+        if (l.around && item.psd && !hasLayer(item.psd, l.around)) { if (l.make === 'sweep') l.drop = true; else l.around = '' }
         return l
-      })
+      }).filter((l) => !l.drop)
       item.actions = (Array.isArray(raw.actions) ? raw.actions : []).map((action, i) => {
         const a = { name: word(action.name, ''), description: String(action.description || '').trim(), seconds: Math.min(6, Math.max(1, Number(action.seconds) || 3)), loop: Boolean(action.loop), on: action.on ? real(item.psd, String(action.on)) : '' }
         if (!/^[a-z][a-z0-9_]{0,30}$/.test(a.name)) problems.push(at + '第 ' + (i + 1) + ' 个动作的名字要用小写英文：' + a.name)
@@ -205,7 +210,7 @@
     '1. 文档里「动画」「特效」两部分的每一条都要有对应的项；文档没写清表现的由你设计。',
     // 2026-12-01 用户判「三层各自生成再叠起来」的样片非常丑；他说好看的是一次生成出来的一整个特效。所以一个特效只写一段 G。
     '2. 一个 effect 只写一段 G，用一句话把整个特效说完整（主体、光、点缀是一起出现的一幅画面），例如：a candy icon shatters into glowing pink sugar grains with bright sparkles that burst outward and fade。不要把一个特效拆成几层分别去画再叠起来：分开画的几层互不相干，叠在一格里很乱。只有弹窗里位置不同的东西（金币雨、彩带）才各写一段。图标中奖这类一直亮着的效果，写成一团柔光均匀地围着图标一整圈、形状不变、只有明暗呼吸，再加贴着边的小闪光，例如：a soft pink and gold glow surrounds the heart evenly all the way around its edge, the glow keeps its shape and only breathes brighter and dimmer, small sparkles twinkle close to its edge；不要写成“轮廓线发光”（会画出一条实线，线每帧都在变形，看着在摇摆），也不要写成一道光沿着边走（走不到的地方就是黑的）。图标、按钮上的特效都要写 @ 是围着哪一层（图标中奖写 @ 其中一个图标图层）。',
-    '   颜色和元素用这款游戏自己的题材（看下面定好的题材和主色），不要每个特效都只是一圈描边光。',
+    '   颜色和元素用这款游戏自己的题材（看下面定好的题材和颜色）。每个特效的颜色跟它自己的主体走（围着红苹果就是红和金，蓝按钮就是蓝和白，炸弹就是橙红火光），通用的（图标消除）用几种颜色混着的；整套不能都是同一种颜色、同一种小圆点，也不要每个都只是一圈描边光。',
     '3. 图标消除只做一个通用的 effect，所有图标共用。消除、点击、爆开、触发这类一下就完的用 once；只有待机、中奖常亮、等待这类一直亮着的才用 loop。',
     '4. 一个弹窗（大奖、总结算）或转场只写一项 popup / transition：图层路径写它那个组；进场、循环、退场软件自动做，不要写成 A。它里面的角色要动，就在这一项里加 A 并 @角色那一层；要金币雨、彩带，在这一项里加 G；标题的光加 S @标题那一层。不要把弹窗里的角色、金币、底光、标题另开成别的项。',
     '5. G 只用来生成 PSD 里没有的新特效。PSD 里已经画好的图层（底光、水流、漂浮物、气泡）不要用 G 重画：要它们缓慢浮动就列进 scene 项的图层路径里，软件自动让它们动。',
@@ -229,7 +234,7 @@
    */
   function planRequest({ request = '', doc = '', psds = [], reference = '', scale = null, part = '', theme = '' } = {}, limit = 11800) {
     const head = RULES + '\n\n用户的话：' + String(request).slice(0, 300) + (scale ? '\n输出倍率：PSD ÷ ' + scale.divide : '') + (part ? '\n' + part : '') +
-      (theme ? '\n这款游戏的题材、标志性纹样和主色已经看图定好，照用，不要另想：' + String(theme).slice(0, 300) : '')
+      (theme ? '\n这款游戏的题材、标志性纹样和几种主要颜色已经看图定好，照用，不要另想：' + String(theme).slice(0, 300) : '')
     const ref = reference ? '\n\n【参考工程，逐层】\n' + String(reference).slice(0, 2200) : ''
     let room = limit - head.length - ref.length - 40
     const docText = '\n\n【需求文档】\n' + String(doc).slice(0, Math.max(1500, Math.min(5000, room - 2500)))

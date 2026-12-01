@@ -111,3 +111,11 @@ test("the model's compact lines become a checklist that passes the check", () =>
   assert.deepEqual(checked.problems, [])
   assert.deepEqual(P.generationCount(checked.items), { effects: 3, videos: 2, total: 5 })
 })
+
+// 2.0.526 live checklist: the transition's title sweep pointed at "op 4/TITLE_EN" (really UI/TITLE_EN) and the whole item was dropped
+test('a layer path with the wrong group is found by its name; a sweep on a missing layer drops only that layer', () => {
+  const text = 'transition | free_transition | 免费转场 | t.psd | op 4/char | G fx once 2: candy sparkles fill the screen @op 4/nothing; S title_sweep @op 4/TITLE_EN; S gone @op 4/missing'
+  const checked = P.checkPlan(P.parsePlanText(text), { psds: { 't.psd': ['op 4/char', 'UI/TITLE_EN'] } })
+  assert.deepEqual(checked.problems, [])
+  assert.deepEqual(checked.items[0].layers.map((l) => [l.name, l.make, l.around]), [['fx', 'generate', ''], ['title_sweep', 'sweep', 'UI/TITLE_EN']])
+})

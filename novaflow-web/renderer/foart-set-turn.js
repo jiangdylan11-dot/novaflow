@@ -59,16 +59,18 @@
           const shot = typeof host.screen === 'function' ? await host.screen(main.psd) : ''
           if (shot) {
             host.progress?.('正在看主界面，定题材和纹样')
-            const reply = String(await host.ask('这是一款游戏的主界面。请只用一行回答，格式：题材 | 纹样1; 纹样2; 纹样3; 纹样4 | 主色。' +
-              '题材用中文几个字。纹样用英文短语，写这个画面自己有的花纹和质感（例如 candy stripe pattern, lollipop swirl pattern, sugar crystal grains, glossy jelly highlight），不要写完整的实物。主色用英文（例如 pink, purple, warm gold）。只输出这一行。', [shot]) || '').trim().split(/\r?\n/)[0]
-            if (reply.split('|').length === 3 && reply.length <= 300) job.theme = reply
+            const reply = String(await host.ask('这是一款游戏的主界面。请只用一行回答，格式：题材 | 纹样1; 纹样2; 纹样3; 纹样4 | 颜色。' +
+              '题材用中文几个字。纹样用英文短语，写这个画面自己有的花纹和质感（例如 candy stripe pattern, lollipop swirl pattern, sugar crystal grains, glossy jelly highlight），不要写完整的实物。颜色用英文写这个画面里最主要的 4 种颜色，要有冷有暖（例如 candy pink, sky blue, warm gold, fresh green），不要只写一种。只输出这一行。', [shot]) || '').trim().split(/\r?\n/).find((line) => line.includes('|')) || ''
+            // 模型有时在颜色之间也用 |，或前面多说一句：有三段以上就收，多出来的并进颜色里（正式站实测：改问 4 种颜色后整行被判不合格，题材丢了）
+            const cut = reply.split('|').map((part) => part.trim()).filter(Boolean)
+            if (cut.length >= 3) job.theme = [cut[0].split(/[:：]/).pop().trim(), cut[1], cut.slice(2).join(', ')].join(' | ').slice(0, 300)
           }
         } catch { job.theme = '' }
         if (!job) return true
       }
       for (const [index, one] of psds.entries()) {
         const part = psds.length < 2 ? '' : '这次只写用到「' + one.name + '」的项（共 ' + psds.length + ' 个 PSD，这是第 ' + (index + 1) + ' 个）。' +
-          '只排画在这个 PSD 里的界面：文档里属于别的界面的条目（大奖、总结算、转场各有自己的 PSD）留给那个 PSD，不要拿这个 PSD 的图层去凑；弹窗要把它那个组里的角色、标题、底光图层都列上。' +
+          '只排画在这个 PSD 里的界面：文档里属于别的界面的条目（大奖、总结算、转场各有自己的 PSD）留给那个 PSD，不要拿这个 PSD 的图层去凑；弹窗要把它那个组里的角色、标题、底光图层都列上；标着（隐）的同级组若是同一个弹窗的另一档（mega、super），也各排一项。' +
           (index ? '不用 PSD 的通用项前面已经写过，这次不写。' : '不用 PSD 的通用项（如图标消除）也写在这次。') +
           (parsed.items.length ? '已经排好的工程名，不要重复：' + parsed.items.map((item) => item.project).join('、') : '')
         if (psds.length > 1) host.progress?.('正在排清单（' + (index + 1) + ' / ' + psds.length + '）：' + one.name)
@@ -107,15 +109,15 @@
     // seeEffect：看着要围的那张图，把描述重写成只讲光效的一句英文。judgeEffect：看做出来的三帧，跑题就说原因（空 = 没毛病）。
     const seeEffect = async (dataUrl, intent) => {
       try {
-        const reply = String(await host.ask('这是游戏里的一个画面元素。' + (job?.theme ? '这款游戏的题材、纹样和主色：' + job.theme + '。' : '') + '要围着它做一层特效，这一层要画的是：' + String(intent).slice(0, 300) +
+        const reply = String(await host.ask('这是游戏里的一个画面元素。' + (job?.theme ? '这款游戏的题材、纹样和几种主要颜色：' + job.theme + '。' : '') + '要围着它做一层特效，这一层要画的是：' + String(intent).slice(0, 300) +
           '\n请把这句改写成一句给特效生成模型用的英文。必须保留这一层原本要画的东西（它是光帘就还是光帘，是纹样、颗粒、光焰、冲击波就还是那个），不要改成别的效果，也不要都写成一圈柔光；' +
-          STYLE + '；按图把颜色写得和这个元素协调，把形状写成贴着或围着它的轮廓；纹样写成花纹和质感，不要写成完整的实物；只写要画什么，不要用 no、without 这类否定说法；40 个单词以内；只输出这一句英文，不要解释。', [dataUrl]) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
+          STYLE + '；颜色以图里这个元素自己的颜色为主（红苹果就是红和金，蓝按钮就是蓝和白），再从这款游戏的几种颜色里配一种，不要每个特效都写成同一种颜色；把形状写成贴着或围着它的轮廓；纹样写成花纹和质感，不要写成完整的实物；只写要画什么，不要用 no、without 这类否定说法；40 个单词以内；只输出这一句英文，不要解释。', [dataUrl]) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
           .replace(/,?\s*\b(?:no|without)\b[^,.;]*/gi, '')                          // 模型还是爱加一句 no solid shapes：生成模型看到 no X 反而会画 X
         return reply.length >= 12 && reply.length <= 500 && !/[㐀-鿿]/.test(reply) ? reply.replace(/\s+/g, ' ') : ''
       } catch { return '' }
     }
     // 2026-12-01 用户看了「每层都写成发光」的那一版：「也不能全是这样的曝光叠加处理」。实体就写成实体，光才写成光，白只留给小高光。
-    const STYLE = '这一层画的若是实体（颗粒、碎片、果冻、彩纸、金币），就写成有颜色有质感的实体：颜色饱和、有明暗和小高光、小而多、大小不一、疏密有致；画的若是光（光晕、流光、放射光、光环），才写成发光，亮度适中、带这款游戏的颜色；不管哪种，白色只用在很小的高光上，不要大面积曝光发白，也不要一大块东西盖在正中间'
+    const STYLE = '这一层画的若是实体（颗粒、碎片、果冻、彩纸、金币），就写成有颜色有质感的实体：颜色饱和、有明暗和小高光、小而多、大小不一、疏密有致，形状取自这款游戏的题材（糖果游戏就是糖粒、糖纸碎片、小星星、小爱心），不要都画成一样的小圆点；画的若是光（光晕、流光、放射光、光环），才写成发光，亮度适中、带这款游戏的颜色；不管哪种，白色只用在很小的高光上，不要大面积曝光发白，也不要一大块东西盖在正中间'
     // 两个候选各三帧，让模型挑更好看的：返回 0 或 1（看不了图、答得不明白就用第一个）
     const pickEffect = async (sheets, intent) => {
       try {

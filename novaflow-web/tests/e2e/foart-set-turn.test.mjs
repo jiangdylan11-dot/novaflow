@@ -181,7 +181,7 @@ test('the theme is read from the main screen once and goes into every checklist 
   const turn = T.create(host)
   await turn.handle('按文档做全套动画特效')
   assert.deepEqual(shots, [psdDoc])
-  assert.ok(asked[0].includes('这款游戏的题材、标志性纹样和主色已经看图定好，照用，不要另想：糖果甜品 | candy stripe pattern'))
+  assert.ok(asked[0].includes('这款游戏的题材、标志性纹样和几种主要颜色已经看图定好，照用，不要另想：糖果甜品 | candy stripe pattern'))
   assert.match(said.at(-1), /^题材和纹样（看主界面定的）：糖果甜品 \| candy stripe pattern; lollipop swirl pattern; sugar crystal grains; glossy jelly highlight \| pink, purple, warm gold\n输出：PSD ÷ 2/)
   // a reply that is not the one line asked for is not used
   const second = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }] })
