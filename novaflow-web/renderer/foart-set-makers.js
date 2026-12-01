@@ -52,7 +52,7 @@
     return { frames, box: { x: x0, y: y0, w, h, W, H } }
   }
 
-  function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110, look = null, seeEffect = null, judgeEffect = null, polishEffect = null, pickEffect = null } = {}) {
+  function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110, look = null, seeEffect = null, judgeEffect = null, pickEffect = null } = {}) {
     const k = 1 / (Number(divide) || 1), cache = new Map()
     const docOf = (name) => { const doc = psds[name] || (Object.keys(psds).length === 1 ? Object.values(psds)[0] : null); if (!doc) throw new Error('没有这个 PSD：' + name); return doc }
     // 清单里写的是完整路径：先按路径一字不差地找。只按名字「像不像」去找会拿错层（本机实跑：spin/spin_btn 拿成了加号按钮）。
@@ -145,8 +145,6 @@
       let wording = written, element = ''
       if (around && (typeof seeEffect === 'function' || typeof judgeEffect === 'function')) { try { element = await dataUrlOf(around) } catch { element = '' } }
       if (!wording && element && typeof seeEffect === 'function') { try { wording = await seeEffect(element, description) } catch { wording = '' } }
-      // 不围着哪张图的层（通用的爆开、粉尘、光帘）：清单里那句很短，交给模型按特效师的写法改写得讲究些（质感、层次、怎么出现怎么结束）
-      if (!wording && !around && typeof polishEffect === 'function') { try { wording = await polishEffect(description) } catch { wording = '' } }
       // 一次出两个候选，让模型看着挑更好看的那个（同一句话两次出来的差别很大，只出一个就是碰运气）；重做的那次只出一个
       const count = !judged && typeof pickEffect === 'function' ? 2 : 1
       const list = await effectOnce({ description: (judged ? 'Abstract glowing light and particles only. ' : '') + (wording || description), loop, seconds, around, size, retry, range, count, hug })

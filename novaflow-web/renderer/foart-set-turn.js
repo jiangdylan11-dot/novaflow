@@ -115,16 +115,6 @@
     }
     // 2026-12-01 用户看了「每层都写成发光」的那一版：「也不能全是这样的曝光叠加处理」。实体就写成实体，光才写成光，白只留给小高光。
     const STYLE = '这一层画的若是实体（颗粒、碎片、果冻、彩纸、金币），就写成有颜色有质感的实体：颜色饱和、有明暗和小高光、小而多、大小不一、疏密有致；画的若是光（光晕、流光、放射光、光环），才写成发光，亮度适中、带这款游戏的颜色；不管哪种，白色只用在很小的高光上，不要大面积曝光发白，也不要一大块东西盖在正中间'
-    // 不围着图的层：清单里只有一句短话。让模型按特效师的写法改写（用看图定下的题材和主色），画面讲究与否主要在这句话。
-    const polishEffect = async (intent) => {
-      try {
-        const reply = String(await host.ask('你是做休闲老虎机游戏特效的资深特效师。' + (job?.theme ? '这款游戏的题材、纹样和主色：' + job.theme + '。' : '') +
-          '把下面这一层特效的描述改写成一句给特效生成模型用的英文。要求：保留它原本要画的东西；' + STYLE + '；颜色用这款游戏的主色，可以带一点它的纹样；写清楚怎么出现、怎么运动、怎么结束；' +
-          '只写要画什么，不要用 no、without 这类否定说法；45 个单词以内；只输出这一句英文，不要解释。\n这一层：' + String(intent).slice(0, 300)) || '').trim().replace(/^["'“]+|["'”]+$/g, '')
-          .replace(/,?\s*\b(?:no|without)\b[^,.;]*/gi, '')
-        return reply.length >= 12 && reply.length <= 600 && !/[㐀-鿿]/.test(reply) ? reply.replace(/\s+/g, ' ') : ''
-      } catch { return '' }
-    }
     // 两个候选各三帧，让模型挑更好看的：返回 0 或 1（看不了图、答得不明白就用第一个）
     const pickEffect = async (sheets, intent) => {
       try {
@@ -151,7 +141,8 @@
       let result
       try {
         const env = host.makers({ psds: Object.fromEntries(psds.map((p) => [p.name, p.psd])), divide: scale.divide, signal: job.abort?.signal,
-          look, seeEffect, judgeEffect, polishEffect, pickEffect,
+          // polishEffect（把短描述改写成讲究的长句）先不交给制作：改写出来的几版，用户看了都说丑；他说好看的是清单里那种一句话说完整的短描述
+          look, seeEffect, judgeEffect, pickEffect,
           say: (text) => host.progress?.(text), write: async (project, name, data) => { files.push({ name: project + '/' + name, bytes: typeof data === 'string' ? new TextEncoder().encode(data) : data }) } })
         result = await R().run(items, env, { signal: job.abort?.signal, onItem: (e) => { if (e.stage === 'done') host.progress?.('（' + (e.index + 1) + ' / ' + e.total + '）' + e.item.name + ' 做好了') } })
       } catch (error) { host.busy(false); return finish('制作中断了：' + String(error?.message || error)) }

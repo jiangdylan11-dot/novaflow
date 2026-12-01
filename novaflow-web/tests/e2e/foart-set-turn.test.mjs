@@ -192,30 +192,19 @@ test('the theme is read from the main screen once and goes into every checklist 
   assert.ok(!second.asked[0].includes('已经看图定好') && /^输出：PSD ÷ 2/.test(second.said.at(-1)))
 })
 
-// 2026-12-01 Dylan: the range is settled; the picture itself must look good, and 桃子 has to do it on its own.
-// A layer that hugs no picture gets its one-line description rewritten the way an effects artist would write it,
-// and of two candidates the model picks the better-looking one.
-test('the makers get polishEffect() and pickEffect(): an artist rewrite on the theme, and a pick between two candidates', async () => {
+// 2026-12-01 Dylan judged the stacked, artist-rewritten samples "非常的丑陋"; the short one-sentence description of a
+// whole effect, generated once, is what looked good. So the makers get a pick between two candidates, and no rewrite.
+test('the makers get pickEffect() (a pick between two candidates by eye) and no description rewrite', async () => {
   const { host } = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }] })
-  host.screen = async () => 'data:image/jpeg;base64,SHOT'
-  const plain = host.ask, asks = []
-  host.ask = async (text, pictures = []) => {
-    if (text.startsWith('你是做休闲老虎机游戏特效的资深特效师')) { asks.push([text, pictures]); return 'Translucent purple light blooms with a faint lollipop swirl, then fine glowing sugar grains drift outward, slow down and twinkle out, no hard shapes.' }
-    return pictures.length ? '糖果消消乐 | lollipop swirl pattern; sugar crystal grains | purple, pink' : plain(text)
-  }
-  let given = null, polished = ''
-  const made = host.makers
-  host.makers = (options) => { given = options; const env = made(options), effect = env.effect; return { ...env, effect: async (request) => { polished = polished || await options.polishEffect(request.description); return effect(request) } } }
+  let given = null; const made = host.makers; host.makers = (options) => { given = options; return made(options) }
   const turn = T.create(host)
   await turn.handle('按文档做全套动画特效'); await turn.handle('开始')
-  // asked while the set is being made: the theme read from the main screen is in the question, the "no X" tail is cut
-  assert.equal(polished, 'Translucent purple light blooms with a faint lollipop swirl, then fine glowing sugar grains drift outward, slow down and twinkle out.')
-  assert.ok(asks[0][0].includes('糖果消消乐 | lollipop swirl pattern') && asks[0][0].includes('白色只用在很小的高光上，不要大面积曝光发白') && asks[0][0].includes('这一层：a frame of pink sugar glass lights up'))
-  assert.deepEqual(asks[0][1], [])
+  assert.equal(given.polishEffect, undefined)
   const picks = []
-  host.ask = async (text, pictures) => { picks.push(pictures); return '2' }
+  host.ask = async (text, pictures) => { picks.push([text, pictures]); return '2' }
   assert.equal(await given.pickEffect(['data:image/png;base64,A', 'data:image/png;base64,B'], 'a glow'), 1)
-  assert.deepEqual(picks[0], ['data:image/png;base64,A', 'data:image/png;base64,B'])
+  assert.deepEqual(picks[0][1], ['data:image/png;base64,A', 'data:image/png;base64,B'])
+  assert.ok(picks[0][0].includes('没有大面积曝光发白'))
   host.ask = async () => '候选 1 更好'; assert.equal(await given.pickEffect(['a', 'b'], 'x'), 0)
-  host.ask = async () => { throw new Error('这条线路现在不能看图') }; assert.deepEqual([await given.pickEffect(['a', 'b'], 'x'), await given.polishEffect('x')], [0, ''])
+  host.ask = async () => { throw new Error('这条线路现在不能看图') }; assert.equal(await given.pickEffect(['a', 'b'], 'x'), 0)
 })
