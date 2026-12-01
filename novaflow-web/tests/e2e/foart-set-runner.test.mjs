@@ -44,7 +44,7 @@ test('every kind on the checklist becomes its own project with the right layers 
   // one-shot effect: 1.3 s at 15 pictures a second, ends empty
   const remove = json('symbol_remove').animations.symbol_remove.slots.burst.attachment
   assert.equal(remove.length, 21); assert.equal(remove.at(-1).name, null); assert.equal(remove.at(-1).time, 1.3)
-  assert.deepEqual(calls.effect[0], { description: 'a frame of pink sugar glass lights up, then dissolves into sugar dust', loop: false, seconds: 1.3, around: null, size: 44, retry: 0, range: 'tight' })   // generic: sized by the symbols' cell (40x44 pictures)
+  assert.deepEqual(calls.effect[0], { description: 'a frame of pink sugar glass lights up, then dissolves into sugar dust', loop: false, seconds: 1.3, around: null, size: 44, retry: 0, range: 'tight', hug: false })   // generic: sized by the symbols' cell (40x44 pictures)
   // two-layer loop: both slots in one animation, each returning to its first picture
   const ready = json('reel_ready')
   assert.deepEqual(ready.slots.map((s) => s.name), ['light', 'pattern'])
@@ -177,12 +177,12 @@ test('a loop that does not close gets its tail folded over its head, without gen
 })
 
 // 2026-12-01 Dylan on the all-glow version: "也不能全是这样的曝光叠加处理". Three additive layers on one spot are a white disc.
-test('a layer of solid things is blended normally, and only the first additive layer of an effect is at full strength', async () => {
+test('only the first additive layer of an effect is at full strength; the blend itself is decided by the panel', async () => {
   const { env, files } = fakeEnv({ effect: async (request) => ({ frames: Array.from({ length: 16 }, (_, i) => disc(64, 0.6 + 0.2 * Math.sin(i / 16 * Math.PI * 2))), blend: 'additive' }) })
   const list = P.checkPlan(P.parsePlanText('effect | win | 中奖 | - | - | G flow loop 2: a ribbon of pink light flows around the outline ; G beads loop 2: small glossy candy beads drift in a loose ring ; G spark loop 2: tiny coloured sparkles twinkle')).items
   await R.run(list, env)
   const json = JSON.parse(files.get('win/win.json'))
-  assert.deepEqual(json.slots.map((s) => [s.name, s.blend || 'normal']), [['flow', 'additive'], ['beads', 'normal'], ['spark', 'additive']])
+  assert.deepEqual(json.slots.map((s) => [s.name, s.blend || 'normal']), [['flow', 'additive'], ['beads', 'additive'], ['spark', 'additive']])
   assert.equal(json.animations.win.slots.flow.rgba, undefined)
-  assert.deepEqual(json.animations.win.slots.spark.rgba, [{ color: 'ffffff99' }])       // the second additive layer sits at 60 %
+  assert.deepEqual([json.animations.win.slots.beads.rgba, json.animations.win.slots.spark.rgba], [[{ color: 'ffffff99' }], [{ color: 'ffffff99' }]])       // the later additive layers sit at 60 %
 })

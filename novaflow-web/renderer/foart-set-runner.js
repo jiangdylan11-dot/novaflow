@@ -108,15 +108,15 @@
         // 一层生成失败（算力服务一时不应）先再试一次；还不行就跳过这一层，其余几层照做，不让整项白费（本机实跑：三层做好两层，第三层超时，整项作废）
         let out = null
         for (let attempt = 0; attempt < 2 && !out; attempt++) {
-          try { out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry, range: 'tight' })) }   // 单个图标 / 按钮上的特效：范围紧贴，落在它自己那一格里
+          try { out = await once(state, 'effect ' + layer.name + ' ' + retry, () => env.effect({ description: layer.description, loop: layer.loop, seconds, around, size, retry, range: 'tight', hug: Boolean(layer.loop && !around) })) }   // 单个图标 / 按钮上的特效：范围紧贴，落在它自己那一格里
           catch (error) { if (/已停止/.test(String(error?.message || error))) throw error; if (attempt) missed.push(layer.name + '（' + String(error?.message || error).slice(0, 40) + '）'); else await new Promise((done) => setTimeout(done, typeof env.pause === 'number' ? env.pause : 8000)) }
         }
         if (!out) continue
         const frames = thin(out.frames, seconds)
-        // 画的是实体（颗粒、碎片、珠子、彩纸、金币）的层用正常混合，颜色和质感才留得住；光才叠加。
+        // 混合方式听特效版块的（它按画面内容定：实心的正常、光的叠加）。这里试过「描述里是颗粒就强制正常混合」：
+        // 版块按叠加给的帧拿去正常混合，颗粒外面那层薄光会变成一整块不透明的色盘（本机实跑：一个洋红圆盘），所以不强制。
         // 一个特效里叠加的层只让第一层全亮，后面的压到六成：三层叠加摞在同一处就是一片白（用户：「也不能全是这样的曝光叠加处理」）。
-        const solid = /\b(?:grains?|beads?|chips?|shards?|pieces?|crumbs?|coins?|confetti|petals?|candies|candy bits|sprinkles|bubbles?)\b/i.test(layer.description || '')
-        const blend = (state.blend[layer.name]) || layer.blend || (solid ? 'normal' : out.blend) || 'additive'
+        const blend = (state.blend[layer.name]) || layer.blend || out.blend || 'additive'
         const dim = blend === 'additive' && made.some((m) => m.blend === 'additive')
         const closed = layer.loop && state.close && state.close[layer.name] ? closeLoop(frames) : frames
         const fixed = state.fade[layer.name] ? closed.map((f) => need('FoartSpineCheck').fadeEdge(f)) : closed
