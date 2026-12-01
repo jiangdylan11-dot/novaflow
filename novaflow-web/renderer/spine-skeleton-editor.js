@@ -4635,8 +4635,10 @@
     try {
     const missing = [], meshImages = meshImageNames(json)
     // 叠加 slots' pictures on their own black-backed JPG pages, the rest on PNG pages (user 2026-11-30:
-    // the software sorts them, instead of the user arranging folders); the app's own copy stays PNG only
-    const jpg = opts.packed && opts.blendPages !== false ? additiveOnlyImages(edited, stash) : new Set()
+    // the software sorts them, instead of the user arranging folders); the app's own copy stays PNG only.
+    // blendJpg false = one page format only (user 2026-12-01); jpgPictures = pictures the user added (a square,
+    // fully opaque background), on the JPG pages too.
+    const jpg = opts.packed && opts.blendPages !== false && opts.blendJpg !== false ? new Set([...additiveOnlyImages(edited, stash), ...(opts.jpgPictures || [])]) : new Set()
     for (const it of items) it.format = jpg.has(it.name) ? 'jpg' : null
     items.sort((a, b) => (a.format ? 1 : 0) - (b.format ? 1 : 0))
     for (const it of items) {
@@ -4758,7 +4760,7 @@
     for (const plan of plans) {
       if (options.signal?.aborted) throw new DOMException('Export cancelled', 'AbortError')
       const prefix = plans.length > 1 ? plan.name + '/' : ''
-      const r = await exportProject({ ...options, project: plan.entries[0].src, name: plan.name, exactBaseName: true,
+      const r = await exportProject({ ...options, project: plan.entries[0].src, name: plan.name, exactBaseName: true, jpgPictures: options.jpgPick?.[plan.entries[0].name] || [],
         packed: options.packed !== false, settings: options.settings || atlasSettings() }, (name, bytes) => write(prefix + name, bytes))
       if (r.missing.length) throw new Error(`${plan.name} 缺少图片：${r.missing.join('、')}`)
       results.push({ name: plan.name, ...r })
@@ -15918,10 +15920,28 @@
       context: agentContext() }
   }
 
+  /** 桃子's 素材缩放: the attachments' pictures (none named = every picture) at op.percent %, one undo step */
+  async function agentResizePictures(op) {
+    const want = Array.isArray(op.attachments) && op.attachments.length ? op.attachments : null
+    const names = new Set()
+    for (const sk of state.json.skins) for (const [slot, map] of Object.entries(sk.attachments || {})) for (const [key, a] of Object.entries(map || {})) {
+      const type = a && (a.type || 'region')
+      if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') continue
+      if (want && !want.some((t) => t.skinName === sk.name && t.slotName === slot && t.attachmentName === key)) continue
+      const pic = pictureOf(key, a)
+      if (pic && rt.atlas && rt.atlas.findRegion(pic)) names.add(pic)
+    }
+    if (!names.size) throw new Error('没有找到要缩放的图片')
+    if (state.mode !== 'setup') setMode('setup')
+    const r = await resizePictures([...names], op.percent)
+    return { phase: 'applied', operation: 'resize_pictures', pictures: r.pictures, regions: r.regions, meshes: r.meshes, skipped: r.skipped.length, percent: op.percent, text: r.text, context: agentContext() }
+  }
+
   function agentAction(op) {
     if (!state.json) throw new Error('请先新建或导入动画工程')
     if (op && op.operation === 'motion') return agentMotion(op)
     if (op && op.operation === 'add_effect') return agentAddEffect(op)
+    if (op && op.operation === 'resize_pictures') return agentResizePictures(op)
     let boneReceipt, constraintReceipt
     if (['auto_mesh','auto_weights','edit_mesh','edit_weights','select_attachment'].includes(op.operation)) {
       const L={skin:op.skinName,slot:op.slotName,name:op.attachmentName}
@@ -16162,11 +16182,35 @@
     saveProjectFile: (opts) => saveProjectFileNow(opts),
     projectCount: () => projects.length,
     openAtlasSettings: () => openAtlasSettings(),
-    /** atts: the pictures the attachments use; jpg: those only 叠加 slots draw (black-backed JPG pages) */
-    packCounts: async () => {
+    /** atts: the pictures the attachments use; jpg: those that go on black-backed JPG pages (叠加-only + the user's picks) */
+    packCounts: async (opts = {}) => {
       const SV = window.NovaFlowSpineVersion
-      const counts = selectedProjectEntries().map((entry) => ({ atts: exportImageNames(entry.src.json).length, jpg: additiveOnlyImages(entry.src.json, SV && entry.src.json[SV.STASH]).size }))
+      const counts = selectedProjectEntries().map((entry) => {
+        const names = exportImageNames(entry.src.json), jpg = new Set([...additiveOnlyImages(entry.src.json, SV && entry.src.json[SV.STASH]), ...((opts.jpgPick || {})[entry.name] || [])].filter((n) => names.includes(n)))
+        return { atts: names.length, jpg: opts.blendJpg === false ? 0 : jpg.size }
+      })
       return counts.reduce((sum, c) => ({ atts: sum.atts + c.atts, jpg: sum.jpg + c.jpg }), { atts: 0, jpg: 0 })
+    },
+    /** 添加指定图: per ticked project, its pictures with whether 叠加 already takes them and whether they are fully opaque */
+    jpgCandidates: async () => {
+      const SV = window.NovaFlowSpineVersion, out = []
+      for (const entry of selectedProjectEntries()) {
+        const additive = additiveOnlyImages(entry.src.json, SV && entry.src.json[SV.STASH]), cache = createExportImageCache(entry.src)
+        const pictures = []
+        try {
+          for (const name of exportImageNames(entry.src.json)) {
+            let opaque = false
+            if (!additive.has(name)) {
+              const img = await imageRgba(name, null, entry.src, cache)
+              opaque = !!img
+              if (img) for (let i = 3; i < img.rgba.length; i += 4) if (img.rgba[i] !== 255) { opaque = false; break }
+            }
+            pictures.push({ name, additive: additive.has(name), opaque })
+          }
+        } finally { cache.dispose() }
+        out.push({ project: entry.name, pictures })
+      }
+      return out
     },
     packSplitText: (atts, jpg) => packSplitText(atts, jpg),
     imageRevision: () => state.imageFolderGen || 0,

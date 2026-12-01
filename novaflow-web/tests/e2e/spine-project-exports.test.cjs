@@ -100,3 +100,16 @@ test('WEBP: the PNG pages and atlas go through SPINE 图集转换 (premultiplied
   assert.equal(calls.length,1);assert.deepEqual(JSON.parse(JSON.stringify(calls[0].images.map(i=>[i.fileName,i.outputFormat,i.alphaMode]))),[['one.v1.png','webp','pma']]);assert.equal(calls[0].options.preset,'compact')
   assert.deepEqual([...f.files.keys()].sort(),['one.v1.atlas','one.v1.json','one.v1.webp']);assert.match(f.files.get('one.v1.atlas'),/^one\.v1\.webp/)
 })
+
+test('叠加图黑底 JPG off: every page in one format; a picture the user added goes on the JPG pages when on',async()=>{
+  require('../../renderer/jpeg-encode-444.js')
+  const setup=()=>{const f=fixture();f.projects[1].exported=false
+    f.state.json.slots=[{name:'art',bone:'one.v1Bone',attachment:'pic'},{name:'glow',bone:'one.v1Bone',attachment:'glow',blend:'additive'},{name:'bg',bone:'one.v1Bone',attachment:'bg'}]
+    f.state.json.skins[0].attachments={art:{pic:{path:'pic',width:2,height:2}},glow:{glow:{width:2,height:2}},bg:{bg:{width:2,height:2}}};return f}
+  const pages=(f)=>f.files.get('one.v1.atlas').split(/\n(?=\S+\.(?:png|jpg)\n)/).map(b=>[b.trim().split('\n')[0],[...b.matchAll(/^(\w+)$/gm)].map(m=>m[1])])
+  const dir=(f)=>({getDirectoryHandle:async()=>{throw new Error('no sub')},getFileHandle:async n=>({createWritable:async()=>({write:async d=>f.files.set(n,d),close:async()=>{}})})})
+  const off=setup();await off.c.exportSelectedProjects({directory:dir(off),version:'3.8',blendJpg:false})
+  assert.deepEqual(JSON.parse(JSON.stringify(pages(off))),[['one.v1.png',['pic','glow','bg']]])
+  const on=setup();await on.c.exportSelectedProjects({directory:dir(on),version:'3.8',jpgPick:{'one.v1':['bg']}})
+  assert.deepEqual(JSON.parse(JSON.stringify(pages(on))),[['one.v1.png',['pic']],['one.v1_2.jpg',['glow','bg']]])
+})

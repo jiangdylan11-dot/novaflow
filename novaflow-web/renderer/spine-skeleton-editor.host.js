@@ -722,6 +722,10 @@
   const exportSkel = () => packSkel()
   // the pages that are not 叠加 (those are always black JPG): PNG or WEBP (SPINE 图集转换's encoder)
   const packPages = () => { try { return JSON.parse(localStorage.getItem(PACK_KEY) || '{}').pages === 'webp' ? 'webp' : 'png' } catch { return 'png' } }
+  // 叠加图黑底 JPG (default on; off = every page PNG or WEBP) and the pictures the user added to the JPG pages, per project
+  const packJpg = () => { try { return JSON.parse(localStorage.getItem(PACK_KEY) || '{}').jpg !== false } catch { return true } }
+  const jpgPick = () => { try { const o = JSON.parse(localStorage.getItem(PACK_KEY) || '{}').jpgPick; return o && typeof o === 'object' ? o : {} } catch { return {} } }
+  const setPackOption = (k, v) => { try { const o = JSON.parse(localStorage.getItem(PACK_KEY) || '{}'); o[k] = v; localStorage.setItem(PACK_KEY, JSON.stringify(o)) } catch { /* storage blocked */ } }
   const setPackPages = (v) => { try { const o = JSON.parse(localStorage.getItem(PACK_KEY) || '{}'); o.pages = v === 'webp' ? 'webp' : 'png'; localStorage.setItem(PACK_KEY, JSON.stringify(o)) } catch { /* storage blocked */ } }
 
   let appVersion = null
@@ -818,7 +822,7 @@
         cancel.disabled = true; cancel.textContent = '正在取消…'; controller.abort()
       })
       b.insertAdjacentElement('afterend', cancel)
-      api.exportSelectedProjects({ mode: packMode(), version: chosenVersion || undefined, skel: exportSkel(), pageFormat: packPages(), signal: controller.signal })
+      api.exportSelectedProjects({ mode: packMode(), version: chosenVersion || undefined, skel: exportSkel(), pageFormat: packPages(), blendJpg: packJpg(), jpgPick: jpgPick(), signal: controller.signal })
         .catch((error) => {
           if (error?.name === 'AbortError') window.alert('导出已取消，已经写出的文件会保留。')
           else window.alert('导出失败：' + error.message)
@@ -910,10 +914,15 @@
       + label('格式') + '<button type="button" class="nf-atlas-button" data-format="json">JSON</button><button type="button" class="nf-atlas-button" data-format="skel">SKEL</button></div>'
       + '<div class="nf-atlas-row" style="display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap">' + label('图集')
       + '<button type="button" class="nf-atlas-button" data-pages="png">PNG</button><button type="button" class="nf-atlas-button" data-pages="webp">WEBP</button>'
-      + '<button type="button" class="nf-atlas-button" data-settings="1" style="margin-left:auto">打包设置…</button></div><p class="nf-atlas-hint" data-pack-hint style="margin:6px 0 0"></p>'
+      + '<button type="button" class="nf-atlas-button" data-settings="1" style="margin-left:auto">打包设置…</button></div>'
+      + '<div class="nf-atlas-row" data-nf-skeleton-row="jpg" style="display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap;margin-top:8px">'
+      + '<label class="nf-atlas-check" style="margin:0 6px 0 0"><input type="checkbox" data-jpg="1">叠加图黑底 JPG</label>'
+      + '<button type="button" class="nf-atlas-button" data-jpg-pick="1">添加指定图…</button></div><p class="nf-atlas-hint" data-pack-hint style="margin:6px 0 0"></p>'
     row.querySelectorAll('[data-version]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setExportVersion(b.getAttribute('data-version')); syncPackRow(row) }))
     row.querySelectorAll('[data-format]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setPackSkel(b.getAttribute('data-format') === 'skel'); syncPackRow(row) }))
     row.querySelectorAll('[data-pages]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setPackPages(b.getAttribute('data-pages')); syncPackRow(row) }))
+    row.querySelector('[data-jpg]').addEventListener('change', (e) => { setPackOption('jpg', !!e.target.checked); countPacks(row); syncPackRow(row) })
+    row.querySelector('[data-jpg-pick]').addEventListener('click', (e) => { e.preventDefault(); openJpgPick(row) })
     // the app's own version picker is pinned to the project's version (it never converted); ours does
     const sel = Array.from(scope.querySelectorAll('select')).find((x) => Array.from(x.options).some((o) => o.value === '3.8'))
     if (sel) {
@@ -930,7 +939,7 @@
   let packCountsJson = null
   function countPacks(row) {
     const json = packCountsJson = api.json()
-    api.packCounts().then((c) => { if (packCountsJson !== json) return; packCounts = c; syncPackRow(row) }, () => {})
+    api.packCounts({ blendJpg: packJpg(), jpgPick: jpgPick() }).then((c) => { if (packCountsJson !== json) return; packCounts = c; syncPackRow(row) }, () => {})
   }
   function syncPackRow(row) {
     const own = api.ownVersion(), ver = exportVersion()
@@ -951,13 +960,81 @@
     }
     const pages = packPages()
     row.querySelectorAll('[data-pages]').forEach((b) => b.classList.toggle('primary', b.getAttribute('data-pages') === pages))
+    const jpgOn = packJpg(), jpgBox = row.querySelector('[data-jpg]'), pickBtn = row.querySelector('[data-jpg-pick]')
+    if (jpgBox && jpgBox.checked !== jpgOn) jpgBox.checked = jpgOn
+    if (pickBtn) {
+      const picked = Object.values(jpgPick()).reduce((n, list) => n + (Array.isArray(list) ? list.length : 0), 0)
+      const text = '添加指定图…' + (picked ? `（${picked}）` : '')
+      if (pickBtn.textContent !== text) pickBtn.textContent = text
+      pickBtn.disabled = !jpgOn
+      pickBtn.style.opacity = jpgOn ? '' : '0.45'
+    }
     const hint = row.querySelector('[data-pack-hint]')
     const target = ver
     const count = api.projectExportInfo ? api.projectExportInfo().filter((p) => p.exported).length : 1
     const t = `分别导出勾选的 ${count} 个工程，文件名和图集名使用工程名；` + (chosenVersion ? `目标版本 ${target}` : '各工程保留原版本') + `，${fmt}＋atlas＋图集，只打包附件用到的图片。`
-      + (packCounts && packCounts.jpg ? `叠加插槽的 ${packCounts.jpg} 张图单独成页存黑底 JPG，其余 ${Math.max(0, packCounts.atts - packCounts.jpg)} 张` : packCounts ? `没有叠加插槽，${packCounts.atts} 张图` : '叠加插槽的图单独成页存黑底 JPG，其余')
+      + (!jpgOn ? `${packCounts ? packCounts.atts + ' 张图' : '图片'}全部` : packCounts && packCounts.jpg ? `${Object.keys(jpgPick()).length ? '叠加插槽和指定的' : '叠加插槽的'} ${packCounts.jpg} 张图单独成页存黑底 JPG，其余 ${Math.max(0, packCounts.atts - packCounts.jpg)} 张` : packCounts ? `没有叠加插槽，${packCounts.atts} 张图` : '叠加插槽的图单独成页存黑底 JPG，其余')
       + (pages === 'webp' ? '存 WEBP（同 SPINE 图集转换，预乘、无白边）。' : '存 PNG。')
     if (hint.textContent !== t) hint.textContent = t
+  }
+
+  /**
+   * 添加指定图: pictures that are not 叠加 but can go on the black JPG pages too (a square, fully opaque
+   * background). Lives inside the 打包 row like 打包设置, the same dialog look.
+   */
+  function openJpgPick(row) {
+    if (document.querySelector('.nf-atlas-overlay[data-nf-skeleton-jpg-pick]')) return
+    const overlay = document.createElement('div')
+    overlay.className = 'nf-atlas-overlay'
+    overlay.setAttribute('data-novaflow-runtime-ignore', '1')
+    overlay.setAttribute('data-nf-skeleton-jpg-pick', '1')
+    overlay.style.zIndex = '2147483646'
+    overlay.style.fontSize = '12px'
+    overlay.style.color = '#ddd'
+    const close = () => overlay.remove()
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close() })
+    const dialog = document.createElement('div')
+    dialog.className = 'nf-atlas-dialog'
+    dialog.setAttribute('role', 'dialog')
+    dialog.setAttribute('aria-label', '添加指定图')
+    dialog.innerHTML = '<h3>添加到黑底 JPG 的图</h3><p class="nf-atlas-hint" style="margin:0 0 10px">适合方形、整张不透明的图（如背景）。图里透明的部分会变成黑色。叠加插槽的图已自动加入。</p><div data-list style="max-height:46vh;overflow:auto">正在读取图片…</div>'
+      + '<div class="nf-atlas-actions"><button type="button" class="nf-atlas-button" data-a="opaque">只选不透明的</button><button type="button" class="nf-atlas-button" data-a="cancel">取消</button><button type="button" class="nf-atlas-button primary" data-a="save">保存</button></div>'
+    overlay.appendChild(dialog)
+    const holder = document.querySelector('[data-novaflow-export-modal-root="1"] [data-nf-skeleton-pack]') || document.body
+    holder.appendChild(overlay)
+    const picked = jpgPick()
+    let groups = []
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+    const fill = () => {
+      const list = dialog.querySelector('[data-list]')
+      list.innerHTML = groups.map((g, gi) => {
+        const rows = g.pictures.filter((p) => !p.additive)
+        const sel = new Set(picked[g.project] || [])
+        return (groups.length > 1 ? `<div style="color:rgba(255,255,255,.72);margin:6px 0 2px">${esc(g.project)}</div>` : '')
+          + (rows.length ? rows.map((p) => `<label class="nf-atlas-check" style="margin:4px 0"><input type="checkbox" data-g="${gi}" data-n="${esc(p.name)}"${sel.has(p.name) ? ' checked' : ''}>${esc(p.name)}${p.opaque ? '<span style="color:#7ce8b5;margin-left:6px">不透明</span>' : ''}</label>`).join('')
+            : '<p class="nf-atlas-hint" style="margin:4px 0">这个工程的图都已是叠加图。</p>')
+      }).join('') || '<p class="nf-atlas-hint">没有勾选导出的工程。</p>'
+    }
+    dialog.querySelector('[data-a="cancel"]').onclick = close
+    dialog.querySelector('[data-a="opaque"]').onclick = () => {
+      for (const g of groups) picked[g.project] = g.pictures.filter((p) => !p.additive && p.opaque).map((p) => p.name)
+      fill()
+    }
+    dialog.querySelector('[data-a="save"]').onclick = () => {
+      const next = {}
+      for (const g of groups) next[g.project] = []
+      dialog.querySelectorAll('[data-list] input[data-g]').forEach((inp) => { if (inp.checked) next[groups[Number(inp.getAttribute('data-g'))].project].push(inp.getAttribute('data-n')) })
+      const all = { ...jpgPick(), ...next }
+      for (const k of Object.keys(all)) if (!all[k] || !all[k].length) delete all[k]
+      setPackOption('jpgPick', all)
+      close()
+      countPacks(row)
+      syncPackRow(row)
+    }
+    api.jpgCandidates().then((g) => { groups = g; if (overlay.isConnected) fill() }, (error) => {
+      const list = dialog.querySelector('[data-list]')
+      if (list) list.textContent = '读取图片失败：' + (error && error.message ? error.message : String(error))
+    })
   }
 
   /** 图集打包设置: the same fields and the same saved values as the other exports. */
