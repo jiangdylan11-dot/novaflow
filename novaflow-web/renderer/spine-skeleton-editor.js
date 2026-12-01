@@ -4031,7 +4031,7 @@
    * say, when the card itself does something else). The anchor is kept per `key` across redraws.
    */
   const tickAnchors = new Map()
-  function tickGrid(grid, key, { count, get, set, paint, done, only }) {
+  function tickGrid(grid, key, { count, get, set, paint, done, only, inside }) {
     // the grid may sit in the app's page (the export dialog): its own document and window
     const document = grid.ownerDocument, window = document.defaultView
     const cardAt = (t) => { const c = t && t.closest && t.closest('[data-tick]'); return c && grid.contains(c) ? c : null }
@@ -4050,6 +4050,7 @@
       const apply = (to) => {
         const lo = Math.min(from, to), hi = Math.max(from, to)
         for (let j = 0; j < n; j++) {
+          if (!(j >= lo && j <= hi) && inside && inside(j, lo, hi)) continue
           const want = j >= lo && j <= hi ? value : old[j]
           if (get(j) !== want) { set(j, want); if (paint) paint(j, want) }
         }
@@ -9853,46 +9854,54 @@
   }
 
   /**
-   * 素材缩放's cards are 智能蒙皮's layer cards (Dylan 2026-12-01: 为什么显示的东西不一样): one per
-   * layer showing a picture, same order, names and thumbnails. A ticked layer takes every picture its
-   * attachments use (all skins, sequence frames too), so a frame-by-frame layer shrinks as a whole.
+   * 素材缩放 lists every picture the attachments show (Dylan 2026-12-01: 理论上就是应该显示全部的，
+   * 也应该有根目录和子目录), in the folders of their names: folders first, then the pictures of the
+   * folder, a folder folds and its tick covers everything under it.
    */
-  function resizeLayerList() {
-    const json = state.json
-    return imageLayers(false).map((l) => {
-      const pics = new Set()
-      for (const sk of json.skins) for (const [key, a] of Object.entries((sk.attachments || {})[l.slot] || {})) {
-        const type = a && (a.type || 'region')
-        if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') continue
-        const pic = pictureOf(key, a)
-        if (pic && rt.atlas && rt.atlas.findRegion(pic)) pics.add(pic)
+  function resizePictureTree() {
+    const json = state.json, byName = new Map()
+    for (const sk of json.skins) for (const [slot, map] of Object.entries(sk.attachments || {})) for (const [key, a] of Object.entries(map || {})) {
+      const type = a && (a.type || 'region')
+      if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') continue
+      const name = pictureOf(key, a)
+      const region = name && rt.atlas && rt.atlas.findRegion(name)
+      if (!region) continue
+      let it = byName.get(name)
+      if (!it) byName.set(name, it = { name, region, width: region.originalWidth || region.width, height: region.originalHeight || region.height, uses: 0, first: { skin: sk.name, slot, name: key } })
+      it.uses++
+    }
+    const root = { path: '', name: '', dirs: new Map(), files: [] }
+    for (const it of byName.values()) {
+      const parts = it.name.split('/')
+      let node = root
+      for (let i = 0; i < parts.length - 1; i++) {
+        const path = parts.slice(0, i + 1).join('/')
+        if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { path, name: parts[i], dirs: new Map(), files: [] })
+        node = node.dirs.get(parts[i])
       }
-      const r = l.region
-      return { ...l, pictures: [...pics], width: r ? r.originalWidth || r.width : 0, height: r ? r.originalHeight || r.height : 0 }
-    }).filter((l) => l.pictures.length)
-  }
-  /** the layers picked on the stage or in the tree (slot names) */
-  function pickedLayerSlots() {
-    const out = new Set(state.multiSlots || [])
-    const sel = state.sel
-    if (sel && (sel.kind === 'att' || sel.kind === 'slot')) out.add(sel.kind === 'att' ? sel.slot : sel.name)
-    for (const a of state.multiAtts || []) if (a && a.slot) out.add(a.slot)
-    return out
+      node.files.push(it)
+    }
+    const coll = new Intl.Collator('zh', { numeric: true })
+    const all = (node) => [...node.files, ...[...node.dirs.values()].flatMap(all)]
+    const sortNode = (node) => { node.files.sort((x, y) => coll.compare(x.name, y.name)); node.all = all(node); for (const d of node.dirs.values()) sortNode(d) }
+    sortNode(root)
+    return { root, count: byName.size }
   }
 
   function renderResizeDock(dock) {
     const keep = dock.querySelector('.ld-grid') ? dock.querySelector('.ld-grid').scrollTop : 0
     dock.textContent = ''
-    const layers = resizeLayerList()
+    const { root, count } = resizePictureTree()
     const T = state.resizeTicked || (state.resizeTicked = new Set())
-    for (const n of [...T]) if (!layers.some((l) => l.slot === n)) T.delete(n)
+    for (const n of [...T]) if (!root.all.some((it) => it.name === n)) T.delete(n)
+    const open = state.resizeOpen || (state.resizeOpen = new Set())
     const pct = RESIZE_RATIOS.includes(state.resizeRatio) ? state.resizeRatio : (state.resizeRatio = 50)
-    const ticked = layers.filter((l) => T.has(l.slot))
-    const go = setupDockAction('确认缩放', '勾选图层用到的图片按比例重新存成小图；用到它们的附件（所有皮肤）用自身缩放补回去，画面不变。可以撤销（Ctrl+Z），图片文件在保存工程时写入', async () => {
-      if (!ticked.length) throw new Error('先勾选要缩放的图层（画面下方的图层卡片）')
+    const ticked = root.all.filter((it) => T.has(it.name))
+    const go = setupDockAction('确认缩放', '勾选的图片按比例重新存成小图；用到它们的附件（所有皮肤）用自身缩放补回去，画面不变。可以撤销（Ctrl+Z），图片文件在保存工程时写入', async () => {
+      if (!ticked.length) throw new Error('先勾选要缩放的图片（画面下方的图片卡片）')
       const busy = splitBusy('正在缩放素材…')
       try {
-        const r = await resizePictures([...new Set(ticked.flatMap((l) => l.pictures))], state.resizeRatio, (t) => busy.update(t))
+        const r = await resizePictures(ticked.map((it) => it.name), state.resizeRatio, (t) => busy.update(t))
         // done: the ticks go, so a second click does not shrink the same pictures again
         T.clear(); renderLayerDock()
         return r.text
@@ -9901,11 +9910,14 @@
     go.setAttribute('data-resize-go', '1')
     if (!ticked.length) go.disabled = true
     const L0 = layerSel()
+    const picked = L0 ? pictureOf(L0.name, attOf(state.json, L0.skin, L0.slot, L0.name)) : null
+    // a picked layer opens the folders down to its picture
+    if (picked && dock.dataset.last !== picked) { const parts = picked.split('/'); for (let i = 1; i < parts.length; i++) open.add(parts.slice(0, i).join('/')) }
     dock.append(h('div', { class: 'ld-hd' },
       h('strong', { class: 'ld-title' }, '素材缩放'),
       h('span', { class: 'ld-sep' }),
-      h('span', {}, `已选 ${ticked.length} / ${layers.length}`),
-      h('button', { class: 'tg', onclick: () => { for (const l of layers) T.add(l.slot); renderLayerDock() } }, '全选'),
+      h('span', {}, `已选 ${ticked.length} / ${count}`),
+      h('button', { class: 'tg', onclick: () => { for (const it of root.all) T.add(it.name); renderLayerDock() } }, '全选'),
       h('button', { class: 'tg', title: '全部取消勾选', onclick: () => { T.clear(); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }),
       h('label', { class: 'ld-f', title: '缩放后图片的像素尺寸是现在的多少' }, '比例',
@@ -9914,31 +9926,53 @@
       go,
       h('span', { class: 'sp' }),
       h('button', { class: 'xx', title: '关闭（左边的架设工具一起收起）', onclick: () => { state.leftClosedByUser = 'resize'; state.leftOpen = null; renderLeft(); refresh() } }, '×')))
+    // the rows on show, in order: a folder row, then (open) its sub-folders and its pictures
+    const rows = []
+    const walk = (node, depth, up) => {
+      for (const d of [...node.dirs.values()]) {
+        const at = rows.length
+        rows.push({ dir: d, depth, up })
+        if (open.has(d.path)) walk(d, depth + 1, [...up, at])
+      }
+      for (const it of node.files) rows.push({ it, depth, up })
+    }
+    walk(root, 0, [])
+    const tickedOf = (row) => row.dir ? row.dir.all.every((it) => T.has(it.name)) : T.has(row.it.name)
     const grid = h('div', { class: 'ld-grid' })
-    layers.forEach((l, j) => {
+    rows.forEach((row, j) => {
+      if (row.dir) {
+        const d = row.dir, n = d.all.filter((it) => T.has(it.name)).length
+        const cb = h('input', { type: 'checkbox', checked: n === d.all.length, title: '勾选 = 这个文件夹里的图片全部参与素材缩放', onclick: (e) => { e.stopPropagation(); e.preventDefault() } })
+        cb.indeterminate = n > 0 && n < d.all.length
+        grid.append(h('div', { class: 'ld-dir', 'data-tick': String(j), 'data-folder': d.path, style: `padding-left:${8 + row.depth * 18}px`, title: d.path },
+          h('button', { class: 'ld-fold', title: open.has(d.path) ? '收起' : '展开', html: open.has(d.path) ? ICON.down : ICON.right, onclick: (e) => { e.stopPropagation(); if (open.has(d.path)) open.delete(d.path); else open.add(d.path); renderLayerDock() } }),
+          cb, h('span', { class: 'ld-dico', html: ICON.folder }), h('span', { class: 'ld-n' }, d.name), h('span', { class: 'ld-c' }, `${n ? n + ' / ' : ''}${d.all.length} 张`)))
+        return
+      }
+      const it = row.it
       const c = h('canvas', { width: 32, height: 32 })
-      if (l.region) drawRegionThumb(c, l.region)
-      const nw = Math.max(1, Math.round(l.width * pct / 100)), nh = Math.max(1, Math.round(l.height * pct / 100))
-      const many = l.pictures.length > 1 ? ` · ${l.pictures.length} 张` : ''
-      const note = (T.has(l.slot) ? `→ ${nw}×${nh}` : `${l.width}×${l.height}`) + many
-      // the whole card ticks (Shift 点选一段, 按住拖动连选): picking the picture is what this card is for
-      grid.append(h('div', { class: 'ld-card', 'data-on': L0 && L0.slot === l.slot ? '1' : null, 'data-tick': String(j), 'data-slot': l.slot,
-        title: `${l.slot}\n${l.width}×${l.height} 像素${l.pictures.length > 1 ? `，这一层用到 ${l.pictures.length} 张图，一起缩放` : ''}`,
-        onmouseenter: () => { state.hoverImg = l.slot }, onmouseleave: () => { if (state.hoverImg === l.slot) state.hoverImg = null } },
-        h('input', { type: 'checkbox', checked: T.has(l.slot), title: '勾选 = 参与素材缩放；Shift 点选一段，按住拖动连选', onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
-        c, h('span', { class: 'ld-n' }, l.slot), h('span', { class: 'ld-c' }, note)))
+      drawRegionThumb(c, it.region)
+      const nw = Math.max(1, Math.round(it.width * pct / 100)), nh = Math.max(1, Math.round(it.height * pct / 100))
+      grid.append(h('div', { class: 'ld-card', 'data-on': picked === it.name ? '1' : null, 'data-tick': String(j), 'data-picture': it.name,
+        title: `${it.name}\n${it.width}×${it.height} 像素${it.uses > 1 ? `，${it.uses} 个附件用到` : ''}`,
+        onmouseenter: () => { state.hoverImg = it.first.slot }, onmouseleave: () => { if (state.hoverImg === it.first.slot) state.hoverImg = null } },
+        h('input', { type: 'checkbox', checked: T.has(it.name), title: '勾选 = 参与素材缩放；Shift 点选一段，按住拖动连选', onclick: (e) => { e.stopPropagation(); e.preventDefault() } }),
+        // name over size, so a frame's full name stays readable
+        c, h('span', { class: 'ld-nc' }, h('span', { class: 'ld-n' }, shortName(it.name)), h('span', { class: 'ld-c' }, T.has(it.name) ? `${it.width}×${it.height} → ${nw}×${nh}` : `${it.width}×${it.height}`))))
     })
     tickGrid(grid, 'layers:resize', {
-      count: () => layers.length,
-      get: (j) => T.has(layers[j].slot),
-      set: (j, on) => { if (on) T.add(layers[j].slot); else T.delete(layers[j].slot) },
-      paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) cb.checked = on },
+      count: () => rows.length,
+      get: (j) => tickedOf(rows[j]),
+      set: (j, on) => { for (const it of rows[j].dir ? rows[j].dir.all : [rows[j].it]) { if (on) T.add(it.name); else T.delete(it.name) } },
+      paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) { cb.checked = on; cb.indeterminate = false } },
+      // a row inside a folder the run covers follows its folder, not its own old tick
+      inside: (j, lo, hi) => rows[j].up.some((k) => k >= lo && k <= hi),
       done: renderLayerDock,
     })
     dock.append(grid)
     grid.scrollTop = keep
     const card = grid.querySelector('.ld-card[data-on="1"]')
-    const now = L0 ? L0.slot : ''
+    const now = picked || ''
     if (card && dock.dataset.last !== now) {
       const g = grid.getBoundingClientRect(), r = card.getBoundingClientRect()
       if (r.top < g.top) grid.scrollTop += r.top - g.top - 4
@@ -14881,7 +14915,7 @@
       if (open) {
         if (state.mode !== 'setup') setMode('setup')
         state.meshEdit = null; state.weightEdit = null; state.leftOpen = 'resize'
-        state.resizeTicked = pickedLayerSlots()
+        state.resizeTicked = new Set(pickedLayerImages())
         const dock = document.getElementById('layerDock'); if (dock) dock.dataset.last = ''
       } else if (state.leftOpen === kind) state.leftOpen = null
     } else if (kind === 'bones') {
@@ -16150,7 +16184,7 @@
     restoreWeights: () => runBatch(tickedOf().filter((l) => l.mesh), '还原原始权重', unweighOneLayer),
     autoRig,
     /** 素材缩放: pictures (names) stored at `percent` % of their size, the stage unchanged; no names = the ticked cards */
-    resizePictures: (names, percent) => resizePictures(names || [...new Set(resizeLayerList().filter((l) => (state.resizeTicked || new Set()).has(l.slot)).flatMap((l) => l.pictures))], percent == null ? state.resizeRatio || 50 : percent),
+    resizePictures: (names, percent) => resizePictures(names || [...(state.resizeTicked || [])], percent == null ? state.resizeRatio || 50 : percent),
     /** whether 自动架设 would replace a rig that animations already use */
     rigUsed: () => !!(state.json && state.json.bones.length > 1 && Object.values(state.json.animations || {}).some((a) => a && a.bones && Object.keys(a.bones).length)),
     restoreProject: () => { if (state.initialJson && state.initialJson !== state.json) edit('已还原为导入时的工程', () => ({ json: state.initialJson })) },
