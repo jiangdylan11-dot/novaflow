@@ -4040,8 +4040,8 @@
       const card = cardAt(e.target)
       // with `only`, Shift on the card's body ranges the ticks as well (the plain click is the card's own)
       if (!card || (only && !e.target.closest(only) && !(e.shiftKey && !e.target.closest('button, select, input'))) || (!only && e.target.closest('button, select, input:not([type=checkbox])'))) return
-      // a folder card opens on a plain click; only its checkbox (or Shift) ticks it
-      if (card.hasAttribute('data-folder-open') && !e.shiftKey && !e.target.closest('input')) return
+      // a folder card only opens
+      if (card.hasAttribute('data-folder-open')) return
       e.preventDefault()
       const n = count(), i = Number(card.dataset.tick)
       const a = tickAnchors.get(key)
@@ -9827,7 +9827,7 @@
       h('strong', { class: 'ld-title' }, kind === 'mesh' ? '智能蒙皮' : '智能权重'),
       h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${layers.length}`),
-      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「只看已使用」开着时只勾正在显示的）', onclick: () => { for (const l of layers) T.add(l.id); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「全部已使用图片」开着时只勾用到的）', onclick: () => { for (const l of layers) T.add(l.id); renderLayerDock() } }, '全选'),
       h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { for (const l of layers) T.delete(l.id); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }), ...treeTools(), h('span', { class: 'ld-sep' }),
       ...setupDockTools(kind),
@@ -9931,7 +9931,7 @@
       h('strong', { class: 'ld-title' }, '素材缩放'),
       h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${(items || []).filter(usable).length}`),
-      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「只看已使用」开着时只勾正在显示的）', onclick: () => { for (const it of listedPictures(items)) if (usable(it)) T.add(it.name); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「全部已使用图片」开着时只勾用到的）', onclick: () => { for (const it of listedPictures(items)) if (usable(it)) T.add(it.name); renderLayerDock() } }, '全选'),
       h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { for (const it of listedPictures(items)) T.delete(it.name); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }), ...treeTools(), h('span', { class: 'ld-sep' }),
       h('label', { class: 'ld-f', title: '缩放后图片的像素尺寸是现在的多少' }, '比例',
@@ -10262,12 +10262,12 @@
     input.click()
   }
   /** 只看已使用 (H): only the pictures on the stage now; a view, the ticks stay */
-  function toggleUsedOnly() { state.usedOnly = !state.usedOnly; renderLayerDock(); status(state.usedOnly ? '只看工程里用到的图片（H 切换）' : '显示全部图片（H 切换）') }
+  function toggleUsedOnly() { state.usedOnly = !state.usedOnly; renderLayerDock(); status(state.usedOnly ? '全部已使用图片（H 切换）' : '显示全部图片（H 切换）') }
   const treeDockOpen = () => ['resize', 'mesh', 'weights', 'sequence', 'sweep', 'loop'].includes(state.leftOpen)
   function treeTools() {
     return [
       h('button', { class: 'tg', title: '把电脑里的图片导进工程的图片文件夹（根目录），马上出现在下面的目录里', onclick: () => importPicturesToTree(false) }, '导入图片…'),
-      h('button', { class: 'tg', 'aria-pressed': String(!!state.usedOnly), 'data-used-only': '1', title: (state.usedOnly ? '开着：只显示工程里用到的图片（全部文件夹一起列出）' : '关着：显示图片文件夹里的全部图片') + '（快捷键 H 切换）；只影响显示，已勾的不变', onclick: toggleUsedOnly }, state.usedOnly ? '只看已使用 · 开' : '只看已使用'),
+      h('button', { class: 'tg', 'aria-pressed': String(!!state.usedOnly), 'data-used-only': '1', title: (state.usedOnly ? '开着：只显示工程里用到的图片（全部文件夹一起列出）' : '关着：显示图片文件夹里的全部图片') + '（快捷键 H 切换）；只影响显示，已勾的不变', onclick: toggleUsedOnly }, state.usedOnly ? '全部已使用图片 · 开' : '全部已使用图片'),
       h('button', { class: 'tg', title: '重新读取图片文件夹（在电脑里加、删、改了图片之后）', onclick: refreshPictureTree }, '刷新'),
     ]
   }
@@ -10316,24 +10316,23 @@
       for (const d of [...here.dirs.values()].sort((x, y) => coll.compare(x.name, y.name))) rows.push({ dir: d })
       for (const it of here.files) rows.push({ it })
     }
-    const onOf = (row) => row.dir ? row.dir.all.length > 0 && row.dir.all.every(isOn) : isOn(row.it)
     rows.forEach((row, j) => {
       if (!row.dir) { const el = card(row.it, j, isOn(row.it)); el.setAttribute('data-tick', String(j)); grid.append(el); return }
       const d = row.dir, n = d.all.filter(isOn).length, count = all(d).length
-      const cb = h('input', { type: 'checkbox', checked: n > 0 && n === d.all.length, disabled: !d.all.length || !!single, title: single ? '这里只选一张图' : '勾选 = 这个文件夹里的图片全部勾上', onclick: (e) => { e.stopPropagation(); e.preventDefault() } })
-      cb.indeterminate = n > 0 && n < d.all.length
-      // the card opens the folder; its checkbox ticks everything in it
-      grid.append(h('div', { class: 'ld-card ld-folder', 'data-tick': String(j), 'data-folder': d.path, 'data-folder-open': '1', title: `${d.path}\n点开看里面的图`,
-        onclick: (e) => { if (!e.shiftKey && !e.target.closest('input')) go(d.path) } },
-        cb, h('span', { class: 'ld-dico', html: ICON.folder }),
+      // the card opens the folder (no tick of its own); the count says how many inside are ticked
+      grid.append(h('div', { class: 'ld-card ld-folder', 'data-tick': String(j), 'data-folder': d.path, 'data-folder-open': '1', title: `${d.path}
+点开看里面的图`,
+        onclick: () => go(d.path) },
+        h('span', { class: 'ld-dico', html: ICON.folder }),
         h('span', { class: 'ld-nc' }, h('span', { class: 'ld-n' }, d.name), h('span', { class: 'ld-c' }, `${n ? n + ' / ' : ''}${count} 张`))))
     })
-    if (used && !rows.length) grid.append(h('div', { class: 'hint' }, '工程里还没有用到图片：按 H 或点「只看已使用」显示全部'))
+    if (used && !rows.length) grid.append(h('div', { class: 'hint' }, '工程里还没有用到图片：按 H 或点「全部已使用图片」显示全部'))
     if (!single) tickGrid(grid, key, {
       only,
       count: () => rows.length,
-      get: (j) => onOf(rows[j]),
-      set: (j, on) => { for (const it of rows[j].dir ? rows[j].dir.all : [rows[j].it]) if (usable(it)) setOn(it, on) },
+      get: (j) => (rows[j].dir ? false : isOn(rows[j].it)),
+      // a run over the cards ticks pictures only, never a whole folder
+      set: (j, on) => { if (!rows[j].dir && usable(rows[j].it)) setOn(rows[j].it, on) },
       paint: (j, on) => { const cb = grid.querySelector(`[data-tick="${j}"] input`); if (cb) { cb.checked = on; cb.indeterminate = false } },
       done: renderLayerDock,
     })
@@ -10441,7 +10440,7 @@
       h('strong', { class: 'ld-title' }, kind === 'sequence' ? '序列K帧' : '特效扫光'),
       h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${files.length}`),
-      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「只看已使用」开着时只勾正在显示的）', onclick: () => { for (const f of listedPictures(files)) setTicked(kind, f.name, true); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「全部已使用图片」开着时只勾用到的）', onclick: () => { for (const f of listedPictures(files)) setTicked(kind, f.name, true); renderLayerDock() } }, '全选'),
       h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { for (const f of listedPictures(files)) setTicked(kind, f.name, false); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }),
       h('label', { class: 'ld-f' }, '骨骼', sel),
