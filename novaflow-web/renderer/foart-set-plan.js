@@ -204,7 +204,7 @@
     '要求：',
     '1. 文档里「动画」「特效」两部分的每一条都要有对应的项；文档没写清表现的由你设计。',
     // 2026-12-01 用户判「三层各自生成再叠起来」的样片非常丑；他说好看的是一次生成出来的一整个特效。所以一个特效只写一段 G。
-    '2. 一个 effect 只写一段 G，用一句话把整个特效说完整（主体、光、点缀是一起出现的一幅画面），例如：a candy icon shatters into glowing pink sugar grains with bright sparkles that burst outward and fade。不要把一个特效拆成几层分别去画再叠起来：分开画的几层互不相干，叠在一格里很乱。只有弹窗里位置不同的东西（金币雨、彩带）才各写一段。',
+    '2. 一个 effect 只写一段 G，用一句话把整个特效说完整（主体、光、点缀是一起出现的一幅画面），例如：a candy icon shatters into glowing pink sugar grains with bright sparkles that burst outward and fade。不要把一个特效拆成几层分别去画再叠起来：分开画的几层互不相干，叠在一格里很乱。只有弹窗里位置不同的东西（金币雨、彩带）才各写一段。图标中奖这类一直亮着的效果，写成一团柔光均匀地围着图标一整圈、形状不变、只有明暗呼吸，再加贴着边的小闪光，例如：a soft pink and gold glow surrounds the heart evenly all the way around its edge, the glow keeps its shape and only breathes brighter and dimmer, small sparkles twinkle close to its edge；不要写成“轮廓线发光”（会画出一条实线，线每帧都在变形，看着在摇摆），也不要写成一道光沿着边走（走不到的地方就是黑的）。',
     '   颜色和元素用这款游戏自己的题材（看下面定好的题材和主色），不要每个特效都只是一圈描边光。',
     '3. 图标消除只做一个通用的 effect，所有图标共用。消除、点击、爆开、触发这类一下就完的用 once；只有待机、中奖常亮、等待这类一直亮着的才用 loop。',
     '4. 一个弹窗（大奖、总结算）或转场只写一项 popup / transition：图层路径写它那个组；进场、循环、退场软件自动做，不要写成 A。它里面的角色要动，就在这一项里加 A 并 @角色那一层；要金币雨、彩带，在这一项里加 G；标题的光加 S @标题那一层。不要把弹窗里的角色、金币、底光、标题另开成别的项。',

@@ -52,6 +52,72 @@
     return { frames, box: { x: x0, y: y0, w, h, W, H } }
   }
 
+  /**
+   * 围着一张图做的光：特效版块按图的轮廓把图里那块挖空了，光正好从图的边上开始。图标外面常有一圈半透明的描边 / 柔边，
+   * 挖空的边和看得见的边之间就露出一圈没有光的缝（用户 2026-12-01 指着放大的画面：「和物体边缘对不齐」）。
+   * 把光往图里面渗几个像素（越往里越淡）：光垫在图标底下，边上不再有缝。只动图轮廓以内、靠边的那一圈。
+   */
+  function bleedInward(frames, box, place, picture) {
+    const w = frames[0].width, h = frames[0].height
+    if (frames.some((f) => f.width !== w || f.height !== h)) return frames
+    const px = place.x * box.W, py = place.y * box.H, pw = place.w * box.W, ph = place.h * box.H
+    const reach = Math.max(2, Math.round(pw * 0.04)), inside = new Uint8Array(w * h), depth = new Uint8Array(w * h)
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const u = Math.floor((x + box.x - px) / pw * picture.width), v = Math.floor((y + box.y - py) / ph * picture.height)
+      if (u >= 0 && v >= 0 && u < picture.width && v < picture.height && picture.rgba[(v * picture.width + u) * 4 + 3] > 24) inside[y * w + x] = 1
+    }
+    // 挖空的边不一定正好落在图的轮廓上（常常还往外多挖一两个像素），所以从轮廓外面几个像素起算，一路往里补
+    const gap = Math.max(2, Math.round(pw * 0.05))
+    let grown = inside.slice()
+    for (let g = 0; g < gap; g++) {
+      const next = grown.slice()
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x
+        if (!grown[i] && ((x > 0 && grown[i - 1]) || (x < w - 1 && grown[i + 1]) || (y > 0 && grown[i - w]) || (y < h - 1 && grown[i + w]))) next[i] = 1
+      }
+      grown = next
+    }
+    const band = []
+    let edge = []
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x
+      if (grown[i] && x > 0 && y > 0 && x < w - 1 && y < h - 1 && (!grown[i - 1] || !grown[i + 1] || !grown[i - w] || !grown[i + w])) { depth[i] = 1; edge.push(i) }
+    }
+    for (let d = 1; d <= gap + reach && edge.length; d++) {
+      band.push(...edge)
+      const next = []
+      for (const i of edge) for (const j of [i - 1, i + 1, i - w, i + w]) if (j >= 0 && j < w * h && grown[j] && !depth[j]) { depth[j] = d + 1; next.push(j) }
+      edge = next
+    }
+    for (const frame of frames) {
+      const data = frame.rgba
+      for (const i of band) {                                                   // 由外往里，一层一层补
+        const x = i % w, d = depth[i], keep = inside[i] ? 0.88 : 1
+        let best = -1, alpha = data[i * 4 + 3]
+        for (const j of [i - 1, i + 1, i - w, i + w, i - w - 1, i - w + 1, i + w - 1, i + w + 1]) {
+          if (j < 0 || j >= w * h || Math.abs((j % w) - x) > 1) continue
+          if (grown[j] && (!depth[j] || depth[j] >= d)) continue                // 只从更靠外的地方渗进来
+          if (data[j * 4 + 3] * keep > alpha) { alpha = data[j * 4 + 3] * keep; best = j }
+        }
+        if (best >= 0) { data[i * 4] = data[best * 4]; data[i * 4 + 1] = data[best * 4 + 1]; data[i * 4 + 2] = data[best * 4 + 2]; data[i * 4 + 3] = Math.round(alpha) }
+      }
+      for (let pass = 0; pass < 2; pass++) {                                    // 补出来的一圈抹顺，不留毛刺
+        const before = data.slice()
+        for (const i of band) {
+          const x = i % w
+          let n = 0, r = 0, g = 0, b = 0, al = 0
+          for (const j of [i, i - 1, i + 1, i - w, i + w, i - w - 1, i - w + 1, i + w - 1, i + w + 1]) {
+            if (j < 0 || j >= w * h || Math.abs((j % w) - x) > 1) continue
+            const o = before[j * 4 + 3]; n++; al += o; r += before[j * 4] * o; g += before[j * 4 + 1] * o; b += before[j * 4 + 2] * o
+          }
+          if (al > 0) { data[i * 4] = Math.round(r / al); data[i * 4 + 1] = Math.round(g / al); data[i * 4 + 2] = Math.round(b / al) }
+          data[i * 4 + 3] = Math.round(al / n)
+        }
+      }
+    }
+    return frames
+  }
+
   function create({ psds = {}, divide = 1, write, say = () => {}, signal = null, neutral = 110, look = null, seeEffect = null, judgeEffect = null, pickEffect = null } = {}) {
     const k = 1 / (Number(divide) || 1), cache = new Map()
     const docOf = (name) => { const doc = psds[name] || (Object.keys(psds).length === 1 ? Object.values(psds)[0] : null); if (!doc) throw new Error('没有这个 PSD：' + name); return doc }
@@ -195,6 +261,7 @@
         const solid = candidate.blend === 'normal'
         const { frames, box } = keyFrames(raw, solid)
         const place = candidate.place || { x: 0.2, y: 0.2, w: 0.6, h: 0.6 }
+        if (around && !solid) bleedInward(frames, box, place, around)
         const scale = base.width / (place.w * box.W)                                       // 生成画面的像素 → 输出像素
         list.push({ frames, blend: solid ? 'normal' : 'additive', scale,
           dx: ((box.x + box.w / 2) - (place.x + place.w / 2) * box.W) * scale, dy: ((box.y + box.h / 2) - (place.y + place.h / 2) * box.H) * scale, looped: Boolean(candidate.looped) })
