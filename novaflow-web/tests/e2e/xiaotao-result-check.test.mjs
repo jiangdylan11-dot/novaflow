@@ -117,3 +117,13 @@ test('the agent sends effects, pictures and videos through the look with the use
   const html = readFileSync(join(renderer, 'index.html'), 'utf8')
   assert.ok(html.indexOf('xiaotao-result-check.js') > 0 && html.indexOf('xiaotao-result-check.js') < html.indexOf('xiaotao-art-agent.js'))
 })
+
+test('an effect placed around a picture is judged on the composite AND on the effect layer alone (a coin hidden under the icon still counts)', async () => {
+  const state = { mode: 'picture', icon: { cut: { width: 80, height: 70 } }, supplement: '中奖光', candidates: [], selectedCandidate: 0 }
+  sandbox.NovaFlowAifxMvp = { isOpen: () => true, getState: () => state }
+  const run = async () => { state.candidates.push({ frames: [frame, frame, frame], place: { x: 0.2, y: 0.24, w: 0.6, h: 0.52 }, under: true }); return { action: 'effect_generate', phase: 'completed' } }
+  const asks = []
+  const r = await C.effectWithCheck({ run, ask: async (text, pictures) => { asks.push({ text, n: pictures.length }); return 'OK' }, intent: '中奖特效' })
+  assert.equal(r.checked, 'ok'); assert.equal(asks[0].n, 3)
+  assert.match(asks[0].text, /第三张图是同样三帧的特效层本身/); assert.match(asks[0].text, /被原图挡住的也算/); assert.match(asks[0].text, /发光的光环、光圈、光线、光点是特效本身，不算/)
+})

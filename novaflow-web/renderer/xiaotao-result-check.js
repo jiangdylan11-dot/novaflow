@@ -49,9 +49,13 @@
 
   // 三种结果各问各的；原图本身（形状、轮廓、自带的字和图案）出现在结果里不算毛病（整套实测踩过：把元素自己的字当成跑题）
   const ASK = {
-    effect: (element) => ({
-      what: '刚做好的一段游戏特效里的三帧（从左到右，黑底）',
-      checks: ['有没有出现要求里没提到的文字、字母或数字', '有没有出现要求里没提到的具体物体（钱币、徽章、人物、道具、图标）', ...(element ? ['正中间有没有一大块实心的东西把原图整个盖住'] : []), '是不是大面积曝光发白、看不出颜色', '整体是不是明显不是要求的那种效果'],
+    // 2026-12-01 用 4 个线上真实结果比过三种问法（豆包、GPT-6.1 Sol Saver 都 4/4）：只看合成图时，被原图挡住、只露一圈金边的
+    // W 硬币两个模型都放过；加上「原图外侧露出的实心边」和第三张特效层本身后都能看出，发光的光环说明「不算」后不再误报。
+    effect: (element, raw) => ({
+      what: '刚做好的一段游戏特效里的三帧（从左到右，黑底）' + (element ? '，原图已经按画面位置放回去了，这是用户最终看到的样子' : ''),
+      checks: ['有没有出现要求里没提到的文字、字母或数字', '有没有出现要求里没提到的具体物体（钱币、徽章、人物、道具、图标）', ...(element ? ['正中间有没有一大块实心的东西把原图整个盖住'] : []), '是不是大面积曝光发白、看不出颜色', '整体是不是明显不是要求的那种效果',
+        ...(element ? ['原图边缘外侧有没有露出原图里没有的实心物体的边（圆盘、硬币边、底座、托盘），哪怕只露出一小圈也算（发光的光环、光圈、光线、光点是特效本身，不算）'] : []),
+        ...(raw ? ['看第三张：特效层里有没有画出原图以外的实心物体或文字（硬币、字母、圆盘、徽章），被原图挡住的也算（发光的光环、光点不算）'] : [])],
     }),
     image: () => ({
       what: '刚生成的一张图',
@@ -64,15 +68,15 @@
   }
   const NUM = '一二三四五六七八'
   /** 问模型：OK → ''；REDO → 原因；看不了、没回答、答不明白 → null（没看成：不重做，也不说「看过了」）。 */
-  async function judge(ask, { kind = 'effect', sheet: shown, element = '', intent = '' }) {
+  async function judge(ask, { kind = 'effect', sheet: shown, element = '', raw = '', intent = '' }) {
     if (!shown) return null
-    const spec = (ASK[kind] || ASK.effect)(element)
+    const spec = (ASK[kind] || ASK.effect)(element, raw)
     const text = (element ? '第一张图是用户给的原图。它本身（形状、轮廓、上面本来就有的文字和图案）出现在结果里是正常的，不算问题。第二张图' : '这张图') +
-      '是' + spec.what + '。用户的要求是：' + String(intent || '').slice(0, 300) +
+      '是' + spec.what + '。' + (raw ? '第三张图是同样三帧的特效层本身（没放原图），中间暗下去的那块是留给原图的位置，正常。' : '') + '用户的要求是：' + String(intent || '').slice(0, 300) +
       '\n请检查：' + spec.checks.map((c, i) => NUM[i] + '、' + c).join('；') + '。' +
       '都没有就只回答 OK；有任何一条就回答 REDO：再加一句不超过 20 个字的中文原因。'
     let reply = ''
-    try { reply = String(await ask(text, element ? [element, shown] : [shown]) || '').trim() } catch { return null }
+    try { reply = String(await ask(text, [element, shown, raw].filter(Boolean)) || '').trim() } catch { return null }
     if (/^\W*REDO/i.test(reply)) return reply.replace(/^\W*REDO[:：\s]*/i, '').replace(/\s+/g, ' ').slice(0, 40) || '和要求不符'
     return /^\W*OK(?![A-Za-z])/i.test(reply) ? '' : null
   }
@@ -126,8 +130,11 @@
       // 线上实测：只给它看特效层，它把那块洞当成「黑圆遮挡原图」要重做）
       const picks = [0.2, 0.5, 0.8].map((t) => candidate.frames[Math.min(candidate.frames.length - 1, Math.floor(candidate.frames.length * t))])
       const frames = icon && candidate.place ? await Promise.all(picks.map((f) => withIcon(f, icon, candidate).catch(() => f))) : picks
-      const shown = await sheet(frames).catch(() => '')
-      if (shown) views.push({ index, shown, element, selected: index === state.selectedCandidate })
+      const placed = frames !== picks
+      // 放回原图后，被原图挡住的东西就看不到了；特效层本身另给一张（导出到 Spine 时特效层是单独的，原图一动就会露出来）
+      const shown = await sheet(frames, placed ? 384 : 256).catch(() => '')
+      const raw = placed ? await sheet(picks, 384).catch(() => '') : ''
+      if (shown) views.push({ index, shown, element, raw, selected: index === state.selectedCandidate })
     }
     return views.length ? { views, fallbackIntent: state.supplement || '' } : null
   }
@@ -172,7 +179,7 @@
     const seen = await (VIEWS[kind] || VIEWS.effect)(from).catch(() => null)
     if (!seen) return null
     const judged = []
-    for (const view of seen.views) judged.push({ ...view, reason: await judge(ask, { kind, sheet: view.shown, element: view.element, intent: intent || seen.fallbackIntent || '' }) })
+    for (const view of seen.views) judged.push({ ...view, reason: await judge(ask, { kind, sheet: view.shown, element: view.element, raw: view.raw || '', intent: intent || seen.fallbackIntent || '' }) })
     const known = judged.filter((v) => v.reason !== null)
     if (!known.length) return null
     const chosen = judged.find((v) => v.selected) || judged[0]
