@@ -31,3 +31,23 @@ test('an opaque picture goes up unchanged; only see-through pixels are refilled'
   assert.match(restore, /if \(!sourceImg\) return resultDataUrl/)
   assert.match(restore, /drawImage\(sourceImg, 0, 0, width, height\)/)
 })
+
+// The node's gateway answers 400 when an upload's name, type and bytes disagree, and the page then
+// cancels the task (2026-12-02: 高清放大 on a see-through WebP closed after ~3 s with no result,
+// because the alpha fix re-encodes it as PNG under the .webp name). Uploads take their real format.
+test('uploads are named after the picture they really are', () => {
+  const start = source.indexOf('function uploadNameMatchingBytes(')
+  const end = source.indexOf('\n  }', start)
+  const dataUrlToBase64 = (d) => String(d).slice(String(d).indexOf('base64,') + 7)
+  const fn = new Function('dataUrlToBase64', `${source.slice(start, end)}\n  }\n  return uploadNameMatchingBytes`)(dataUrlToBase64)
+  const url = (bytes, mime) => `data:${mime};base64,` + Buffer.from(bytes).toString('base64')
+  const png = url([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13], 'image/png')
+  const webp = url([...Buffer.from('RIFF'), 0, 0, 0, 0, ...Buffer.from('WEBPVP8 ')], 'image/jpeg')
+  const jpg = url([0xff, 0xd8, 0xff, 0xe0, 0, 16], 'image/jpeg')
+  assert.deepEqual(fn('hero.webp', png), { name: 'hero.png', mime: 'image/png' })
+  assert.deepEqual(fn('photo.jpg', webp), { name: 'photo.webp', mime: 'image/webp' })
+  assert.deepEqual(fn('photo.jpeg', jpg), { name: 'photo.jpeg', mime: 'image/jpeg' })
+  assert.deepEqual(fn('source', png), { name: 'source.png', mime: 'image/png' })
+  assert.deepEqual(fn('a.png', 'data:image/png;base64,'), { name: 'a.png', mime: '' })
+  for (const name of ['uploadDataUrlDirect', 'uploadImageDirect']) assert.match(functionBody(name), /uploadNameMatchingBytes\(/)
+})

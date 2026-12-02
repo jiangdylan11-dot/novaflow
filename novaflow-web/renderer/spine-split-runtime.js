@@ -6868,9 +6868,10 @@
 
   async function uploadImageDirect(baseUrl) {
     const api = window.electronAPI
-    const fileName = state.source.fileName || 'source.png'
+    const typed = uploadNameMatchingBytes(state.source.fileName || 'source.png', state.source.dataUrl)
+    const fileName = typed.name
     if (api && typeof api.runtimeUploadImage === 'function') {
-      const result = await api.runtimeUploadImage({ baseUrl, fileName, dataBase64: dataUrlToBase64(state.source.dataUrl), type: 'input', subfolder: '' })
+      const result = await api.runtimeUploadImage({ baseUrl, fileName, dataBase64: dataUrlToBase64(state.source.dataUrl), ...(typed.mime ? { mimeType: typed.mime } : {}), type: 'input', subfolder: '' })
       if (!result || !result.ok) throw new Error('\u4e0a\u4f20\u5931\u8d25')
       return String(result.data && (result.data.name || result.data.filename) || fileName)
     }
@@ -6881,6 +6882,23 @@
     const data = await res.json()
     if (!res.ok) throw new Error('\u4e0a\u4f20\u5931\u8d25')
     return String(data.name || data.filename || fileName)
+  }
+
+  // The node's gateway refuses an upload whose name, type and bytes disagree. A picture is often
+  // not what its name says: 高清放大 re-encodes a see-through WebP as PNG, and a downloaded "x.jpg"
+  // is often a PNG or WebP. Name the upload after its real format so the bytes are never refused.
+  function uploadNameMatchingBytes(fileName, dataUrl) {
+    const name = String(fileName || 'source.png')
+    let head = ''
+    try { head = atob(dataUrlToBase64(dataUrl).slice(0, 24)) } catch { return { name, mime: '' } }
+    const real = head.startsWith('\x89PNG') ? ['png', 'image/png']
+      : head.startsWith('\xff\xd8\xff') ? ['jpg', 'image/jpeg']
+        : head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP' ? ['webp', 'image/webp']
+          : /^GIF8[79]a/.test(head) ? ['gif', 'image/gif'] : null
+    if (!real) return { name, mime: '' }
+    const ext = (name.match(/\.([A-Za-z0-9]+)$/) || [])[1] || ''
+    const same = ext.toLowerCase() === real[0] || (real[0] === 'jpg' && ext.toLowerCase() === 'jpeg')
+    return { name: same ? name : (ext ? name.slice(0, -ext.length - 1) : name) + '.' + real[0], mime: real[1] }
   }
 
   function dataUrlMime(dataUrl) {
@@ -6895,9 +6913,10 @@
 
   async function uploadDataUrlDirect(baseUrl, fileName, dataUrl) {
     const api = window.electronAPI
-    const safeName = String(fileName || `foart_${Date.now()}.png`).replace(/[^\w.-]+/g, '_') || `foart_${Date.now()}.png`
+    const typed = uploadNameMatchingBytes(String(fileName || `foart_${Date.now()}.png`).replace(/[^\w.-]+/g, '_') || `foart_${Date.now()}.png`, dataUrl)
+    const safeName = typed.name
     if (api && typeof api.runtimeUploadImage === 'function') {
-      const result = await api.runtimeUploadImage({ baseUrl, fileName: safeName, dataBase64: dataUrlToBase64(dataUrl), mimeType: dataUrlMime(dataUrl), type: 'input', subfolder: '' })
+      const result = await api.runtimeUploadImage({ baseUrl, fileName: safeName, dataBase64: dataUrlToBase64(dataUrl), mimeType: typed.mime || dataUrlMime(dataUrl), type: 'input', subfolder: '' })
       if (!result || !result.ok) throw new Error(result && result.error || '\u4e0a\u4f20\u5931\u8d25')
       return String(result.data && (result.data.name || result.data.filename) || safeName)
     }
