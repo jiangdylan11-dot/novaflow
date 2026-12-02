@@ -262,6 +262,12 @@ export async function packageSite({ controlUrl, authUrl, artKnowledgeUrl, artKno
   }
   log('pointed at', config);
 
+  // 3b. the installed assistants' signed app update rides along with every public site package
+  if (!allowLocal) {
+    const { buildAssistantUpdate } = await import('./build-assistant-update.mjs');
+    log('assistant update', await buildAssistantUpdate({ out: join(PATHS.WEB_OUT, 'assistant-update') }));
+  }
+
   // 4. zip - with tar, because PowerShell's Compress-Archive writes backslash
   //    separators, which the ZIP spec forbids. Cloudflare's unzipper obeys the
   //    spec, so every file in a subdirectory 404s and the site is a blank page

@@ -8,11 +8,13 @@
     "buildResources": "build"
   },
   "extraMetadata": {
-    "main": "electron/compute-main.cjs",
+    "main": "electron/compute-boot.cjs",
     "computeOnly": true
   },
   "files": [
+    "electron/compute-boot.cjs",
     "electron/compute-main.cjs",
+    "electron/compute-updater.cjs",
     "electron/compute-preload.cjs",
     "electron/compute-ui.html",
     "electron/compute-ui.js",
