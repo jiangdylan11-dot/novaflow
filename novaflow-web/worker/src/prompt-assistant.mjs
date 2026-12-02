@@ -47,7 +47,7 @@ function runtimeJsonDefault() {
 /** The script that does the inference, shipped with the desktop client and copied beside this app. */
 export function serviceScriptPath() {
   const candidates = [
-    join(process.env.FOART_APP_RESOURCES || process.resourcesPath || '', 'desktop-license', 'prompt-assistant-service.py'),
+    join(process.resourcesPath || '', 'desktop-license', 'prompt-assistant-service.py'),
     fileURLToPath(new URL('../../../particle-editor-desktop/prompt-assistant-service.py', import.meta.url))
   ];
   return candidates.find(path => path && existsSync(path)) || candidates[0];

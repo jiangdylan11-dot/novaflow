@@ -17,10 +17,7 @@
     const online = connected && value.connected === true;
     const ready = online && value.runtimeReady === true && !value.runtimeStarting && !value.environmentError && !value.pendingApproval
       && value.policy?.enabled === true && (value.policy.owner_enabled === true || value.policy.sharing_enabled === true);
-    const update = value.update || {};
-    const updateNote = update.state === 'downloading' ? ' · 正在下载新版' : update.state === 'ready' ? ' · 新版 ' + update.available + ' 空闲时切换'
-      : update.state === 'restarting' ? ' · 正在切换新版' : update.state === 'reinstall' ? ' · 新版需重新安装' : '';
-    $('version').textContent = value.version ? 'v' + value.version + updateNote : '';
+    $('version').textContent = value.version ? 'v' + value.version : '';
     $('autostart').checked = value.autostart === true;
     $('status').textContent = value.operation ? '正在启动…' : value.runtimeStarting ? '正在启动环境…' : online ? value.pendingApproval ? '等待后台开通' : value.policy?.enabled === false ? '后台已停用' : value.environmentError || value.runtimeReady !== true ? '环境未就绪' : !ready ? '等待使用权限' : '节点已连接' : connected ? '连接中断，正在重连…' : '正在连接…';
     $('statusDot').className = 'dot' + (online ? value.currentTaskId ? ' busy' : ' on' : value.lastError ? ' err' : '');
