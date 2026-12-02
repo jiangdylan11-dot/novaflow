@@ -2517,25 +2517,6 @@
       const j = clamp(sure[k] > 0.45 ? match[k] : timeOf[k], 0, shown.length - 1)
       const mine = read(frame, w, h), other = read(shown[j], w, h)
       const body = spread(maskOf(other, size), w, h, Math.max(2, Math.round(w * 0.012)), true)
-      // 2026-12-02 线上 2.0.537（法师施法 + 冰晶旋风）：黑衣服在黑底上抠不出来，上面的 body 缺了衣服那几块；模型又把角色
-      // 画成泛白的冰霜版、位置还偏一点，这些都被当成特效叠在人身上，人物整个发白。人物的整块范围 = 轮廓先合拢再把里面填实，
-      // 在这块范围里只留够亮的特效（从身前穿过的光带），角色颜色的残影和雾气按亮度淡掉。
-      const closeRadius = Math.max(3, Math.round(w * 0.03))
-      const closed = spread(spread(maskOf(other, size), w, h, closeRadius, true), w, h, closeRadius, false)
-      const outside = new Uint8Array(size), queue = new Int32Array(size)
-      let head = 0, tail = 0
-      const seed = (i) => { if (!closed[i] && !outside[i]) { outside[i] = 1; queue[tail++] = i } }
-      for (let x = 0; x < w; x += 1) { seed(x); seed((h - 1) * w + x) }
-      for (let y = 0; y < h; y += 1) { seed(y * w); seed(y * w + w - 1) }
-      while (head < tail) {
-        const i = queue[head++], x = i % w
-        if (x > 0) seed(i - 1)
-        if (x < w - 1) seed(i + 1)
-        if (i >= w) seed(i - w)
-        if (i < size - w) seed(i + w)
-      }
-      for (let i = 0; i < size; i += 1) outside[i] = outside[i] ? 0 : 1
-      const whole = spread(outside, w, h, Math.max(2, Math.round(w * 0.012)), true)
       const differ = new Uint8Array(size)
       for (let i = 0; i < size; i += 1) {
         const at = i * 4
@@ -2556,12 +2537,7 @@
       const hole = holeContext.createImageData(w, h)
       let any = false
       for (let i = 0; i < size; i += 1) {
-        if (body[i] && !(solid[i] && differ[i])) { hole.data[i * 4 + 3] = 255; any = true; continue }
-        if (!whole[i]) continue
-        // 人物范围里：亮度 150 以下的全淡掉，220 以上（身前穿过的光带）原样留着，中间按亮度过渡
-        const bright = Math.max(mine[i * 4], mine[i * 4 + 1], mine[i * 4 + 2])
-        const fade = Math.round(255 * (1 - clamp((bright - 150) / 70, 0, 1)))
-        if (fade) { hole.data[i * 4 + 3] = fade; any = true }
+        if (body[i] && !(solid[i] && differ[i])) { hole.data[i * 4 + 3] = 255; any = true }
       }
       if (!any) return frame
       holeContext.putImageData(hole, 0, 0)
