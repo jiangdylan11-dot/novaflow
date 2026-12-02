@@ -665,6 +665,16 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   const outlined = new RegExp(runtime.match(/const ICON_OUTLINED = \/(.+)\/i\n|const ICON_OUTLINED = \/(.+)\/i\r/).slice(1).find(Boolean), 'i')
   for (const say of ["pink light races around the button's rim", 'a glow on the rim of the button', 'light along the edges of the frame', '按钮边上一圈流光', 'flames on the symbol outline']) assert.ok(outlined.test(say), say)
   assert.ok(!outlined.test('golden coins burst out') && !outlined.test('图标中奖爆开'))
+  // 2026-12-03 宝箱「缝隙透出金光」 —— an effect that comes out of a part of the picture itself is made looking at the picture
+  {
+    const nf = runtime.indexOf('  const ICON_LAYERED = '), nt = runtime.indexOf('  /** 自己选了效果库动作')
+    const needsPicture = new Function(runtime.slice(nf, nt) + '; return iconNeedsPicture')()
+    assert.equal(needsPicture('宝箱缝隙透出金光，金色闪光和星点从宝箱周围向上飘散后消失'), true)
+    assert.equal(needsPicture('golden light shines out through the gaps of the chest'), true)
+    assert.equal(needsPicture('图标中奖爆开，金币迸射'), false)
+    assert.equal(needsPicture('图标背后一圈金色光芒缓缓旋转'), false)
+    assert.equal(needsPicture('宝箱缝隙透出金光，通用特效，不带图'), false)
+  }
   // a description that could not be translated is not sent to the model as Chinese
   assert.ok(runtime.includes('特效描述没能翻成英文，这次没有生成') && !runtime.includes('本次按中文原文生成'))
   // each result says which blend its layer wants: solid stuff normal, light additive

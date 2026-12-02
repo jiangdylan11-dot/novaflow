@@ -5521,7 +5521,10 @@
   const ICON_ONTOP = /扫光|流光|高光|反光|光泽|掠过|划过|扫过|sweep|shine|sheen|glint|highlight|gleam/i
   // 话里说了扫光：循环时要把模型画的那一次扫过留在循环里
   const ICON_SWEEP = /扫光|流光|光扫过|掠过|划过|扫过|sweep|shine across|glint across/i
-  const iconNeedsPicture = (text) => { const say = String(text || ''); return !SAID_BARE.test(say) && (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || ICON_ONTOP.test(say)) }
+  // 2026-12-03 宝箱「缝隙透出金光」：不看图做，模型自己画了一个宝箱盖在原图上。特效出自这张图自身的某个部位的
+  // （缝隙、裂缝、里面透出、冒出来、打开盖子），不看着图做不出来
+  const ICON_FROM_SELF = /缝隙|裂缝|裂纹|裂痕|缝里|缝中|里面|内部|里头|透出|冒出|渗出|溢出|涌出|喷出|开盖|掀开|打开|开启|from (?:inside|within)|inside (?:the|it)|through (?:the|its) (?:gaps?|cracks?|seams?|slits?)|\b(?:gaps?|cracks?|seams?|crevices?|slits?)\b|(?:leaks?|spills?|pours?|seeps?|shines?|bursts?|streams?) out|\bopens?\b|\blid\b/i
+  const iconNeedsPicture = (text) => { const say = String(text || ''); return !SAID_BARE.test(say) && (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || ICON_ONTOP.test(say) || ICON_FROM_SELF.test(say)) }
   // 视频加特效（人物施法）：2026-11-28 用户看了对比：「对于人物施法的，还是带角色更准确一点」。
   // 所以默认带角色（起手、位置、前后都跟着角色）。只有两种不带：话里写明特效是盖在 / 叠加在身上的（要用叠加模式，
   // 带角色做会留残影）；或者写明在脚下、身后的（完整的一层垫在下面，不用挖）。有前后层、要跟着身体或武器走的，照旧带角色。
