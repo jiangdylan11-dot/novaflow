@@ -220,11 +220,13 @@ test('a project changed by a sentence: its own slot is the material and the redr
 
 test('桃子 takes a project and a sentence to the 特效 panel, not to a slot tint in 动画', () => {
   const agent = readFileSync(join(renderer, 'xiaotao-art-agent.js'), 'utf8')
-  assert.match(runtime, /loadProjectSequence: \(\) => adoptProjectSequence\(\)/)
+  assert.match(runtime, /loadProjectSequence: \(options = \{\}\) => adoptProjectSequence\(state\.spineProject, options\)/)
+  // a motion change starts from a black plate of the same size and length, not from the old motion
+  assert.match(runtime, /if \(options\.blank\)/)
   assert.match(runtime, /same: Boolean\(project && state\.source && state\.source\.fromProject === state\.spineProject\.id\)/)
   assert.match(agent, /async function projectTurn\(message\)/)
   assert.match(agent, /const changed=await projectTurn\(message\)/)
-  assert.match(agent, /M\.loadProjectSequence\(\)/)
+  assert.match(agent, /M\.loadProjectSequence\(\{blank:moves\}\)/)
   assert.match(agent, /action:'effect_generate',mode:'restyle'/)
   assert.match(agent, /action:'effect_export',format:'spine'/)
 })

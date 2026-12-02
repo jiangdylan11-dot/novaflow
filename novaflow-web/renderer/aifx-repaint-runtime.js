@@ -6781,7 +6781,8 @@
   }
   // 改一个做好的工程（桃子：上传一个特效工程 + 一句话）：工程里那条特效序列按自己的关键帧时间放成黑底视频，
   // 作为「特效换风格」的素材；同一个工程是导出规格，导出时结果按原尺寸、原时间一张对一张写回（spineHost same）
-  const adoptProjectSequence = async (entry = state.spineProject) => {
+  // blank：要换动作时素材是同样大小、同样时长的纯黑底，动作全按描述重新生成（旧动作不再垫在下面）
+  const adoptProjectSequence = async (entry = state.spineProject, options = {}) => {
     const P = window.NovaFlowAifxSpineProject
     if (!P || !entry || !entry.project) throw new Error('AI 特效：先放入一个 Spine 工程')
     setStatus('正在合成', '把工程「' + entry.project.name + '」的序列帧放成黑底视频…')
@@ -6789,7 +6790,8 @@
     const seq = await P.sourceSequence(entry.project, SEQUENCE_FPS)
     const canvases = seq.frames.map((rgba) => {
       const canvas = document.createElement('canvas'); canvas.width = seq.width; canvas.height = seq.height
-      canvas.getContext('2d').putImageData(new ImageData(rgba, seq.width, seq.height), 0, 0)
+      if (options.blank) { const g = canvas.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, seq.width, seq.height) }
+      else canvas.getContext('2d').putImageData(new ImageData(rgba, seq.width, seq.height), 0, 0)
       return canvas
     })
     const blob = await recordClip(canvases, seq.width, seq.height, SEQUENCE_FPS)
@@ -6797,6 +6799,8 @@
     state.source.fromProject = entry.id
     // 黑底特效，不是人物动作（特效贴满边时 isBlackPlate 可能看走眼）：setMode 顺带把素材认成黑底特效
     setMode('restyle')
+    // 黑底素材认不出循环 / 一次：照工程自己的
+    if (options.blank) state.lifecycle = seq.loop ? 'loop' : 'once'
     // adoptSource 把新素材设成了当前素材；规格还是这个工程
     state.spineProject = entry
     resourcesKey = ''
@@ -8363,7 +8367,7 @@
     selectCandidate,
     loadSourceBlob: (blob, fileName) => adoptSource(blob, fileName),
     loadSourceFiles: (files) => adoptTemplateFiles(files),
-    loadProjectSequence: () => adoptProjectSequence(),
+    loadProjectSequence: (options = {}) => adoptProjectSequence(state.spineProject, options),
     sequenceToBlackClip,
     loadStyleBlob: (blob, fileName) => adoptReference(blob, fileName),
     loadStyleFiles: (files) => adoptReferences(files),

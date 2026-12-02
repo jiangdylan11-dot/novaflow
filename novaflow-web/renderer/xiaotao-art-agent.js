@@ -2627,8 +2627,6 @@
       });
       return setTurnApi.handle(message);
     }
-    async function send(message, {includeResult = false, recordMessage = true, folderItem = false} = {}) {
-      if (retired) return false;
     // 改一个做好的特效工程（Dylan 2026-12-02：整套只出概念，细调 = 用户传一个 Spine 特效工程 + 一句话，桃子只调这一个）。
     // 工程进特效版块：它自己的特效序列是「特效换风格」的素材，它本身是导出规格；按这句话重画，导回同名工程
     // （插槽、帧数、关键帧时间、尺寸、叠加照旧）。只改节奏或骨骼、只问问题的句子照旧走动画那条路。
@@ -2659,7 +2657,9 @@
         if(!M.isOpen?.())throw new Error('特效版块没有打开');
         await M.loadSourceFiles(files);
         state.status='正在把「'+project.name+'」的序列帧放成素材…';notify();
-        await M.loadProjectSequence();
+        // 要换动作（Dylan 2026-12-02「假如整个动作都不好需要调整呢」）：旧动作不再垫底，素材是同样大小、同样时长的纯黑底，
+        // 整段按描述重新生成；只换样子时旧特效垫底，动作和节奏跟着原来的走
+        await M.loadProjectSequence({blank:moves});
         if(signal.aborted)return say('已停止，工程没有改。');
         // 模型只拿到一段灰底的旧特效，「改成蓝色」这种改法它不知道改的是什么（2026-12-02 线上：两版都还是白的）：
         // 先用用户选的模型看一眼旧特效，写成「改完以后是什么样」的一句英文描述；话里点的颜色另交给版块，版块按它给垫底上色
@@ -2668,7 +2668,7 @@
           state.status='正在看「'+project.name+'」原来的样子…';notify();
           try{
             const seq=await P.sourceSequence(project,8),pictures=[0.2,0.5,0.8].map(t=>{const rgba=seq.frames[Math.min(seq.frames.length-1,Math.floor(seq.frames.length*t))],canvas=root.document.createElement('canvas');canvas.width=seq.width;canvas.height=seq.height;canvas.getContext('2d').putImageData(new root.ImageData(rgba,seq.width,seq.height),0,0);return canvas.toDataURL('image/jpeg',0.85);});
-            const reply=await look('这是一段做好的游戏特效里的三帧（黑底，从左到右）。用户要这样改：「'+describe+'」。\n用英文写一句特效描述，交给视频模型照着重画这段特效：写清楚改完以后它是什么（形状、材质、颜色、怎么动）；用户没要求改的地方照原样写，要改的地方按用户说的写，用户说不要、去掉的东西一个字都不要写（也不要写 no / without）。只写特效本身，不写图标、文字、背景，不写 change / keep / same 这类说法，不超过 45 个英文单词。只输出这一句英文。',pictures);
+            const reply=await look('这是一段做好的游戏特效里的三帧（黑底，从左到右）。用户要这样改：「'+describe+'」。\n用英文写一句特效描述，交给视频模型照着重画这段特效：写清楚改完以后它是什么（形状、材质、颜色、怎么动）；'+(moves?'这一版会在全黑底上整段重新生成，动作要完整写清楚（从哪出现、往哪走、怎么结束或怎么循环）；只写这句话要的主体和它的动作，原来的边框、外壳、底座、整片铺满的形状都不要沿用（用户点名保留的除外）；主体要小，画面里同时能看到好几个，每个都完整地从画面一边走到另一边，不要铺满整个画面；':'')+'用户没要求改的地方照原样写，要改的地方按用户说的写，用户说不要、去掉的东西一个字都不要写（也不要写 no / without）。只写特效本身，不写图标、文字、背景，不写 change / keep / same 这类说法，不超过 45 个英文单词。只输出这一句英文。',pictures);
             // 英文直接给版块：不再经过版块的翻译（2026-12-02 线上：翻译没出来，整轮白做）
             written=String(reply||'').split('\n').map(line=>line.trim()).find(Boolean)?.replace(/^["“「]|["”」]$/g,'').replace(/[。，\s]+$/,'').slice(0,320)||'';
             if(/[㐀-鿿]/.test(written))written='';
@@ -2677,22 +2677,25 @@
         }
         const colourAsk=(describe.match(/(?:颜色|整体|光|特效)?(?:变成|改成|换成|改为|变为)[^，,。；;]{0,6}?[红橙黄金绿青蓝紫粉白银][^，,。；;]{0,2}?(?:色|渐变)/)||[])[0]||'';
         if(written)M.setSupplement(written,{colour:colourAsk});else M.setSupplement(describe);
-        // 这条路只换样子：动作、节奏、位置照原工程（特效换风格按旧特效的动作画）。2026-12-02 线上 matrix_curtain
-        // 「改成糖果从上往下落」：默认力度下方块没了、还是原来那一圈；力度调到 85 变成一大块实心花环，更差。所以不硬改，照实说
+        // 黑底重新生成要放满力度，否则画不出东西；旧动作垫底时用默认力度（2026-12-02 线上 matrix_curtain：旧动作垫底再把力度调到 85，
+        // 成了一大块实心花环）
+        const keptStrength=M.getState?.().strength??null;if(moves)M.setStrength?.(100);
         state.status='正在按这句话重画「'+project.name+'」…';notify();
         const op={action:'effect_generate',mode:'restyle'},ctx={signal,requirements:describe,optimizerRequirements:describe,onStatus:text=>{state.status=String(text||'');notify();},provider:state.provider,modelId:state.modelId};
-        const made=await generationChecked('effect',()=>tools.execute(op,ctx),message,signal);
+        let made;try{made=await generationChecked('effect',()=>tools.execute(op,ctx),message,signal);}finally{if(moves)M.setStrength?.(keptStrength);}
         if(signal.aborted)return say('已停止，工程没有改。');
         if(made?.phase!=='completed')throw new Error(made?.message||'特效没有生成出结果');
         state.status='正在写回「'+project.name+'」…';notify();
         const out=await tools.execute({action:'effect_export',format:'spine'},{signal,requirements:'导出动画工程',onStatus:ctx.onStatus});
         const file=out?.outputs?.[0];
-        return say('已按「'+describe+'」重画了「'+project.name+'」的特效（插槽 '+target.slot+'，'+target.names.length+' 张图，'+target.duration.toFixed(2)+' 秒'+(target.loop?'循环':'')+'），插槽、帧数、关键帧时间、尺寸和叠加都照原工程，'+(others?'另外 '+others+' 条序列原样保留，':'')+'已下载 '+(file?.name||'工程压缩包')+'。'+(moves?'\n注意：动作和节奏照原工程。改一个工程只换样子（颜色、材质、元素），要换动作得把这一项重新做。':'')+(made.checkNote?'\n'+String(made.checkNote).trim():'')+'\n结果也留在特效版块，不满意可以接着说怎么改。');
+        return say('已按「'+describe+'」'+(moves?'重新生成':'重画')+'了「'+project.name+'」的特效（插槽 '+target.slot+'，'+target.names.length+' 张图，'+target.duration.toFixed(2)+' 秒'+(target.loop?'循环':'')+'），插槽、帧数、关键帧时间、尺寸和叠加都照原工程，'+(others?'另外 '+others+' 条序列原样保留，':'')+'已下载 '+(file?.name||'工程压缩包')+'。'+(moves?'\n动作按这句话整段重新生成了，没有沿用原来的动作。':'')+(made.checkNote?'\n'+String(made.checkNote).trim():'')+'\n结果也留在特效版块，不满意可以接着说怎么改。');
       }catch(error){
         if(signal.aborted)return say('已停止，工程没有改。');
         return say('「'+project.name+'」没改成：'+String(error?.message||error).replace(/^AI 特效：/,''));
       }finally{projectAbort=null;state.pending=false;if(state.status&&/正在/.test(state.status))state.status='';notify();}
     }
+    async function send(message, {includeResult = false, recordMessage = true, folderItem = false} = {}) {
+      if (retired) return false;
       if (CHAT_MODELS[state.modelId]?.retired) {state.error=CHAT_MODELS[state.modelId]?.detail||'该线路已移除';state.status='未提交，不扣积分';notify();return false;}
       if(state.uploading || state.staging)return false;
       // While the tool loop runs, a new message must not bump `serial` under it; 停止 is the way out.
@@ -2704,9 +2707,9 @@
       if(!folderItem){if(folderJob?.stage==='run'||folderJob?.stage==='list')return false;const routed=await folderTurn(message);if(routed!==null)return routed;}
       // 整套动画特效（需求文档 + PSD → 清单 → 逐项制作）：自己的回合，不是这件事就原样往下走
       if(!folderItem&&recordMessage){const made=await setTurn(message);if(made!==null)return made;}
+      if(!folderItem&&recordMessage){const changed=await projectTurn(message);if(changed!==null)return changed;}
       if(!folderItem&&String(message||'').trim()){const carried=priorOpen?lastUploads.filter(item=>item.kind==='image'&&item.file):[];const batch=await pictureBatchTurn(String(message).trim(),carried);if(batch!==null)return batch;}
       if(message && state.promptSourceCancelledNotice){state.status=state.status.replace(state.promptSourceCancelledNotice,'').trim();state.promptSourceCancelledNotice='';}
-      if(!folderItem&&recordMessage){const changed=await projectTurn(message);if(changed!==null)return changed;}
       if (!message) {if ((state.staged || []).length) {state.messages.push({role:'assistant',content:'请先说明这些文件的用途，再发送'}); state.error = ''; notify();} return false;}
       // 附件只属于发送它的那一条消息：新一条消息不再暗中带上之前发过的附件。
       // 只有在回答小桃刚才的提问时，才继续使用那条消息的附件。
@@ -3600,9 +3603,9 @@
     async function stop() {
       if(folderJob?.stage==='run')folderJob.stop=true;
       if(setTurnApi?.stage()==='run'){setTurnApi.stop();state.status='正在停止，做完手上这一项就停…';notify();return;}
+      if(projectAbort){projectAbort.abort();root.NovaFlowAifxMvp?.cancel?.();state.status='正在停止…';notify();return;}
       if(foartAbort){if(activeFoartBilling?.inFlight)publishBilling(activeFoartBilling);foartAbort.abort();state.status='正在停止本次工具等待…';const requestId=activeRequest;if(requestId)await api()?.artAgentStop?.({requestId,provider:state.provider});notify();return;}
       if(promptAbort) {state.status='正在停止本次提示词优化…';promptAbort.abort();notify();return;}
-      if(projectAbort){projectAbort.abort();root.NovaFlowAifxMvp?.cancel?.();state.status='正在停止…';notify();return;}
       if(mediaAbort) {state.status='正在停止本次音视任务…';mediaAbort.abort();notify();return;}
       if (state.generating) {state.status = '正在停止生成…'; notify(); await bridge.cancelGeneration(); return;}
       if (!state.pending || stopped) return;
