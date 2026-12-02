@@ -7953,13 +7953,39 @@
   /** 正在看的这一版是不是实心的（正常混合）。 */
   const selectedIsSolid = () => { const candidate = state.candidates[state.selectedCandidate]; return Boolean(candidate && candidate.blend === 'normal') }
 
+  // 让页面喘一口气，好把状态栏的字画出来。用消息通道而不是 setTimeout：页面在后台时定时器会被拖到一秒一次
+  // （实测每帧 setTimeout 让 24 帧从 4 秒变成 14 秒），消息通道不受这个限制。
+  const breathe = () => new Promise((resolve) => {
+    let done = false
+    const go = () => { if (!done) { done = true; resolve() } }
+    try {
+      const channel = new MessageChannel()
+      channel.port1.onmessage = () => { channel.port1.close(); go() }
+      channel.port2.postMessage(0)
+    } catch (_) {}
+    // 保底：消息万一没到，定时器也会放行（后台页面里它慢，但不会卡死）
+    setTimeout(go, 60)
+  })
+  // 等页面真的画一帧再往下算；页面在后台时不会有这一帧，最多等 80 毫秒
+  const paintFirst = () => new Promise((resolve) => {
+    let done = false
+    const go = () => { if (!done) { done = true; resolve() } }
+    requestAnimationFrame(() => breathe().then(go))
+    setTimeout(go, 80)
+  })
+
   /** 结果帧 → 一张张画好的画布：透明（黑底抠成透明）或原样；shift = 整体挪几帧，空出来的补空白帧。solid = 按实心抠。 */
   const sequenceSheets = async (frames, { transparent, shift = 0, client, say, solid = false }) => {
     const total = frames.length
     let blankSize = null
     const sheets = []
+    // 2026-12-03：点「送到骨骼动画」后几秒没反应。抠图是一帧接一帧算的，中间不让出，状态栏的字改了也画不出来。
+    // 每帧让页面喘一口气（状态能刷新）；同一张画面（片头补的空帧）只抠一次
+    const keyed = new Map()
+    let breathed = performance.now()
     for (let index = 0; index < total; index += 1) {
-      if (say) say(index)
+      // 不是每帧都让：每让一次，页面上别的活（画板在播的预览）就插进来一轮，实测 20 帧从 4 秒拖到 11 秒。攒够 80 毫秒才让一次
+      if (say) { say(index); if (performance.now() - breathed > 80) { await breathe(); breathed = performance.now() } }
       const from = frames[index - shift]
       const image = from == null ? null : typeof from === 'string' ? await client.loadImage(from) : from
       if (image && !blankSize) blankSize = { w: image.naturalWidth || image.width, h: image.naturalHeight || image.height }
@@ -7974,7 +8000,8 @@
         canvas.height = blankSize.h
         if (!transparent) { const g = canvas.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, blankSize.w, blankSize.h) }
       } else if (transparent) {
-        canvas = (solid && keySolidFrame(image)) || client.keyFrameToRgba(image, {})
+        if (!keyed.has(image)) keyed.set(image, (solid && keySolidFrame(image)) || client.keyFrameToRgba(image, {}))
+        canvas = keyed.get(image)
       } else {
         canvas = document.createElement('canvas')
         canvas.width = image.naturalWidth || image.width
@@ -7992,6 +8019,9 @@
     const entry = activeResourceEntry()
     const client = CLIENT()
     if (!candidate || !entry || !state.result || !client) throw new Error('AI 特效：先点开一个生成结果')
+    // 一点下去马上有字，并让页面先画出来，再开始算
+    setStatus('送到骨骼动画', '正在准备序列帧…')
+    await paintFirst()
     const host = window.NovaFlowSkeletonEditor
     let editor = host && typeof host.api === 'function' ? host.api() : null
     if (!editor && host && typeof host.ready === 'function') {

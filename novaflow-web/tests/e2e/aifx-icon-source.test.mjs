@@ -657,6 +657,8 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.ok(runtime.includes('const RING_FADE_FROM = 0.7, RING_FADE_TO = 0.96') && runtime.includes('if (state.icon && frames.length && leavesFrame(frames, EDGE_GLOW)) {') && runtime.includes('while (skip < Math.floor(frames.length * 0.3) && leavesFrame([frames[skip]])) skip += 1') && runtime.includes('if (lit >= 4) return true'))
   assert.ok(!text.includes('edge') && !runtime.includes('endBeforeEdge') && !runtime.includes('fillStage'))
   // 2026-11-29 用户：就不能做的小一点，一定要全尺寸爆开？ —— a burst made without the picture is measured and shrunk about the centre to 72% of the frame
+  // 2026-12-03：点「送到骨骼动画」后几秒没反应 —— the status shows at once and the page gets a turn between frames; a repeated frame is keyed once
+  assert.ok(runtime.includes("setStatus('送到骨骼动画', '正在准备序列帧…')") && runtime.includes('if (say) { say(index); if (performance.now() - breathed > 80) { await breathe(); breathed = performance.now() } }') && runtime.includes('channel.port2.postMessage(0)') && runtime.includes('await paintFirst()') && runtime.includes('if (!keyed.has(image)) keyed.set(image, '))
   // 2026-11-30 gaps met while making the whole candy slot set
   // the inside layer is light only: what merely changed colour without getting brighter, and one-pixel fringes, are not light; an empty layer is dropped
   assert.ok(runtime.includes('const real = brighter <= 6 ? 0 : brighter >= 22 ? 1 : (brighter - 6) / 16') && runtime.includes('inner: light && innerPeak < INNER_EMPTY ? null : inner'))
@@ -687,7 +689,7 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.equal(blendFor('a blast of molten chocolate, normal blend'), 'normal')
   assert.equal(blendFor('果冻汁溅开，叠加'), 'additive')
   // the panel's own sequence export, 送骨骼动画 and the board key a solid result the same way the Spine export does
-  assert.ok(runtime.includes('canvas = (solid && keySolidFrame(image)) || client.keyFrameToRgba(image, {})') && runtime.includes('project.keySolid(data.data)'))
+  assert.ok(runtime.includes('keyed.set(image, (solid && keySolidFrame(image)) || client.keyFrameToRgba(image, {}))') && runtime.includes('project.keySolid(data.data)'))
   assert.ok(runtime.includes("const sampleSolid = shown && shown.blend === 'normal' ? keySolidFrame(sample) : null"))
   assert.ok(runtime.includes('const BURST_REACH = 0.72') && runtime.includes('const scale = Math.max(0.5, BURST_REACH / reach)') && runtime.includes("state.icon.pick.route === 'bare' && !looped && frames.length"))
   // (ending the clip before it touches, drawing it small, shrinking the picture: all three tried and dropped the same day)
