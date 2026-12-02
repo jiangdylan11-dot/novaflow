@@ -478,7 +478,7 @@
     for (const message of messages) {
       const raw = String(message.content || '');
       const content = message.role==='assistant' ? raw.replace(/^本次为文字或图片对话，未操作软件。\n\n/, '') : raw;
-      if (message.role === 'status' && /^(?:消息已发送，正在等待小桃回复|请求已收到，开始分析当前绘图)/.test(content)) continue;
+      if (message.role === 'status' && /^(?:消息已发送，正在等待(?:小桃|桃子)回复|请求已收到，开始分析当前绘图)/.test(content)) continue;
       const receipt = message.role === 'status' && /^(?:本次)?实扣\s*(?:\d+(?:\.\d+)?|<0\.000001)\s*(?:分|积分)/.test(content);
       const previous = rows[rows.length - 1];
       if (receipt && previous?.role === 'assistant') {
@@ -528,7 +528,7 @@
     const textPrompt = message.content.match(/完整提示词：\n```text\n([\s\S]*?)\n```/);
     const copy = el('button', 'nf-xiaotao-copy', textPrompt ? '复制提示词' : '复制');
     copy.type = 'button';
-    copy.setAttribute('aria-label', message.role === 'user' ? '复制你的消息' : textPrompt ? '复制小桃的完整提示词' : '复制小桃的回复');
+    copy.setAttribute('aria-label', message.role === 'user' ? '复制你的消息' : textPrompt ? '复制桃子的完整提示词' : '复制桃子的回复');
     copy.onclick = () => void copyText(textPrompt ? textPrompt[1] : message.content, copy, body);
     label.append(el('span', '', message.role === 'user' ? '你' : '桃子'), copy);
     const body=renderMessageMarkdown(doc, message.content);
@@ -622,9 +622,9 @@
       const rt=runtime(), ctx=rt?.captureContext?.();
       if (!ctx?.state) fail('绘图组件尚未就绪，请稍后再试');
       rt.capturePrompt?.(); const s=ctx.state;
-      if ((s.provider || 'local') !== 'local' || s.nsfw) fail('当前小桃执行绘图需要本地模型，并关闭 NSFW');
+      if ((s.provider || 'local') !== 'local' || s.nsfw) fail('当前桃子执行绘图需要本地模型，并关闭 NSFW');
       const engine=root.NovaFlowArtGenerateModels?.capabilityFor?.('local',s.mode,s)?.engine || s.localDrawEngine;
-      if (!['qwen-2.1','qwen-2.1-turbo'].includes(engine)) fail('当前小桃执行绘图支持 Qwen 2.1，请先选择该模型');
+      if (!['qwen-2.1','qwen-2.1-turbo'].includes(engine)) fail('当前桃子执行绘图支持 Qwen 2.1，请先选择该模型');
       const sampling=root.NovaFlowArtGenerateModels?.localSamplingFor?.(s,s.mode,s.negativePrompt,engine,'drawing');
       if (!Number.isFinite(sampling?.steps) || !Number.isFinite(sampling?.cfg)) fail('未能读取当前创作的实际采样参数，请先打开美工页面');
       const refs=ctx.generationSurface === 'drawing' && s.mode === 'img2img' ? ctx.references.map((r,i)=>r?.dataUrl?{...r,source:i+1,referenceIdentity:referenceIdentity(r)}:null).filter(Boolean) : [];
@@ -665,7 +665,7 @@
       }
       const images=includeDrawingReferences&&ctx&&(ctx.generationSurface==='drawing'||drawingPreview)?(ctx.references||[]).map((ref,i)=>ref?.dataUrl?{source:i+1,role:ref.drawingRole&&ref.drawingRole!=='auto'?ref.drawingRole:'attachment',dataUrl:ref.dataUrl,referenceIdentity:referenceIdentity(ref),file:ref.file,mimeType:ref.mimeType,name:ref.name||'参考图',...imageDimensions(ref)}:null).filter(Boolean):[];
       if(includeResult){const result=rtResult();if(result?.imageUrl)images.push({source:0,role:'result',dataUrl:result.imageUrl,referenceIdentity:referenceIdentity(result),name:'当前成图',...imageDimensions(result)});}
-      if(images.length>3)fail('小桃一次可分析三张完整图片，请移除多余参考后发送');
+      if(images.length>3)fail('桃子一次可分析三张完整图片，请移除多余参考后发送');
       return publish({artContext, images});
     }
     function publish(snapshot) {
@@ -904,7 +904,7 @@
         ? `各阶段按各自上限 ${online.message_cap_credits} 积分封顶后汇总，按实际用量结算至小数点后6位；操作合计可超过单阶段上限。`
         : onlineOperationMinimumConfirmed()
         ? `各阶段按各自上限 ${online.message_cap_credits} 积分封顶后汇总，按${rounding}结算，成功操作最低 ${online.minimum_positive_credits} 积分；操作合计可超过单阶段上限。`
-        : `非零金额${rounding}，最低 ${policy.config.token_billing.min_credits_per_image} 积分，再按每次小桃请求最高 ${online.message_cap_credits} 积分封顶。工具任务可能发起多次小桃请求，合计可超过该上限。`;
+        : `非零金额${rounding}，最低 ${policy.config.token_billing.min_credits_per_image} 积分，再按每次桃子请求最高 ${online.message_cap_credits} 积分封顶。工具任务可能发起多次桃子请求，合计可超过该上限。`;
       const pricingBasis=(onlineOperationMinimumConfirmed() || onlineOperationDecimalConfirmed()) && online.operation_text_chat_v3===true
         ? '按返回用量和上述费率快照计算，不使用币种尚未核实的接口金额；缓存用量缺失按线路规则处理。已提交但用量无法核实的请求暂留预留，由服务器自动处理，不自动重试。'
         : '结算优先使用接口返回的金额；缺金额时按返回用量和上述费率快照估算，缓存用量缺失按线路规则处理。金额和用量都不足以计价时不扣积分，但供应商可能仍产生费用。';
@@ -1534,7 +1534,7 @@
       const turns=[...billingByTurn(state.billingNotices)].sort((a,b)=>a[0]-b[0]).map(item=>item[1]);
       if(!turns.length)return '';
       const total=turns.reduce((sum,value)=>sumCredits(sum,value)??sum,0),recent=turns.slice(-3).map(value=>String(value)).join('、');
-      return '\n\n（供回答用的事实，用户问到费用才用，没问就不要提）小桃在线大脑按实际用量结算，每一轮扣了多少显示在那一轮回复的下方。到现在已实际扣费合计 '+total+' 积分，最近几轮依次是 '+recent+' 积分。图片和视频的生成怎么收费看页面上所选线路标的价格；这里没有给出的数字不要编。';
+      return '\n\n（供回答用的事实，用户问到费用才用，没问就不要提）桃子在线大脑按实际用量结算，每一轮扣了多少显示在那一轮回复的下方。到现在已实际扣费合计 '+total+' 积分，最近几轮依次是 '+recent+' 积分。图片和视频的生成怎么收费看页面上所选线路标的价格；这里没有给出的数字不要编。';
     }
     function clearBillingNotice(billing) {if(billing)state.billingNotices=state.billingNotices.filter(item=>item.id!==billing.id);}
     function turnCharge(billing) {const amount=billingByTurn(state.billingNotices).get(turnSeq)??null;return {amount,plannerOnly:!!billing?.confirmedCount&&amount===billing.confirmed,unknown:billing?.unknown===true};}
@@ -1544,7 +1544,7 @@
       if (!session || !['cold','loading','answering','warm','releasing','fault'].includes(session.state)) return;
       state.localSession = copy(session);
       if (pending) {
-        const label = {cold:'正在准备本地模型…',loading:'加载本地模型… 首次启动的等待主要来自模型载入',answering:state.mode === 'chat' ? '小桃正在回答…' : '小桃正在分析当前绘图…',warm:'本地模型已就绪，正在等待回答…',releasing:'正在释放本地模型资源…',fault:'本地模型状态异常，等待任务返回具体信息'}[session.state];
+        const label = {cold:'正在准备本地模型…',loading:'加载本地模型… 首次启动的等待主要来自模型载入',answering:state.mode === 'chat' ? '桃子正在回答…' : '桃子正在分析当前绘图…',warm:'本地模型已就绪，正在等待回答…',releasing:'正在释放本地模型资源…',fault:'本地模型状态异常，等待任务返回具体信息'}[session.state];
         if (state.status !== label) {state.status = label; onChange(state);}
       }
     }
@@ -1571,8 +1571,8 @@
             if (progress?.requestId === requestId && ['connecting','queued','assigned','uploading','preparing','loading','analyzing','processing','releasing','completed'].includes(progress.phase)) {
               state.operation = copy(progress);
               const elapsed = Math.max(0,Math.floor((Date.now() - Math.min(activeStartedAt,Number(progress.startedAt)||activeStartedAt)) / 1000));
-              const activity=progress.stage==='compile'?'编译模型执行提示词':progress.stage==='optimize'?'优化提示词':activeMode==='foart'?'规划工具操作':activeMode==='media'?'分析音视任务':activeMode==='chat'?(activeChatHasImages?'分析图片':'回答问题'):'分析当前绘图';
-              const labels={connecting:'正在连接算力节点',queued:'正在排队等待算力节点',assigned:'已分配算力节点',uploading:'正在传输任务素材',preparing:'正在准备'+activity,loading:'正在加载本地模型',analyzing:'正在'+activity,processing:'算力节点处理中，详细阶段尚未回传',releasing:'正在释放模型资源，准备'+(activeMode==='foart'?'执行工具':activeMode==='media'?'音视操作':activeMode==='chat'?'回复':'生图'),completed:activeMode==='chat'?'本轮回复已完成':'本轮分析已完成'};
+              const activity=progress.stage==='compile'?'编译模型执行提示词':progress.stage==='optimize'?'优化提示词':activeMode==='foart'?'规划工具操作':activeMode==='media'?'分析视频/音频任务':activeMode==='chat'?(activeChatHasImages?'分析图片':'回答问题'):'分析当前绘图';
+              const labels={connecting:'正在连接算力节点',queued:'正在排队等待算力节点',assigned:'已分配算力节点',uploading:'正在传输任务素材',preparing:'正在准备'+activity,loading:'正在加载本地模型',analyzing:'正在'+activity,processing:'算力节点处理中，详细阶段尚未回传',releasing:'正在释放模型资源，准备'+(activeMode==='foart'?'执行工具':activeMode==='media'?'视频/音频操作':activeMode==='chat'?'回复':'生图'),completed:activeMode==='chat'?'本轮回复已完成':'本轮分析已完成'};
               state.status = `${labels[progress.phase]} · 本次已用 ${elapsed} 秒`; onChange(state);
             } else if (activeMode === 'chat' && (!session?.activeRequestId || session.activeRequestId === requestId)) updateLocalSession(session,true);
             else if (!progress && (!session?.activeRequestId || session.activeRequestId === requestId)) {
@@ -1740,7 +1740,7 @@
       const summarizeRow=row=>(row.action==='image_generate'?imageReceipt(row)
         :row.action==='image_optimize'?row.phase==='applied'?'已按当前模型优化并写入提示词':row.message||'已打开原有优化入口，尚未应用结果'
         :row.action==='use_result'?'已将上次真实成图设为修改输入：'+row.name
-        :row.action==='media'?row.results.map(r=>r.action?.startsWith('generate_')?mediaGenerationReceipt(r):r.action==='save_mix'?'已将实际混音保存到资源列表：'+r.name+'（'+Number(r.seconds||0).toFixed(2)+' 秒）':r.fileName?'导出完成：'+r.fileName:r.action==='optimize_video_prompt'?'已优化并写入'+r.modeLabel+'提示词':'已执行音视操作：'+({trim:'裁切',split:'分割',move:'移动',rate:'变速',volume:'音量调整',fade:'淡入淡出',duplicate:'复制片段',remove:'移除片段',import_resource:'导入时间轴',save_mix:'保存实际混音资源',select_clip:'选择片段',loops:'片段循环',track_gain:'音轨音量',track_mute:'静音',track_solo:'独奏',clip_transform:'画面变换',clip_visibility:'画面显示',play:'播放',pause:'暂停',seek:'调整播放位置'}[r.action]||r.action)).join('\n')
+        :row.action==='media'?row.results.map(r=>r.action?.startsWith('generate_')?mediaGenerationReceipt(r):r.action==='save_mix'?'已将实际混音保存到资源列表：'+r.name+'（'+Number(r.seconds||0).toFixed(2)+' 秒）':r.fileName?'导出完成：'+r.fileName:r.action==='optimize_video_prompt'?'已优化并写入'+r.modeLabel+'提示词':'已执行视频/音频操作：'+({trim:'裁切',split:'分割',move:'移动',rate:'变速',volume:'音量调整',fade:'淡入淡出',duplicate:'复制片段',remove:'移除片段',import_resource:'导入时间轴',save_mix:'保存实际混音资源',select_clip:'选择片段',loops:'片段循环',track_gain:'音轨音量',track_mute:'静音',track_solo:'独奏',clip_transform:'画面变换',clip_visibility:'画面显示',play:'播放',pause:'暂停',seek:'调整播放位置'}[r.action]||r.action)).join('\n')
         :row.action==='tool'?row.operation==='run'?'工具处理结果：'+row.outputs.map(o=>o.name+'（'+o.bytes+' 字节'+(o.keptOriginal?'，原文件更小，已保留原文件':'')+'）').join('、'):row.message
         :row.action==='particle'?row.message
         :row.action==='effect_generate'?row.message||'特效生成完成：'+row.outputs.map(o=>o.id+'，'+o.frames+' 帧').join('；')
@@ -1974,7 +1974,7 @@
           pictureFacts=facts.join('\n').slice(0,500);
         }
         let spoken='',stuck=false,busyWaits=0,pricingRetried=false,planningLimit=10,mixHandoffBudget=false,exportScopeRetries=0,mixRemovalRetries=0,artActionRetries=0,invalidPlanRetries=0,invalidPlanIssue='';const finishedOps=new Set(),opKey=(op,ctx)=>op.action==='assign_upload'?'assign_upload|'+(ctx?.controls?.find(c=>c.id===op.controlId)?.label||op.controlId)+'|'+(op.uploadIds||[op.uploadId]).join(','):op.action==='media'&&op.operation?.action==='optimize_video_prompt'?'optimize_video_prompt':JSON.stringify(op);
-        const enhancementNames={split:'一键拆图',uiSplitCoarse:'界面拆分',uiSplitFine:'对象拆分',generativeSplit:'对象分离',imageOutpaint:'无限扩图',imageUpscale:'高清放大',objectTransfer:'万物迁移',imageAngleAdjust:'角度调整',poseReference:'姿势参考'};
+        const enhancementNames={split:'一键拆图',uiSplitCoarse:'界面拆分',uiSplitFine:'对象拆分',generativeSplit:'智能抠图',imageOutpaint:'无限扩图',imageUpscale:'高清放大',objectTransfer:'万物迁移',imageAngleAdjust:'角度调整',poseReference:'姿势参考'};
         const namedEnhancements=Object.keys(enhancementNames).filter(name=>positiveRequest.includes(enhancementNames[name]));
         for(let round=0;round<planningLimit;round++){
           if(signal.aborted||operation!==serial)return false;
@@ -1982,7 +1982,7 @@
           // The planner cannot see the picture, so a mask tool stops here and hands the brush to the user.
           if(['returned','opened'].includes(pending?.phase)&&/遮罩|涂抹|涂满|框选/.test(pending.message||'')){
             if(!maskPainted&&await paintTarget()){maskPainted=true;finishedOps.clear();const selection=root.NovaFlowSpineSplitBridge?.getState?.()?.selectionTool;if(['inpaintEdit','inpaintCompletion'].includes(pending.name)&&selection&&!String(selection.inpaintPrompt||'').trim())selection.inpaintPrompt=String(message).trim().slice(0,300);pending.message='已按看图结果涂好目标区域，不要再绘制。局部编辑先写好修改说明，然后再次执行同一个工具。';}
-            else{pending.plannerPrompt=true;pending.message='已打开'+({cutout:'智能抠图',penCutout:'钢笔抠图',generativeSplit:'对象分离',inpaintCompletion:'智能补图',inpaintEdit:'局部编辑',inpaintRepair:'去除物体'}[pending.name]||'工具')+'。请在画板上涂出要处理的区域，再点一次工具按钮执行。';}}
+            else{pending.plannerPrompt=true;pending.message='已打开'+({cutout:'智能抠图',penCutout:'钢笔抠图',generativeSplit:'智能抠图',inpaintCompletion:'智能补图',inpaintEdit:'局部编辑',inpaintRepair:'去除物体'}[pending.name]||'工具')+'。请在画板上涂出要处理的区域，再点一次工具按钮执行。';}}
           if(signal.aborted||operation!==serial||billing&&(state.provider!=='api'||state.modelId!==billing.modelId))return false;
           // Reading the current video frame can finish native metadata loading
           // (including its real FPS). Bind the plan after that work settles.
@@ -2022,7 +2022,7 @@
             +(mixRemovalRetries?'\n上轮移除旧声音的方案未执行：旧混音仍保留。先完成新混音并把它导入当前剪辑，再替换旧混音片段，避免中途失败把原来的声音丢掉。':'')
             +(artActionRetries?'\n上轮美工入口选择不符，未执行：用户明确要求'+enhancementNames[namedEnhancements[0]]+'，对应 art_action name:'+namedEnhancements[0]+'。不要改用其他增强功能。无限扩图需要完整尺寸和具体画面 prompt。':'');
           if(planMessage.length>12000)fail('本次需求与执行记录过长，已保留已完成操作，请缩短补充说明');
-          activeRequest=root.crypto.randomUUID();if(round===0)activeStartedAt=Date.now();state.status=(receipts.length?summarize(receipts.slice(-1)).slice(0,100)+'；':'')+'小桃正在安排下一步…';notify();
+          activeRequest=root.crypto.randomUUID();if(round===0)activeStartedAt=Date.now();state.status=(receipts.length?summarize(receipts.slice(-1)).slice(0,100)+'；':'')+'桃子正在安排下一步…';notify();
           const finalSurface=uploadApi()?.effectsPanelRequest?.(message)===true?'effects':intent?.surface==='audio'?'audio':intent?.surface==='video'||/视频|动画|循环/.test(message)&&!snapshot?.effects?.active?'video':snapshot?.effects?.active?'effects':'image';
           const finalOutput=receipts.some(r=>r.phase==='completed'&&(finalSurface==='image'?r.action==='image_generate':finalSurface==='effects'?r.action==='effect_generate':(r.results||[]).some(v=>(finalSurface==='video'?v.action==='generate_video':['generate_music','generate_sfx'].includes(v.action))&&v.resources?.length)));
           const exportBrief=positiveRequest.split(/[。；;\n]/).map(clause=>clause.match(/(?:导出|下载)[\s\S]*/)?.[0]||'').join('；');
@@ -2057,7 +2057,7 @@
           if(response?.providerSubmitted===false&&['operation-billing-disabled','companion-pricing-changed'].includes(response?.errorCode)&&!pricingRetried){pricingRetried=true;await refreshPricingPolicy();if(signal.aborted||operation!==serial)return false;continue;}
           // The server settles a rejected plan; a fresh operation gets one more chance with the rules spelled out.
           if(response?.errorCode==='operation-planner-incomplete'&&invalidPlanRetries<2){invalidPlanRetries++;invalidPlanIssue=response.planIssue||'';foartOperationSession=null;foartPreviousContext=null;continue;}
-          if(!response?.ok){handlePricingFailure(response);fail(response?.errorCode==='operation-planner-incomplete'?'小桃这一步没有给出可执行的方案，已完成的操作已保留，请换个说法再试。':response?.error||'Foart 工具规划未完成');}
+          if(!response?.ok){handlePricingFailure(response);fail(response?.errorCode==='operation-planner-incomplete'?'桃子这一步没有给出可执行的方案，已完成的操作已保留，请换个说法再试。':response?.error||'Foart 工具规划未完成');}
           const data=response.data;if(!data?.toolPlan)fail('工具规划服务尚未更新，未提交操作');
           let plan=contract.validateFoartPlan(data.toolPlan,snapshot);
           // What the brain said when it set to work is kept: a finished generation closes the turn without asking it again,
@@ -2818,7 +2818,7 @@
         state.error='当前本地社区模型暂不支持分析非图片附件，请移除附件后再试';state.status='未提交，不扣积分';notify();return false;
       }
       if (!capabilityOnly && root.NovaFlowFoartToolContract?.foartUnsupportedMediaAnalysis(message,invocationUploads)) {
-        state.error='当前小桃模型尚未接入音频或视频内容分析，不能声称已听到或看过；请明确描述要执行的剪辑或生成操作。'; state.status='未提交分析，不扣积分'; notify(); return false;
+        state.error='当前桃子模型尚未接入音频或视频内容分析，不能声称已听到或看过；请明确描述要执行的剪辑或生成操作。'; state.status='未提交分析，不扣积分'; notify(); return false;
       }
       if(communityChatOnly && capabilityOnly && !promptConversation) {
         const reply='我可以对话和优化提示词。需要操作软件时，请切换到在线模型。本次只说明能力，没有执行操作。';
@@ -2836,7 +2836,7 @@
       // 小桃's own question and a request for the prompt text are plain enough to skip the reading.
       turnReading=null;
       if(brainReadsTurn()&&state.provider==='api'&&!capabilityOnly&&!reverseImage&&!includeResult&&!pendingIntent?.offer&&(pendingIntent?.asked||uploadApi()?.smallTalk?.(message)!==true&&(uploadApi()?.goAhead?.(message)!=='strong'||state.staged.some(item=>item.status==='ready')))){
-        state.pending=true;state.error='';state.status='小桃正在理解这句话…';notify();
+        state.pending=true;state.error='';state.status='桃子正在理解这句话…';notify();
         const asked=pendingIntent?.asked?{original:pendingIntent.message,question:pendingIntent.question}:null;
         let reading=null;try{reading=await readTurn(message,state.staged.filter(item=>item.status==='ready'),asked);}catch{}finally{state.pending=false;}
         if(retired)return false;
@@ -2956,7 +2956,7 @@
         if (!snapshot) snapshot = capabilityOnly?{artContext:{},images:[]}:await bridge.captureChat({includeResult,drawingPreview:reverseImage,includeDrawingReferences:!communityChatOnly || qwenWantsDrawingReferences});
         if(retired || operation!==serial)return false;
         activeSnapshot = snapshot; activeMode = mode; state.mode = mode; state.pending = true;
-        state.status = includeResult ? '正在查看实际成图…' : state.provider === 'api' ? '小桃正在连接在线智能…' : '正在连接 Foart…';
+        state.status = includeResult ? '正在查看实际成图…' : state.provider === 'api' ? '桃子正在连接在线智能…' : '正在连接 Foart…';
         lastRequestMessage = message; activeStartedAt = Date.now();
         if (recordMessage) {if (!(await ensureStaged())) return false; pushUser(message);}
         notify();
@@ -2999,10 +2999,10 @@
             state.staged=freshInvocationUploads;carryAttachments=null;lastUploads=[];lastPreparedTask='';
           }
           handlePricingFailure(response);
-          if (['unknown-conversation', 'flash-agent-unknown-conversation'].includes(response?.errorCode)) {state.conversationId = ''; fail('服务已重启，文字对话已保留。再次发送可重新连接小桃。');}
-          fail(response?.error || '小桃暂时未能完成分析，请稍后再试');
+          if (['unknown-conversation', 'flash-agent-unknown-conversation'].includes(response?.errorCode)) {state.conversationId = ''; fail('服务已重启，文字对话已保留。再次发送可重新连接桃子。');}
+          fail(response?.error || '桃子暂时未能完成分析，请稍后再试');
         }
-        const data = response.data; if (!data || typeof data.reply !== 'string') fail('小桃没有返回完整回复，请重试');
+        const data = response.data; if (!data || typeof data.reply !== 'string') fail('桃子没有返回完整回复，请重试');
         if(communityChatOnly && communityClaimsToolAccess(data.reply))fail('模型回答包含当前不可用的工具操作能力，未操作软件，请重新提问');
         if(communityChatOnly && /(?:已|已经|完成|成功).{0,24}(?:修改|调整|生成|设置|选中|删(?:除|掉|去|了)?|导出|导入|绘制|写入|应用|执行|处理)|(?:我|小桃).{0,24}删(?:除|掉|去)?[^。！？!?；;\n]{0,12}了|(?:修改|调整|生成|设置|选中|删(?:除|掉|去)?|导出|导入|绘制|写入|应用|执行|处理).{0,8}(?:好了|完成|成功)/.test(data.reply))fail('模型回复包含未经执行的操作声明，未修改作品，请重新提问');
         rememberQwenExecutionDevice(response,deviceEpoch);
@@ -3606,10 +3606,10 @@
       if(projectAbort){projectAbort.abort();root.NovaFlowAifxMvp?.cancel?.();state.status='正在停止…';notify();return;}
       if(foartAbort){if(activeFoartBilling?.inFlight)publishBilling(activeFoartBilling);foartAbort.abort();state.status='正在停止本次工具等待…';const requestId=activeRequest;if(requestId)await api()?.artAgentStop?.({requestId,provider:state.provider});notify();return;}
       if(promptAbort) {state.status='正在停止本次提示词优化…';promptAbort.abort();notify();return;}
-      if(mediaAbort) {state.status='正在停止本次音视任务…';mediaAbort.abort();notify();return;}
+      if(mediaAbort) {state.status='正在停止本次视频/音频任务…';mediaAbort.abort();notify();return;}
       if (state.generating) {state.status = '正在停止生成…'; notify(); await bridge.cancelGeneration(); return;}
       if (!state.pending || stopped) return;
-      stopped = true; stopStatusPolling(); const requestId = activeRequest; if(activeChatBilling?.inFlight)publishBilling(activeChatBilling);state.localSession = null; state.status = state.provider === 'api' ? '正在停止等待在线回复…' : '正在停止小桃…'; notify();
+      stopped = true; stopStatusPolling(); const requestId = activeRequest; if(activeChatBilling?.inFlight)publishBilling(activeChatBilling);state.localSession = null; state.status = state.provider === 'api' ? '正在停止等待在线回复…' : '正在停止桃子…'; notify();
       try {if (requestId) {const result = await api()?.artAgentStop?.({requestId,provider:state.provider}); if (!result?.ok) fail(result?.error || '停止尚未确认，请等待当前任务退出');} ++serial; state.pending = false; activeRequest = ''; activeSnapshot = null; state.status = '已停止';}
       catch (error) {state.error = String(error?.message || error); state.status = '停止尚未确认';}
       notify();
@@ -3830,16 +3830,16 @@
     const header = el('header', 'nf-xiaotao-header'), title = el('div','nf-xiaotao-title'), titleText = el('strong','','桃子'), close = el('button', 'nf-xiaotao-icon', '×'); close.type = 'button'; close.setAttribute('aria-label', '关闭对话');
     title.append(titleText);
     // 小桃记忆: the account's own preferences, shown and managed here.
-    const memoryToggle = el('button', 'nf-xiaotao-memory-toggle', '记忆'); memoryToggle.type = 'button'; memoryToggle.title = '小桃记住的偏好'; memoryToggle.setAttribute('aria-expanded', 'false');
+    const memoryToggle = el('button', 'nf-xiaotao-memory-toggle', '记忆'); memoryToggle.type = 'button'; memoryToggle.title = '桃子记住的偏好'; memoryToggle.setAttribute('aria-expanded', 'false');
     // The tick in front of 记忆 is the on/off: unticked, 小桃 neither reads nor keeps preferences and 记忆 is greyed out.
-    const memoryEnable = el('input', 'nf-xiaotao-memory-check'); memoryEnable.type = 'checkbox'; memoryEnable.checked = true; memoryEnable.title = '勾选后小桃会读取并记住你的偏好'; memoryEnable.setAttribute('aria-label', '使用记忆');
+    const memoryEnable = el('input', 'nf-xiaotao-memory-check'); memoryEnable.type = 'checkbox'; memoryEnable.checked = true; memoryEnable.title = '勾选后桃子会读取并记住你的偏好'; memoryEnable.setAttribute('aria-label', '使用记忆');
     const memoryControl = el('span', 'nf-xiaotao-memory-control'); memoryControl.append(memoryEnable, memoryToggle);
     header.append(title, memoryControl, close);
     // A dialog of its own over a dimmed page, never inside the chat panel.
     const memoryMask = el('div', 'nf-xiaotao-memory-mask'); memoryMask.hidden = true;
-    const memorySheet = el('section', 'nf-xiaotao-memory'); memorySheet.setAttribute('role', 'dialog'); memorySheet.setAttribute('aria-modal', 'true'); memorySheet.setAttribute('aria-label', '小桃记忆');
+    const memorySheet = el('section', 'nf-xiaotao-memory'); memorySheet.setAttribute('role', 'dialog'); memorySheet.setAttribute('aria-modal', 'true'); memorySheet.setAttribute('aria-label', '桃子记忆');
     const memoryClose = el('button', 'nf-xiaotao-memory-close', '×'); memoryClose.type = 'button'; memoryClose.setAttribute('aria-label', '关闭记忆');
-    const memoryHead = el('div', 'nf-xiaotao-memory-head'), memoryTitle = el('strong', '', '小桃记忆'), memoryHint = el('p', 'nf-xiaotao-memory-hint', '只记你的偏好（模型、画风、视频音频习惯、UI、导出格式、不要的东西），不保存聊天和图片。说「记住…」「以后都…」，或对满意的结果说「满意」，小桃会记下来。');
+    const memoryHead = el('div', 'nf-xiaotao-memory-head'), memoryTitle = el('strong', '', '桃子记忆'), memoryHint = el('p', 'nf-xiaotao-memory-hint', '只记你的偏好（模型、画风、视频音频习惯、UI、导出格式、不要的东西），不保存聊天和图片。说「记住…」「以后都…」，或对满意的结果说「满意」，桃子会记下来。');
     const memoryClear = el('button', 'nf-xiaotao-memory-clear', '清空'); memoryClear.type = 'button';
     const memoryList = el('ul', 'nf-xiaotao-memory-list'), memoryEmpty = el('p', 'nf-xiaotao-memory-empty');
     const memoryActions = el('div', 'nf-xiaotao-memory-actions'); memoryActions.append(memoryClear);
@@ -3860,7 +3860,7 @@
         row.append(kind, text, remove); memoryList.append(row);
       }
       memoryList.hidden = !snap.items.length;
-      memoryEmpty.textContent = !snap.loaded ? '正在读取记忆…' : !snap.available ? (snap.error || '记忆暂不可用') : !snap.enabled ? '记忆已关闭：小桃不会读取也不会新记偏好。' : snap.items.length ? '' : '还没有记忆。';
+      memoryEmpty.textContent = !snap.loaded ? '正在读取记忆…' : !snap.available ? (snap.error || '记忆暂不可用') : !snap.enabled ? '记忆已关闭：桃子不会读取也不会新记偏好。' : snap.items.length ? '' : '还没有记忆。';
       memoryEmpty.hidden = !memoryEmpty.textContent;
       memorySheet.setAttribute('data-off', snap.enabled ? '0' : '1');
     };
@@ -3872,7 +3872,7 @@
     memoryEnable.onchange = () => {const memory = memoryModule(); if (!memory) return; const want = memoryEnable.checked; memoryEnable.disabled = true; void memory.setEnabled(want).finally(renderMemory);};
     memoryClear.onclick = () => {const memory = memoryModule(); if (!memory) return; memoryClear.disabled = true; void memory.clear().finally(renderMemory);};
     memoryModule()?.subscribe?.(renderMemory); renderMemory();
-    const messages = el('div', 'nf-xiaotao-messages'); messages.setAttribute('role', 'log'); messages.setAttribute('aria-label', '小桃全局对话');
+    const messages = el('div', 'nf-xiaotao-messages'); messages.setAttribute('role', 'log'); messages.setAttribute('aria-label', '桃子全局对话');
     const intro = el('p', 'nf-xiaotao-intro', '上传素材并描述想要的结果，我会根据需求调用美工、视频、音频、特效、动画或工具；拿不准你的意思时，会先向你问清楚。'); messages.append(intro);
     const proposal = el('details', 'nf-xiaotao-proposal'), summary = el('summary', '', '提示词与执行'), proposalText = el('pre'), copyPrompt=el('button','','复制完整提示词'); copyPrompt.type='button'; copyPrompt.onclick=()=>void copyText(controller.state.proposal?.prompt || '',copyPrompt); proposal.hidden = true; proposal.append(summary,copyPrompt,proposalText);
     const actions = el('div', 'nf-xiaotao-actions'), applyButton = el('button', '', '应用到绘图'), generateButton = el('button', 'nf-xiaotao-primary', '应用并生成一张'); for (const b of [applyButton, generateButton]) b.type = 'button'; generateButton.setAttribute('data-nf-xiaotao-art-generate','1'); const cancelImageReviewButton=el('button','','\u53d6\u6d88\u8349\u7a3f'),undoImageReviewButton=el('button','','\u64a4\u9500\u5e94\u7528');cancelImageReviewButton.type=undoImageReviewButton.type='button';cancelImageReviewButton.hidden=undoImageReviewButton.hidden=true;actions.append(applyButton, generateButton,cancelImageReviewButton,undoImageReviewButton); proposal.append(actions);

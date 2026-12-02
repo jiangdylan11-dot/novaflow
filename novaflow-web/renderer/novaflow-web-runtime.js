@@ -458,7 +458,7 @@
     const read = controller?.businessModelSnapshot;
     const selected = typeof read === 'function' ? read() : null;
     if (!selected || typeof selected.modelId !== 'string' || typeof selected.provider !== 'string' || !Number.isSafeInteger(selected.epoch))
-      return {ok:false,errorCode:'assistant-selection-unavailable',error:'请先打开小桃并选择模型，再使用此功能。'};
+      return {ok:false,errorCode:'assistant-selection-unavailable',error:'请先打开桃子并选择模型，再使用此功能。'};
     if (payload.assistantSelectionEpoch !== undefined && payload.assistantSelectionEpoch !== selected.epoch)
       return {ok:false,errorCode:'assistant-selection-mismatch',error:'模型选择已变化，请重新操作。'};
     if(selected.provider==='api'&&action==='video-draft-prompt')return selectedOnlineVideoDraft(payload,selected,controller);
@@ -1331,7 +1331,7 @@
     const uiLayerSplit = action==='reverse-image-prompt' && payload.surface==='ui-design' && payload.purpose==='ui-layer-split';
     if (uiLayerSplit && caps?.features?.uiLayerSplit !== true) throw Object.assign(new Error('当前没有可用的拆图节点'), {code:'ui-split-node-unavailable'});
     if (!qwenImageEdit && !qwenTrial && !qwenBusiness && !qwenStyle && !qwenUi && !uiCpu && !uiLayerSplit && (!type || !(type.available_workers > 0))) throw new Error(action==='art-agent-chat'
-      ? '当前算力节点没有就绪的小桃模型服务，请检查节点助手的模型状态；机器开机不代表模型服务已就绪'
+      ? '当前算力节点没有就绪的桃子模型服务，请检查节点助手的模型状态；机器开机不代表模型服务已就绪'
       : PROMPT_ASSISTANT_REFUSAL + '：当前算力池没有带本地模型的节点');
     const bytes = new TextEncoder().encode(JSON.stringify(payload));
     let created,qwenPlanDigest=null,qwenImageDigest=null;
@@ -1817,7 +1817,7 @@
     const id = payload.requestId;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(id) || !['chat','foart'].includes(payload.mode)
       || typeof payload.message !== 'string' || !payload.message.trim() || payload.message.length > 12000)
-      return { ok: false, error: '小桃AI对话请求格式无效' };
+      return { ok: false, error: '桃子AI对话请求格式无效' };
     const operationV3=payload.operationBillingV3===true;
     const visionV3=operationV3 && payload.operationVisionBillingV3===true;
     // A trusted pricing policy can separately opt in to image-only chat.
@@ -1829,7 +1829,7 @@
       (Array.isArray(payload.uploads)&&payload.uploads.length>(Array.isArray(payload.images)?payload.images.length:0)) ||
       (payload.artContext && Object.keys(payload.artContext).length)))
       return {ok:false,providerSubmitted:false,errorCode:'operation-text-only',error:'当前操作级计费尚不支持此次工具、媒体或作品上下文，本次未提交。'};
-    if (companionCloudRequests.size) return { ok: false, error: '小桃AI正在回复，请等待当前对话完成' };
+    if (companionCloudRequests.size) return { ok: false, error: '桃子AI正在回复，请等待当前对话完成' };
     if (companionCloudUsed.has(id) || companionCloudUsed.size >= 1024)
       return { ok: false, error: '这次对话已发送，请刷新后使用新的请求编号' };
     if(payload.images!==undefined&&(!Array.isArray(payload.images)||payload.images.length>3))return {ok:false,error:'一次最多分析三张完整图片'};
@@ -1843,7 +1843,7 @@
     const history = payload.history || [];
     if (!Array.isArray(history) || history.length > 12 || history.some(item => !item
       || !['user', 'assistant'].includes(item.role) || typeof item.content !== 'string' || item.content.length > 12000))
-      return { ok: false, error: '小桃AI的文字对话历史无效' };
+      return { ok: false, error: '桃子AI的文字对话历史无效' };
     const context = {};
     for (const key of ['surface', 'mode', 'width', 'height', 'prompt', 'negativePrompt', 'task']) {
       const value = payload.artContext?.[key];
@@ -1852,8 +1852,8 @@
     }
     const uploads = Array.isArray(payload.uploads) ? payload.uploads.filter(file => file && ['image', 'video', 'audio'].includes(file.kind)).slice(0, 16) : [];
     if ([...history.map(item => item.content), payload.message].join('\n').length > 24000)
-      return { ok: false, error: '小桃AI的文字上下文过长，请发送“新对话”后重试，或缩短需求' };
-    if (!currentSession()?.token) return { ok: false, error: '请先登录 Foart 后使用小桃AI云端AI' };
+      return { ok: false, error: '桃子AI的文字上下文过长，请发送“新对话”后重试，或缩短需求' };
+    if (!currentSession()?.token) return { ok: false, error: '请先登录 Foart 后使用桃子AI云端AI' };
     if ((!/^sha256:[a-f0-9]{64}$/.test(payload.pricingVersion || '') || !Number.isFinite(payload.pricingExpiresAt) || Date.now() >= payload.pricingExpiresAt))
       return {ok:false,errorCode:'companion-pricing-changed',error:'在线积分价格已过期，请刷新价格后重新发送；本次未扣积分'};
     const accountOwner=operationV3?captureFoartBillingOwner():null;
@@ -2039,7 +2039,7 @@
     companionCloudUsed.add(id);companionCloudRequests.set(id,controller);
     return {controller,close(){clearTimeout(timer);if(expiryTimer!==null)clearTimeout(expiryTimer);foartSessionObservers.delete(abort);signal?.removeEventListener?.('abort',abort);companionCloudRequests.delete(id);}};
   }
-  const FOART_OPERATION_MESSAGES={'foart-operation-unsupported':'小桃这次没有给出可执行的操作，请换个说法再试。','foart-media-consent-required':'本次请求夹带了图片数据，未提交。','operation-planner-incomplete':'小桃没有给出完整的操作方案，请再试一次。','phase-limit':'这次操作步骤太多，请拆开分几次说。','operation-model-unavailable':'所选模型暂不可用。','operation-pricing-unavailable':'价格已变化，请重新发送。'};
+  const FOART_OPERATION_MESSAGES={'foart-operation-unsupported':'桃子这次没有给出可执行的操作，请换个说法再试。','foart-media-consent-required':'本次请求夹带了图片数据，未提交。','operation-planner-incomplete':'桃子没有给出完整的操作方案，请再试一次。','phase-limit':'这次操作步骤太多，请拆开分几次说。','operation-model-unavailable':'所选模型暂不可用。','operation-pricing-unavailable':'价格已变化，请重新发送。'};
   const foartOperationMessage=error=>FOART_OPERATION_MESSAGES[error?.code]||FOART_OPERATION_MESSAGES[error?.message]||String(error?.message||'操作未提交。');
   async function foartOperationStart(payload={}) {
     const guard=captureFoartSessionGuard(),accountOwner=captureFoartBillingOwner();

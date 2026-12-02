@@ -105,7 +105,7 @@ test('the editor wires motion through one undo step and rigs a bare character fi
  const start=editorSource.indexOf('  const agentMadeAnims = new Set()'),end=editorSource.indexOf('  function agentAction(op) {',start);assert.ok(start>0&&end>start);
  vm.runInContext(editorSource.slice(start,end)+';this.agentMotion=agentMotion;',sandbox);
  const r=await sandbox.agentMotion({action:'animation',operation:'motion',motion:'idle'});
- assert.deepEqual(calls,['rig','自动蒙皮','自动权重','小桃动作 待机']);assert.equal(r.animation,'待机');assert.equal(r.prepared.bones,12);
+ assert.deepEqual(calls,['rig','自动蒙皮','自动权重','桃子动作 待机']);assert.equal(r.animation,'待机');assert.equal(r.prepared.bones,12);
  assert.equal(state.anim,'待机');assert.equal(state.mode,'animate');assert.equal(state.history.length,1);
  const ui=await sandbox.agentMotion({action:'animation',operation:'motion',motion:'ui_press',name:'按下'});assert.equal(ui.prepared,null);
  await assert.rejects(sandbox.agentMotion({action:'animation',operation:'motion',motion:'idle',evil:1}));

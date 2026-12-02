@@ -2222,7 +2222,7 @@
         chosen&&chosen.provider===analysisProvider&&Number.isSafeInteger(chosen.epoch)&&
         (()=>{const now=controller.businessModelSnapshot();return now?.provider===chosen.provider&&now?.modelId===chosen.modelId&&now?.epoch===chosen.epoch;})()&&
         (typeof selectionStillCurrent!=='function'||selectionStillCurrent()===true)));
-      if(scoped&&!current())throw new Error('小桃模型选择已变化，未提交音频任务。');
+      if(scoped&&!current())throw new Error('桃子模型选择已变化，未提交音频任务。');
       const assistantGrant=ASSISTANT_AUDIO_ACTION_ENABLED&&music&&scoped&&chosen.provider==='api'?consumeAssistantAudioGrant(assistantAudioGrant,assistantAudioPlanId,op):null;
       if(assistantGrant&&count!==1)throw new Error('在线音频仅支持确认单一任务，未提交');
       if(scoped&&state[kind].rewrite===true&&!assistantGrant&&chosen.provider!=='api'&&chosen.modelId!=='qwen3.5-9b-heretic')

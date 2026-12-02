@@ -10556,6 +10556,18 @@
         min-height: 0 !important;
         align-self: stretch !important;
         box-sizing: border-box !important;
+        position: relative !important;
+      }
+      /* Tall pictures fit the preview box instead of being cut off at the bottom. */
+      body.novaflow-primary-target-tools [data-novaflow-tools-preview-card-body="1"] > img {
+        position: absolute !important;
+        inset: 0 !important;
+        margin: auto !important;
+        width: auto !important;
+        height: auto !important;
+        max-width: 94% !important;
+        max-height: 94% !important;
+        object-fit: contain !important;
       }
       body.novaflow-primary-target-tools [data-novaflow-tools-result-card="1"] {
         grid-template-rows: auto minmax(0, 1fr) !important;
@@ -86826,7 +86838,7 @@
       try { agentPrepared.assertCurrent(); }
       catch (error) {
         if (agentPrepared.promptOnlyOptimization === true) preparedCurrent = false;
-        else { setArtGenerateStatus(String(error?.message || '小桃建议已失效，请重新分析'), true); return; }
+        else { setArtGenerateStatus(String(error?.message || '桃子建议已失效，请重新分析'), true); return; }
       }
       if (preparedCurrent) return runArtGenerate({ drawingPrepared: agentPrepared, ownerGuard, artConfirmationTicket:options.artConfirmationTicket });
     }
@@ -86963,7 +86975,7 @@
     const bindArt = scopedArtCandidate;
     if(bindArt){
       if (normalizeArtGenerateCount(settingsSnapshot.count) !== 1) {
-        setArtGenerateStatus('当前小桃图片任务每次只能生成一张，请将数量设为 1 后重试。', true); return;
+        setArtGenerateStatus('当前桃子图片任务每次只能生成一张，请将数量设为 1 后重试。', true); return;
       }
       const ticket=options.artConfirmationTicket;
       if(!ticket || !artConfirmations.has(ticket) || typeof ownerGuard!=='function' || ownerGuard()!==true){

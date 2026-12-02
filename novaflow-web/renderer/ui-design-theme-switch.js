@@ -444,7 +444,7 @@
     const api = root.electronAPI, controller = root.NovaFlowXiaotaoArtAgent?.panel?.controller
     const selected = controller?.businessModelSnapshot?.()
     if (typeof api?.promptAssistantDescribeArtStyle !== 'function' || typeof controller?.onlineBusinessUi !== 'function') throw new Error('读图功能未就绪，请刷新页面后重试')
-    if (!selected || selected.provider !== 'api') throw new Error('重新设计要先读懂界面：请在小桃里选择一个在线模型（默认豆包），再点生成')
+    if (!selected || selected.provider !== 'api') throw new Error('重新设计要先读懂界面：请在桃子里选择一个在线模型（默认豆包），再点生成')
     const result = await api.promptAssistantDescribeArtStyle({
       requestId: root.crypto.randomUUID(), name: String(screen.name || 'screen.png').slice(0, 120), purpose: 'ui-inventory', dataUrl: await readPicture(screen.dataUrl),
       assistantSelectionScope: 'xiaotao', assistantProvider: 'api', assistantModelId: selected.modelId, assistantSelectionEpoch: selected.epoch,

@@ -66,7 +66,7 @@ test('not sure what is meant: one short question, then the answer is read togeth
   assert.equal(read({kind:'make',surface:'video',mode:'image_video',first:'new1',sure:false,ask:''}).kind,'make','no question written: it goes on');
   assert.equal(read({kind:'talk',sure:false,ask:'你想做什么？'}).kind,'talk');
   const again=reader.buildQuestion({message:'尾帧',asked:{original:'换一下',question:'这张图是换首帧还是换尾帧？'},pictureCount:1});
-  for(const part of ['【用户原来的要求】换一下','【小桃刚才问】这张图是换首帧还是换尾帧？','【用户的回答】尾帧','sure 必须写 true'])assert.ok(again.includes(part),part);
+  for(const part of ['【用户原来的要求】换一下','【桃子刚才问】这张图是换首帧还是换尾帧？','【用户的回答】尾帧','sure 必须写 true'])assert.ok(again.includes(part),part);
   assert.ok(!again.includes('【用户这一句】'));
   // The turn: a question and nothing else; then the answer carries the request out, with no second question.
   const answers=[{kind:'make',surface:'video',mode:'text_video',sure:false,ask:'你要做成图片还是视频？'},

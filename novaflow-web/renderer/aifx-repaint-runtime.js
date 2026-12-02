@@ -396,6 +396,10 @@
         position: relative !important;
         z-index: ${HOST_ENTRY_STACK_Z} !important;
       }
+      /* The old 粒子特效 stage stays mounted under AI 特效; never let it show through (narrow windows). */
+      body.novaflow-aifx-open [data-novaflow-preview-workspace="1"] {
+        visibility: hidden !important;
+      }
       body.novaflow-aifx-leaving {
         overflow: hidden !important;
         overscroll-behavior: contain !important;

@@ -4764,9 +4764,12 @@
     for (const plan of plans) {
       if (options.signal?.aborted) throw new DOMException('Export cancelled', 'AbortError')
       const prefix = plans.length > 1 ? plan.name + '/' : ''
+      // 先在内存里做完，缺图就整套不写，不在文件夹里留下半截工程
+      const files = []
       const r = await exportProject({ ...options, project: plan.entries[0].src, name: plan.name, exactBaseName: true, jpgPictures: options.jpgPick?.[plan.entries[0].name] || [],
-        packed: options.packed !== false, settings: options.settings || atlasSettings() }, (name, bytes) => write(prefix + name, bytes))
+        packed: options.packed !== false, settings: options.settings || atlasSettings() }, (name, bytes) => { files.push([prefix + name, bytes]) })
       if (r.missing.length) throw new Error(`${plan.name} 缺少图片：${r.missing.join('、')}`)
+      for (const [name, bytes] of files) await write(name, bytes)
       results.push({ name: plan.name, ...r })
     }
     status(`已分别导出 ${results.length} 个工程，文件名和图集名使用工程名`, 'ok')
@@ -9286,7 +9289,7 @@
     const key = state.sel ? `${state.sel.kind}:${state.sel.slot || ''}:${state.sel.name}` : 'none'
     box.textContent = ''
     $('#propsTitle').textContent = pk.title
-    box.append(...pk.body())
+    box.append(...[...pk.body()].filter((k) => k != null && k !== false))
     if (animOn()) lockSetupOnly(box)
     box.dataset.for = key
     if (keep === key) box.scrollTop = scroll
@@ -15351,7 +15354,7 @@
     const saved={...snapshot(),json:JSON.parse(preview.source)}, history=state.history.slice(), future=state.future.slice()
     const editorState={mode:state.mode,axes:state.axes,anim:state.anim,frame:state.frame,skin:state.skin}
     try {
-      const result=edit('小桃写入 '+preview.operation.keys.length+' 个骨骼关键帧',json=>{
+      const result=edit('桃子写入 '+preview.operation.keys.length+' 个骨骼关键帧',json=>{
         const value=preview.operation.keys.reduce((current,key)=>Ops.keyBone(current.json,preview.animation,key.boneName,key.frame/FPS,key.values),{json})
         if(JSON.stringify(value.json)!==preview.expectedAfter)throw new Error('实际结果与预览不一致')
         return value
@@ -15739,7 +15742,7 @@
       prepared = { bones: rig.bones, ik: rig.ik, layers: rig.layers, meshes: mesh.done, weighted: weights.done }
     }
     let out = null
-    const label = '小桃动作 ' + (op.name || def.label)
+    const label = '桃子动作 ' + (op.name || def.label)
     // 小桃 names the animation it means. An empty one is filled; one 小桃 made earlier gets this motion added on
     // top (copying it to <name>_2 made the planner chase the copies' names). An animation the artist made is never
     // changed unless merge is asked for: the motion goes into a new animation next to it.
@@ -16085,7 +16088,7 @@
     }
     ensureAtlas()
     const done = []
-    const applied = edit('小桃特效 ' + def.label, (j) => {
+    const applied = edit('桃子特效 ' + def.label, (j) => {
       let json = j, shift = []
       for (const r of ready) {
         if (r.sweep) { const o = r.sweep.apply(json); json = o.json; done.push({ effect: 'sweep', label: r.def.label, time: r.sweep.start, layers: o.layers }); continue }
@@ -16156,7 +16159,7 @@
       if(op.name!==undefined&&(typeof op.name!=='string'||!op.name.trim()||op.name!==op.name.trim()||op.name.length>100))throw new Error('约束名称无效')
       setMode('setup')
       let actualName=op.name
-      const applied=edit('小桃'+(creating?'新建':'修改')+'原生约束',j=>{
+      const applied=edit('桃子'+(creating?'新建':'修改')+'原生约束',j=>{
         if(!creating)return withOrder(Ops.setConstraintProps(j,kind,op.name,{...values,...(op.targetName?{target:op.targetName}:{})}))
         let offsets={}
         if(kind==='transform'){const m=setupMatrices();offsets=m[op.boneNames[0]]&&m[op.targetName]?Ops.transformOffsets(m[op.boneNames[0]],m[op.targetName]):{}}
@@ -16178,7 +16181,7 @@
       }
       if(creating||op.operation==='update_slot'){
         setMode('setup')
-        const applied=edit('小桃'+(creating?'新建':'修改')+'插槽 '+name,j=>creating?Ops.addSlot(j,op.parentBoneName,name):Ops.setSlotProps(j,name,op.values))
+        const applied=edit('桃子'+(creating?'新建':'修改')+'插槽 '+name,j=>creating?Ops.addSlot(j,op.parentBoneName,name):Ops.setSlotProps(j,name,op.values))
         if(applied===null)throw new Error('原生插槽修改失败，已保留原工程')
       }
       select({kind:'slot',name},false);refresh()
@@ -16186,7 +16189,7 @@
     } else if (['create_skin','select_skin'].includes(op.operation)) {
       const name=op.name,creating=op.operation==='create_skin',existing=state.json.skins.some(skin=>skin.name===name)
       if(typeof name!=='string'||!name.trim()||name!==name.trim()||name.length>100||(creating?existing:!existing))throw new Error('皮肤名称无效')
-      if(creating){const applied=edit('小桃新建皮肤 '+name,j=>Ops.createSkin(j,name));if(applied===null)throw new Error('原生皮肤创建失败，已保留原工程')}
+      if(creating){const applied=edit('桃子新建皮肤 '+name,j=>Ops.createSkin(j,name));if(applied===null)throw new Error('原生皮肤创建失败，已保留原工程')}
       select({kind:'skin',name},false);setSkin(name);refresh()
       return {phase:'applied',operation:op.operation,skin:{name},context:agentContext()}
     } else if (op.operation === 'select_animation') {
@@ -16203,12 +16206,12 @@
       // Typed poses use the skeleton's parent-space local values. Show those
       // same values, rather than the projection along its rotated own axes.
       state.axes='parent'
-      if(changed)edit('小桃'+(creating?'新建':'设置')+'骨骼 '+name,j=>Ops.setBoneProps(creating?Ops.addBone(j,{name,parent:op.parentBoneName}).json:j,name,op.values))
+      if(changed)edit('桃子'+(creating?'新建':'设置')+'骨骼 '+name,j=>Ops.setBoneProps(creating?Ops.addBone(j,{name,parent:op.parentBoneName}).json:j,name,op.values))
       select({kind:'bone',name},false)
       boneReceipt={changed,previousBone:before?{...before}:null,bone:{...state.json.bones.find(b=>b.name===name)}}
     } else if (op.operation === 'create_animation') {
       if (typeof op.name!=='string'||!op.name.trim()||op.name.length>100) throw new Error('动画名称无效')
-      edit('小桃新建动画 '+op.name,j=>Ops.createAnimation(j,op.name),r=>{state.anim=r.animation;state.mode='animate';state.frame=0})
+      edit('桃子新建动画 '+op.name,j=>Ops.createAnimation(j,op.name),r=>{state.anim=r.animation;state.mode='animate';state.frame=0})
     } else if (op.operation === 'key_bones') {
       if (!Object.hasOwn(state.json.animations,op.name)||!Array.isArray(op.keys)||!op.keys.length||op.keys.length>120) throw new Error('动画关键帧方案无效')
       const props=['rotation','x','y','scaleX','scaleY','shearX','shearY'],seen=new Set()
@@ -16219,7 +16222,7 @@
         const entries=Object.entries(key.values)
         if (!entries.length||entries.some(([k,v])=>!props.includes(k)||!Number.isFinite(v)||Math.abs(v)>(k.startsWith('scale')?100:100000))) throw new Error('关键帧属性超出原生范围')
       }
-      edit('小桃写入 '+op.keys.length+' 组骨骼关键帧',j=>op.keys.reduce((r,k)=>Ops.keyBone(r.json,op.name,k.boneName,k.frame/FPS,k.values),{json:j}))
+      edit('桃子写入 '+op.keys.length+' 组骨骼关键帧',j=>op.keys.reduce((r,k)=>Ops.keyBone(r.json,op.name,k.boneName,k.frame/FPS,k.values),{json:j}))
       state.anim=op.name;setMode('animate')
       state.axes='parent'
     } else if (op.operation === 'seek') {

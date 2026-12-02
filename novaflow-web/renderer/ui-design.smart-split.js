@@ -289,7 +289,7 @@
     async function readOnline(dataUrl, signal) {
       const api = root.electronAPI, agent = root.NovaFlowXiaotaoArtAgent?.panel?.controller, selected = agent?.businessModelSnapshot?.()
       if (typeof api?.promptAssistantDescribeArtStyle !== 'function' || typeof agent?.onlineBusinessUi !== 'function') throw new Error('对象识别未就绪，请刷新页面后重试')
-      if (!selected || selected.provider !== 'api') throw new Error('对象识别使用在线模型：请先在小桃里选择一个在线模型（默认豆包）')
+      if (!selected || selected.provider !== 'api') throw new Error('对象识别使用在线模型：请先在桃子里选择一个在线模型（默认豆包）')
       const result = await api.promptAssistantDescribeArtStyle({
         requestId: root.crypto.randomUUID(), name: 'ui.png', purpose: 'ui-layers', dataUrl,
         assistantSelectionScope: 'xiaotao', assistantProvider: 'api', assistantModelId: selected.modelId, assistantSelectionEpoch: selected.epoch,

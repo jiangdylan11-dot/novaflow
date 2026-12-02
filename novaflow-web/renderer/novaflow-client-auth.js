@@ -63,7 +63,7 @@
     if (!Number.isFinite(num)) return "0";
     return new Intl.NumberFormat(undefined, {
       minimumFractionDigits: 0,
-      maximumFractionDigits: 6
+      maximumFractionDigits: Math.abs(num) >= 1 ? 2 : 6
     }).format(num);
   }
 

@@ -59,7 +59,7 @@ html body [data-novaflow-client-auth-panel="1"]{display:none!important}
     const amount = numeric(value);
     if (amount == null) return '—';
     if (amount > 0 && amount < 0.000001) return '<0.000001';
-    return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 }).format(amount);
+    return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: Math.abs(amount) >= 1 ? 2 : 6 }).format(amount);
   }
 
   function creditText(value) {

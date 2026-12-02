@@ -473,7 +473,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(scopedText&&(ui||rt.state.mode!=='txt2img'||typeof rt.references!=='function'||Array.from(rt.references()).some(Boolean)))
       fail('该入口不支持参考图片或图生图，未提交或扣费。');
     if(!ui&&provider==='local'&&!selectedLocalArt&&rt.state.provider==='gpt')
-      fail('本地小桃大脑尚未接通该绘图优化，未调用在线优化器或扣费。');
+      fail('本地桃子大脑尚未接通该绘图优化，未调用在线优化器或扣费。');
     const localReferenceSlots=Array.from(rt.references?.()||[]),localReferences=localReferenceSlots.filter(Boolean);
     if(scopedText&&localReferences.length)fail('参考图状态已变化，未提交或扣费。');
     const localImageEdit=selectedLocalArt&&op.generationMode==='img2img'&&localReferences.length>=1&&localReferences.length<=3&&root.electronAPI?.qwen21LocalImageEditAvailableSync?.()===true;
@@ -492,7 +492,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       if(selected?.provider!==provider||selected?.modelId!==modelId||typeof sessionStillCurrent!=='function'||!sessionStillCurrent())fail('\u6a21\u578b\u6216\u8d26\u53f7\u4f1a\u8bdd\u4e0d\u53ef\u9a8c\u8bc1\uff0c\u672a\u63d0\u4ea4\u3002');
       const gptDrawing=rt.state.provider==='gpt';
       if(selectedLocalArt&&gptDrawing)fail('Qwen 9B 目前只能优化 Qwen 绘图模型的文字提示词，未提交。');
-      if(!gptDrawing&&rt.state.provider!=='local')fail('当前绘图模型未接通所选小桃大脑，未提交。');
+      if(!gptDrawing&&rt.state.provider!=='local')fail('当前绘图模型未接通所选桃子大脑，未提交。');
       const requestedText=String(requirements||'');
       const requestedGpt=/GPT\s*(?:Image\s*)?2[.．]5/i.test(requestedText),requestedQwen=/Qwen|千问/i.test(requestedText);
       if(requestedGpt&&requestedQwen)fail('请明确本次使用哪个绘图模型，未提交优化。');
@@ -503,7 +503,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       if(rt.state.mode!==op.generationMode)fail('请先在美工页面切换到所需模式，再提交优化。');
       const capability=root.NovaFlowArtGenerateModels?.capabilityFor?.(rt.state.provider,op.generationMode,rt.state);
       if(!capability||(gptDrawing?capability.negativePrompt!==false:!['qwen-2.1','qwen-2.1-turbo'].includes(capability.engine)))
-        fail('当前绘图引擎尚未接入所选小桃在线模型，未提交优化或生成。');
+        fail('当前绘图引擎尚未接入所选桃子在线模型，未提交优化或生成。');
       // Reading a reference's size takes a moment after it lands or the mode changes; wait for it rather than give up.
       for(let i=0;i<50&&rt.state.referenceSizeFillPending&&!signal?.aborted;i++)await sleep(100);
       if(rt.state.referenceSizeFillPending)fail('参考图尺寸仍在读取，未提交优化。');
@@ -960,7 +960,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
           await bridge.importSourceDataUrl(refs[0].fileName||refs[0].name||'reference.png',dataUrl,{silent:true});
         }
       }
-      const toolLabel=op.name==='export'?exportFormat.toUpperCase()+'导出':root.document.querySelector('[data-novaflow-spine-split-control-action="'+op.name+'"]')?.textContent?.trim()||({imageUpscale:'高清放大',imageOutpaint:'无限扩图',imageAngleAdjust:'角度调整',objectTransfer:'万物迁移',poseReference:'姿势参考',canvasResize:'画布调整',split:'一键拆图',uiSplitCoarse:'界面拆分',uiSplitFine:'对象拆分',cutout:'智能抠图',penCutout:'钢笔抠图',generativeSplit:'对象分离',inpaintCompletion:'智能补图',inpaintEdit:'局部编辑',inpaintRepair:'去除物体',merge:'合并图层',mask:'蒙版'}[op.name]||'美工工具');
+      const toolLabel=op.name==='export'?exportFormat.toUpperCase()+'导出':root.document.querySelector('[data-novaflow-spine-split-control-action="'+op.name+'"]')?.textContent?.trim()||({imageUpscale:'高清放大',imageOutpaint:'无限扩图',imageAngleAdjust:'角度调整',objectTransfer:'万物迁移',poseReference:'姿势参考',canvasResize:'画布调整',split:'一键拆图',uiSplitCoarse:'界面拆分',uiSplitFine:'对象拆分',cutout:'智能抠图',penCutout:'钢笔抠图',generativeSplit:'智能抠图',inpaintCompletion:'智能补图',inpaintEdit:'局部编辑',inpaintRepair:'去除物体',merge:'合并图层',mask:'蒙版'}[op.name]||'美工工具');
       const pending={id:root.crypto.randomUUID(),name:op.name,label:toolLabel,state:'running'};nativePending=pending;
       Promise.resolve().then(()=>bridge.agentAction(op.name,{format:exportFormat,...(op.name==='export'?{deliverFile:file=>downloadFiles([file],'Foart-美工导出')}:{}),...(op.name==='imageOutpaint'&&op.prompt?{outpaintPrompt:op.prompt}:{}),...(['canvasResize','imageOutpaint'].includes(op.name)&&op.width!==undefined?{canvasResize:{width:op.width,height:op.height,anchor:op.anchor||'center'}}:{})})).then(value=>{pending.state='completed';pending.value=value;},error=>{pending.state='failed';pending.error=String(error?.message||error);});
       await sleep(120);return {action:op.action,phase:'started',taskId:pending.id,name:op.name,label:toolLabel,message:'已启动'+toolLabel+'，等待参数或实际结果'};
@@ -1213,7 +1213,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(confirmedImageGenerationInFlight||!root.Event||!(event instanceof root.Event)||event.isTrusted!==true||
       event.currentTarget?.getAttribute?.('data-nf-xiaotao-art-generate')!=='1'||
       root.navigator?.userActivation?.isActive!==true||root.document?.contains?.(event.currentTarget)!==true)
-      fail('请在小桃面板中由用户确认生成。');
+      fail('请在桃子面板中由用户确认生成。');
     const review=pendingImageReview,rt=root.__NovaFlowArtGenerate,ctx=rt?.captureContext?.();
     if(!review||review.reviewId!==reviewId||rt!==review.rt||!ctx||ctx.state!==rt.state||
       ctx.generationSurface!=='drawing'||ctx.state.active!==true||!Number.isSafeInteger(ctx.routeRevision)||
