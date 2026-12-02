@@ -712,8 +712,16 @@ test('a character skill is made WITH the character by default; without it only w
   assert.equal(needs('purple lightning strikes down on the character and crackles over its whole body'), false)
   // 2026-11-28 用户：有些通用特效明确说了不能带人物 —— said outright, it wins over everything else
   assert.equal(needs('水龙缠绕盘旋而上，通用特效，不带人物'), false)
-  assert.equal(needs('施法时一团火球从手里飞出去，不要角色'), false)
-  assert.equal(needs('a fireball flies up from its hands, without the character'), false)
+  // 2026-12-03 用户（法师施法）：「完全没有根据视频动作去做」「都出现了莫名其妙的法杖了」 —— what sits on something held or moving is made looking at the character,
+  // even with 脚下 / 不要人物 in the sentence (the result never contains the character anyway); only 通用 means do not look
+  assert.equal(needs('施法时一团火球从手里飞出去，不要角色'), true)
+  assert.equal(needs('法杖顶端凝聚冰晶寒光，挥下时脚下炸开冰霜法阵。特效里不要人物，只要冰晶、寒气和法阵。'), true)
+  assert.equal(needs('ice crystals gather at the tip of the staff, and a frost circle bursts under its feet as it swings down'), true)
+  assert.equal(needs('一团火球从手里飞出去，通用特效'), false)
+  // a clause that only says when is not a place: these stay ground effects made without the character
+  assert.equal(needs('结印时，脚下升起金色法阵'), false)
+  assert.equal(needs('as the character makes its hand seal, a golden magic circle spreads out under its feet'), false)
+  assert.equal(needs('a fireball flies up from its hands, without the character'), true)
   // the bare clip is black, nothing is cut out of the result, and the prompt does not hand the character to the model
   assert.ok(runtime.includes('if (flat && bare && !keepLook) {'))
   assert.ok(runtime.includes("if (!lifted && state.motion && state.motion.backdrop && !state.motion.bare && place && !skillShowsSubject(state.supplement)) {"))

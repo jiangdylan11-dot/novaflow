@@ -5518,10 +5518,20 @@
   // 带角色做会留残影）；或者写明在脚下、身后的（完整的一层垫在下面，不用挖）。有前后层、要跟着身体或武器走的，照旧带角色。
   const MOTION_FOLLOWS = /跟着|跟随|随着|顺着|沿着|从(?:手|掌|指|嘴|口|眼|法杖|武器|剑|刀|弓)|手里|手上|掌心|follow|along (?:its|the|his|her) |from (?:its|the|his|her) (?:hands?|palms?|fingers?|mouth|eyes?|staff|weapon|sword|blade|bow)/i
   const MOTION_ON_BODY = /叠加|盖在|盖住|覆盖|罩住|笼罩|附在|附着|身上|全身|on (?:the|its|his|her) (?:character|hero|body|figure)|over (?:the|its|his|her) (?:whole |entire )?(?:character|hero|body|figure)|covers? (?:the|its|his|her)|additive|overlay/i
+  // 2026-12-03 用户：法师那条「完全没有根据视频动作去做」「都出现了莫名其妙的法杖了」——话里有「脚下」「不要人物」，整条就不看角色去做，
+  // 模型看不到真人手里的法杖，自己画了一根。特效落在拿着的 / 会动的东西上（法杖、武器、手、挥下去）的，不看角色做不出来：
+  // 这种整条都看着角色做（做完照旧把角色去掉，结果里本来就没有人物），哪怕话里还有「脚下」「不要人物」。只有写明「通用」的才不看。
+  const MOTION_HELD = /法杖|魔杖|权杖|杖|武器|兵器|剑|刀|弓|枪|矛|斧|锤|盾|拳|手|掌|指尖|臂|嘴|口中|眼|头顶|顶端|尖端|挥|甩|掷|投出|射出|踢|staff|wand|sceptre|scepter|weapon|sword|blade|bow|spear|axe|hammer|shield|fists?|hands?|palms?|fingers?|arms?|mouth|eyes?|swing|swung|throw|kick|punch/i
+  const MOTION_GENERIC = /通用|generic|reusable/i
+  // 「结印时，」「as the character makes its hand seal,」这类只是说什么时候，不算特效落在手上
+  const whenless = (say) => say
+    .replace(/(^|[,;，；。])\s*(?:as|when|while|once|after|before|the moment)\b[^,;，；。]*[,;，；]/gi, '$1')
+    .replace(/(^|[,;，；。])[^,;，；。]{0,12}(?:的时候|之时|时|后)[,，]/g, '$1')
   const motionNeedsSubject = (text) => {
     const say = String(text || '')
+    if (MOTION_GENERIC.test(say)) return false
+    if (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || MOTION_FOLLOWS.test(say) || MOTION_HELD.test(whenless(say))) return true
     if (SAID_BARE.test(say)) return false
-    if (ICON_LAYERED.test(say) || ICON_OUTLINED.test(say) || MOTION_FOLLOWS.test(say)) return true
     return !(MOTION_ON_BODY.test(say) || MOTION_UNDER.test(say))
   }
   const MOTION_UNDER = /背后|身后|后面|后方|底下|下方|下面|脚下|脚底|垫在|behind|under|beneath|below|back of|at (?:its|his|her|the) feet/i
