@@ -12473,9 +12473,11 @@
     const fit = Array.from(overlay.querySelectorAll('button')).find(node => node.textContent.trim() === '自动适配'), fitBox = fit?.parentElement?.getBoundingClientRect()
     const left = tabs ? tabs.right - frame.left + 12 : 112, right = fitBox && fitBox.width < frame.width / 2 ? fitBox.left - frame.left - 12 : frame.width - 136
     const center = frame.width / 2, available = Math.max(0, 2 * Math.min(center - left, right - center))
-    // 生图 open: 文生图 | 图生图 | UI 设计 sit in the middle of this row, so the layer bar takes the row under them
-    const modes = document.querySelector('#novaflow-art-generate-workspace .novaflow-art-generate-top'), modesBox = modes instanceof HTMLElement && isVisibleElement(modes) ? modes.getBoundingClientRect() : null
-    Object.assign(host.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', top: (modesBox ? Math.round(modesBox.bottom - frame.top + 6) : 7) + 'px', width: available + 'px', height: '38px', zIndex: '7', pointerEvents: 'none', minWidth: '0', display: state.activePartId && available > 48 ? 'flex' : 'none', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' })
+    // The layer bar belongs to plain layer editing: an edit tool's own bar (with its 退出) takes this
+    // same row, and 生图 is a different job, so the bar stays away while either is up.
+    const modes = document.querySelector('#novaflow-art-generate-workspace .novaflow-art-generate-top'), generating = modes instanceof HTMLElement && isVisibleElement(modes)
+    const shown = state.activePartId && available > 48 && !activeSplitEditToolKind() && !generating
+    Object.assign(host.style, { position: 'absolute', left: '50%', transform: 'translateX(-50%)', top: '7px', width: available + 'px', height: '38px', zIndex: '7', pointerEvents: 'none', minWidth: '0', display: shown ? 'flex' : 'none', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' })
     return host
   }
   function assertUiLayerMutation(part, allowUnlock) {
