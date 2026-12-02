@@ -680,14 +680,12 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   // each result says which blend its layer wants: solid stuff normal, light additive
   const bf = runtime.indexOf('  const SOLID_STUFF = '), bt = runtime.indexOf('  const INNER_EMPTY = ')
   const blendFor = new Function(runtime.slice(bf, bt) + '; return blendFor')()
-  assert.equal(blendFor('a ring of purple jelly juice splashes outward'), 'normal')
-  assert.equal(blendFor('pink light races around the rim'), 'additive')
+  // 2026-12-03 用户同意：靠词猜实心会把光效抠成黑色剪影（法师「冰晶碎片」）—— additive unless the description says normal blend outright
+  assert.equal(blendFor('a ring of purple jelly juice splashes outward'), 'additive')
+  assert.equal(blendFor('角色脚下亮起冰蓝色法阵，周身寒气环绕，冰晶碎片从身边向四周爆开后消散'), 'additive')
+  assert.equal(blendFor('巧克力炸开，正常混合'), 'normal')
+  assert.equal(blendFor('a blast of molten chocolate, normal blend'), 'normal')
   assert.equal(blendFor('果冻汁溅开，叠加'), 'additive')
-  // a solid thing described with a big glow stays additive (the solid key would darken the glow's edge)
-  assert.equal(blendFor('a blast of molten chocolate with a bright glow and a shockwave ring'), 'additive')
-  assert.equal(blendFor('a blast of molten chocolate and caramel with candy sprinkles'), 'normal')
-  // measured 2026-11-30: syrup drops with a white flash keyed as solid left an opaque dark disc where the flash faded
-  assert.equal(blendFor('a burst of glossy pink syrup droplets with a quick white flash'), 'additive')
   // the panel's own sequence export, 送骨骼动画 and the board key a solid result the same way the Spine export does
   assert.ok(runtime.includes('canvas = (solid && keySolidFrame(image)) || client.keyFrameToRgba(image, {})') && runtime.includes('project.keySolid(data.data)'))
   assert.ok(runtime.includes("const sampleSolid = shown && shown.blend === 'normal' ? keySolidFrame(sample) : null"))

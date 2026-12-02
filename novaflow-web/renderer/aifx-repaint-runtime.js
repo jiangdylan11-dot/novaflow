@@ -5729,10 +5729,12 @@
 
   // 导出工程时这一层用哪种混合：话里是实心的东西（糖浆、果冻、液体、碎块、烟）用正常混合——亮背景上叠加会发白；光、火、电用叠加
   const SOLID_STUFF = /糖浆|果冻|果汁|液体|水花|水滴|泼溅|溅|巧克力|奶油|泥|岩浆|碎片|碎块|碎屑|烟|雾|云|叶|花瓣|羽毛|纸屑|彩带|糖针|syrup|jelly|juice|liquid|splash|droplet|chocolate|caramel|cream|mud|lava|shard|chunk|debris|smoke|fog|mist|cloud|lea(?:f|ves)|petal|feather|confetti|ribbon|sprinkle|bubble/i
-  // 实心抠法会把光晕的边压暗。话里既有实心的东西又明说了大片的光（光晕、光芒、发光的环、闪光）的，还是按光算
-  // （2026-11-30 实测：爱心糖「糖浆珠 + 白光一闪」按实心抠，闪光暗下去的那几帧成了一块不透明的深色圆盖在图标上。带闪光的一律按光）
-  const BIG_GLOW = /光晕|光芒|光环|光圈|光柱|辉光|发光|闪光|闪一下|亮一下|耀斑|flash|glow|halo|aura|radian|beam|rays?\b|flare|shockwave of light|ring of light/i
-  const blendFor = (text) => { const say = String(text || ''); return SOLID_STUFF.test(say) && !BIG_GLOW.test(say) && !(/叠加|additive/i.test(say)) ? 'normal' : 'additive' }
+  // 2026-12-03 用户同意：法师图片「冰晶碎片…」送到骨骼动画成了黑色剪影加白边——「碎片」被当成实心，整条冰蓝的光按实心抠，
+  // 光晕的暗部成了一圈不透明的深色。靠词猜「实心还是光」太容易猜错，猜错了很难看：默认一律按光（叠加），
+  // 只有话里明说要正常混合 / 不叠加的才按实心。代价他知道：糖浆、巧克力这类实心特效在亮背景上会偏白，要写明「正常混合」。
+  // （SOLID_STUFF 留着不参与判断：以后要提示「这像是实心的，要不要正常混合」时用得上）
+  const SAID_NORMAL = /正常混合|普通混合|不要?叠加|不用叠加|非叠加|normal blend|not additive|no additive/i
+  const blendFor = (text) => (SAID_NORMAL.test(String(text || '')) ? 'normal' : 'additive')
   const INNER_EMPTY = 0.35
   const splitByPicture = (frames, icon, place, { still = null, covered = false } = {}) => {
     const first = frames.find((frame) => frame && (frame.naturalWidth || frame.width))
