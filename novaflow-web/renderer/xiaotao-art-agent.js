@@ -1898,7 +1898,10 @@
         // Outside an explicit prompt request, what the person wants is the result: a description, a change to the
         // last result or a go-ahead all end in a generation, never in a rewritten box.
         const promptOnly=/提示词|提示语|prompt/i.test(message)&&uploadApi()?.videoRequestKind?.(message)!=='generate'||forbidsGeneration(message)||/只优化|只修改提示词/.test(message);
-        const resultSurface=!intent?.discussion&&!promptOnly&&['image','video','audio'].includes(intent?.surface)?intent.surface:'';
+        // "给这个施法视频加特效" names the video as 特效素材: the result is the effect, and the app must not submit a
+        // 文生视频 after it (live 2.0.537: the effect was done and checked, then 视频 opened and a real H3 job started).
+        const effectsTurn=intent?.surface==='video'&&uploadApi()?.effectsPanelRequest?.(message)===true;
+        const resultSurface=!intent?.discussion&&!promptOnly&&!effectsTurn&&['image','video','audio'].includes(intent?.surface)?intent.surface:'';
         // A PSD or a Spine project came with the sentence: the page hint ("draw this here") would send a layer name off to be painted.
         const projectFiles=lastUploads.filter(item=>item.summary);
         const wantsResult=!resultSurface||projectFiles.length?'':intent.go?'用户让你现在就开始：按页面上已有的提示词和素材直接生成，不要改写内容，也不要再询问。'
@@ -2067,8 +2070,8 @@
           if(plan.status!=='act'&&!receipts.length&&forbidsGeneration(message)&&/视频/.test(positiveRequest)&&/提示词/.test(message))plan={...plan,status:'act',reply:'已按视频框架写好提示词。',operations:[{action:'media',operation:{action:'optimize_video_prompt',target:'video',prompt:positiveRequest.slice(0,1500)}}]};
           // "帮我生成…视频" writes the prompt AND submits; a brain that stops at the prompt step would leave the user waiting.
           // A video asked for by its content ("猴子落下后…，1秒") or by "怎么没有生成视频" is a generation too.
-          const videoWanted=uploadApi()?.videoRequestKind?.(message)==='generate'||uploadApi()?.missedResultRequest?.(message)===true&&(intent?.surface==='video'||priorTask?.surface==='video')
-            ||intent?.surface==='video'&&!intent.discussion&&!/提示词/.test(message)&&!forbidsGeneration(message)&&!mediaEditIntent;
+          const videoWanted=!effectsTurn&&(uploadApi()?.videoRequestKind?.(message)==='generate'||uploadApi()?.missedResultRequest?.(message)===true&&(intent?.surface==='video'||priorTask?.surface==='video')
+            ||intent?.surface==='video'&&!intent.discussion&&!/提示词/.test(message)&&!forbidsGeneration(message)&&!mediaEditIntent);
           // A sentence saying it will submit, with nothing submitted, leaves the user waiting; "如果你…我会…" is an offer and stays.
           const promisesWork=plan.status!=='act'&&String(plan.reply||'').split(/[。！？!?\n]/).some(s=>!/如果|需要的话|要不要|是否|吗/.test(s)&&/(?:我(?:会|将|这就|马上|现在就?)|马上|这就|立即|立刻|现在就)[^，,]{0,8}(?:提交|生成|制作|执行)/.test(s));
           // "怎么没有生成视频" with no video made yet asks for it now.

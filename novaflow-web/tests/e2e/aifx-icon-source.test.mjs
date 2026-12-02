@@ -519,7 +519,9 @@ test('on a flat backdrop the model is shown the real character and keeps it; the
   assert.ok(runtime.includes('const liftEffect = (frames, shown, { relit = false } = {}) => {'))
   assert.ok(runtime.includes('try { timed = liftEffect(frames, state.motion.shown) }'))
   assert.ok(runtime.includes('if (sure[k] > 0.45 && match[k] >= last) { anchors.push(k); last = match[k] }'))
-  assert.ok(runtime.includes('if (body[i] && !(solid[i] && differ[i])) { hole.data[i * 4 + 3] = 255; any = true }'))
+  assert.ok(runtime.includes('if (body[i] && !(solid[i] && differ[i])) { hole.data[i * 4 + 3] = 255; any = true; continue }'))
+  // black clothes on black vanish from the mask: inside the character's closed outline only bright effect (a band crossing in front) stays
+  assert.ok(runtime.includes('const fade = Math.round(255 * (1 - clamp((bright - 150) / 70, 0, 1)))'))
   // the cut has a soft edge
   assert.ok(runtime.includes("context.filter = 'blur(' + Math.max(2, Math.round(W * 0.004)) + 'px)'"))
   // one effect: no separate front layer, and the board lays the keyed effect over the source so what covers the character covers it
