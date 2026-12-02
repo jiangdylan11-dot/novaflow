@@ -3748,6 +3748,15 @@
           frames.length = 0
           frames.push(...laid)
         }
+        // 2026-12-03 法师施法：寒气铺到了特效画面的左右两边，被切成两条直边。视频加特效有东西到了画面边上就往里淡出（淡得宽一些），
+        // 在这里做：画板上盖回视频的那层、导出的序列帧都从这些帧来
+        if (state.motion && frames.length && leavesFrame(frames, EDGE_GLOW)) {
+          try {
+            const soft = softenEdges(frames, 0.12)
+            frames.length = 0
+            frames.push(...soft)
+          } catch (error) { console.warn('[Foart aifx] edge fade failed', error) }
+        }
         // 这一版是在哪个画面里做的：素材垫在画面的哪一块（换了「特效范围」以后老结果还按它自己的摆）
         const place = state.icon ? iconPlacement() : state.motion && state.motion.place ? { ...state.motion.place } : null
         // 纯色底的视频：遮罩由软件逐帧抠。frames 换成「角色身后」那层，抠出的角色和「身前」那层另外存着
@@ -3832,7 +3841,7 @@
   }
 
   /** 被切的那一版：四条边往里 7% 淡到黑（抠成透明后就是淡出），不留一刀切的硬边。 */
-  const softenEdges = (frames) => {
+  const softenEdges = (frames, share = 0.07) => {
     const done = new Map()
     return frames.map((frame) => {
       if (done.has(frame)) return done.get(frame)
@@ -3842,7 +3851,7 @@
       canvas.height = h
       const context = canvas.getContext('2d')
       context.drawImage(frame, 0, 0, w, h)
-      const band = Math.round(Math.min(w, h) * 0.07)
+      const band = Math.round(Math.min(w, h) * share)
       const fade = (x0, y0, x1, y1, rx, ry, rw, rh) => {
         const gradient = context.createLinearGradient(x0, y0, x1, y1)
         gradient.addColorStop(0, 'rgba(0, 0, 0, 1)')
