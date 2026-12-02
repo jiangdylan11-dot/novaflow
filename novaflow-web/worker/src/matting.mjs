@@ -16,8 +16,8 @@ export function birefnetRunnerPath() {
     // Packaged: electron-builder copies it under desktop-license, keeping its
     // original main/ path, next to the other desktop modules the worker
     // already borrows (license-core, the LoRA catalogues).
-    join(process.resourcesPath || '', 'desktop-license', 'main', 'birefnet-runner.py'),
-    join(process.resourcesPath || '', 'desktop-license', 'birefnet-runner.py'),
+    join(process.env.FOART_APP_RESOURCES || process.resourcesPath || '', 'desktop-license', 'main', 'birefnet-runner.py'),
+    join(process.env.FOART_APP_RESOURCES || process.resourcesPath || '', 'desktop-license', 'birefnet-runner.py'),
     // From source.
     fileURLToPath(new URL('../../../particle-editor-desktop/main/birefnet-runner.py', import.meta.url))
   ];
@@ -28,7 +28,7 @@ export function birefnetRunnerPath() {
 }
 
 export function mattingRunnerPath() {
-  const packaged = join(process.resourcesPath || '', 'matting', 'matting-runner.py');
+  const packaged = join(process.env.FOART_APP_RESOURCES || process.resourcesPath || '', 'matting', 'matting-runner.py');
   return existsSync(packaged) ? packaged : join(HERE, 'matting', 'matting-runner.py');
 }
 

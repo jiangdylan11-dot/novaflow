@@ -51,7 +51,7 @@ assert.equal(art[sampler.inputs.sigmas[0]].class_type, 'ManualSigmas');
 const packaged = JSON.parse(await readFile(new URL('../../worker/electron-builder-compute.json', import.meta.url), 'utf8'));
 assert(!packaged.extraResources.some(item => /web-dist|worker-renderer/.test(item.from)));
 assert(packaged.extraResources.some(item => item.to === 'compute-renderer'));
-assert.equal(packaged.extraMetadata.main, 'electron/compute-main.cjs');
+assert.equal(packaged.extraMetadata.main, 'electron/compute-boot.cjs');
 assert(!packaged.extraResources.some(item => (item.filter || []).some(filter => /license-core|license-public-key|license\//.test(filter))));
 const shared = packaged.extraResources.find(item => item.to === 'packages/shared/src');
 assert(!shared.filter.some(filter => filter.includes('*') || /control-plane|pricing|runninghub|companion-chat/.test(filter)), 'node bundle must not include server control-plane source');

@@ -6,7 +6,8 @@ const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { cpuSnapshot, cpuPercent, gpuRows, thermalZoneCelsius } = require('../src/resource-telemetry.cjs');
-const { createAutostart, startedByAutostart } = require('../src/autostart.cjs');
+const { createAutostart, startedByAutostart, AUTOSTART_FLAG } = require('../src/autostart.cjs');
+const { createUpdater } = require('./compute-updater.cjs');
 const { rotateLogSync } = require('../src/log-rotate.cjs');
 const WEBSITE = 'https://foart.net/';
 const CONTROL = 'https://cjakoblszlmbmotchzva.supabase.co/functions/v1/novaflow-web';
@@ -17,6 +18,9 @@ const dataDir = process.env.NOVAFLOW_COMPUTE_DATA_DIR || path.join(app.getPath('
 const configFile = path.join(dataDir, 'compute.config.json');
 fs.mkdirSync(dataDir, { recursive: true });
 let win, tray, assistant, assistantFactory, operation = null, lastError = '', paused = false, quitting = false;
+// Set when a staged update is switched in: quit as usual, then start again on the new copy.
+let relaunchArgs = null, updater = null;
+const PAUSED_FLAG = '--foart-paused';
 let queue = Promise.resolve();
 const autostartEntry = createAutostart();
 let autostart = false;
@@ -62,7 +66,7 @@ function readConfig() {
 }
 function state() {
   const value = assistant?.getState() || {};
-  return { ...value, version: app.getVersion(), resources, operation, lastError: lastError || value.lastError || '', paused, autostart };
+  return { ...value, version: globalThis.__foartBoot?.version || app.getVersion(), update: updater?.getState() || null, resources, operation, lastError: lastError || value.lastError || '', paused, autostart };
 }
 function emit() { if (win && !win.isDestroyed()) win.webContents.send('compute:state', state()); }
 function log(message, meta) {
@@ -73,7 +77,8 @@ function log(message, meta) {
   if (++logWrites % 500 === 1) rotateLogSync(file, COMPUTE_LOG_MAX_BYTES);
   try { fs.appendFileSync(file, line + '\n'); } catch { /* status remains available */ }
 }
-const resource = name => app.isPackaged ? path.join(process.resourcesPath, name) : path.join(__dirname, '../..', name);
+// FOART_APP_RESOURCES is set by compute-boot.cjs when an installed update runs instead of the installer's copy.
+const resource = name => app.isPackaged ? path.join(process.env.FOART_APP_RESOURCES || process.resourcesPath, name) : path.join(__dirname, '../..', name);
 async function connect() {
   if (assistant?.getState().sharing) return { ok: true, state: state() };
   const config = readConfig();
@@ -97,6 +102,7 @@ async function connect() {
     }
     await assistant.start();
     failedStarts = 0; nextStartAt = 0;
+    updater?.confirm();
     return { ok: true, state: state() };
   } catch (error) {
     const raw = String(error.message || error); log('连接失败', { error: raw, status: error.status || null });
@@ -175,6 +181,7 @@ async function quit() {
   if (!quitTimer) return;
   clearTimeout(quitTimer); quitTimer = null;
   log('退出：已关闭');
+  if (relaunchArgs) app.relaunch({ args: relaunchArgs });
   app.quit();
 }
 function show() {
@@ -203,6 +210,11 @@ handle('state', state);
 handle('website', () => shell.openExternal(WEBSITE));
 handle('logs', () => shell.openPath(dataDir));
 handle('getLogs', () => lines.slice());
+handle('applyUpdate', () => {
+  if (!updater) throw new Error('更新尚未就绪');
+  updater.apply();
+  return { ok: true, state: state() };
+});
 handle('setAutostart', enabled => {
   autostart = autostartEntry.set(enabled === true);
   log(autostart ? '已开启开机自启' : '已关闭开机自启');
@@ -241,7 +253,19 @@ else {
     tray.setToolTip('Foart'); tray.on('click', show);
     tray.setContextMenu(Menu.buildFromTemplate([{ label: '显示 Foart', click: show },
       { label: '打开 Foart 官网', click: () => shell.openExternal(WEBSITE) }, { label: '退出 Foart', click: quit }]));
-    void serial(connect);
+    if (process.argv.includes(PAUSED_FLAG)) paused = true;
+    else void serial(connect);
+    updater = createUpdater({ log, workerName: defaults().workerName, onChange: emit,
+      isIdle: () => !operation && !quitting && !assistant?.getState().currentTaskId,
+      // Same window and pause state after the switch; the tray-only start flag keeps a hidden window hidden.
+      restart: async () => {
+        const args = process.argv.slice(1).filter(value => typeof value === 'string' && !value.toLowerCase().startsWith(WAREHOUSE_LINK) && value !== AUTOSTART_FLAG && value !== PAUSED_FLAG);
+        if (!win || win.isDestroyed() || !win.isVisible()) args.push(AUTOSTART_FLAG);
+        if (paused) args.push(PAUSED_FLAG);
+        relaunchArgs = args;
+        await quit();
+      } });
+    updater.start();
     // Retry temporary network/environment failures; an explicit pause wins.
     const retry = setInterval(() => {
       if (!paused && !operation && !assistant?.getState().sharing && Date.now() >= nextStartAt) void serial(connect);

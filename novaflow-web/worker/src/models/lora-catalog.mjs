@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 function catalogModule(name) {
-  const packaged = join(process.resourcesPath || '', 'lora-catalogs', name + '.cjs');
+  const packaged = join(process.env.FOART_APP_RESOURCES || process.resourcesPath || '', 'lora-catalogs', name + '.cjs');
   return require(existsSync(packaged) ? packaged : fileURLToPath(new URL('../../../../particle-editor-desktop/main/' + name + '.js', import.meta.url)));
 }
 

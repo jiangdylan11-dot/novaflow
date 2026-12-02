@@ -262,6 +262,15 @@ export async function packageSite({ controlUrl, authUrl, artKnowledgeUrl, artKno
   }
   log('pointed at', config);
 
+  // 3b. the installed assistants' signed app update rides along with every public site package
+  //     (needs the signing key: FOART_ASSISTANT_UPDATE_KEY or admin/.secrets; without it the site ships
+  //     with no assistant update and installed assistants simply see nothing new)
+  if (!allowLocal) {
+    const { buildAssistantUpdate, KEY_FILE } = await import('./build-assistant-update.mjs');
+    if ((await import('node:fs')).existsSync(KEY_FILE)) log('assistant update', await buildAssistantUpdate({ out: join(PATHS.WEB_OUT, 'assistant-update') }));
+    else { await rm(join(PATHS.WEB_OUT, 'assistant-update'), { recursive: true, force: true }); console.warn('assistant update skipped: no signing key at ' + KEY_FILE); }
+  }
+
   // 4. zip - with tar, because PowerShell's Compress-Archive writes backslash
   //    separators, which the ZIP spec forbids. Cloudflare's unzipper obeys the
   //    spec, so every file in a subdirectory 404s and the site is a blank page

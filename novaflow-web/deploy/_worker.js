@@ -43,6 +43,9 @@ const PUBLIC_FILES = new Set([
 
 export function isPublicPath(pathname) {
   if (PUBLIC_FILES.has(pathname)) return true;
+  // Signed app updates the installed assistant fetches without a site login; the same files ship in
+  // the public installer, and the assistant runs nothing whose signature does not check out.
+  if (pathname.startsWith('/assistant-update/')) return true;
   // The shell's layout stylesheets and the logo. Code under /assets/ (the
   // React bundle, workers) stays gated - only styling and images are public.
   if (pathname.startsWith('/assets/')) {
