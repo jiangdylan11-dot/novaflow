@@ -30,6 +30,8 @@
   }
   let psdSequence=0;
   function setUploads(files=[]){for(const key of materials.keys())if(key.startsWith('upload-'))materials.delete(key);for(const [i,item] of files.entries())materials.set('upload-'+i,{...item,id:'upload-'+i});}
+  // 这段对话里最近带来的素材（附件只跟发送它的那句话走，后面的「再压狠一点」「再转成 WebP」说的还是它）。只给工具找输入用，不列给规划。
+  function setConversationInputs(files=[]){for(const key of materials.keys())if(key.startsWith('conversation-'))materials.delete(key);for(const [i,item] of files.entries())materials.set('conversation-'+i,{...item,id:'conversation-'+i});}
   async function referenceDataUrl(item){
     const data=item?.dataUrl||item?.imageUrl;if(/^data:image\/(png|jpeg|webp);base64,/.test(data||''))return data;
     if(typeof root.resolveReferenceDataUrl==='function')return root.resolveReferenceDataUrl(item);
@@ -38,7 +40,7 @@
     fail('图片没有可读取的完整内容');
   }
   function materialList(){
-    for(const key of materials.keys())if(!key.startsWith('upload-')&&!key.startsWith('tool-result-'))materials.delete(key);
+    for(const key of materials.keys())if(!key.startsWith('upload-')&&!key.startsWith('conversation-')&&!key.startsWith('tool-result-'))materials.delete(key);
     const state=root.NovaFlowSpineSplitBridge?.getState?.(),partExists=nativeResultExists(),generatedExists=root.__NovaFlowArtGenerate?.state.results?.some(r=>r.id===lastResult?.id);
     for(const result of [partExists||generatedExists?lastResult:null,root.__NovaFlowArtGenerate?.selectedResult?.()])if(result?.id&&result.imageUrl)materials.set('result-'+result.id,{id:'result-'+result.id,kind:'image',name:result.name||'上次成图.png',dataUrl:result.imageUrl});
     for(const part of (state?.parts||[]).slice(0,60))if(part.dataUrl)materials.set('layer-'+part.id+'-'+imageIdentity(part),{id:'layer-'+part.id+'-'+imageIdentity(part),kind:'image',name:(part.name||part.label||'图层').replace(/\.png$/i,'')+'.png',dataUrl:part.dataUrl});
@@ -48,7 +50,7 @@
     const effect=effects(),candidate=effect?.candidates?.[effect.selected];
     if(candidate?.frames&&root.NovaFlowAifxMvp.getState().result)materials.set('effect-result-'+candidate.id,{id:'effect-result-'+candidate.id,kind:'video',name:candidate.id+'.mp4',effectResultId:candidate.id});
     for(const [name,tool] of Object.entries(root.NovaFlowProductionTools||{}))for(const item of tool.files?.()||[])materials.set('tool-'+name+'-'+item.id,{...item,id:'tool-'+name+'-'+item.id,kind:/\.(atlas|json|skel)$/i.test(item.name)?'tool':/\.(png|jpe?g|webp)$/i.test(item.name)?'image':/\.(wav|mp3|flac|ogg)$/i.test(item.name)?'audio':'video'});
-    return [...materials.values()].sort((a,b)=>Number(b.id===lastToolOutput?.id)-Number(a.id===lastToolOutput?.id)).slice(0,100).map(({id,name,kind,resourceId,summary})=>({id,name,kind,...(resourceId?{resourceId}:{}),...(summary?{summary:String(summary).slice(0,2400)}:{})}));
+    return [...materials.values()].filter(item=>!item.id.startsWith('conversation-')).sort((a,b)=>Number(b.id===lastToolOutput?.id)-Number(a.id===lastToolOutput?.id)).slice(0,100).map(({id,name,kind,resourceId,summary})=>({id,name,kind,...(resourceId?{resourceId}:{}),...(summary?{summary:String(summary).slice(0,2400)}:{})}));
   }
   async function materialFile(id){
     const item=materials.get(id);if(!item)fail('素材已不存在，请重新提供');
@@ -818,28 +820,50 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       let inputIds=op.inputIds||(op.name!=='spine_atlas'&&before.selectedId&&/同一张|这张|刚才|上一步|上次|实际结果|这一个|这个结果/.test(requirements)&&!/全部|批量|所有/.test(requirements)?[before.selectedId]:undefined);
       const latestRequirements=requirements.split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
       const continueOutput=op.operation==='run'&&lastToolOutput&&/(?:刚才|上次|上一|实际结果|压缩结果)/.test(latestRequirements)&&/(?:结果|输出)/.test(latestRequirements)&&!/全部|批量|所有/.test(latestRequirements);
-      if(continueOutput){
-        const expected=lastToolOutput.id;
-        let bound=before.items.find(item=>item.sourceMaterialId===expected);
+      // 把一份素材放进这个工具的原生输入，返回工具里对应的那一项（same：工具里已有的哪一项就是它）
+      const bindMaterial=async(expected,same,missing)=>{
+        let bound=before.items.find(same);
         if(!bound){
           const file=await materialFile(expected);file.__nfFoartMaterialId=expected;
           const previousIds=new Set(before.items.map(item=>item.id));
-          onStatus('正在把上一份实际输出交给'+op.name+'原生输入…');
+          onStatus('正在把素材交给'+op.name+'原生输入…');
           if(typeof tool.addFiles==='function')await tool.addFiles([file]);
           else{
             const accepts=control=>!control.accept||control.accept.split(',').some(token=>{token=token.trim().toLowerCase();return token==='*/*'||token===file.type.toLowerCase()||token.endsWith('/*')&&file.type.toLowerCase().startsWith(token.slice(0,-1))||token.startsWith('.')&&file.name.toLowerCase().endsWith(token);});
             const inputs=catalog().filter(control=>control.kind==='file'&&!control.disabled&&accepts(control));
-            if(inputs.length!==1)fail('上一份输出的原生输入位置不唯一，未处理旧素材');
+            if(inputs.length!==1)fail('素材的原生输入位置不唯一，未处理旧素材');
             await execute({action:'assign_upload',controlId:inputs[0].id,uploadId:expected},{signal,requirements,onStatus,provider});
           }
           for(let attempt=0;attempt<30;attempt++){
             await sleep(50);tool=root.NovaFlowProductionTools[op.name];before=tool.snapshot();
-            bound=before.items.find(item=>item.sourceMaterialId===expected)||before.items.find(item=>!previousIds.has(item.id)&&item.name===file.name&&item.inputBytes===file.size);
+            bound=before.items.find(item=>!previousIds.has(item.id)&&(item.sourceMaterialId===expected||item.name===file.name&&item.inputBytes===file.size));
             if(bound)break;
           }
         }
-        if(!bound)fail('上一份实际输出尚未进入当前工具，未处理旧素材');
-        inputIds=[bound.id];
+        if(!bound)fail(missing);
+        return bound;
+      };
+      if(continueOutput){
+        const expected=lastToolOutput.id;
+        inputIds=[(await bindMaterial(expected,item=>item.sourceMaterialId===expected,'上一份实际输出尚未进入当前工具，未处理旧素材')).id];
+      }
+      // 2026-12-03 线上 2.0.542：新对话里传了 mage.png，PNG 压缩里还留着上一段对话的 badge.png；「这张图」按工具里选中的那张处理，
+      // 压缩和转 WebP 都做在了旧图上。这次对话带来的图（视频工具则是视频）工具里还没有，就先放进去，只处理它。
+      else if(op.operation==='run'&&!op.inputIds&&!/全部|批量|所有/.test(latestRequirements)){
+        const kind=/^(?:mp4_compress|video_format_convert)$/.test(op.name)?'video':/^(?:png_compress|jpg_compress|png_remove_black|image_format_convert)$/.test(op.name)?'image':'';
+        const fits=item=>item.kind===kind&&(op.name!=='png_compress'&&op.name!=='png_remove_black'||/\.png$/i.test(item.name||'')||/^data:image\/png/.test(item.dataUrl||''))&&(op.name!=='jpg_compress'||/\.jpe?g$/i.test(item.name||'')||/^data:image\/jpeg/.test(item.dataUrl||''));
+        const pick=prefix=>[...materials.values()].filter(item=>item.id.startsWith(prefix)&&fits(item));
+        // 这句话带了素材就处理它；没带就是这段对话前面带来的那份
+        const uploads=kind?(pick('upload-').length?pick('upload-'):pick('conversation-')):[];
+        if(uploads.length){
+          const ids=[];
+          for(const upload of uploads){
+            // 编号按位置给（upload-0…），换了对话会重复，前一句放进来时又是另一个编号：按名字和大小认同一份
+            const file=await materialFile(upload.id);
+            ids.push((await bindMaterial(upload.id,item=>item.name===file.name&&item.inputBytes===file.size,'这次的素材没有进入当前工具，未处理旧素材')).id);
+          }
+          inputIds=ids;
+        }
       }
       if(inputIds?.some(id=>!before.items.some(item=>item.id===id)))fail('要处理的工具素材已不存在');
       if(op.operation==='export'&&!/导出|下载|保存/.test(requirements))fail('本次未要求导出文件');
@@ -1264,5 +1288,5 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;
     pendingImageReview.uploadTransaction?.cancel();pendingImageReview=null;return true;
   }
-  root.NovaFlowFoartTools=Object.freeze({capture,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
+  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
 })(typeof window!=='undefined'?window:globalThis);
