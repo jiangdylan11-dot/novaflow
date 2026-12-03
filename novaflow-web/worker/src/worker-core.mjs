@@ -711,7 +711,9 @@ export function createWorker(options) {
     try {
       const assistant = promptAssistantRef();
       if (!assistant?.rewriteAudioPrompt) throw new Error('本机 Flash 音频助手尚未配置');
-      const request = {kind:which,input,seconds:length};
+      // The audio pipeline's own rewrite runs on this node's local 9B; the business
+      // route refuses a request that names no model (manual 开始生成 failed at 6%).
+      const request = {kind:which,input,seconds:length,assistantProvider:'local',assistantModelId:'qwen3.5-9b-heretic'};
       const reply = context.taskId ? await assistant.runForTask(context.taskId,'rewriteAudioPrompt',request,context) : await assistant.rewriteAudioPrompt(request);
       if (!reply?.ok) return reply || {ok:false,error:'Flash 没有返回结果'};
       if (reply.resourcesReleased !== true || reply.generationReady !== true) throw new Error('Flash 资源释放尚未确认，本次未提交音频生成');

@@ -1080,6 +1080,27 @@
     file.addEventListener('change', () => { for (const f of Array.from(file.files || [])) importFile(f); file.value = ''; });
     upload.addEventListener('click', () => file.click());
     sideHead.appendChild(upload); sideHead.appendChild(file);
+    // The list on screen is the 动画 section's shared one: its 上传资源 picks only
+    // pictures/videos, and a card double-click loads a board. On this page the button
+    // opens the audio picker above and a double-click puts the card on the timeline
+    // (window capture runs ahead of the card guards that sit on the document).
+    window.addEventListener('click', (event) => {
+      if (!state.active || state.sub !== 'audio') return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest('label[for="novaflow-ai-sequence-upload-input"], #novaflow-ai-sequence-upload-input')) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      file.click();
+    }, true);
+    window.addEventListener('dblclick', (event) => {
+      if (!state.active || state.sub !== 'audio') return;
+      const target = event.target instanceof Element ? event.target : null;
+      const card = target?.closest('[data-novaflow-ai-resource-card="1"]');
+      if (!card || target.closest('button, [role="button"], [data-novaflow-ai-resource-action-kind]')) return;
+      const id = String(card.getAttribute('data-novaflow-ai-resource-id') || '').trim();
+      if (!id) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      resourceAudio(id).then((source) => editor.addClip(source), (error) => { ui.statusErr.textContent = String(error?.message || error); });
+    }, true);
     sidebar.appendChild(sideHead);
     ui.list = el('div', 'nf-as-side-list');
     sidebar.appendChild(ui.list);
@@ -1440,7 +1461,6 @@
     const running = state.running.size;
     if (!running) setProgress(null);
     ui.statusText.textContent = capabilityNote || (running ? running + ' 个任务生成中' : '等待生成');
-    ui.statusErr.textContent = '';
     if (!running) ui.statusPct.textContent = '';
     ui.cancel.hidden = running === 0;
   }
@@ -1661,6 +1681,8 @@
     const runtime = window.NovaFlowWebRuntime;
     if (!runtime) { if (strict) throw new Error('音频算力接口尚未就绪'); return; }
     if (signal?.aborted) throw new Error('音频生成已停止');
+    // A failure stays on the status line until the next attempt (tell() used to wipe it at once).
+    if (ui) { ui.statusErr.textContent = ''; ui.statusErr.title = ''; }
     const pending = { id: 'pending-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), kind, name: kind === 'music' ? '音乐 生成中' : '音效 生成中', label, pending: true, progress: 0 };
     const assistant=Boolean(assistantTaskId);
     const ownerCurrent=()=>!assistant||(typeof assistantOwnerCurrent==='function'&&assistantOwnerCurrent()===true);
