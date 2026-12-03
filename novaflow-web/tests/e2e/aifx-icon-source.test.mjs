@@ -676,6 +676,10 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
     assert.equal(needsPicture('图标中奖爆开，金币迸射'), false)
     assert.equal(needsPicture('图标背后一圈金色光芒缓缓旋转'), false)
     assert.equal(needsPicture('宝箱缝隙透出金光，通用特效，不带图'), false)
+    // 2026-12-03 法师图片：光盘落在头后面、没有法阵 —— a sentence that points at parts of the picture (staff tip, feet, around the body) is made looking at it
+    assert.equal(needsPicture('法杖顶端的冰晶凝聚出寒光，身边飘起细碎的冰晶，脚下法阵泛起冰蓝色光芒'), true)
+    assert.equal(needsPicture('cold light gathers at the tip of the staff and a magic circle glows under its feet'), true)
+    assert.equal(needsPicture('图标背后一圈金色光芒缓缓旋转'), false)
   }
   // a description that could not be translated is not sent to the model as Chinese
   assert.ok(runtime.includes('特效描述没能翻成英文，这次没有生成') && !runtime.includes('本次按中文原文生成'))
