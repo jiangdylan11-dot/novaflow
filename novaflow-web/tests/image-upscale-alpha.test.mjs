@@ -51,3 +51,13 @@ test('uploads are named after the picture they really are', () => {
   assert.deepEqual(fn('a.png', 'data:image/png;base64,'), { name: 'a.png', mime: '' })
   for (const name of ['uploadDataUrlDirect', 'uploadImageDirect']) assert.match(functionBody(name), /uploadNameMatchingBytes\(/)
 })
+
+// 局部编辑 and the other repair tools write their result as layers; the 原图 resource never changes.
+// 高清放大 read that resource, so an edited picture came back enlarged without its edit (2026-12-03,
+// live 2.0.544). It now enlarges what the board shows, the same rule 导出 follows.
+test('高清放大 enlarges the layered picture the board shows, not the untouched import', () => {
+  const run = functionBody('executeImageUpscaleTool')
+  assert.match(run, /await currentSplitCanvasExportSource\(\)/)
+  assert.match(run, /board\.mode === 'parts' \? board\.dataUrl : state\.source\.dataUrl/)
+  assert.match(run, /runSeedVr2ImageUpscale\(upscaleInput,/)
+})

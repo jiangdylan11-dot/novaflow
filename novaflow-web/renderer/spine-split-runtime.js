@@ -7500,6 +7500,9 @@
     }
     const options = await showImageUpscaleDialog(currentSize)
     if (!options) return
+    // 放大跟着画板走：局部编辑等结果是图层，画板显示的是图层合成图，导入的原图里没有这些改动。
+    const board = await currentSplitCanvasExportSource().catch(() => null)
+    const upscaleInput = board && board.mode === 'parts' ? board.dataUrl : state.source.dataUrl
     state.busy = true
     state.busyAction = 'imageUpscale'
     state.busyStartedAt = Date.now()
@@ -7509,7 +7512,7 @@
     syncSplitWorkspace()
     syncSplitGlobalBusyOverlay()
     try {
-      const resultDataUrl = await runSeedVr2ImageUpscale(state.source.dataUrl, state.source.fileName || state.source.name || 'source.png', options)
+      const resultDataUrl = await runSeedVr2ImageUpscale(upscaleInput, state.source.fileName || state.source.name || 'source.png', options)
       const baseName = String(state.source.fileName || state.source.name || 'source').replace(/\.[^/.]+$/, '') || 'source'
       const resultName = safeDownloadFileName(`${baseName}_upscaled_${options.targetWidth}x${options.targetHeight}.png`, 'upscaled.png')
       await addSourceDataUrlResource(resultName, resultDataUrl, {
