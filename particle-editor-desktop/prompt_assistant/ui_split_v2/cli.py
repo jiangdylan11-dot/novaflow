@@ -56,6 +56,17 @@ def main():
     results = []
     for i in sym:
         l = L[i]; d = work / ("fine_%02d" % i)
+        if l.right - l.left >= 600:
+            # too big to be one icon (fine_icons skips it): a whole panel of icons, emptied once and its icons lifted off
+            out, err = run([str(here / "fine_panel.py"), str(psd_path), str(d), str(i)])
+            f = d / "0.psd"
+            if f.exists():
+                _, rows = export(f, d / "layers", offset=(l.left, l.top))
+                pb = [ln for ln in out.splitlines() if "PASTE-BACK" in ln]
+                results.append(dict(source=[i], psd=str(f), layers=rows, note=(pb[0][:90] if pb else "")))
+            else:
+                results.append(dict(source=[i], error=(err or out)[-300:]))
+            continue
         # a point surely on this layer: its most opaque pixel nearest the centre
         import numpy as np
         a = np.asarray(l.topil().convert("RGBA"))[..., 3]; ys, xs = np.nonzero(a > 200)

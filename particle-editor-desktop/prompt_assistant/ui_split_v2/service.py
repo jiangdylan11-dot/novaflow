@@ -85,7 +85,7 @@ def handle(payload, comfy_root, models_dir, progress=lambda text: None):
                     for role in ("底框", "主体"):                      # "<what it is> 底框" from a button taken apart
                         if r["name"].endswith(" " + role):
                             r["name"] = role
-                    if r["name"] not in ("底框", "主体", "配件", "文字", "整体", "投影", "光效"):      # a part drawn from the screen: named by its role
+                    if r["name"] not in ("底框", "主体", "配件", "文字", "整体", "投影", "光效") and not r["name"].startswith(("物件 ", "文字 ")):      # a part drawn from the screen: named by its role (a panel's icons / words keep theirs)
                         n_plate[own[0]] = n_plate.get(own[0], 0) + 1; r["name"] = "底板 %d" % n_plate[own[0]]
                     layers.append(dict(name=r["name"], group="对象拆分", x=r["x"], y=r["y"], width=r["w"], height=r["h"], dataUrl=_data_url(r["png"]), source=own))
             # a picked layer that came back as one piece was not taken apart: it stays as it was
