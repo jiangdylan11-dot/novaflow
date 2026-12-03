@@ -86,10 +86,10 @@ test('a signed newer update is staged, switched in only after the user clicks an
   assert.equal(globalThis.__foartBoot.readState().current, undefined);
   assert.equal(boot(electronDir), 'installed');
   const { createUpdater } = require(join(electronDir, 'compute-updater.cjs'));
-  assert.throws(() => createUpdater({}).apply(), /没有可更新的新版/);
+  await assert.rejects(createUpdater({}).apply(), /没有可更新的新版/);
   // The click: a running task still holds the switch; two idle readings in a row release it.
   idle = false;
-  updater.apply();
+  await updater.apply();
   assert.equal(updater.getState().state, 'waiting');
   await new Promise(done => setTimeout(done, 60));
   assert.equal(restarted(), 0);
@@ -103,6 +103,36 @@ test('a signed newer update is staged, switched in only after the user clicks an
   globalThis.__foartBoot.confirm();
   for (let i = 0; i < 5; i += 1) assert.match(boot(electronDir), /^layer:/);
   updater.stop();
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test('a release that comes out after one is staged replaces it, so one click lands on the newest', async () => {
+  const { dir, electronDir, layers } = await fixture();
+  boot(electronDir);
+  const v = version => ({ ...LAYER_MAIN, 'app/src/v.cjs': 'module.exports = "' + version + '";' });
+  const { updater, restarted } = await updateTo(electronDir, release('2.0.544', v('2.0.544')));
+  assert.equal(updater.getState().available, '2.0.544');
+  // A regular check after a newer release: the staged copy is replaced, the old one removed.
+  serve(release('2.0.547', v('2.0.547')));
+  await updater.check();
+  assert.deepEqual([updater.getState().state, updater.getState().available], ['ready', '2.0.547']);
+  assert.ok(!existsSync(join(layers, '2.0.544')));
+  // A release between the last check and the click: the click itself fetches it first.
+  serve(release('2.0.548', v('2.0.548')));
+  await updater.apply();
+  await new Promise(done => setTimeout(done, 60));
+  assert.equal(restarted(), 1);
+  assert.equal(globalThis.__foartBoot.readState().current, '2.0.548');
+  assert.equal(boot(electronDir).split(':')[1], '2.0.548');
+  // Unreachable site at the click: the verified staged copy is still used; nothing switches without a click.
+  const { updater: second, restarted: again } = await updateTo(electronDir, release('2.0.549', v('2.0.549')));
+  globalThis.fetch = async () => { throw new Error('offline'); };
+  await second.check();
+  assert.deepEqual([second.getState().state, second.getState().available, again()], ['ready', '2.0.549', 0]);
+  await second.apply();
+  await new Promise(done => setTimeout(done, 60));
+  assert.equal(again(), 1);
+  assert.equal(globalThis.__foartBoot.readState().current, '2.0.549');
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 

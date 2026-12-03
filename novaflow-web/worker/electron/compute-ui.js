@@ -67,8 +67,10 @@
   $('website').onclick = openWebsite;
   $('openLogs').onclick = () => api.logs();
   $('applyUpdate').onclick = async () => {
+    $('applyUpdate').disabled = true;
     try { const result = await api.applyUpdate(); if (result?.ok === false) throw new Error(result.error); render({ ...current, ...(result.state || {}), lastError: '' }); }
     catch (error) { render({ ...current, lastError: error.message || String(error) }); }
+    finally { $('applyUpdate').disabled = false; }
   };
   $('autostart').onchange = async event => {
     const wanted = event.target.checked;

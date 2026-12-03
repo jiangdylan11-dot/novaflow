@@ -23,7 +23,8 @@ async function fetchBytes(url, timeoutMs = 120000) {
 function createUpdater({ log = () => {}, isIdle = () => false, restart = async () => {}, workerName = '', onChange = () => {}, idlePollMs = IDLE_POLL_MS } = {}) {
   const boot = globalThis.__foartBoot;
   let status = { state: boot ? 'idle' : 'off', version: boot?.version || '', available: '', error: '' };
-  let staged = null, checking = false, timers = [];
+  // checking holds the running check, so apply() can wait for it instead of switching to an older copy.
+  let staged = null, checking = null, timers = [];
   const set = patch => { status = { ...status, ...patch }; onChange(status); };
 
   async function stage(manifestBytes, signature, manifest) {
@@ -59,28 +60,38 @@ function createUpdater({ log = () => {}, isIdle = () => false, restart = async (
     } catch { /* cleanup is best effort */ }
   }
 
-  async function check() {
-    if (!boot || checking || staged) return;
-    checking = true;
+  // Keeps checking after something is staged: a newer release replaces the staged copy, so one click
+  // always lands on the newest verified version. Staging never switches anything.
+  function check() {
+    if (!boot || status.state === 'waiting' || status.state === 'restarting') return Promise.resolve();
+    if (!checking) checking = runCheck().finally(() => { checking = null; });
+    return checking;
+  }
+  async function runCheck() {
     try {
       const [manifestBytes, signatureBytes] = await Promise.all([fetchBytes(UPDATE_BASE + 'manifest.json', 30000), fetchBytes(UPDATE_BASE + 'manifest.sig', 30000)]);
       const signature = signatureBytes.toString('utf8');
       const manifest = boot.verifyManifest(manifestBytes, signature);
       const state = boot.readState();
-      if (boot.compareVersions(manifest.version, boot.version) <= 0) { set({ state: 'idle', available: '', error: '' }); return; }
-      if ((state.bad || []).includes(manifest.version)) { set({ state: 'idle', available: manifest.version, error: '该更新曾启动失败，等待下一版' }); return; }
+      if (boot.compareVersions(manifest.version, boot.version) <= 0) { if (!staged) set({ state: 'idle', available: '', error: '' }); return; }
+      if (staged && boot.compareVersions(manifest.version, staged) <= 0) return;
+      if ((state.bad || []).includes(manifest.version)) { if (!staged) set({ state: 'idle', available: manifest.version, error: '该更新曾启动失败，等待下一版' }); return; }
       if (Array.isArray(manifest.onlyMachines) && manifest.onlyMachines.length && !manifest.onlyMachines.includes(workerName)) return;
-      if (Number(manifest.minShell || 1) > boot.shellVersion) { set({ state: 'reinstall', available: manifest.version, error: '' }); log('新版 ' + manifest.version + ' 需要重新安装 Foart'); return; }
-      set({ state: 'downloading', available: manifest.version, error: '' });
+      if (Number(manifest.minShell || 1) > boot.shellVersion) { set({ state: 'reinstall', available: manifest.version, error: '' }); staged = null; log('新版 ' + manifest.version + ' 需要重新安装 Foart'); return; }
+      const older = staged;
+      if (!older) set({ state: 'downloading', available: manifest.version, error: '' });
       log('正在下载更新 ' + manifest.version);
       await stage(manifestBytes, signature, manifest);
       staged = manifest.version;
-      set({ state: 'ready' });
+      // The superseded staged copy goes; the running copy and its fallback stay.
+      if (older) prune([staged, state.current, state.previous].filter(Boolean));
+      set({ state: 'ready', available: staged, error: '' });
       log('新版 ' + manifest.version + ' 已下载并校验，点「更新」后切换');
     } catch (error) {
-      set({ state: 'idle', error: String(error.message || error) });
+      // A failed check keeps an already verified staged copy offered.
+      set(staged ? { state: 'ready', available: staged, error: '' } : { state: 'idle', error: String(error.message || error) });
       log('检查更新失败', { error: String(error.message || error) });
-    } finally { checking = false; }
+    }
   }
 
   // Two idle readings 30 s apart, so a task that was just claimed is not cut off.
@@ -111,8 +122,15 @@ function createUpdater({ log = () => {}, isIdle = () => false, restart = async (
   }
   function stop() { for (const timer of timers) { clearTimeout(timer); clearInterval(timer); } timers = []; }
   // The user's click in the assistant window; the only way a staged update gets switched in.
-  function apply() {
-    if (!boot || !staged || status.state !== 'ready') throw new Error('没有可更新的新版');
+  let applying = false;
+  async function apply() {
+    if (!boot || !staged || status.state !== 'ready' || applying) throw new Error('没有可更新的新版');
+    applying = true;
+    try {
+      // Ask once more right at the click, so a release that came out after staging is the one switched in.
+      await check();
+      if (!staged || status.state !== 'ready') throw new Error('没有可更新的新版');
+    } finally { applying = false; }
     set({ state: 'waiting' });
     log('已确认更新到 ' + staged + '，当前任务结束后切换');
     waitForIdle();

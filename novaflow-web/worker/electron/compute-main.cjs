@@ -210,9 +210,9 @@ handle('state', state);
 handle('website', () => shell.openExternal(WEBSITE));
 handle('logs', () => shell.openPath(dataDir));
 handle('getLogs', () => lines.slice());
-handle('applyUpdate', () => {
+handle('applyUpdate', async () => {
   if (!updater) throw new Error('更新尚未就绪');
-  updater.apply();
+  await updater.apply();
   return { ok: true, state: state() };
 });
 handle('setAutostart', enabled => {
