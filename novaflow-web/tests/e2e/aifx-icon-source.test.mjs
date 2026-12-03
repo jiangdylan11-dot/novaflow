@@ -548,14 +548,14 @@ test('on a flat backdrop the mask is cut by the software from the clip, frame by
   assert.ok(runtime.includes('const splitByMask = (frames, place, backdrop) => {'))
   assert.ok(runtime.includes('if (around[i] && !bright[i] && sides[i] >= 3) {'), 'only a hole the effect closes in on is filled')
   assert.ok(runtime.includes('if (layers) { frames.length = 0; frames.push(...layers.back) }'))
-  assert.ok(runtime.includes("if (made && made.cutout && inRange && state.boardView !== 'effect') blit(made.cutout[at], inset, inset, boxWidth, boxHeight)"))
+  assert.ok(runtime.includes("if (made.cutout && within && state.boardView !== 'effect') lay(made.cutout[at])"))
   assert.ok(runtime.includes("name + '_front_'"))
   assert.ok(runtime.includes("baseName + '_front_'"))
 })
 
 test('all three modes sample at 8 steps', () => {
   assert.ok(runtime.includes('const AIFX_STEPS = 8'))
-  assert.equal(runtime.split('steps: AIFX_STEPS').length - 1, 5)
+  assert.equal(runtime.split('steps: AIFX_STEPS').length - 1, 6)
 })
 
 test('层次: the effect crossing the subject lower half goes in front of it, the rest stays behind', () => {
@@ -581,7 +581,7 @@ test('层次: the effect crossing the subject lower half goes in front of it, th
   assert.equal(stays('身后展开金色光晕'), true)
   assert.equal(stays('光环绕着角色转，然后爆开'), false)
   assert.ok(runtime.includes('const line = (top + (bottom - top) * 0.55) * scaleY'))
-  assert.ok(runtime.includes('if (keyedOver) blit(keyedOver, inset, inset, boxWidth, boxHeight)'))
+  assert.ok(runtime.includes('lay(keyedTop)'))
 })
 
 test('a picture is given its effect by the model itself: the picture is kept still on black, then taken back out', () => {
@@ -649,7 +649,7 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   // the bare run: black stage (the picture is not drawn), its own prompt, no lift; the board lays an under-effect below the picture
   assert.ok(runtime.includes("if (!bare) context.drawImage(icon.cut || icon.image, place.x * stage.w, place.y * stage.h, place.w * stage.w, place.h * stage.h)"))
   const pf = runtime.indexOf('  const barePrompt = '), pt = runtime.indexOf('  /** 一张静止的图：图原样留着不动')
-  const barePrompt = new Function('state', runtime.slice(runtime.indexOf('  const LOOP_WORDS = '), pt) + '; return barePrompt')({ lifecycle: 'once' })
+  const barePrompt = new Function('state', 'const ICON_UNDER = /behind|under|背后/i;' + runtime.slice(runtime.indexOf('  const LOOP_WORDS = '), pt) + '; return barePrompt')({ lifecycle: 'once' })
   const text = barePrompt('golden coins burst out', { place: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 } })
   assert.ok(text.includes('golden coins burst out'))
   assert.ok(!text.includes('NOT shown') && text.includes('78 percent of the frame width'))
@@ -701,6 +701,19 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
   assert.ok(runtime.includes('const usable = frames.map((_, k) => onChain.has(k) || !((sure[k] > 0.45 || (k > lastAnchor && sure[k] > 0.25)) && Math.abs(match[k] - timeOf[k]) > 2))'))
   assert.ok(runtime.includes('const j = clamp(sure[k] > 0.45 ? match[k] : timeOf[k], 0, shown.length - 1)') && runtime.includes('if (usable[k] && timeOf[k] >= t) { pick = k; break }'))
   assert.ok(text.includes('there is no hole, no empty disc and no empty shape left in it'))
+  // 2026-12-03 用户同意改：a glow behind the picture is not told to have a bright core (it grew into a white disc twice); bursts keep the sentence
+  assert.ok(!barePrompt('golden light rays behind it turning slowly in place, a steady loop', { place: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 } }).includes('bright glowing core'))
+  // 2026-12-03 用户同意改：the 视频加特效 board shows the source plus what the effect really covers, not the whole roomy stage (a 1024 clip was 190 px)
+  assert.ok(runtime.includes('const view = motionView(made, state.resultFrames)') && runtime.includes('made.view = { x: x0, y: y0, w: Math.max(0.05, x1 - x0), h: Math.max(0.05, y1 - y0) }'))
+  // 2026-12-03 用户同意改：特效换风格 with only a sentence turned an ice staff into a pillar of fire —— it now edits the clip itself: every shape and motion kept, only the material changes
+  assert.ok(runtime.includes('...restyleWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText }),') && runtime.includes('if (state.source.blank || state.strength != null) return {}'))
+  {
+    const rf = runtime.indexOf('  const restyleKeepPrompt = '), rt = runtime.indexOf('  /** 特效换风格这一路的额外设置')
+    const keep = new Function('state', runtime.slice(rf, rt) + '; return restyleKeepPrompt')({ lifecycle: 'once' })('golden-red flames, the ice crystals become burning flames and sparks')
+    assert.ok(keep.includes('Every shape, outline, position, size and movement of <Subject 1> is kept exactly') && keep.includes('golden-red flames, the ice crystals become burning flames and sparks'))
+  }
+  // 2026-12-03 用户同意改：a video dropped while 视频加特效 is the chosen mode is a motion clip even on a pure black background
+  assert.ok(runtime.includes("const chosenVideo = !options.resource && state.mode === 'video'") && runtime.includes(": chosenVideo || !isBlackPlate(decoded.frames))"))
   // words that only say where (the icon, the button) are not handed to the model: it would draw one
   const won = barePrompt('the icon wins: a golden flash pops in its centre and coins burst out of the icon')
   assert.ok(!/\bicon wins\b|of the icon\b/.test(won.split(' Static locked-off camera.')[0]) && won.includes('a golden flash pops') && won.includes('burst out of the centre'))
@@ -742,7 +755,7 @@ test('a character skill is made WITH the character by default; without it only w
   assert.ok(runtime.includes('if (flat && bare && !keepLook) {'))
   assert.ok(runtime.includes("if (!lifted && state.motion && state.motion.backdrop && !state.motion.bare && place && !skillShowsSubject(state.supplement)) {"))
   const pt = runtime.indexOf('  /** 一张静止的图：图原样留着不动')
-  const barePrompt = new Function('state', runtime.slice(runtime.indexOf('  const LOOP_WORDS = '), pt) + '; return barePrompt')({ lifecycle: 'once' })
+  const barePrompt = new Function('state', 'const ICON_UNDER = /behind|under|背后/i;' + runtime.slice(runtime.indexOf('  const LOOP_WORDS = '), pt) + '; return barePrompt')({ lifecycle: 'once' })
   const text = barePrompt('as the character makes its hand seal, purple lightning bolts strike down on the character and crackle over its whole body', { place: { w: 0.3, h: 0.3 } })
   const said = text.split(' Static locked-off camera.')[0]
   assert.ok(!/character|hand seal|whole body/.test(said), said)

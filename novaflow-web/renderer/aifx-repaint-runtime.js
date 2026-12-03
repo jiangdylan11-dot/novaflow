@@ -2036,7 +2036,10 @@
     // 新素材进来前，把现在这份素材的生成结果收回它自己名下；图标换动作（keepIcon）不算换素材，结果留着
     const fresh = !options.keepIcon && !options.resource
     if (fresh) stashResults()
-    const moving = !options.keepIcon && options.kind !== 'clip' && (options.resource ? options.resource.kind === 'motion' : !isBlackPlate(decoded.frames))
+    // 2026-12-03 用户同意改：纯黑背景的人物施法视频放进「视频加特效」，被当成黑底特效自动跳去了「特效换风格」，生成时把角色重画了一遍。
+    // 人已经选在「视频加特效」上，新放进来的视频就按动作视频用，不再靠四边黑不黑去猜（猜只在没选过模式时用）
+    const chosenVideo = !options.resource && state.mode === 'video'
+    const moving = !options.keepIcon && options.kind !== 'clip' && (options.resource ? options.resource.kind === 'motion' : chosenVideo || !isBlackPlate(decoded.frames))
     state.motion = moving ? { offset: options.resource ? Number(options.resource.offset) || 0 : 0 } : null
     const kept = options.keepIcon ? state.candidates : []
     state.source = {
@@ -3650,6 +3653,7 @@
           seed,
           ...iconWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText, styled: Boolean(attribute) || references.length > 0, attribute, pictures: referencePicture ? references.length : 0 }),
           ...motionWorkflowOverrides({ english: supplementEnglish || supplementText, attribute, pictures: referencePicture ? references.length : 0 }),
+          ...restyleWorkflowOverrides({ promptOnly, english: supplementEnglish || supplementText }),
         })
         stageLabel = passLabel(2)
         setStatus('生成中', stageLabel)
@@ -3983,6 +3987,55 @@
       done.set(frame, canvas)
       return canvas
     })
+  }
+
+  /**
+   * 视频加特效的画板看哪一块：原片所在的矩形，加上整段特效实际铺到的地方，四周留一点边。
+   * 返回占特效画面的比例 { x, y, w, h }；每个结果只量一次。
+   */
+  const motionView = (made, frames) => {
+    if (made.view) return made.view
+    const size = 96
+    const probe = document.createElement('canvas')
+    probe.width = probe.height = size
+    const context = probe.getContext('2d', { willReadFrequently: true })
+    let x0 = made.place.x, y0 = made.place.y, x1 = made.place.x + made.place.w, y1 = made.place.y + made.place.h
+    // 按列、按行数亮的像素：零星飘远的几个火星不算（不然一两个点就把整张大画面都算进来，原片还是很小）
+    const columns = new Float64Array(size), rows = new Float64Array(size)
+    const seen = new Set()
+    for (const frame of frames) {
+      if (!frame || seen.has(frame)) continue
+      seen.add(frame)
+      context.fillStyle = '#000'
+      context.fillRect(0, 0, size, size)
+      context.drawImage(frame, 0, 0, size, size)
+      const { data } = context.getImageData(0, 0, size, size)
+      for (let y = 0; y < size; y += 1) {
+        for (let x = 0; x < size; x += 1) {
+          const at = (y * size + x) * 4
+          if (Math.max(data[at], data[at + 1], data[at + 2]) <= 28) continue
+          columns[x] += 1
+          rows[y] += 1
+        }
+      }
+    }
+    const span = (counts) => {
+      let most = 0
+      for (let i = 0; i < size; i += 1) if (counts[i] > most) most = counts[i]
+      if (!most) return null
+      const floor = most * 0.04
+      let from = 0, to = size - 1
+      while (from < size && counts[from] < floor) from += 1
+      while (to > from && counts[to] < floor) to -= 1
+      return { from: from / size, to: (to + 1) / size }
+    }
+    const across = span(columns), down = span(rows)
+    if (across) { x0 = Math.min(x0, across.from); x1 = Math.max(x1, across.to) }
+    if (down) { y0 = Math.min(y0, down.from); y1 = Math.max(y1, down.to) }
+    const pad = 0.04
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(1, x1 + pad); y1 = Math.min(1, y1 + pad)
+    made.view = { x: x0, y: y0, w: Math.max(0.05, x1 - x0), h: Math.max(0.05, y1 - y0) }
+    return made.view
   }
 
   const touchesEdge = (frames) => {
@@ -6584,6 +6637,35 @@
     return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: skillShowsSubject(state.supplement) || skillShowsSubject(english) ? skillPrompt(english) : state.motion.shown ? keepPrompt(english, { material, pictures }) : state.motion.ground ? groundPrompt(english, { material }) : state.motion.bare ? barePrompt(english, { material, pictures, place: state.motion.subject, ground: MOTION_GROUND.test(String(state.supplement || '') + ' ' + String(english || '')) && state.motion.subject ? 0.5 + state.motion.subject.h / 2 : 0 }) : motionPrompt(english, { material, pictures }) }
   }
 
+  /**
+   * 特效换风格、只写了一句话（没选风格库、没放参考图）：看着原片改。原片里每一个形状、位置、大小、动作原样留着，
+   * 只把材质和颜色换成那句话说的。
+   */
+  const restyleKeepPrompt = (english) => {
+    const say = String(english || '').trim().replace(/[.。]+$/, '')
+    const loop = state.lifecycle === 'loop' ? ' It keeps going as a seamless loop exactly as in <Video 1>.' : ''
+    return [
+      'subject_definitions: (<Subject 1> is the game visual effect element shown in <Video 1> on a black background, with all of its parts.)',
+      '',
+      'summary: [video editing] The target video is an edited version of <Video 1>. Every shape, outline, position, size and movement of <Subject 1> is kept exactly, frame for frame; only what it is made of and its colours change: ' + say + '.',
+      '',
+      'retention_analysis: <Video 1>: partially_preserved - the shapes and outlines of every part of <Subject 1>, their positions and sizes, the motion and its timing, the framing, the fixed camera and the pure black background are kept; the material, the colours and the surface texture are replaced.',
+      '',
+      'detailed_description: The target video is in a polished 2D game VFX style on a pure flat black background, bright, saturated, with strong glow, crisp shapes and fine detail. [Shot 1] A fixed camera. <Subject 1> keeps every one of its parts where it is and in the same shape: a head keeps the outline of that head, a shaft stays a thin shaft of the same length, every shard and particle stays one piece in its own place, and each part moves exactly as it does in <Video 1>. The change: ' + say + '. Every part of <Subject 1> is converted to the new material - nothing is left in the old material and nothing keeps the old colours. Nothing is added that is not in <Video 1> and nothing is removed.' + loop + ' No character, no hands, no scenery, no text, no letters, no numbers.',
+      '',
+      'overall_soundscape: Silent.',
+      '',
+      'non_diegetic_music: N/A',
+    ].join('\n')
+  }
+  /** 特效换风格这一路的额外设置：只写一句话时走「看着原片改」；素材是一块纯黑底（换动作，整段重做）或人手动定了力度的，照旧。 */
+  const restyleWorkflowOverrides = ({ promptOnly, english }) => {
+    if (state.icon || state.motion || !state.source || !promptOnly) return {}
+    if (state.source.blank || state.strength != null) return {}
+    if (!String(english || '').trim()) return {}
+    return { motionReference: state.source.uploadedName, denoise: 1, steps: AIFX_STEPS, tint: '', desaturate: 0, referenceParts: [], prompt: restyleKeepPrompt(english) }
+  }
+
   const MODES = [
     { id: 'picture', label: '图片加特效', slot: '底图', need: '放一张底图进来：点下面的「底图」格子，或在右侧上传资源' },
     { id: 'video', label: '视频加特效', slot: '视频', need: '放一段视频进来：点下面的「视频」格子，或在右侧上传资源' },
@@ -6700,7 +6782,11 @@
       ? ' It keeps going as a seamless loop. Its overall size, reach and brightness stay the same from the first frame to the last: it does not grow, zoom in, build up or fade out, so the last frame flows straight back into the first.'
       : ' It starts within the first few frames, peaks, then breaks up and clears, leaving pure black at the end.'
     return 'Game VFX element isolated on a pure solid black background. ' + say + '.' + look + where + floor + life
-      + ' The whole effect is drawn complete and filled all the way to its very centre, with a bright glowing core in the middle: there is no hole, no empty disc and no empty shape left in it. It stays inside the frame with empty black around it.'
+      // 2026-12-03 用户同意改：「身后背景光」这类不要这句——它让模型在中间画一团越变越大的白光核（宝箱背光两次都这样）。
+      // 这句是为爆开类防中间留空加的，爆开类照旧
+      + (ICON_UNDER.test(String(english || '') + ' ' + String(state.supplement || ''))
+        ? ' The whole effect is drawn complete. It stays inside the frame with empty black around it.'
+        : ' The whole effect is drawn complete and filled all the way to its very centre, with a bright glowing core in the middle: there is no hole, no empty disc and no empty shape left in it. It stays inside the frame with empty black around it.')
       + ' Static locked-off camera. No icon, no button, no frame, no character, no hands, no environment, no text, no letters, no numbers, no currency signs, no logo. Only the effect on solid black.'
       + ' Polished 2D game VFX, bright, saturated, strong glow and bloom, crisp shapes, high contrast, flat pure black background.'
   }
@@ -6828,6 +6914,8 @@
     const blob = await recordClip(canvases, seq.width, seq.height, SEQUENCE_FPS)
     await adoptSource(blob, entry.project.name + '.webm')
     state.source.fromProject = entry.id
+    // 纯黑底（换动作、整段重做）：没有原片的形状可留
+    state.source.blank = Boolean(options.blank)
     // 黑底特效，不是人物动作（特效贴满边时 isBlackPlate 可能看走眼）：setMode 顺带把素材认成黑底特效
     setMode('restyle')
     // 黑底素材认不出循环 / 一次：照工程自己的
@@ -7632,10 +7720,19 @@
       const stage = state.resultFrames[0]
       const stageWidth = stage && (stage.naturalWidth || stage.width), stageHeight = stage && (stage.naturalHeight || stage.height)
       if (made && made.place && stageWidth && stageHeight) {
-        // 特效有自己的画面：原视频垫在这一版当时摆的位置上，出了特效画面的部分不画
-        const fit = Math.min(boxWidth / stageWidth, boxHeight / stageHeight)
+        // 特效有自己的画面（主体只占三成，四周留给特效）。画板只取「原片 + 特效实际铺到的地方」这一块来铺满：
+        // 2026-12-03 整张大画面缩进画板时，1024 的原片只剩一百九十来像素
+        const view = motionView(made, state.resultFrames)
+        const viewWidth = view.w * stageWidth, viewHeight = view.h * stageHeight
+        const fit = Math.min(boxWidth / viewWidth, boxHeight / viewHeight)
         const drawWidth = stageWidth * fit, drawHeight = stageHeight * fit
-        const left = inset + (boxWidth - drawWidth) / 2, top = inset + (boxHeight - drawHeight) / 2
+        const left = inset + (boxWidth - viewWidth * fit) / 2 - view.x * drawWidth
+        const top = inset + (boxHeight - viewHeight * fit) / 2 - view.y * drawHeight
+        const lay = (frame) => { if (frame) ctx.drawImage(frame, left, top, drawWidth, drawHeight) }
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(inset, inset, boxWidth, boxHeight)
+        ctx.clip()
         const under = pickFrame(state.sourceFrames)
         if (state.boardView !== 'effect' && under) {
           ctx.save()
@@ -7645,25 +7742,32 @@
           ctx.drawImage(under, left + made.place.x * drawWidth, top + made.place.y * drawHeight, made.place.w * drawWidth, made.place.h * drawHeight)
           ctx.restore()
         }
-      } else if (state.boardView !== 'effect') blit(pickFrame(state.sourceFrames), inset, inset, boxWidth, boxHeight)
-      // 实心的（正常混合）按遮盖抠好直接盖上去，和交出去的一样；光是相加
-      const layerSolid = made && made.blend === 'normal' && state.boardView !== 'effect' && layer ? keySolidFrame(layer) : null
-      ctx.save()
-      if (!layerSolid) ctx.globalCompositeOperation = 'lighter'
-      blit(layerSolid || layer, inset, inset, boxWidth, boxHeight)
-      ctx.restore()
-      // 软件抠的主体盖回特效上面（边是按这一帧抠的），再叠上画在主体身前的那层
-      const inRange = at >= 0 && at < state.resultFrames.length
-      if (made && made.cutout && inRange && state.boardView !== 'effect') blit(made.cutout[at], inset, inset, boxWidth, boxHeight)
-      const keyedOver = made && made.frontKeyed && inRange && state.boardView !== 'effect' ? made.frontKeyed[at] : null
-      const over = !keyedOver && made && made.front && !made.frontKeyed && inRange ? made.front[at] : null
-      if (keyedOver) blit(keyedOver, inset, inset, boxWidth, boxHeight)
-      if (over) {
+        // 实心的（正常混合）按遮盖抠好直接盖上去，和交出去的一样；光是相加
+        const solidLayer = made.blend === 'normal' && state.boardView !== 'effect' && layer ? keySolidFrame(layer) : null
         ctx.save()
-        ctx.globalCompositeOperation = 'lighter'
-        blit(over, inset, inset, boxWidth, boxHeight)
+        if (!solidLayer) ctx.globalCompositeOperation = 'lighter'
+        lay(solidLayer || layer)
         ctx.restore()
+        // 软件抠的主体盖回特效上面（边是按这一帧抠的），再叠上画在主体身前的那层
+        const within = at >= 0 && at < state.resultFrames.length
+        if (made.cutout && within && state.boardView !== 'effect') lay(made.cutout[at])
+        const keyedTop = made.frontKeyed && within && state.boardView !== 'effect' ? made.frontKeyed[at] : null
+        const top2 = !keyedTop && made.front && !made.frontKeyed && within ? made.front[at] : null
+        lay(keyedTop)
+        if (top2) {
+          ctx.save()
+          ctx.globalCompositeOperation = 'lighter'
+          lay(top2)
+          ctx.restore()
+        }
+        ctx.restore()
+        return
       }
+      if (state.boardView !== 'effect') blit(pickFrame(state.sourceFrames), inset, inset, boxWidth, boxHeight)
+      ctx.save()
+      ctx.globalCompositeOperation = 'lighter'
+      blit(layer, inset, inset, boxWidth, boxHeight)
+      ctx.restore()
       return
     }
     if (state.previewMode === 'compare' && !state.icon && state.boardView !== 'effect' && state.sourceFrames.length && state.resultFrames.length) {
