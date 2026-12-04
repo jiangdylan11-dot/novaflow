@@ -372,6 +372,15 @@ test('@参考图N in 提示词补充 names that source on the board', async () =
   assert.equal(pictures.captured.options.supplementEnglish, 'add the material of <Picture 2>');
 });
 
+// Live 2.0.548: the local 9B gave REFMARK1X back as REMARK1X and the whole run was refused.
+test('a misspelled @参考图 placeholder from the translation still names its source', async () => {
+  const reply = (payload) => payload.purpose === 'aifx-supplement'
+    ? { ok: true, supplement: 'water splash style as in REMARK1X image' }
+    : { ok: true, material: { ...LOCAL_MATERIAL } };
+  const { captured } = await runTwoReferences(reply, { preset: FIRE, supplement: '水花風格如@参考图1圖片樣式' });
+  assert.equal(captured.options.supplementEnglish, 'water splash style as in the fire material image');
+});
+
 test('an @参考图N with nothing behind it stops the run before anything is read', async () => {
   const p = page({ withState: true });
   p.context.NovaFlowAifxRestyleWorkflow = { getPreset: () => null, splitSupplement: (text) => ({ additions: text, spread: '', colour: null }) };

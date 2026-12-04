@@ -3427,8 +3427,11 @@
         // A failed translation keeps the Chinese rather than dropping the request, and so does one
         // that lost or doubled a placeholder.
         supplementFailure = ''
-        const english = await stoppable(translateSupplement(toSay))
-        const kept = (text) => (String(text).match(/REFMARK[0-9]+X/g) || []).sort().join()
+        // The local 9B sometimes misspells the placeholder (live 2.0.548: REFMARK1X came back as REMARK1X);
+        // a near miss with the number intact is still that placeholder.
+        const english = String(await stoppable(translateSupplement(toSay)) || '')
+          .replace(/\bR\s*E?\s*F?\s*M\s*A?\s*R?\s*K\s*([0-9]+)\s*X?\b/gi, (all, n) => placeholder(Number(n)))
+        const kept =(text) => (String(text).match(/REFMARK[0-9]+X/g) || []).sort().join()
         supplementEnglish = english && kept(english) === kept(toSay) ? english : toSay
         // 2026-11-30：以前翻不出来就照中文原文生成——模型不懂中文，还会把汉字画进特效里，白等一两分钟。现在不生成，说明原因
         if (supplementEnglish === toSay) {
