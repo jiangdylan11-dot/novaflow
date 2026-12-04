@@ -185,6 +185,15 @@ check((await sandbox.electronAPI.aiSeqRembgBatch(payload)).ok, true, 'a matting 
 check(capsPath.endsWith('?worker=0b8e9a4e-7f43-4d64-9a51-2d2f1f3e7c11'), true, 'a pinned node is asked about by id');
 check(submitted.task_type, 'video_matting', 'the job went to the pool');
 
+// Local first: a browser with WebGPU mattes in place even when a node is online, so the clip never
+// has to cross a shared node's tunnel (two 2-minute upload timeouts on foart-R, 2026-12-04).
+submitted = undefined;
+sandbox.navigator.gpu = { requestAdapter: async () => ({}) };
+const local = await sandbox.electronAPI.aiSeqRembgBatch(payload);
+delete sandbox.navigator.gpu;
+check(submitted, undefined, 'WebGPU browser does not queue a node task');
+check(local.error === undefined || !local.error.includes('WebGPU'), true, 'took the in-browser path, not the no-WebGPU refusal');
+
 const html = await readFile(new URL('../../renderer/index.html', import.meta.url), 'utf8');
 const asset = html.match(/src="\.\/(assets\/index-[^"?]+\.js)/)[1];
 const bundle = await readFile(new URL('../../renderer/' + asset, import.meta.url), 'utf8');

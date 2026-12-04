@@ -2851,6 +2851,10 @@
     }
   }
 
+  async function browserHasWebGpu() {
+    try { return !!(root.navigator && root.navigator.gpu && await root.navigator.gpu.requestAdapter()); } catch (_) { return false; }
+  }
+
   async function mattingInBrowser(jobId, frames, width, height, totalFrames, note = '现在没有在线算力，改在本机浏览器里抠图…') {
     const run = ++browserMattingRun;
     let adapter = null;
@@ -2919,7 +2923,10 @@
     if (!frames.length) return { ok: false, jobId, error: '没有可抠图的帧' };
     if (!width || !height) return { ok: false, jobId, error: '读不到画面尺寸，无法抠图' };
 
-    // No node that can matte is online: run the same model in this browser (WebGPU).
+    // Local first: matting is light (a 93 MB model on WebGPU, integrated graphics included), and
+    // handing it to a node means uploading the whole clip through that node's tunnel first, which
+    // timed out on a shared node. Only a browser without WebGPU sends it to a node.
+    if (await browserHasWebGpu()) return mattingInBrowser(jobId, frames, width, height, totalFrames, '正在本机浏览器里抠图…');
     if (await mattingNodesOnline(runtime) === 0) return mattingInBrowser(jobId, frames, width, height, totalFrames);
 
     let taskId = '', stage = '准备视频帧';
