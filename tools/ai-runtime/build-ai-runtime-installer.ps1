@@ -338,6 +338,35 @@ Copy-Item -LiteralPath (Convert-ToFullPath (Join-Path $scriptRoot "..\..\novaflo
 foreach ($required in @('novaflow_qwen_bf16_loader', 'ComfyUI-GGUF-leejet', 'ComfyUI-RMBG', 'ComfyUI-See-through', 'seedvr2_videoupscaler', 'novaflow_h3_attention', 'novaflow_h3_reference', 'novaflow_h3_refstrength', 'novaflow_h3_v2v')) {
   if (-not (Test-Path -LiteralPath (Join-Path $releaseCustomNodes $required))) { throw "Required custom node missing from the package: $required" }
 }
+# See-through's layer model reads its scheduler config from the model library when it finds one,
+# otherwise it asks HuggingFace for frankjoshua/juggernautXL_version6Rundiffusion - which hangs for
+# minutes and fails on a machine without that HuggingFace cache. Its lookup still assumes the old
+# layout (custom_nodes inside the assets root); since custom_nodes live in the engine it never finds
+# models\SeeThrough\...\scheduler, so the package also asks ComfyUI's own models folder.
+$schedulerFile = Join-Path $releaseCustomNodes "ComfyUI-See-through\see-through\common\modules\layerdiffuse\diffusers_kdiffusion_sdxl.py"
+$schedulerText = [System.IO.File]::ReadAllText($schedulerFile)
+$schedulerAnchor = '            model_id = local_scheduler_model or "frankjoshua/juggernautXL_version6Rundiffusion"'
+if (-not $schedulerText.Contains('folder_paths.models_dir')) {
+  $anchorAt = $schedulerText.IndexOf($schedulerAnchor)
+  if ($anchorAt -lt 0 -or $schedulerText.IndexOf($schedulerAnchor, $anchorAt + 1) -ge 0) { throw "See-through scheduler lookup not found once in $schedulerFile" }
+  $newline = if ($schedulerText.Contains("`r`n")) { "`r`n" } else { "`n" }
+  $lookup = @(
+    '            if local_scheduler_model is None:',
+    '                try:',
+    '                    import os as _os',
+    '                    import folder_paths',
+    '                    _candidate = _os.path.join(folder_paths.models_dir, "SeeThrough", "seethroughv0.0.2_layerdiff3d")',
+    '                    _config = _os.path.join(_candidate, "scheduler", "scheduler_config.json")',
+    '                    if _os.path.isfile(_config) and _os.path.getsize(_config) > 0:',
+    '                        local_scheduler_model = _candidate',
+    '                except Exception:',
+    '                    local_scheduler_model = None',
+    ''
+  ) -join $newline
+  $schedulerText = $schedulerText.Insert($anchorAt, $lookup)
+  [System.IO.File]::WriteAllText($schedulerFile, $schedulerText, (New-Object System.Text.UTF8Encoding($false)))
+}
+
 # SageAttention / Triton (the H3 attention node imports them) must be in the shipped Python.
 # Through cmd: PowerShell 5.1 with ErrorActionPreference Stop turns torch's pynvml FutureWarning on
 # stderr into a terminating error.
