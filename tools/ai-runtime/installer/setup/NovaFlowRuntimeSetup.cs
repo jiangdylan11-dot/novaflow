@@ -342,11 +342,42 @@ namespace NovaFlow.AiRuntimeSetup
                 throw;
             }
             if (migration != null) migration.Finish();
+            InstallTorchHubCheckpoints(reporter);
             WriteCpuPreferenceWithoutNvidia(Path.GetFullPath(request.RuntimePath));
             // An old patch record under the former name; nothing reads it.
             try { File.Delete(Path.Combine(Path.GetFullPath(request.RuntimePath), "novaflow-runtime-int8-tensorwise-v1.json")); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+
+        // 一键拆图's 补全 loads lama_large_512px.ckpt through torch.hub, so it must sit in this user's
+        // torch cache (the same place the assistant checks). The package carries the copy; one that is
+        // already there with the same size is kept.
+        private static void InstallTorchHubCheckpoints(BackgroundWorker reporter)
+        {
+            string source = Path.Combine(Path.Combine(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Runtime"), "torch-hub"), "checkpoints");
+            if (!Directory.Exists(source)) return;
+            string torchHome = Environment.GetEnvironmentVariable("TORCH_HOME");
+            if (String.IsNullOrWhiteSpace(torchHome))
+            {
+                string cacheHome = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
+                if (String.IsNullOrWhiteSpace(cacheHome))
+                    cacheHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache");
+                torchHome = Path.Combine(cacheHome, "torch");
+            }
+            string target = Path.Combine(Path.Combine(torchHome, "hub"), "checkpoints");
+            Directory.CreateDirectory(target);
+            foreach (string file in Directory.GetFiles(source))
+            {
+                string destination = Path.Combine(target, Path.GetFileName(file));
+                long size = new FileInfo(file).Length;
+                if (File.Exists(destination) && new FileInfo(destination).Length == size) continue;
+                reporter.ReportProgress(0, U("6B63", "5728", "590D", "5236", "0020", Path.GetFileName(file), "002E", "002E", "002E"));
+                string partial = destination + ".foart-partial";
+                File.Copy(file, partial, true);
+                if (File.Exists(destination)) File.Delete(destination);
+                File.Move(partial, destination);
+            }
         }
 
         // Local Qwen defaults to the GPU, which needs an NVIDIA driver. A choice already

@@ -2,8 +2,9 @@
 param(
   [string] $RuntimeSourcePath = "",
   [string] $OutputRoot = "",
-  [string] $Version = "0.5.1",
+  [string] $Version = "0.5.3",
   [string] $CustomNodesSource = "",
+  [string] $LamaCheckpoint = "",
   [string] $QwenComponentSourcePath = ""
 )
 
@@ -342,6 +343,22 @@ foreach ($required in @('novaflow_qwen_bf16_loader', 'ComfyUI-GGUF-leejet', 'Com
 # stderr into a terminating error.
 & cmd /c ('"' + (Join-Path $runtimeDest "engine\python\python.exe") + '" -W ignore -c "import sageattention, triton, scipy" 2>nul')
 if ($LASTEXITCODE -ne 0) { throw "The Runtime's Python lacks sageattention/triton; run tools\ai-runtime-h3\install-sage-acceleration.py on the source Runtime first." }
+
+# 一键拆图's 补全 (See-through + LaMa) loads lama_large_512px.ckpt through torch.hub, i.e. from the
+# user's torch cache, not from the model library; the node only downloads it on first use. setup.exe
+# puts this copy there so a new machine reports foart-seethrough-lama-v1 right after install.
+if (-not $LamaCheckpoint) {
+  $torchHome = if ($env:TORCH_HOME) { $env:TORCH_HOME } elseif ($env:XDG_CACHE_HOME) { Join-Path $env:XDG_CACHE_HOME 'torch' } else { Join-Path $env:USERPROFILE '.cache\torch' }
+  $LamaCheckpoint = Join-Path $torchHome 'hub\checkpoints\lama_large_512px.ckpt'
+}
+$lamaSha256 = '11d30fbb3000fb2eceae318b75d9ced9229d99ae990a7f8b3ac35c8d31f2c935'
+if (-not (Test-Path -LiteralPath $LamaCheckpoint -PathType Leaf) -or
+    (Get-FileHash -LiteralPath $LamaCheckpoint -Algorithm SHA256).Hash.ToLowerInvariant() -ne $lamaSha256) {
+  throw "LaMa checkpoint missing or changed: $LamaCheckpoint. Pass -LamaCheckpoint <lama_large_512px.ckpt> (dreMaz/AnimeMangaInpainting)."
+}
+$releaseTorchCheckpoints = Join-Path $releaseRuntimeRoot "torch-hub\checkpoints"
+New-Item -ItemType Directory -Force -Path $releaseTorchCheckpoints | Out-Null
+Copy-Item -LiteralPath $LamaCheckpoint -Destination (Join-Path $releaseTorchCheckpoints 'lama_large_512px.ckpt') -Force
 
 Write-Host "Writing README and MODELS..."
 Copy-Item -LiteralPath $readmeTemplate -Destination $readmeDest -Force
