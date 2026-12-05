@@ -516,7 +516,7 @@
       <div class="nf-vfe-stage"><canvas></canvas></div>
       <div class="nf-vfe-bar">
         <button type="button" data-act="prev" title="上一帧（A）">${ICON_PREV}</button>
-        <button type="button" data-act="play" title="播放 / 暂停">${ICON_PLAY}</button>
+        <button type="button" data-act="play" title="播放 / 暂停（空格）">${ICON_PLAY}</button>
         <button type="button" data-act="next" title="下一帧（D）">${ICON_NEXT}</button>
         <span class="nf-vfe-readout"></span>
         <span class="nf-vfe-meta"></span>
@@ -564,7 +564,18 @@
     panel = document.createElement('div')
     panel.setAttribute(PANEL_ATTR, '1')
     panel.setAttribute('data-novaflow-runtime-ignore', '1')
-    const button = (act, label) => `<button type="button" data-act="${act}">${label}</button>`
+    const TIPS = {
+      remove: '删除选中的帧（Delete）',
+      duplicate: '把选中的帧复制一份插在后面（也可 Ctrl+C 复制、Ctrl+V 粘贴）',
+      left: '选中的帧往前挪一位（←）',
+      right: '选中的帧往后挪一位（→）',
+      mirror: '把选中的帧（至少 2 帧）倒着接在后面，做成来回往返的动作',
+      undo: '撤销上一步（Ctrl+Z；重做 Ctrl+Shift+Z / Ctrl+Y）',
+      loop: '自动找出首尾最接近、能无缝循环的一段并选中；再点一次换下一个候选',
+      keep: '只留下选中的帧，其余全部删掉',
+      reset: '回到打开时的全部原始帧（可以撤销）'
+    }
+    const button = (act, label) => `<button type="button" data-act="${act}" title="${TIPS[act] || label}">${label}</button>`
     panel.innerHTML = `
       <div class="nf-vfe-info"></div>
       <div class="nf-vfe-grid">
@@ -574,9 +585,9 @@
         ${button('loop', '找循环')}${button('keep', '只保留选中')}
         ${button('reset', '还原')}
       </div>
-      <button type="button" class="nf-vfe-apply" data-act="apply">生成新资源</button>
-      <button type="button" data-act="save-png">保存选中帧</button>
-      <button type="button" data-act="close">关闭</button>
+      <button type="button" class="nf-vfe-apply" data-act="apply" title="按现在的帧序列生成一个新视频，放进资源列表（原视频不动）">生成新资源</button>
+      <button type="button" data-act="save-png" title="把选中的帧存成 PNG 图片（Ctrl+A 全选，Shift+点击 选一段，Ctrl+点击 加选）">保存选中帧</button>
+      <button type="button" data-act="close" title="关闭帧编辑，没生成的改动不保留">关闭</button>
       <div class="nf-vfe-status"></div>`
     section.appendChild(panel)
     panel.addEventListener('click', (event) => {

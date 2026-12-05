@@ -3840,11 +3840,27 @@
     ]
   }
 
+  // Hover text of the editing tool bars (智能抠图 / 补图 / 蒙版 / 钢笔), with the keys their
+  // handler (handleLayerHotkeys) really answers.
+  const SPLIT_TOOL_ACTION_TITLES = {
+    selectionDraw: '绘制：在要处理的地方涂抹（[ ] 画笔大小，; \' 羽化）',
+    selectionErase: '擦除：擦掉多涂的地方',
+    selectionExit: '退出涂抹，不执行（Esc）',
+    maskErase: '擦除：涂到的地方变透明（E）',
+    maskRestore: '恢复：把擦掉的地方涂回来（R）',
+    maskExit: '退出蒙版编辑（Esc）',
+    penUndo: '撤销上一个点（Backspace）',
+    penClear: '清空整条路径，重新画',
+    penExit: '退出钢笔（Esc）',
+    objectTransferExit: '退出万物迁移，不执行',
+    generativeSplitClear: '清除已选的对象'
+  }
   function button(label, onClick, active, extraProps) {
     const props = extraProps && typeof extraProps === 'object' ? { ...extraProps } : {}
     const extraStyle = props.style && typeof props.style === 'object' ? props.style : null
     delete props.style
     const toolAction = props[TOOL_ACTION_ATTR] || ''
+    if (!props.title && SPLIT_TOOL_ACTION_TITLES[toolAction]) props.title = SPLIT_TOOL_ACTION_TITLES[toolAction]
     const background = active ? SPLIT_SELECTED_BACKGROUND : SPLIT_PANEL_BACKGROUND
     const node = h('button', Object.assign({
       type: 'button',
@@ -13984,12 +14000,12 @@
       label: '编辑',
       icon: 'pen-nib',
       items: [
-        { action: 'inpaintEdit', label: '局部编辑', title: '增加、替换、修改或恢复结构，需要输入编辑要求' },
-        { action: 'inpaintRepair', label: '去除物体', title: '删除遮罩区域内内容并自动补全背景' },
-        { action: 'inpaintCompletion', label: '智能补图', title: '补全缺失结构，保留提示词输入' },
-        { action: 'penFill', label: '快速补缺', title: '使用可调曲线的钢笔闭合路径标记缺失区域，并根据当前图层已有内容快速补缺；仅支持当前图层' },
-        { action: 'mask', label: '蒙版编辑', title: '快捷键：[ ] 画笔大小 · ; \' 羽化 · E 擦除 · R 恢复 · Shift 直线 · Esc 退出' },
-        { action: 'canvasResize', label: '画布扩展', title: '扩展画布：设置新宽高和定位锚点' }
+        { action: 'inpaintEdit', label: '局部编辑', title: '涂抹要改的区域，输入编辑要求后增加、替换、修改或恢复结构；涂抹快捷键：[ ] 画笔大小 · ; \' 羽化 · Esc 退出' },
+        { action: 'inpaintRepair', label: '去除物体', title: '涂抹要去掉的物体，删除遮罩区域内的内容并自动补全背景；涂抹快捷键：[ ] 画笔大小 · ; \' 羽化 · Esc 退出' },
+        { action: 'inpaintCompletion', label: '智能补图', title: '涂抹缺失的区域，按提示词补全缺失的结构（如被遮住的手臂、衣角）；涂抹快捷键：[ ] 画笔大小 · ; \' 羽化 · Esc 退出' },
+        { action: 'penFill', label: '快速补缺', title: '使用可调曲线的钢笔闭合路径标记缺失区域，并根据当前图层已有内容快速补缺；仅支持当前图层。Enter 闭合路径 · Backspace 撤销上一个点 · Shift+点击锚点 删除 · Alt+拖动锚点 改尖角 · Esc 退出' },
+        { action: 'mask', label: '蒙版编辑', title: '用画笔擦掉或恢复选中图层的一部分，原像素保留，随时可以涂回来。快捷键：[ ] 画笔大小 · ; \' 羽化 · E 擦除 · R 恢复 · Shift 直线 · Esc 退出' },
+        { action: 'canvasResize', label: '画布扩展', title: '扩展画布：设置新宽高和定位锚点，新增的地方是透明的（要 AI 画满请用「无限扩图」）' }
       ]
     },
     {
@@ -13997,11 +14013,11 @@
       label: '拆图',
       icon: 'layer-group',
       items: [
-        { action: 'split', label: '一键拆图（骨骼动画）', style: { gridColumn: '1 / -1', height: '34px' } },
+        { action: 'split', label: '一键拆图（骨骼动画）', title: '把角色图自动拆成头、身体、四肢等图层，拆好后可以拿去「动画」里做骨骼动画', style: { gridColumn: '1 / -1', height: '34px' } },
         { action: 'uiSplitCoarse', label: '界面拆分', title: '把画板上的 UI 原图拆成图层：背景、面板、按钮、图标、角色各一层' },
         { action: 'uiSplitFine', label: '对象拆分', title: '把图层列表里选中的图层再拆细：边框、主体、文字各一层' },
-        { action: 'penCutout', label: '钢笔抠图', title: '使用可调曲线的钢笔闭合路径精准分割图层；右键拖动画布，滚轮缩放，Esc 退出' },
-        { action: 'cutout', label: '智能抠图', title: '绘制遮罩区域后执行对象提取；工具条上打开「补全」会补全被遮挡的部分并修复底图；右键拖动画布，滚轮缩放，Esc 退出' }
+        { action: 'penCutout', label: '钢笔抠图', title: '使用可调曲线的钢笔闭合路径精准分割图层；Enter 闭合路径 · Backspace 撤销上一个点 · Shift+点击锚点 删除 · Alt+拖动锚点 改尖角；右键拖动画布，滚轮缩放，Esc 退出' },
+        { action: 'cutout', label: '智能抠图', title: '绘制遮罩区域后执行对象提取；工具条上打开「补全」会补全被遮挡的部分并修复底图；[ ] 画笔大小 · ; \' 羽化；右键拖动画布，滚轮缩放，Esc 退出' }
       ]
     },
     {
@@ -14502,7 +14518,7 @@
     }, [
       ...splitDrawingSectionsForHost(mountedCard).map(renderSplitDrawingCategory),
       renderSplitDrawingActionGrid([
-        renderSplitDrawingControlButton({ action: 'export', label: 'PSD导出', style: { gridColumn: '1 / -1' } })
+        renderSplitDrawingControlButton({ action: 'export', label: 'PSD导出', title: '把全部图层按现在的位置和顺序导出成 PSD 文件，可以直接用 Photoshop 打开', style: { gridColumn: '1 / -1' } })
       ], { gridTemplateColumns: 'minmax(0, 1fr)' }),
       h('div', { [CONTROL_MESSAGE_ATTR]: '1', style: { display: 'none', minWidth: 0, maxWidth: '100%', minHeight: '17px', overflow: 'hidden', overflowWrap: 'anywhere', wordBreak: 'break-all', boxSizing: 'border-box', fontSize: '11px', color: state.messageError ? 'rgba(239,68,68,0.95)' : 'rgba(160,160,160,0.95)', lineHeight: '17px', textAlign: 'center', visibility: state.message ? 'visible' : 'hidden' } }, state.message || ''),
       null

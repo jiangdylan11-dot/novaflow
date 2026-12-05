@@ -62,6 +62,11 @@
   const PRIMARY_OUTPUT_SHORTCUT_ICON_MASK = "url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M20%2020a2%202%200%200%200%202-2V8a2%202%200%200%200-2-2h-7.9a2%202%200%200%201-1.7-.9L9.6%203.9A2%202%200%200%200%207.9%203H4a2%202%200%200%200-2%202v13a2%202%200%200%200%202%202Z%27%2F%3E%3C%2Fsvg%3E\")";
   const PRIMARY_EXPORT_SHORTCUT_LABEL = "\u5bfc\u51fa";
   const PRIMARY_EXPORT_SHORTCUT_CELL_ID = "novaflow-primary-export-shortcut-cell";
+  // 帮助 (2026-12-06): the third foot entry, under 导出; opens the 快捷键 list (foart-shortcut-help.js).
+  const PRIMARY_HELP_SHORTCUT_LABEL = "\u5e2e\u52a9";
+  const PRIMARY_HELP_SHORTCUT_TITLE = "\u5e2e\u52a9\uff1a\u67e5\u770b\u5404\u7248\u5757\u7684\u5feb\u6377\u952e";
+  const PRIMARY_HELP_SHORTCUT_CELL_ID = "novaflow-primary-help-shortcut-cell";
+  const PRIMARY_HELP_SHORTCUT_ICON_MASK = "url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Ccircle%20cx%3D%2712%27%20cy%3D%2712%27%20r%3D%2710%27%2F%3E%3Cpath%20d%3D%27M9.09%209a3%203%200%200%201%205.83%201c0%202-3%203-3%203%27%2F%3E%3Cpath%20d%3D%27M12%2017h.01%27%2F%3E%3C%2Fsvg%3E\")";
   const PRIMARY_EXPORT_SHORTCUT_ICON_MASK = "url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M12%203v12%27%2F%3E%3Cpath%20d%3D%27m7%208%205-5%205%205%27%2F%3E%3Cpath%20d%3D%27M5%2021h14%27%2F%3E%3Cpath%20d%3D%27M5%2017v4h14v-4%27%2F%3E%3C%2Fsvg%3E\")";
   const PRIMARY_SHORTCUT_LOCKED_ATTR = "data-novaflow-primary-shortcut-locked";
   // 未授权：仓库和导出需要导入授权文件
@@ -22013,6 +22018,7 @@
       body[data-novaflow-dropdown-open="1"] [data-novaflow-primary-cell="1"],
       body[data-novaflow-dropdown-open="1"] [data-novaflow-primary-output-cell="1"],
       body[data-novaflow-dropdown-open="1"] [data-novaflow-primary-export-cell="1"],
+      body[data-novaflow-dropdown-open="1"] [data-novaflow-primary-help-cell="1"],
       body[data-novaflow-dropdown-open="1"] [data-novaflow-secondary-group="1"],
       body[data-novaflow-dropdown-open="1"] [data-novaflow-secondary-entry="1"],
       body[data-novaflow-dropdown-open="1"] [data-novaflow-left-content-root="1"],
@@ -22606,11 +22612,13 @@
       }
       body.novaflow-skeleton-animation-layout [data-novaflow-primary-output-cell="1"],
       body.novaflow-skeleton-animation-layout [data-novaflow-primary-export-cell="1"],
+      body.novaflow-skeleton-animation-layout [data-novaflow-primary-help-cell="1"],
       body.novaflow-skeleton-animation-layout [data-novaflow-primary-output-divider="1"] {
         z-index: ${PRIMARY_OUTPUT_SHORTCUT_SKELETON_Z_INDEX} !important;
       }
       [data-novaflow-primary-output-entry="1"],
-      [data-novaflow-primary-export-entry="1"] {
+      [data-novaflow-primary-export-entry="1"],
+      [data-novaflow-primary-help-entry="1"] {
         -webkit-appearance: none !important;
         appearance: none !important;
         border: 0 !important;
@@ -22644,11 +22652,13 @@
         border-radius: 7px !important;
       }
       [data-novaflow-primary-output-entry="1"] > *,
-      [data-novaflow-primary-export-entry="1"] > * {
+      [data-novaflow-primary-export-entry="1"] > *,
+      [data-novaflow-primary-help-entry="1"] > * {
         display: none !important;
       }
       [data-novaflow-primary-output-entry="1"]::before,
-      [data-novaflow-primary-export-entry="1"]::before {
+      [data-novaflow-primary-export-entry="1"]::before,
+      [data-novaflow-primary-help-entry="1"]::before {
         content: "" !important;
         display: block !important;
         width: ${PRIMARY_RAIL_ICON_SIZE}px !important;
@@ -22662,6 +22672,10 @@
       [data-novaflow-primary-export-entry="1"]::before {
         -webkit-mask: ${PRIMARY_EXPORT_SHORTCUT_ICON_MASK} center / contain no-repeat !important;
         mask: ${PRIMARY_EXPORT_SHORTCUT_ICON_MASK} center / contain no-repeat !important;
+      }
+      [data-novaflow-primary-help-entry="1"]::before {
+        -webkit-mask: ${PRIMARY_HELP_SHORTCUT_ICON_MASK} center / contain no-repeat !important;
+        mask: ${PRIMARY_HELP_SHORTCUT_ICON_MASK} center / contain no-repeat !important;
       }
       [data-novaflow-prompt-action-kind]::before {
         content: "" !important;
@@ -22698,7 +22712,8 @@
       [data-novaflow-prompt-action-kind="assistant"] { --nf-prompt-action-icon: ${DOCK_ICON_SPARKLES}; }
       [data-novaflow-prompt-action-kind="edit"] { --nf-prompt-action-icon: ${DOCK_ICON_PENCIL_LINE}; }
       [data-novaflow-primary-output-entry="1"]::after,
-      [data-novaflow-primary-export-entry="1"]::after {
+      [data-novaflow-primary-export-entry="1"]::after,
+      [data-novaflow-primary-help-entry="1"]::after {
         /* !important: inside the stacked app root, the global hover sheet's
            (0,4,1) ::after rule would otherwise blank the label. */
         content: attr(data-novaflow-primary-label) !important;
@@ -22717,13 +22732,15 @@
         white-space: nowrap !important;
       }
       [data-novaflow-primary-output-entry="1"]:hover,
-      [data-novaflow-primary-export-entry="1"]:hover {
+      [data-novaflow-primary-export-entry="1"]:hover,
+      [data-novaflow-primary-help-entry="1"]:hover {
         background: ${PRIMARY_RAIL_HOVER_BACKGROUND} !important;
         background-color: ${PRIMARY_RAIL_HOVER_BACKGROUND} !important;
         color: ${PRIMARY_RAIL_HOVER_TEXT} !important;
       }
       [data-novaflow-primary-output-entry="1"][data-novaflow-primary-output-hover="1"],
-      [data-novaflow-primary-export-entry="1"][data-novaflow-primary-export-hover="1"] {
+      [data-novaflow-primary-export-entry="1"][data-novaflow-primary-export-hover="1"],
+      [data-novaflow-primary-help-entry="1"][data-novaflow-primary-help-hover="1"] {
         background: ${PRIMARY_RAIL_HOVER_BACKGROUND} !important;
         background-color: ${PRIMARY_RAIL_HOVER_BACKGROUND} !important;
         color: ${PRIMARY_RAIL_HOVER_TEXT} !important;
@@ -30936,6 +30953,38 @@
     triggerNovaflowExportShortcutAction();
   }
 
+  function openPrimaryHelpShortcut(event) {
+    stopPrimaryOutputShortcutEvent(event);
+    try {
+      const help = window.NovaFlowShortcutHelp;
+      if (help && typeof help.open === "function") help.open();
+    } catch {}
+  }
+
+  function handlePrimaryHelpShortcutKeydown(event) {
+    if (!event || (event.key !== "Enter" && event.key !== " ")) return;
+    openPrimaryHelpShortcut(event);
+  }
+
+  function setPrimaryHelpShortcutHover(button, hover) {
+    if (!(button instanceof HTMLButtonElement)) return;
+    setAttributeIfChanged(button, "data-novaflow-primary-help-hover", hover ? "1" : "0");
+  }
+
+  function bindPrimaryHelpShortcutButton(button) {
+    if (!(button instanceof HTMLButtonElement) || button.getAttribute("data-novaflow-primary-help-bound") === "1") return;
+    button.setAttribute("data-novaflow-primary-help-bound", "1");
+    ["pointerdown", "mousedown", "pointerup", "mouseup"].forEach((type) => {
+      button.addEventListener(type, stopPrimaryOutputShortcutEvent, true);
+    });
+    button.addEventListener("pointerenter", () => setPrimaryHelpShortcutHover(button, true));
+    button.addEventListener("mouseenter", () => setPrimaryHelpShortcutHover(button, true));
+    button.addEventListener("pointerleave", () => setPrimaryHelpShortcutHover(button, false));
+    button.addEventListener("mouseleave", () => setPrimaryHelpShortcutHover(button, false));
+    button.addEventListener("click", openPrimaryHelpShortcut, true);
+    button.addEventListener("keydown", handlePrimaryHelpShortcutKeydown, true);
+  }
+
   function setPrimaryOutputShortcutHover(button, hover) {
     if (!(button instanceof HTMLButtonElement)) return;
     button.setAttribute("data-novaflow-primary-output-hover", hover ? "1" : "0");
@@ -31051,7 +31100,7 @@
   }
 
   function hidePrimaryOutputShortcutUntilReady() {
-    [PRIMARY_OUTPUT_SHORTCUT_DIVIDER_ID, PRIMARY_OUTPUT_SHORTCUT_CELL_ID, PRIMARY_EXPORT_SHORTCUT_CELL_ID].forEach((id) => {
+    [PRIMARY_OUTPUT_SHORTCUT_DIVIDER_ID, PRIMARY_OUTPUT_SHORTCUT_CELL_ID, PRIMARY_EXPORT_SHORTCUT_CELL_ID, PRIMARY_HELP_SHORTCUT_CELL_ID].forEach((id) => {
       const node = document.getElementById(id);
       if (!(node instanceof HTMLElement)) return;
       setImportantStyles(node, {
@@ -31356,11 +31405,14 @@
     // 视频 and 音频 add rail cells of their own under 特效 (audio-studio.tool.js); the foot entries sit under the last entry.
     const stackedDividerTop = top + (PRIMARY_ENTRY_LABELS.length + primaryExtraRailCells()) * PRIMARY_RAIL_ITEM_PITCH + PRIMARY_OUTPUT_SHORTCUT_DIVIDER_MARGIN;
     const stackedCellTop = stackedDividerTop + 1 + PRIMARY_OUTPUT_SHORTCUT_DIVIDER_MARGIN + (PRIMARY_RAIL_ITEM_PITCH - PRIMARY_SIDEBAR_ITEM_HEIGHT);
-    const railFootCellTop = Math.round((window.innerHeight || 0) - PRIMARY_PANEL_BOTTOM_GAP - PRIMARY_RAIL_INNER_PAD - PRIMARY_SIDEBAR_ITEM_HEIGHT - PRIMARY_RAIL_ITEM_PITCH);
+    const railFootCellTop = Math.round((window.innerHeight || 0) - PRIMARY_PANEL_BOTTOM_GAP - PRIMARY_RAIL_INNER_PAD - PRIMARY_SIDEBAR_ITEM_HEIGHT - 2 * PRIMARY_RAIL_ITEM_PITCH);
     const stackedTier = document.documentElement.getAttribute("data-novaflow-layout-tier") === "stack";
     const cellTop = stackedTier ? stackedCellTop : Math.max(stackedCellTop, railFootCellTop);
     const dividerTop = cellTop - (PRIMARY_RAIL_ITEM_PITCH - PRIMARY_SIDEBAR_ITEM_HEIGHT) - PRIMARY_OUTPUT_SHORTCUT_DIVIDER_MARGIN - 1;
     const exportCellTop = cellTop + PRIMARY_RAIL_ITEM_PITCH;
+    const helpCellTop = exportCellTop + PRIMARY_RAIL_ITEM_PITCH;
+    // A short window has no room for 帮助 under 导出: leave it out instead of drawing half a button past the rail.
+    const helpCellFits = stackedTier || helpCellTop + PRIMARY_SIDEBAR_ITEM_HEIGHT <= (window.innerHeight || 0) - PRIMARY_PANEL_BOTTOM_GAP;
     const shortcutZIndex = getPrimaryOutputShortcutZIndex();
     let divider = document.getElementById(PRIMARY_OUTPUT_SHORTCUT_DIVIDER_ID);
     if (!(divider instanceof HTMLElement)) {
@@ -31476,6 +31528,54 @@
     syncPrimaryShortcutAuthorizationState(exportButton, PRIMARY_EXPORT_SHORTCUT_LABEL);
     bindPrimaryExportShortcutButton(exportButton);
     setPrimaryExportShortcutHover(exportButton, exportButton.matches(":hover") || document.activeElement === exportButton);
+
+    // 帮助: built in this same pass with the cell / button styles 仓库 and 导出 get, so it is
+    // never seen in another look first; it needs no licence, so it is never locked.
+    let helpCell = document.getElementById(PRIMARY_HELP_SHORTCUT_CELL_ID);
+    if (!(helpCell instanceof HTMLElement)) {
+      helpCell = document.createElement("div");
+      helpCell.id = PRIMARY_HELP_SHORTCUT_CELL_ID;
+      nfSetAttrIfChanged(helpCell, "data-novaflow-primary-cell", "1");
+      nfSetAttrIfChanged(helpCell, "data-novaflow-primary-help-cell", "1");
+      document.body.appendChild(helpCell);
+    }
+    nfSetAttrIfChanged(helpCell, "data-novaflow-primary-cell-active", "0");
+    setImportantStyles(helpCell, {
+      display: helpCellFits ? "block" : "none",
+      position: "fixed",
+      left: `${PRIMARY_SIDEBAR_LEFT + PRIMARY_SIDEBAR_ITEM_INSET}px`,
+      "border-radius": primaryRailCellRadius(2, 3),
+      top: `${helpCellTop}px`,
+      width: `${PRIMARY_SIDEBAR_ITEM_WIDTH}px`,
+      height: `${PRIMARY_SIDEBAR_ITEM_HEIGHT}px`,
+      "min-width": `${PRIMARY_SIDEBAR_ITEM_WIDTH}px`,
+      "max-width": `${PRIMARY_SIDEBAR_ITEM_WIDTH}px`,
+      flex: "none",
+      "z-index": shortcutZIndex,
+      overflow: "hidden",
+      background: PRIMARY_INACTIVE_BACKGROUND,
+      "background-color": PRIMARY_INACTIVE_BACKGROUND,
+      "background-image": "none",
+      opacity: "1",
+      visibility: "visible",
+      "pointer-events": "auto"
+    });
+
+    let helpButton = helpCell.querySelector('[data-novaflow-primary-help-entry="1"]');
+    if (!(helpButton instanceof HTMLButtonElement)) {
+      helpButton = document.createElement("button");
+      helpButton.type = "button";
+      nfSetAttrIfChanged(helpButton, "data-novaflow-primary-help-entry", "1");
+      helpCell.textContent = "";
+      helpCell.appendChild(helpButton);
+    }
+    helpButton.textContent = "";
+    nfSetAttrIfChanged(helpButton, "data-novaflow-primary-label", PRIMARY_HELP_SHORTCUT_LABEL);
+    nfSetAttrIfChanged(helpButton, "aria-label", PRIMARY_HELP_SHORTCUT_TITLE);
+    nfSetAttrIfChanged(helpButton, "title", PRIMARY_HELP_SHORTCUT_TITLE);
+    applyPrimaryOutputShortcutButtonStyles(helpButton);
+    bindPrimaryHelpShortcutButton(helpButton);
+    setPrimaryHelpShortcutHover(helpButton, helpButton.matches(":hover"));
   }
 
   // Several callers schedule this for the same page switch, each with its own
@@ -36954,6 +37054,7 @@
     PRIMARY_LEFT_SURFACE_ID,
     "novaflow-primary-output-shortcut-cell",
     "novaflow-primary-export-shortcut-cell",
+    "novaflow-primary-help-shortcut-cell",
     "novaflow-primary-output-shortcut-divider",
     "novaflow-particle-project-top-actions",
     "novaflow-spine-split-workspace-overlay",

@@ -12092,7 +12092,7 @@
         { label: '变换约束', icon: 'transform', run: () => newTransform([name]), disabled: !parent },
         { label: '路径约束', icon: 'path', run: () => newPathConstraint([name]), title: '这根骨骼沿路径走（点路径）；多根请 Ctrl 选' },
       ]),
-      btn('设置父级', () => setParent(name), { disabled: !parent, title: 'P' })))
+      btn('设置父级', () => setParent(name), { disabled: !parent, title: '设置父级：点了以后在画面或工程树里点一根骨骼，选中的对象挂到它下面（P）' })))
     if (state.skin !== 'default' && parent) {
       const sk = skinOf(state.skin)
       const inSkin = !!(sk && Array.isArray(sk.bones) && sk.bones.includes(name))
@@ -12175,7 +12175,7 @@
         { label: '边界框', icon: 'bounds', run: () => newBoundingBox(name), disabled: state.mode !== 'setup', title: '范围多边形：用于碰撞或命中检测，不裁切图片' },
         { label: '路径', icon: 'path', run: () => newPath(name), disabled: state.mode !== 'setup', title: '贝塞尔曲线：骨骼可以用路径约束沿着它走' },
       ]),
-      btn('设置父级', () => { state.sel = { kind: 'slot', name }; setParentForSelection() }, { title: 'P' })))
+      btn('设置父级', () => { state.sel = { kind: 'slot', name }; setParentForSelection() }, { title: '设置父级：点了以后在画面或工程树里点一根骨骼，插槽挂到它下面（P）' })))
     return out
   }
 
@@ -12303,7 +12303,7 @@
       !inPlaceholder && others ? btn('转为皮肤占位符', () => edit(`「${sel.name}」已转为皮肤 ${state.skin} 的占位符`,
         (j) => Ops.convertToPlaceholder(j, sel.slot, sel.name, state.skin),
         () => { state.sel = { kind: 'ph', name: sel.name, slot: sel.slot } }), { disabled: !hasPlaceholderTarget(), title: hasPlaceholderTarget() ? `只放进皮肤 ${state.skin}，其他皮肤之后各放自己的图` : '先选择目标非 default 皮肤' }) : null,
-      !inPlaceholder ? btn('设置父级', () => transferAtt(sel, true), { title: 'P：移到别的插槽' }) : null))
+      !inPlaceholder ? btn('设置父级', () => transferAtt(sel, true), { title: '设置父级：点了以后点另一个插槽，把附件移过去（P）；也可以在工程树里直接拖过去，拖时按住 Ctrl 或 Alt 是复制一份' }) : null))
     return out
   }
 
@@ -12366,7 +12366,7 @@
       : `选中后直接在画面里拖顶点（框选 / Ctrl 加选）= 改${word}形状；加减顶点用「编辑${word}」`))
     out.push(h('div', { class: 'btns g2' },
       btn('编辑' + word, () => (editing ? exitClipEdit() : enterClipEdit(sel)), { primary: editing, disabled: state.mode !== 'setup', title: '在画面里点 / 拖 / 删多边形的顶点' }),
-      btn('设置父级', () => transferAtt(sel, true), { title: 'P：移到别的插槽' })))
+      btn('设置父级', () => transferAtt(sel, true), { title: '设置父级：点了以后点另一个插槽，把附件移过去（P）；也可以在工程树里直接拖过去，拖时按住 Ctrl 或 Alt 是复制一份' })))
     return out
   }
 
@@ -12762,7 +12762,7 @@
         : `路径点：${points}。选中后直接在画面里拖点 / 手柄（框选 / Ctrl 加选）= 改路径形状；加减点、闭合用「编辑路径」`))
     out.push(h('div', { class: 'btns g2' },
       btn('编辑路径', () => (editing ? exitPathEdit() : enterPathEdit(sel)), { primary: editing, disabled: !setup, title: '在画面里点 / 拖 / 删路径点和手柄' }),
-      btn('设置父级', () => transferAtt(sel, true), { title: 'P：移到别的插槽' })))
+      btn('设置父级', () => transferAtt(sel, true), { title: '设置父级：点了以后点另一个插槽，把附件移过去（P）；也可以在工程树里直接拖过去，拖时按住 Ctrl 或 Alt 是复制一份' })))
     return out
   }
 

@@ -288,20 +288,20 @@
     const timelineCard = el(documentRef, 'div', 'nf-vm-timeline')
     const transport = el(documentRef, 'div', 'nf-ve-transport')
     transport.innerHTML = `
-      <button class="tb" data-act="start" title="回到开头">${TRANSPORT_ICONS.start}</button>
-      <button class="tb" data-act="prev" title="上一片段边缘">${TRANSPORT_ICONS.back}</button>
+      <button class="tb" data-act="start" title="回到开头（连按两下 A）">${TRANSPORT_ICONS.start}</button>
+      <button class="tb" data-act="prev" title="跳到上一个片段的边缘（后退 1 帧按 A）">${TRANSPORT_ICONS.back}</button>
       <button class="tb" data-act="play" title="播放 / 暂停（空格）">${TRANSPORT_ICONS.play}</button>
-      <button class="tb" data-act="next" title="下一片段边缘">${TRANSPORT_ICONS.fwd}</button>
-      <button class="tb" data-act="end" title="到结尾">${TRANSPORT_ICONS.end}</button>
-      <button class="tb" data-act="loop" title="循环" aria-pressed="false">${TRANSPORT_ICONS.loop}</button>
+      <button class="tb" data-act="next" title="跳到下一个片段的边缘（前进 1 帧按 D）">${TRANSPORT_ICONS.fwd}</button>
+      <button class="tb" data-act="end" title="跳到结尾（连按两下 D）">${TRANSPORT_ICONS.end}</button>
+      <button class="tb" data-act="loop" title="循环播放：开着时播到结尾自动从头再放" aria-pressed="false">${TRANSPORT_ICONS.loop}</button>
       <span class="time">0.0 / 0.0</span>
       <span class="sep"></span>
       <button class="nf-ve-btn" data-act="split" title="在播放头处分割片段（S）">分割</button>
-      <button class="nf-ve-btn" data-act="copy" title="复制选中片段到播放头（Ctrl+C / Ctrl+V）">复制</button>
-      <button class="nf-ve-btn" data-act="del" title="删除选中片段（Delete）">删除</button>
+      <button class="nf-ve-btn" data-act="copy" title="把选中片段复制一份放到播放头处（也可 Ctrl+C 复制、Ctrl+V 粘贴；Ctrl+A 全选）">复制</button>
+      <button class="nf-ve-btn" data-act="del" title="删除选中片段（Delete；撤销 Ctrl+Z，重做 Ctrl+Shift+Z）">删除</button>
       <button class="nf-ve-btn" data-act="detach" title="把选中视频片段的声音拆到音频轨，视频片段变为无声" disabled>分离音轨</button>
-      <label class="check"><input type="checkbox" data-act="snap" checked> 吸附</label>
-      <div class="zoom">缩放 <input type="range" class="nf-ve-range" data-act="zoom" min="6" max="400" step="1" value="40"></div>`
+      <label class="check" title="吸附：拖动片段时自动贴齐播放头和其它片段的边缘"><input type="checkbox" data-act="snap" checked> 吸附</label>
+      <div class="zoom" title="时间轴缩放（也可在时间轴上 Ctrl+滚轮）">缩放 <input type="range" class="nf-ve-range" data-act="zoom" min="6" max="400" step="1" value="40"></div>`
     timelineCard.title = '快捷键：Shift+画板拖动 锁定水平/垂直 · 方向键 移动 1 像素（Shift 加速至 10 像素） · 空格 播放/暂停 · S 分割 · A / D 上一帧 / 下一帧（连按两下到开头 / 结尾） · Delete 删除 ·Ctrl+C / Ctrl+V 复制粘贴 · Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做 · Ctrl+A 全选 · Ctrl/Shift 点选多选 · 空白处拖动框选 · Ctrl+滚轮 缩放时间轴'
     const splitGrip = el(documentRef, 'div', 'nf-ve-split')
     splitGrip.setAttribute('role', 'separator'); splitGrip.setAttribute('aria-orientation', 'horizontal')
@@ -341,12 +341,12 @@
           <div class="nf-ve-line" style="grid-template-columns:var(--nf-ve-cols)"><label>长度</label><span></span><span class="readout nf-ve-num" id="ve-clip-timing" title="片段长度（秒）"></span><span id="ve-clip-length-row" hidden><input type="number" id="ve-clip-length" min="0.1" step="0.5" title="图片长度（秒）"></span></div>
           <div class="nf-ve-line" style="grid-template-columns:var(--nf-ve-cols)"><label>淡入</label><input type="range" class="nf-ve-range" id="ve-fadein" min="0" max="30" step="0.1" value="0"><input type="number" id="ve-fadein-value" min="0" max="30" step="0.1" title="淡入 秒"></div>
           <div class="nf-ve-line" style="grid-template-columns:var(--nf-ve-cols)"><label>淡出</label><input type="range" class="nf-ve-range" id="ve-fadeout" min="0" max="30" step="0.1" value="0"><input type="number" id="ve-fadeout-value" min="0" max="30" step="0.1" title="淡出 秒"></div>
-          <div class="nf-ve-btns"><button class="nf-ve-btn wide" id="ve-mask-edit">蒙版编辑</button></div>
+          <div class="nf-ve-btns"><button class="nf-ve-btn wide" id="ve-mask-edit" title="蒙版编辑：在画面上涂抹，擦掉或修复选中视频片段的一部分（E 擦除，R 修复，[ ] 调笔刷，Enter 应用，Esc 放弃）">蒙版编辑</button></div>
           <div class="nf-ve-mask" id="ve-mask-box" hidden>
-            <div class="nf-ve-mode" data-novaflow-source-layout="1"><button type="button" id="ve-mask-erase" aria-pressed="true" data-novaflow-source-layout="1" style="font-weight:500!important">擦除</button><button type="button" id="ve-mask-restore" aria-pressed="false" data-novaflow-source-layout="1" style="font-weight:500!important">修复</button></div>
-            <div class="nf-ve-line" style="grid-template-columns:var(--nf-ve-cols)"><label title="Shift+点击 从上一笔终点连直线 · Shift+拖动 锁成水平/垂直/45度直线">笔刷</label><input type="range" class="nf-ve-range" id="ve-mask-brush-range" min="1" max="300" step="1" value="22"><input type="number" id="ve-mask-brush" min="1" max="300" step="1" value="22"></div>
-            <div class="nf-ve-line" style="grid-template-columns:var(--nf-ve-cols)"><label>羽化</label><input type="range" class="nf-ve-range" id="ve-mask-feather-range" min="0" max="300" step="1" value="0"><input type="number" id="ve-mask-feather" min="0" max="300" step="1" value="0"></div>
-            <div class="nf-ve-btns"><button class="nf-ve-btn" id="ve-mask-undo">撤销</button><button class="nf-ve-btn" id="ve-mask-clear">清除</button></div>
+            <div class="nf-ve-mode" data-novaflow-source-layout="1"><button type="button" id="ve-mask-erase" title="擦除：涂到的地方变透明（E）" aria-pressed="true" data-novaflow-source-layout="1" style="font-weight:500!important">擦除</button><button type="button" id="ve-mask-restore" title="修复：把擦掉的地方涂回来（R）" aria-pressed="false" data-novaflow-source-layout="1" style="font-weight:500!important">修复</button></div>
+            <div class="nf-ve-line" style="grid-template-columns:var(--nf-ve-cols)"><label title="笔刷大小（[ 缩小，] 放大）· Shift+点击 从上一笔终点连直线 · Shift+拖动 锁成水平/垂直/45度直线">笔刷</label><input type="range" class="nf-ve-range" id="ve-mask-brush-range" min="1" max="300" step="1" value="22"><input type="number" id="ve-mask-brush" min="1" max="300" step="1" value="22"></div>
+            <div class="nf-ve-line" style="grid-template-columns:var(--nf-ve-cols)"><label title="边缘羽化：数值越大边缘越柔（; 减小，' 增大）">羽化</label><input type="range" class="nf-ve-range" id="ve-mask-feather-range" min="0" max="300" step="1" value="0"><input type="number" id="ve-mask-feather" min="0" max="300" step="1" value="0"></div>
+            <div class="nf-ve-btns"><button class="nf-ve-btn" id="ve-mask-undo" title="撤销上一笔（Ctrl+Z）">撤销</button><button class="nf-ve-btn" id="ve-mask-clear" title="清除这个片段的全部蒙版，画面恢复完整">清除</button></div>
             <div class="nf-ve-btns"><button class="nf-ve-btn primary" id="ve-mask-ok" title="确定（Enter）">确定</button><button class="nf-ve-btn" id="ve-mask-cancel" title="取消（Esc）">取消</button></div>
           </div>
         </div>
@@ -716,7 +716,7 @@
       $('ve-mask-edit').hidden = !clip.transform
       $('ve-mask-edit').textContent = maskEdit ? '应用蒙版' : clip.mask && clip.maskRevision > 0 ? '蒙版（已有）' : '蒙版编辑'
       $('ve-mask-edit').classList.toggle('primary', Boolean(maskEdit))
-      $('ve-mask-edit').title = maskEdit ? '应用蒙版（Enter）；不要这次的改动点工具条上的「退出」' : ''
+      $('ve-mask-edit').title = maskEdit ? '应用蒙版（Enter）；不要这次的改动点工具条上的「退出」（Esc）' : '蒙版编辑：在画面上涂抹，擦掉或修复选中视频片段的一部分（E 擦除，R 修复，[ ] 调笔刷，Enter 应用，Esc 放弃）'
     }
     $('ve-clip-name').addEventListener('change', () => { const c = editor.selectedClip(); if (c) { c.name = $('ve-clip-name').value.trim() || c.name; editor.commitEdit() } })
     const applyScale = (pct) => { const c = editor.selectedClip(); if (c) { editor.setTransform(c.id, { scale: Math.max(5, finite(pct, 100)) / 100 }); preview.draw(); syncClipBox() } }
