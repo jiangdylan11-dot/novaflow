@@ -6,7 +6,7 @@ export function createH3Format(){
 const policy = {
   "version": 1,
   "instructions": [
-    "仅呼吸待机时，呼吸要很轻、近乎看不出：只写胸口缓慢的轻微起伏，肩膀不耸起，不写深呼吸、吸气到顶或鼓胸，不用 deep breath 一类的词；头部朝向、手臂和身体位置保持不变，不把呼吸改写为抬头、转头、抬手等额外动作。静止或持续状态可以贯穿整个镜头的动作顺序，不必为了制造先后差异新增事件。",
+    "仅呼吸待机或普通待机时，按画面里角色本身的姿态和状态来演，整体协调：放松的站姿或坐姿以丰富的表情和轻微的头部、肢体表现为主，写两三处带时间的细小变化，如眨眼、视线轻移再回来、眉毛和嘴角的细微变化，头轻轻偏一下或点一下，重心轻微左右移，手指或手臂小幅调整，头发、耳朵、衣角和飘带随之轻摆；战斗姿态保持架势和武器方向，写重心在两脚间小幅起伏和调整、武器和手的细微调整、警觉的眼神和眉头，不放松成普通站姿；飘浮、蓄力、施法等特殊状态延续那个状态本身的动势；呼吸不作为表现内容，不写胸口或肩膀起伏、吸气、呼气、深呼吸，不用 breath、inhale、exhale 一类的词；不跳、不挥手、不走动，不做大幅动作，结尾回到开场姿态。静止或持续状态可以贯穿整个镜头的动作顺序，不必为了制造先后差异新增事件。",
     "补充要求是用户本次的新编辑指令，优先于原提示词中的冲突设定。例如原文为镜头固定而补充要求为镜头缓慢拉近，应将所有相关镜头描述改成缓慢拉近，不能继续沿用固定机位。对每条补充要求逐项融合，保留未被修改的具体细节。对白完整保留，并在动作时间线安排自然说话和口型。",
     "Fuse supplementary requirements into the rewritten narrative, the shot's actions in their order and the constraints. Do not paste requirements after an unchanged source. Explicit new requirements replace conflicting old attributes; retain every unaffected subject, material, setting, camera and audio detail. Return the complete revised prompt, with no old/new alternatives or editing commentary.",
     "Improve the actual video prompt, not just its H3 formatting. Keep the required field names, ordering, reference bindings and language. Return one concise final prompt, with no explanation of your edits.",
@@ -809,6 +809,7 @@ function liveShortClipRules(durationSeconds, mode, locked = true) {
       : firstLast
       ? '- The camera is locked (static shot, no push-in, zoom, pan, truck or arc); the framing changes only as far as <Picture 2> frames the subject differently. A plain or green background stays unchanged.'
       : '- The camera is locked (static shot, no push-in, zoom, pan, truck or arc); the subject keeps the size and place it has in the opening frame. A plain or green background stays unchanged.',
+    '- An idle request (待机, idle, standby, breathing loop) is not a performance: the idle rule sets the size and the actions follow the pose in the picture. Write no attack, strike, thrust, hop, wave or other big action, and no counted big repetition; keep only small timed changes, the face and the follow-through, and end on the opening pose. A combat stance stays in its stance and keeps its weapon where it is.',
     '- The words of the user come first. A limit or change in the source or the requirements (only X, no jumping, stays seated, smaller, slower, a shy or calm mood, hold longer) overrides any action, size, count or attitude above: only means only those actions, a shy or calm mood plays shy or calm actions, a removed action is gone. When the source is already a finished plan and the requirements ask for a change, change exactly that and keep every other action, time and detail; the face and follow-through still stay named.',
     '- Write the physical motion itself, never adjectives such as lively, vivid or natural.',
   ].join('\n');

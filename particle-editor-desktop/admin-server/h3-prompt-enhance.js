@@ -2,7 +2,7 @@
 // conservative and do not claim to measure visual generation quality.
 const policy = require('../prompt_assistant/h3_prompt_enhance_policy.json');
 const instruction = policy.instructions.join('\n');
-// The breathing-idle sentence freezes head, arms and body: send it only when the user's own words ask for idle breathing (the rest of its item stays).
+// The idle sentence (small face/head/limb changes that follow the pose, no breathing show): send it only when the user's own words ask for an idle (the rest of its item stays).
 const instructionFor = (intentText = '') => /待机|呼吸|\bidle\b|\bbreath(?:e[sd]?|ing)?\b/i.test(String(intentText)) ? instruction : policy.instructions.map(item => item.replace(/^仅呼吸待机[^。]*。/, '')).filter(Boolean).join('\n');
 function narrative(value) {
   let text = String(value || '');
@@ -741,6 +741,7 @@ function liveShortClipRules(durationSeconds, mode, locked = true) {
       : firstLast
       ? '- The camera is locked (static shot, no push-in, zoom, pan, truck or arc); the framing changes only as far as <Picture 2> frames the subject differently. A plain or green background stays unchanged.'
       : '- The camera is locked (static shot, no push-in, zoom, pan, truck or arc); the subject keeps the size and place it has in the opening frame. A plain or green background stays unchanged.',
+    '- An idle request (待机, idle, standby, breathing loop) is not a performance: the idle rule sets the size and the actions follow the pose in the picture. Write no attack, strike, thrust, hop, wave or other big action, and no counted big repetition; keep only small timed changes, the face and the follow-through, and end on the opening pose. A combat stance stays in its stance and keeps its weapon where it is.',
     '- The words of the user come first. A limit or change in the source or the requirements (only X, no jumping, stays seated, smaller, slower, a shy or calm mood, hold longer) overrides any action, size, count or attitude above: only means only those actions, a shy or calm mood plays shy or calm actions, a removed action is gone. When the source is already a finished plan and the requirements ask for a change, change exactly that and keep every other action, time and detail; the face and follow-through still stay named.',
     '- Write the physical motion itself, never adjectives such as lively, vivid or natural.',
   ].join('\n');

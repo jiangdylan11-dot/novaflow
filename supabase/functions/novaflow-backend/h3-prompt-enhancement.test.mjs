@@ -286,7 +286,7 @@ test('a 多参 display repair keeps the reference literals, and five sections ge
 });
 
 test('the idle-breathing rule reaches Grok only when the user\'s own words ask for idle breathing', () => {
-  const idleRule = /^仅呼吸待机时[^。]*。/.exec(edge.instruction)[0];
+  const idleRule = /^仅呼吸待机或普通待机时[^。]*。/.exec(edge.instruction)[0];
   // The renderer sends the whole policy ahead of the source prompt; only the source and the requirement after it count.
   const rest = baseRequest('first_last', '<Picture 1> 中坐在台阶上的女神闭目养神，晚风轻拂长发，画面最终停在 <Picture 2>', ['H3 response format: bilingual-v1']);
   assert.ok(!systemText(rest).includes(idleRule));
