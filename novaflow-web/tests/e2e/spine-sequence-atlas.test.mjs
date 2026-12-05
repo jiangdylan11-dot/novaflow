@@ -393,3 +393,19 @@ test('预乘 is on by default; an explicit false still packs straight pages', ()
   assert.equal(pack.normalizeSettings({}).premultiplyAlpha, true);
   assert.equal(pack.normalizeSettings({ premultiplyAlpha: false }).premultiplyAlpha, false);
 });
+
+test('单独图集: picked pictures get their own full-size PNG page next to the scaled and JPG pages, listed as rawPages', async () => {
+  const pic = (name, format) => [frame(40, 40, 20, 20, [200, 100, 50, 128]), 40, 40, name, { format }];
+  const pictures = [pic('n1', null), pic('g1', 'jpg'), pic('r1', 'raw'), pic('r2', 'raw')];
+  const json = { skeleton: { spine: '4.2.19' }, bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root', attachment: 'n1' }],
+    skins: [{ name: 'default', attachments: { s: Object.fromEntries(pictures.map(([, , , n]) => [n, { width: 40, height: 40 }])) } }], animations: {} };
+  const encodeJpeg = async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const { files, result } = await output({ baseName: 'r', version: '4.2', packed: true, json, encodeJpeg, keepAttachmentSize: true, settings: { maxWidth: 256, maxHeight: 256, dedupe: false, trim: false, scale: 50 } }, pictures);
+  assert.deepEqual([...files.keys()].filter((n) => /\.(png|jpg)$/.test(n)), ['r.png', 'r_2.jpg', 'r_3.png']);
+  assert.deepEqual(result.rawPages, ['r_3.png']);
+  const atlas = String(files.get('r.atlas'));
+  const block = atlas.slice(atlas.indexOf('r_3.png'));
+  assert.match(block, /r1\n {2}rotate: false\n {2}xy: \d+, \d+\n {2}size: 40, 40/);
+  assert.match(atlas.slice(0, atlas.indexOf('r_2.jpg')), /n1\n {2}rotate: false\n {2}xy: \d+, \d+\n {2}size: 20, 20/);
+  assert.equal(png(files.get('r_3.png')).width >= 80, true);
+});

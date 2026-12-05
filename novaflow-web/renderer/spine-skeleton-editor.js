@@ -4643,8 +4643,12 @@
     // blendJpg false = one page format only (user 2026-12-01); jpgPictures = pictures the user added (a square,
     // fully opaque background), on the JPG pages too.
     const jpg = opts.packed && opts.blendPages !== false && opts.blendJpg !== false ? new Set([...additiveOnlyImages(edited, stash), ...(opts.jpgPictures || [])]) : new Set()
-    for (const it of items) it.format = jpg.has(it.name) ? 'jpg' : null
-    items.sort((a, b) => (a.format ? 1 : 0) - (b.format ? 1 : 0))
+    // 单独图集 (user 2026-12-05): the pictures the user picked go on their own pages, full size and lossless
+    // (PNG; lossless WEBP in WEBP mode) - a few pictures break under compression. Before 叠加's JPG.
+    const raw = opts.packed && opts.blendPages !== false ? new Set(opts.rawPictures || []) : new Set()
+    for (const it of items) it.format = raw.has(it.name) ? 'raw' : jpg.has(it.name) ? 'jpg' : null
+    const pageOrder = { jpg: 1, raw: 2 }
+    items.sort((a, b) => (pageOrder[a.format] || 0) - (pageOrder[b.format] || 0))
     for (const it of items) {
       await imageCache.checkpoint()
       const img = await imageRgba(it.name, it.file, source, imageCache)
@@ -4657,31 +4661,35 @@
       for (const [name, dataUrl] of source.audio) await write(`${audioRoot}/${name}`, new Uint8Array(await (await fetch(dataUrl)).arrayBuffer()))
     }
     const out = await writer.finish(json)
-    if (webp) await writeWebpPages(held, write, opts.signal)
-    return { ...out, skel, images: items.length - missing.length, jpgImages: items.filter((i) => i.format && !missing.includes(i.name)).length, missing }
+    if (webp) await writeWebpPages(held, write, opts.signal, new Set(out.rawPages || []))
+    return { ...out, skel, images: items.length - missing.length, jpgImages: items.filter((i) => i.format === 'jpg' && !missing.includes(i.name)).length, rawImages: items.filter((i) => i.format === 'raw' && !missing.includes(i.name)).length, missing }
     } finally { imageCache.dispose(); writer.dispose() }
   }
 
   /** The held PNG pages + atlas, converted the way SPINE 图集转换 does it (PMA lossy WebP, margin read back), then written. */
-  async function writeWebpPages(held, write, signal) {
+  async function writeWebpPages(held, write, signal, rawPages = new Set()) {
     const host = [window.parent, window].find((w) => { try { return w && w.electronAPI && typeof w.electronAPI.convertSpineAtlasWebp === 'function' } catch { return false } })
     if (!host) throw new Error('WEBP 图集转换没有加载，请改用 PNG 或刷新页面')
     const text = async (d) => (typeof d === 'string' ? d : new TextDecoder().decode(d))
     const atlasName = [...held.keys()].find((n) => /\.atlas$/i.test(n))
     const pngs = [...held.keys()].filter((n) => /\.png$/i.test(n))
     if (!atlasName) throw new Error('导出图集缺少 atlas')
-    let atlas = { fileName: atlasName, text: await text(held.get(atlasName)) }, images = []
-    if (pngs.length) {
-      // the same preset and default 压缩强度 (80) as 工具 → SPINE 图集转换
-      const strength = 80
+    let atlas = { fileName: atlasName, text: await text(held.get(atlasName)) }
+    const images = []
+    // two passes on the same atlas: the compressed pages, then 单独图集's pages lossless (exact pixels, read back)
+    const convert = async (names, options) => {
+      if (!names.length) return
       const r = await host.electronAPI.convertSpineAtlasWebp({ atlases: [atlas],
-        images: pngs.map((n) => ({ fileName: n, bytes: held.get(n) instanceof Uint8Array ? held.get(n) : new Uint8Array(held.get(n)), outputFormat: 'webp', alphaMode: 'pma' })),
-        options: { preset: 'compact', strength }, shouldStop: () => !!signal?.aborted, onProgress: () => {} })
+        images: names.map((n) => ({ fileName: n, bytes: held.get(n) instanceof Uint8Array ? held.get(n) : new Uint8Array(held.get(n)), outputFormat: 'webp', alphaMode: 'pma' })),
+        options, shouldStop: () => !!signal?.aborted, onProgress: () => {} })
       if (signal?.aborted || r?.stopped) throw new DOMException('Export cancelled', 'AbortError')
       if (!r || !r.ok) throw new Error('WEBP 图集转换失败：' + (r && r.error || '没有结果'))
       atlas = { fileName: atlasName, text: r.atlas.text }
-      images = r.images.map((im) => [im.fileName, im.bytes instanceof Uint8Array ? im.bytes : new Uint8Array(im.bytes)])
+      for (const im of r.images) images.push([im.fileName, im.bytes instanceof Uint8Array ? im.bytes : new Uint8Array(im.bytes)])
     }
+    // the same preset and default 压缩强度 (80) as 工具 → SPINE 图集转换
+    await convert(pngs.filter((n) => !rawPages.has(n)), { preset: 'compact', strength: 80 })
+    await convert(pngs.filter((n) => rawPages.has(n)), { lossless: true })
     for (const [name, bytes] of images) await write(name, bytes)
     await write(atlas.fileName, atlas.text)
   }
@@ -4766,7 +4774,7 @@
       const prefix = plans.length > 1 ? plan.name + '/' : ''
       // 先在内存里做完，缺图就整套不写，不在文件夹里留下半截工程
       const files = []
-      const r = await exportProject({ ...options, project: plan.entries[0].src, name: plan.name, exactBaseName: true, jpgPictures: options.jpgPick?.[plan.entries[0].name] || [],
+      const r = await exportProject({ ...options, project: plan.entries[0].src, name: plan.name, exactBaseName: true, jpgPictures: options.jpgPick?.[plan.entries[0].name] || [], rawPictures: options.rawPick?.[plan.entries[0].name] || [],
         packed: options.packed !== false, settings: options.settings || atlasSettings() }, (name, bytes) => { files.push([prefix + name, bytes]) })
       if (r.missing.length) throw new Error(`${plan.name} 缺少图片：${r.missing.join('、')}`)
       for (const [name, bytes] of files) await write(name, bytes)
@@ -16371,14 +16379,16 @@
     saveProjectFile: (opts) => saveProjectFileNow(opts),
     projectCount: () => projects.length,
     openAtlasSettings: () => openAtlasSettings(),
-    /** atts: the pictures the attachments use; jpg: those that go on black-backed JPG pages (叠加-only + the user's picks) */
+    /** atts: the pictures the attachments use; jpg: those that go on black-backed JPG pages (叠加-only + the user's picks); raw: 单独图集's (they win over JPG) */
     packCounts: async (opts = {}) => {
       const SV = window.NovaFlowSpineVersion
       const counts = selectedProjectEntries().map((entry) => {
-        const names = exportImageNames(entry.src.json), jpg = new Set([...additiveOnlyImages(entry.src.json, SV && entry.src.json[SV.STASH]), ...((opts.jpgPick || {})[entry.name] || [])].filter((n) => names.includes(n)))
-        return { atts: names.length, jpg: opts.blendJpg === false ? 0 : jpg.size }
+        const names = exportImageNames(entry.src.json)
+        const raw = new Set(((opts.rawPick || {})[entry.name] || []).filter((n) => names.includes(n)))
+        const jpg = new Set([...additiveOnlyImages(entry.src.json, SV && entry.src.json[SV.STASH]), ...((opts.jpgPick || {})[entry.name] || [])].filter((n) => names.includes(n) && !raw.has(n)))
+        return { atts: names.length, jpg: opts.blendJpg === false ? 0 : jpg.size, raw: raw.size }
       })
-      return counts.reduce((sum, c) => ({ atts: sum.atts + c.atts, jpg: sum.jpg + c.jpg }), { atts: 0, jpg: 0 })
+      return counts.reduce((sum, c) => ({ atts: sum.atts + c.atts, jpg: sum.jpg + c.jpg, raw: sum.raw + c.raw }), { atts: 0, jpg: 0, raw: 0 })
     },
     /** 添加指定图: per ticked project, its pictures with whether 叠加 already takes them and whether they are fully opaque */
     jpgCandidates: async () => {

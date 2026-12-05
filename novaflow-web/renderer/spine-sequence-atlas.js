@@ -449,7 +449,7 @@
     const frames = [], pages = [], names = new Set(), seen = new Map(), counters = new Map(), thumbs = [];
     let pixels = null, free = [], regions = [], usedWidth = 0, usedHeight = 0, finished = false, disposed = false, busy = false, previous = null;
     // group: Spine's folder packing - pictures of one folder share pages, a new folder starts a new page
-    let group = null, pageJpg = false;
+    let group = null, pageJpg = false, pageRaw = false;
     const checkpoint = createCooperator(options.signal, () => disposed);
     // Unique frames are numbered consecutively per name prefix so native Sequences stay contiguous after duplicates drop out.
     function describe(name, rgba, width, height, sourceWidth, sourceHeight) {
@@ -477,13 +477,13 @@
       const rgba = new Uint8Array(usedWidth * usedHeight * 4);
       for (let y = 0; y < usedHeight; y++) { if ((y & 15) === 0) await checkpoint(); rgba.set(pixels.subarray(y * settings.maxWidth * 4, (y * settings.maxWidth + usedWidth) * 4), y * usedWidth * 4); }
       // pageFormat 'webp': smaller pages for game runtimes (Spine's own editor cannot open them); needs a canvas
-      const webp = !pageJpg && options.pageFormat === 'webp' && !settings.premultiplyAlpha;
+      const webp = !pageJpg && !pageRaw && options.pageFormat === 'webp' && !settings.premultiplyAlpha;
       const fileName = `${baseName}${pages.length ? '_' + (pages.length + 1) : ''}.${pageJpg ? 'jpg' : webp ? 'webp' : 'png'}`;
       const png = pageJpg ? await (options.encodeJpeg || encodeJpeg)(rgba, usedWidth, usedHeight, options.jpegQuality || JPEG_QUALITY, checkpoint)
         : webp ? await encodeWebp(rgba, usedWidth, usedHeight, options.pageQuality) : await encodePng(rgba, usedWidth, usedHeight, settings.premultiplyAlpha, checkpoint);
       await checkpoint();
       await options.write(fileName, png);
-      pages.push({ fileName, width: usedWidth, height: usedHeight, regions, ...(pageJpg ? { format: 'jpg' } : {}) });
+      pages.push({ fileName, width: usedWidth, height: usedHeight, regions, ...(pageJpg ? { format: 'jpg' } : pageRaw ? { format: 'raw' } : {}) });
       pixels = null; free = []; regions = []; usedWidth = usedHeight = 0;
     }
     function newPage() {
@@ -493,6 +493,8 @@
     // keepWhitespace: images drawn by meshes keep their full size. A mesh's UVs span the whole
     // original picture, so a trimmed region would make the viewer sample neighbouring atlas pictures.
     // format 'jpg': the picture goes on black-backed JPG pages (叠加 slots' pictures), never sharing a page with PNG ones.
+    // format 'raw' (单独图集, user 2026-12-05): its own PNG pages at full size - not scaled by 打包设置, and the export
+    // keeps them lossless (no JPG, no lossy WEBP) - for the few pictures that break under compression.
     async function addRgba(rgba, width, height, name = frameName(baseName, frames.length), { keepWhitespace = false, group: pictureGroup = null, format = null } = {}) {
       if (busy) throw new Error('Atlas writer is already processing an image');
       busy = true;
@@ -502,7 +504,7 @@
       if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || rgba.length !== width * height * 4) throw new Error('序列帧像素尺寸无效');
       if (names.has(name)) throw new Error('序列帧名称重复：' + name);
       const sourceWidth = width, sourceHeight = height;
-      if (packed && settings.scale < 100) ({ rgba, width, height } = await resampleResponsive(rgba, width, height, settings.scale, checkpoint));
+      if (packed && settings.scale < 100 && format !== 'raw') ({ rgba, width, height } = await resampleResponsive(rgba, width, height, settings.scale, checkpoint));
       const frame = describe(name, rgba, width, height, sourceWidth, sourceHeight);
       const bounds = packed && !keepWhitespace ? await trimBoundsResponsive(rgba, width, height, settings, checkpoint) : { x: 0, y: 0, width, height, blank: false };
       if (!frame.unique) {
@@ -514,8 +516,8 @@
       } else {
         const paddedWidth = bounds.width + px * 2, paddedHeight = bounds.height + py * 2;
         if (paddedWidth > settings.maxWidth || paddedHeight > settings.maxHeight) throw new Error(`图片「${name}」需要 ${paddedWidth}×${paddedHeight}（含间距），超出图集尺寸 ${settings.maxWidth}×${settings.maxHeight}，请增大图集或减小导出缩放`);
-        const jpg = format === 'jpg', pageGroup = jpg ? `jpg|${pictureGroup ?? ''}` : pictureGroup;
-        if (pageGroup !== group) { await flush(); group = pageGroup; pageJpg = jpg; }
+        const jpg = format === 'jpg', raw = format === 'raw', pageGroup = jpg ? `jpg|${pictureGroup ?? ''}` : raw ? `raw|${pictureGroup ?? ''}` : pictureGroup;
+        if (pageGroup !== group) { await flush(); group = pageGroup; pageJpg = jpg; pageRaw = raw; }
         if (!pixels) newPage();
         let placement = await placeResponsive(free, paddedWidth, paddedHeight, checkpoint);
         if (!placement) { await flush(); newPage(); placement = await placeResponsive(free, paddedWidth, paddedHeight, checkpoint); }
@@ -579,7 +581,7 @@
       } else { const encoded = JSON.stringify(skeleton); await checkpoint(); await options.write(`${baseName}.json`, encoded); }
       await checkpoint();
       finished = true;
-      return { frames: frames.length, regions: frames.filter(frame => frame.unique).length, pages: pages.length, packed, baseName };
+      return { frames: frames.length, regions: frames.filter(frame => frame.unique).length, pages: pages.length, packed, baseName, rawPages: pages.filter(page => page.format === 'raw').map(page => page.fileName) };
       } catch (error) {
         if (error?.name === 'AbortError') { disposed = true; finished = true; pixels = null; free = []; regions = []; previous = null; }
         throw error;
