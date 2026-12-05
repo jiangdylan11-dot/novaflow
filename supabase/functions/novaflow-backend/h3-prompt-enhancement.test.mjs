@@ -711,7 +711,7 @@ test('every character clip acts in timed beats with the face and follow-through 
   }
   // A still-camera wording is no camera request.
   assert.match(systemText(optimize('image_video', '小羊拜年，镜头固定', 2, [frame('<Picture 1>')])), /The camera is locked/);
-  assert.match(edge.liveShortClipRules(2, 'image_video'), /3 timed beats[\s\S]*by 1\.5 seconds[\s\S]*last 0\.5 seconds/);
-  assert.match(edge.liveShortClipRules(5, 'image_video'), /every requested action[\s\S]*last 0\.6 seconds/);
-  assert.match(edge.liveShortClipRules(2, 'first_last'), /lands on the pose and expression of the final frame <Picture 2>/);
+  assert.match(edge.liveShortClipRules(2, 'image_video'), /attitude[\s\S]*2 distinct, big, readable actions[\s\S]*whole body[\s\S]*how many times[\s\S]*last 0\.4 seconds/);
+  assert.match(edge.liveShortClipRules(5, 'image_video'), /4 distinct, big, readable actions[\s\S]*a new action about every 0\.7 to 1 second[\s\S]*last 0\.6 seconds/);
+  assert.match(edge.liveShortClipRules(2, 'first_last'), /settle lands on the pose and expression of the final frame <Picture 2>/);
 });

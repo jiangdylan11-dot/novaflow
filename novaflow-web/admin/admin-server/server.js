@@ -4867,7 +4867,7 @@ const MINIMAX_H3_FRAME_NOTES = {
 };
 // A character clip (h3PromptEnhance.liveShortClip) plans its timed beats in the note; with no camera request it keeps the camera locked.
 const MINIMAX_H3_LIVELY_FRAME_NOTE_FREE = MINIMAX_H3_FRAME_NOTES.image_video[1]
-  .replace("Then each requested action in order", "Then the timed beats (anticipation, main action, overshoot and settle), each with its time, its face change and its follow-through, covering each requested action");
+  .replace("Then each requested action in order", "Then the performance: the wind-up and each distinct big whole-body action with its time, its face change and its follow-through, covering each requested action");
 const MINIMAX_H3_LIVELY_FRAME_NOTE = MINIMAX_H3_LIVELY_FRAME_NOTE_FREE
   .replace("otherwise the move that follows the main action (a push-in toward a changing face, a truck beside a walk, an arc around a turn), even when everything already fits the frame.", "otherwise a locked static camera (no push-in, zoom, pan, truck or arc): the subject keeps the size and place it has in <Picture 1>.");
 function miniMaxH3FrameNoteSchema(schema, mode, framed, lively = false, locked = true) {
