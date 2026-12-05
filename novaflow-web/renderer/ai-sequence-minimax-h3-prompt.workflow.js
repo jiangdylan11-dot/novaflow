@@ -689,11 +689,15 @@
     if (protocol.mode === 'multi_reference') {
       return buildLegacyInstructions(protocol, compiledPrompt).replace('Source prompt:', policy + '\n' + format.referenceInstruction + '\nH3 response format: bilingual-v1\nSource prompt:')
     }
+    // A text/image-to-video clip of at most 3 seconds with no camera, cut or transition request acts in timed beats with a locked camera.
+    const lively = typeof format.liveShortClip === 'function' && format.liveShortClip({ mode: protocol.mode, durationSeconds: protocol.durationSeconds, intent })
     // Base modes answer in the official three fields: a bilingual pair (Grok) or Chinese fields (local).
     const lines = [
+      ...(lively ? [format.liveShortClipRules(protocol.durationSeconds)] : []),
       policy,
-      format.baseInstruction,
+      lively ? format.liveBaseInstruction : format.baseInstruction,
       format.baseResultInstruction,
+      ...(lively ? [format.liveShortClipReminder] : []),
       'H3 response format: bilingual-v1',
       `Protocol: ${protocol.protocolName}; duration: ${protocol.durationSeconds.toFixed(2)} seconds.`,
       resourceLabels(protocol.references),
