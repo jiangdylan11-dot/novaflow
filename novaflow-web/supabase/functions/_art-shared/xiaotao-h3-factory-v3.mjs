@@ -7,7 +7,7 @@ export function createH3Format(){
 const policy = {
   "version": 1,
   "instructions": [
-    "仅呼吸待机时，只细化胸肩随呼吸的微幅起伏与回落；头部朝向、手臂和身体位置保持不变，不把呼吸改写为抬头、转头、抬手等额外动作。静止或持续状态可以贯穿整个镜头的动作顺序，不必为了制造先后差异新增事件。",
+    "仅呼吸待机时，呼吸要很轻、近乎看不出：只写胸口缓慢的轻微起伏，肩膀不耸起，不写深呼吸、吸气到顶或鼓胸，不用 deep breath 一类的词；头部朝向、手臂和身体位置保持不变，不把呼吸改写为抬头、转头、抬手等额外动作。静止或持续状态可以贯穿整个镜头的动作顺序，不必为了制造先后差异新增事件。",
     "补充要求是用户本次的新编辑指令，优先于原提示词中的冲突设定。例如原文为镜头固定而补充要求为镜头缓慢拉近，应将所有相关镜头描述改成缓慢拉近，不能继续沿用固定机位。对每条补充要求逐项融合，保留未被修改的具体细节。对白完整保留，并在动作时间线安排自然说话和口型。",
     "Fuse supplementary requirements into the rewritten narrative, the shot's actions in their order and the constraints. Do not paste requirements after an unchanged source. Explicit new requirements replace conflicting old attributes; retain every unaffected subject, material, setting, camera and audio detail. Return the complete revised prompt, with no old/new alternatives or editing commentary.",
     "Improve the actual video prompt, not just its H3 formatting. Keep the required field names, ordering, reference bindings and language. Return one concise final prompt, with no explanation of your edits.",
