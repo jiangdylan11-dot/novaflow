@@ -708,34 +708,32 @@ const baseFieldNotes = {
 };
 const baseFieldSchema = language => ({type:'object', additionalProperties:false, properties:Object.fromEntries(baseFields.map((k, i) => [k, {type:'string', minLength:1, description:language === 'zh' ? baseFieldNotes.zh : baseFieldNotes.en[i]}])), required:baseFields});
 const baseResultSchema = {type:'object', additionalProperties:false, properties:{modelPrompt:baseFieldSchema('en'), displayPrompt:baseFieldSchema('zh')}, required:['modelPrompt','displayPrompt']};
-// Short character animation (Dylan 2026-12-05): a 文生/图生 clip of at most 3 seconds whose words ask for no camera move, cut or
-// transition acts in timed beats with a locked camera, instead of an idle opening, one action and a push-in. A camera, cut or
-// transition request (运镜, 切镜, 转场, push in...) keeps the ordinary rules, whatever the length.
+// Short character animation (Dylan 2026-12-05): a 文生/图生/首尾帧/多参 clip of at most 3 seconds acts in timed beats with the
+// face and follow-through named, instead of an idle opening and one action. These rules add character performance only: the
+// camera, cuts, transitions and shots stay exactly as the user asked (or as the ordinary rules give them).
 const LIVELY_MAX_SECONDS = 3;
-const STILL_CAMERA_WORDS = /镜头(?:保持)?(?:固定|不动|锁定|静止)|固定(?:镜头|机位)|(?:不要?|无|没有|别)(?:任何)?(?:运镜|推拉|推近|推镜|拉远|移动镜头|镜头运动)|\b(?:static|locked(?:-off)?|fixed|still) (?:shot|camera)\b|\bcamera (?:is |stays |remains |holds )?(?:locked|static|still|fixed)\b|\bno camera (?:move|movement|motion)s?\b|\b(?:no|without) (?:push[- ]?in|zoom|pan)\b/gi;
-const CAMERA_WORDS = /运镜|转场|切镜|分镜|镜头|推近|推进|拉近|拉远|拉开|摇镜|摇摄|跟拍|环绕|航拍|俯拍|仰拍|变焦|特写|近景|远景|全景|切到|切换到|切成|\bcamera\b|\bcuts? to\b|\btransition|\bpush(?:es)?[- ]?in\b|\bpull(?:s)?[- ]?(?:out|back)\b|\bzoom|\bpans?\b|\btilts?\b|\bdolly|\btrucks?\b|\borbit|\btracking shot|\bclose-up|\[Shot [2-9]/i;
 function liveShortClip(options = {}) {
-  const mode = baseModeName(options.mode);
+  const mode = baseModeName(options.mode) || (isReferenceMode({mode:options.mode}) ? 'reference' : '');
   const seconds = Number(options.durationSeconds);
-  if (!(mode === 'text_video' || mode === 'image_video') || !(seconds > 0 && seconds <= LIVELY_MAX_SECONDS)) return false;
-  return !CAMERA_WORDS.test(String(options.intent || '').replace(STILL_CAMERA_WORDS, ' '));
+  return Boolean(mode) && seconds > 0 && seconds <= LIVELY_MAX_SECONDS;
 }
-function liveShortClipRules(durationSeconds) {
+function liveShortClipRules(durationSeconds, mode) {
   const seconds = Number(durationSeconds) || 2;
   const settle = Math.max(0.4, Math.round(seconds * 0.25 * 10) / 10);
   const main = Math.round((seconds - settle) * 10) / 10;
   return [
-    `SHORT CHARACTER ANIMATION (${seconds} seconds; these rules override any opening, camera or length rule below):`,
+    `SHORT CHARACTER ANIMATION (${seconds} seconds; these rules override any opening, action or length rule below, never a camera rule):`,
     '- The subject is already moving in the very first frame: no idle opening, no setup beat, no long held ending.',
     `- Act it in 3 timed beats, each starting with its time: anticipation in the first 0.3 seconds (a quick squash, dip, blink or wind-up against the coming move); the main action by ${main} seconds, big and clear, carrying the requested action; overshoot and settle in the last ${settle} seconds (the body passes its rest pose slightly and springs back).`,
     '- In every beat name the face: eyebrows (knit, raise, ease), eyes (blink, squeeze shut, widen, squint, wink), mouth (pout, open grin, laugh, settle), cheeks. The expression changes visibly at least twice.',
     '- Name the follow-through: hair, ears, tails, ribbons, cloth edges, sleeves, cords and held objects trail half a beat behind the main motion, swing past it and spring back after it stops.',
     '- The main action is big enough to drive that follow-through: head, shoulders, torso and arms move with real amplitude, never a small sway.',
-    '- The camera is locked (static shot, no push-in, zoom, pan, truck or arc); the subject keeps the size and place it has in the opening frame. A plain or green background stays unchanged.',
+    '- These rules add character performance only. The camera, cuts, transitions and shots stay exactly as the user asked, or as the ordinary camera rules give them when the user asks for none. With several shots, the beats fall inside the time of each shot.',
+    ...(baseModeName(mode) === 'first_last' ? ['- The overshoot-and-settle beat lands on the pose and expression of the final frame <Picture 2>.'] : []),
     '- Write the physical motion itself, never adjectives such as lively, vivid or natural.',
   ].join('\n');
 }
-const liveShortClipReminder = 'Apply the SHORT CHARACTER ANIMATION rules in both modelPrompt and displayPrompt: three timed beats, the face named in each, the follow-through trailing half a beat late, a locked camera.';
+const liveShortClipReminder = 'Apply the SHORT CHARACTER ANIMATION rules in both the English and the Chinese prompt: three timed beats, the face named in each, the follow-through trailing half a beat late; the camera stays as the user asked.';
 const liveSwap = (text, pairs) => pairs.reduce((out, [from, to]) => {
   if (!out.includes(from)) throw new Error('h3-prompt-enhance: short-clip anchor is missing: ' + from.slice(0, 60));
   return out.split(from).join(to);
@@ -746,7 +744,7 @@ const liveBaseInstruction = liveSwap(baseInstruction, [
 ]);
 const liveFieldNoteEn = liveSwap(baseFieldNotes.en[0], [
   ['an opening of one or two sentences with verbs that sets up the scene', 'an opening of one sentence with verbs in which the subject is already moving'],
-  ['before the first action begins; the camera sentence as the second sentence, joined to the first action, a move that follows it even when the action fits the frame, unless the user asks for a still camera or a final frame shares the opening framing;', 'with the anticipation beat already under way; the camera sentence as the second sentence: a locked static camera, no push-in, zoom, pan, truck or arc;'],
+  ['before the first action begins; the camera sentence', 'with the anticipation beat already under way; the camera sentence'],
   ["then the user's actions in order, each continuing from the state the one before left and enriched with the expression, secondary motion and atmosphere that serve it,", "then the action as the three timed beats of the SHORT CHARACTER ANIMATION rules, one or two sentences per beat, each starting with its time (In the first 0.3 seconds..., By 1.5 seconds..., In the last half second...), naming how the eyebrows, eyes and mouth change in that beat and how hair, ears, cloth, cords and held objects trail half a beat behind and spring back,"],
 ]);
 const liveShortClipSchema = {type:'object', additionalProperties:false, properties:{modelPrompt:{...baseFieldSchema('en'), properties:{...baseFieldSchema('en').properties, integrated_multimodal_description:{type:'string', minLength:1, description:liveFieldNoteEn}}}, displayPrompt:baseFieldSchema('zh')}, required:['modelPrompt','displayPrompt']};

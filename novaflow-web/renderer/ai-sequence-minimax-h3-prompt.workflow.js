@@ -686,14 +686,15 @@
     const format = globalThis.NovaFlowH3PromptFormat
     // The idle-breathing rule only reaches a request whose own words (source + requirement) ask for it.
     const policy = format.instructionFor(intent)
-    if (protocol.mode === 'multi_reference') {
-      return buildLegacyInstructions(protocol, compiledPrompt).replace('Source prompt:', policy + '\n' + format.referenceInstruction + '\nH3 response format: bilingual-v1\nSource prompt:')
-    }
-    // A text/image-to-video clip of at most 3 seconds with no camera, cut or transition request acts in timed beats with a locked camera.
+    // A clip of at most 3 seconds acts in timed beats with the face and follow-through named; the camera stays as requested.
     const lively = typeof format.liveShortClip === 'function' && format.liveShortClip({ mode: protocol.mode, durationSeconds: protocol.durationSeconds, intent })
+    if (protocol.mode === 'multi_reference') {
+      const live = lively ? format.liveShortClipRules(protocol.durationSeconds, protocol.mode) + '\n' : ''
+      return buildLegacyInstructions(protocol, compiledPrompt).replace('Source prompt:', live + policy + '\n' + format.referenceInstruction + (lively ? '\n' + format.liveShortClipReminder : '') + '\nH3 response format: bilingual-v1\nSource prompt:')
+    }
     // Base modes answer in the official three fields: a bilingual pair (Grok) or Chinese fields (local).
     const lines = [
-      ...(lively ? [format.liveShortClipRules(protocol.durationSeconds)] : []),
+      ...(lively ? [format.liveShortClipRules(protocol.durationSeconds, protocol.mode)] : []),
       policy,
       lively ? format.liveBaseInstruction : format.baseInstruction,
       format.baseResultInstruction,
