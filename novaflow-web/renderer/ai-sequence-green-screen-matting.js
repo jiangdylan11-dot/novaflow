@@ -1432,8 +1432,96 @@
     return changed;
   }
 
+  // Screen left inside the AI cut (part of 边缘去色): the mask is a coarse 1024² guess, so it covers
+  // small gaps the screen shows through (between horn and head, under an arm) and keeps the outline's
+  // screen mix opaque. On a plain screen every such pixel is a mix of the screen and the subject
+  // colour next to it, so its coverage is where it sits on the line from the screen to that colour
+  // (sheep chef 2026-12-06: AI抠图 left green in the gaps, 色键 did not). Only pixels that lean to
+  // the screen more than the subject next to them change, so a green skirt or a jade part stays.
+  function unmixScreenPixels(frame, data, alpha, screen, options) {
+    const { width: w, height: h } = frame, src = frame.data, n = w * h;
+    const kind = screen?.rgb && (screen.kind || screenKind(screen.rgb));
+    if (kind !== "green" && kind !== "blue") return false;
+    const mask = subjectOpacity(options.subjectMask, w, h);
+    if (!mask) return false;
+    const key = kind === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1, B = screen.rgb;
+    // Frames with a light effect outside the subject are left to the light handling.
+    let strong = 0;
+    const limit = Math.max(60, n * 6e-5);
+    for (let p = 0, i = 0; p < n && strong < limit; p++, i += 4) {
+      if (mask[p] < .1 && alpha[p] >= 128 && Math.max(src[i + o1] - B[o1], src[i + o2] - B[o2]) >= 40) strong++;
+    }
+    if (strong >= limit) return false;
+    const lean = i => src[i + key] - Math.max(src[i + o1], src[i + o2]);
+    const bLean = B[key] - Math.max(B[o1], B[o2]);
+    // Distance from the screen's hue: the non-key channels against the key (a shade of the screen,
+    // a gap in shadow, keeps the ratio).
+    const hueGap = i => {
+      const k = Math.max(1, src[i + key]), bk = Math.max(1, B[key]);
+      return Math.hypot(src[i + o1] / k - B[o1] / bk, src[i + o2] / k - B[o2] / bk);
+    };
+    // The screen itself showing through: its hue and about its brightness. A blue gem facet on a
+    // blue screen is darker or lighter than the screen by a quarter or more, a gap even in shade is not.
+    const screenLike = new Uint8Array(n), open = new Uint8Array(n);
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      if (lean(i) >= Math.max(30, bLean * .45) && hueGap(i) < .1 && Math.abs(src[i + key] - B[key]) <= B[key] * .25) screenLike[p] = 1;
+      if (screenLike[p] || mask[p] < .5) open[p] = 1;
+    }
+    // Only the outline and the pixels round a gap are unmixed: inside the cut a colour that leans
+    // to the screen is the subject's own (a jade part, a gem).
+    const fromOpen = nearestSeeds(open, w, h).distance, ring = Math.max(3, Math.round(Math.min(w, h) / 300));
+    const outside = new Uint8Array(n);
+    for (let p = 0; p < n; p++) if (mask[p] < .98 || screenLike[p]) outside[p] = 1;
+    const depth = nearestSeeds(outside, w, h).distance, inset = Math.max(3, Math.round(Math.min(w, h) / 250));
+    const seeds = new Uint8Array(n);
+    let any = 0;
+    for (let p = 0; p < n; p++) if (!outside[p] && alpha[p] >= 250 && depth[p] >= inset) { seeds[p] = 1; any++; }
+    if (!any) return false;
+    const near = nearestSeeds(seeds, w, h), reach = Math.max(8, Math.round(Math.min(w, h) / 50));
+    const lum = i => .299 * src[i] + .587 * src[i + 1] + .114 * src[i + 2];
+    // The brightest subject colour around each pixel (tiles of the reach): a mix of the subject and
+    // the screen is no brighter than that or the screen, light (a gem's glow) is.
+    const tw = Math.ceil(w / reach), th = Math.ceil(h / reach), tile = new Float32Array(tw * th);
+    for (let p = 0; p < n; p++) if (seeds[p]) { const t = Math.floor(Math.floor(p / w) / reach) * tw + Math.floor((p % w) / reach); tile[t] = Math.max(tile[t], lum(p * 4)); }
+    const brightest = (x, y) => {
+      const tx = Math.floor(x / reach), ty = Math.floor(y / reach);
+      let best = 0;
+      for (let yy = Math.max(0, ty - 1); yy <= Math.min(th - 1, ty + 1); yy++) for (let xx = Math.max(0, tx - 1); xx <= Math.min(tw - 1, tx + 1); xx++) best = Math.max(best, tile[yy * tw + xx]);
+      return best;
+    };
+    const floor = options.unmixMaskFloor ?? 0, lumB = .299 * B[0] + .587 * B[1] + .114 * B[2];
+    let changed = false;
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      if (!alpha[p] || seeds[p] || mask[p] < floor || (mask[p] >= .98 && fromOpen[p] > ring)) continue;
+      // A thin part with no solid inside near it (a knife's tip) is unmixed as a plain key would.
+      const lone = near.distance[p] > reach;
+      if (lone && mask[p] < .5) continue;
+      const q = lone ? -1 : near.owner[p] * 4, qLean = lone ? 0 : lean(q);
+      let weight = smooth(4, 24, lean(i) - qLean) * smooth(-4, 12, lean(i));
+      if (weight <= 0) continue;
+      weight *= 1 - smooth(.03, .1, (lum(i) - Math.max(brightest(p % w, Math.floor(p / w)), lumB)) / 255);
+      if (weight <= 0) continue;
+      // How much screen is mixed in: the key lean above the subject's (a lean mixes linearly; a
+      // deep red next to it is not taken as the subject colour of a pale rim), or all of it where
+      // the pixel is the screen itself.
+      const fLean = clamp(qLean, -40, bLean - 30), share = clamp((lean(i) - fLean) / (bLean - fLean));
+      const a = 1 - share, target = screenLike[p] ? 0 : Math.min(alpha[p], a * 255);
+      alpha[p] = Math.round(alpha[p] + (target - alpha[p]) * weight);
+      // The subject's own colour: the screen taken out (the subject colour itself when there is too
+      // little of it to unmix), its key never above its other channels by more than the subject's.
+      const u = smooth(.15, .35, a), colour = [0, 0, 0];
+      for (let c = 0; c < 3; c++) colour[c] = a > .01 ? clamp((src[i + c] - share * B[c]) / a, 0, 255) : lone ? 0 : src[q + c];
+      colour[key] = Math.min(colour[key], Math.max(colour[o1], colour[o2]) + Math.max(0, fLean));
+      for (let c = 0; c < 3; c++) data[i + c] += (lone ? colour[c] : colour[c] * u + src[q + c] * (1 - u)) * weight - data[i + c] * weight;
+      data[i + 3] = alpha[p];
+      changed = true;
+    }
+    return changed;
+  }
+
   function decolorEdges(frame, result, options) {
     if (!result || !options.edgeDecolor || !options.subjectMask?.data) return result;
+    unmixScreenPixels(frame, result.data, result.alpha, result.screen, { ...options, unmixMaskFloor: .1 });
     decolorEdgePixels(frame, result.data, result.alpha, result.screen, options);
     return result;
   }
@@ -1444,7 +1532,13 @@
     const out = new Uint8ClampedArray(frame.data);
     for (let p = 0, i = 3; p < alpha.length; p++, i += 4) out[i] = alpha[p];
     const screen = options.screen || detectScreen(frame);
-    if (screen && options.edgeDecolor !== false) decolorEdgePixels(frame, out, alpha, screen, { reach: Infinity, ...options });
+    if (screen && options.edgeDecolor !== false) {
+      // The screen in the cut's gaps and outline goes first (it lowers opacity, in the copy only).
+      const cut = new Uint8ClampedArray(alpha);
+      unmixScreenPixels(frame, out, cut, screen, options);
+      alpha = cut;
+      decolorEdgePixels(frame, out, alpha, screen, { reach: Infinity, ...options });
+    }
     const brush = options.brushDecolor;
     if (screen && brush && brush.length === alpha.length) {
       const key = (screen.kind || screenKind(screen.rgb)) === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1;
