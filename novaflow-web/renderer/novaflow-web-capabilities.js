@@ -2855,7 +2855,24 @@
     try { return !!(root.navigator && root.navigator.gpu && await root.navigator.gpu.requestAdapter()); } catch (_) { return false; }
   }
 
-  async function mattingInBrowser(jobId, frames, width, height, totalFrames, note = '现在没有在线算力，改在本机浏览器里抠图…') {
+  // 「本机 / 节点」 under 视频抠图: 本机 by default; 节点 only while a matting node is online.
+  // Page-session choice, not stored, so a new visit starts on 本机 again.
+  let mattingRoutePreference = 'local';
+  let mattingRouteNodes = null;
+  root.NovaFlowMattingRoute = {
+    get: () => mattingRoutePreference,
+    set: (route) => { mattingRoutePreference = route === 'node' ? 'node' : 'local'; },
+    /** Online matting nodes (null when unknown); remembered for the switch. */
+    probe: async () => {
+      const runtime = root.NovaFlowWebRuntime;
+      mattingRouteNodes = runtime ? await mattingNodesOnline(runtime) : null;
+      return mattingRouteNodes;
+    },
+    nodes: () => mattingRouteNodes,
+    webGpu: browserHasWebGpu
+  };
+
+  async function mattingInBrowser(jobId, frames, width, height, totalFrames, note = '现在没有在线算力，改在本机浏览器里抠图…', options = {}) {
     const run = ++browserMattingRun;
     let adapter = null;
     try { adapter = root.navigator && root.navigator.gpu ? await root.navigator.gpu.requestAdapter() : null; } catch (_) { adapter = null; }
@@ -2903,8 +2920,9 @@
       return { ok: true, jobId: jobId, width: width, height: height, frames: frames.length, decodedFrameIndices: decodedFrameIndices, alphaBytes: alphaBytes, alphaEncoding: 'u8-mask-v1', alphaByteLength: alphaBytes.byteLength };
     } catch (error) {
       const message = '本机抠图失败：' + String((error && error.message) || error);
-      reportMatting(jobId, 'error', message, undefined);
-      return { ok: false, jobId, error: message };
+      const stopped = run !== browserMattingRun;
+      if (!options.quietError || stopped) reportMatting(jobId, 'error', message, undefined);
+      return { ok: false, jobId, error: message, stopped };
     }
   }
 
@@ -2923,12 +2941,30 @@
     if (!frames.length) return { ok: false, jobId, error: '没有可抠图的帧' };
     if (!width || !height) return { ok: false, jobId, error: '读不到画面尺寸，无法抠图' };
 
-    // Local first: matting is light (a 93 MB model on WebGPU, integrated graphics included), and
-    // handing it to a node means uploading the whole clip through that node's tunnel first, which
-    // timed out on a shared node. Only a browser without WebGPU sends it to a node.
-    if (await browserHasWebGpu()) return mattingInBrowser(jobId, frames, width, height, totalFrames, '正在本机浏览器里抠图…');
+    // 本机 by default: matting is light (a 93 MB model on WebGPU, integrated graphics included),
+    // and a node first needs the whole clip uploaded through its tunnel (timed out on a shared
+    // node). The 「本机 / 节点」 switch sends it to a node on purpose; a local run that fails
+    // midway is handed to a node when one is online. A browser without WebGPU always uses a node.
+    if (await browserHasWebGpu()) {
+      const nodes = mattingRoutePreference === 'node' ? await mattingNodesOnline(runtime) : 0;
+      if (!nodes) {
+        const local = await mattingInBrowser(jobId, frames, width, height, totalFrames, '正在本机浏览器里抠图…', { quietError: true });
+        if (local.ok || local.stopped) return local;
+        if (!(await mattingNodesOnline(runtime) > 0)) {
+          reportMatting(jobId, 'error', local.error, undefined);
+          return local;
+        }
+        reportMatting(jobId, 'running', '本机抠图中途出错，改交给算力节点…', 0.02);
+        return mattingOnNode(payload, runtime, jobId, frames, width, height, totalFrames, false);
+      }
+      return mattingOnNode(payload, runtime, jobId, frames, width, height, totalFrames, true);
+    }
     if (await mattingNodesOnline(runtime) === 0) return mattingInBrowser(jobId, frames, width, height, totalFrames);
+    return mattingOnNode(payload, runtime, jobId, frames, width, height, totalFrames, true);
+  };
 
+  /** The pool path. browserFallback: a node that never takes the job hands it back to this browser. */
+  async function mattingOnNode(payload, runtime, jobId, frames, width, height, totalFrames, browserFallback) {
     let taskId = '', stage = '准备视频帧';
     // The pool can list a node that never takes the job (it stopped sharing, its claim loop is
     // stuck, or it is busy with something else). Matting must not hang on it: after
@@ -3052,7 +3088,7 @@
           }
         }
       }
-      if (nodeSilent || (stage === '上传视频帧' && /等不到空闲算力节点/.test(String(error?.message || '')))) {
+      if (browserFallback && (nodeSilent || (stage === '上传视频帧' && /等不到空闲算力节点/.test(String(error?.message || ''))))) {
         return mattingInBrowser(jobId, frames, width, height, totalFrames, '算力节点没有接单，改在本机浏览器里抠图…');
       }
       const rawMessage = String((error && error.message) || error);
@@ -3063,7 +3099,7 @@
       reportMatting(jobId, 'error', message, undefined);
       return { ok: false, jobId, error: message };
     }
-  };
+  }
 
   function packFloat32(values) {
     const view = new Float32Array(values);

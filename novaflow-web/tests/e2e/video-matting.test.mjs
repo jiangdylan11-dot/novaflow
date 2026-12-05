@@ -185,14 +185,40 @@ check((await sandbox.electronAPI.aiSeqRembgBatch(payload)).ok, true, 'a matting 
 check(capsPath.endsWith('?worker=0b8e9a4e-7f43-4d64-9a51-2d2f1f3e7c11'), true, 'a pinned node is asked about by id');
 check(submitted.task_type, 'video_matting', 'the job went to the pool');
 
-// Local first: a browser with WebGPU mattes in place even when a node is online, so the clip never
-// has to cross a shared node's tunnel (two 2-minute upload timeouts on foart-R, 2026-12-04).
+// 本机 by default: a browser with WebGPU mattes in place even when a node is online, so the clip never
+// has to cross a shared node's tunnel (two 2-minute upload timeouts on foart-R, 2026-12-04). The
+// sandbox has no ONNX runtime, so the local run fails midway: with a node online it is handed over.
 submitted = undefined;
+events.length = 0;
 sandbox.navigator.gpu = { requestAdapter: async () => ({}) };
-const local = await sandbox.electronAPI.aiSeqRembgBatch(payload);
+check(sandbox.NovaFlowMattingRoute.get(), 'local', 'the 本机 / 节点 switch starts on 本机');
+const handedOver = await sandbox.electronAPI.aiSeqRembgBatch(payload);
+check(events.some((e) => /本机/.test(String(e.message || e.stage || ''))), true, 'WebGPU browser tries in place first');
+check(submitted && submitted.task_type, 'video_matting', 'a local run that fails midway goes to the online node');
+check(handedOver.ok, true, 'and the node finishes it');
+
+// 节点 chosen on the switch: straight to the node, no local attempt.
+sandbox.NovaFlowMattingRoute.set('node');
+submitted = undefined;
+events.length = 0;
+check((await sandbox.electronAPI.aiSeqRembgBatch(payload)).ok, true, '节点 switch runs on the node');
+check(submitted && submitted.task_type, 'video_matting', '节点 switch queues the node task');
+check(events.some((e) => /本机/.test(String(e.message || e.stage || ''))), false, '节点 switch skips the local run');
+check(await sandbox.NovaFlowMattingRoute.probe(), 1, 'the switch learns how many nodes can matte');
+
+// No node online: 节点 cannot be honoured, the job stays local and a local failure is reported as is.
+sandbox.NovaFlowWebRuntime.control = async (method, path, body) => {
+  if (path.startsWith('/api/web/capabilities')) return { taskTypes: [{ task_type: 'video_matting', available_workers: 0 }] };
+  return control(method, path, body);
+};
+submitted = undefined;
+const lonely = await sandbox.electronAPI.aiSeqRembgBatch(payload);
+check(submitted, undefined, 'no node online: nothing is queued');
+check(lonely.ok, false, 'the sandbox cannot matte locally');
+check(lonely.error.startsWith('本机抠图失败'), true, 'the local failure is what the user sees');
+sandbox.NovaFlowMattingRoute.set('local');
 delete sandbox.navigator.gpu;
-check(submitted, undefined, 'WebGPU browser does not queue a node task');
-check(local.error === undefined || !local.error.includes('WebGPU'), true, 'took the in-browser path, not the no-WebGPU refusal');
+sandbox.NovaFlowWebRuntime.control = control;
 
 const html = await readFile(new URL('../../renderer/index.html', import.meta.url), 'utf8');
 const asset = html.match(/src="\.\/(assets\/index-[^"?]+\.js)/)[1];

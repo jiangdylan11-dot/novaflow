@@ -61247,6 +61247,7 @@
         }).forEach(([property, value]) => option.style.setProperty(property, value, "important"));
         row.appendChild(option);
       });
+      row.appendChild(createAiCutoutRouteSwitch());
       Object.entries({
         order: "12", "grid-template-columns": "1fr 1fr", gap: "6px", padding: "4px 0 10px", "box-sizing": "border-box"
       }).forEach(([property, value]) => row.style.setProperty(property, value, "important"));
@@ -61254,6 +61255,95 @@
     }
     const show = AI_CUTOUT_CHOOSING && expanded && !activeTool;
     if (row.style.getPropertyValue("display") !== (show ? "grid" : "none")) row.style.setProperty("display", show ? "grid" : "none", "important");
+    if (show && !AI_CUTOUT_ROUTE_SHOWN) void refreshAiCutoutRouteSwitch(row, true);
+    AI_CUTOUT_ROUTE_SHOWN = show;
+  }
+
+  // 「本机 / 节点」 for AI抠图: off = 本机 (default). It can be turned on only while a matting node
+  // is online; with none it stays greyed on 本机. A browser without WebGPU can only use a node.
+  let AI_CUTOUT_ROUTE_SHOWN = false;
+  let AI_CUTOUT_ROUTE_TIMER = 0;
+  function createAiCutoutRouteSwitch() {
+    const item = document.createElement("div");
+    item.setAttribute("data-novaflow-ai-cutout-route", "1");
+    item.setAttribute("role", "switch");
+    item.setAttribute("aria-label", "用算力节点抠图");
+    item.setAttribute("aria-checked", "false");
+    item.setAttribute("aria-disabled", "true");
+    item.setAttribute("tabindex", "0");
+    const label = document.createElement("span");
+    label.textContent = "用算力节点抠图";
+    label.style.setProperty("flex", "1 1 auto", "important");
+    const track = document.createElement("span");
+    track.setAttribute("aria-hidden", "true");
+    const knob = document.createElement("span");
+    track.appendChild(knob);
+    item.append(label, track);
+    Object.entries({
+      "grid-column": "1 / -1", height: "34px", padding: "0 12px", display: "flex", "align-items": "center",
+      "justify-content": "space-between", gap: "10px", "border-radius": "8px", background: "#333333", color: "#eeeeee",
+      "font-size": "12px", "font-weight": "500", "user-select": "none", outline: "none", "white-space": "nowrap", "box-sizing": "border-box"
+    }).forEach(([property, value]) => item.style.setProperty(property, value, "important"));
+    Object.entries({ position: "relative", display: "block", flex: "0 0 26px", width: "26px", height: "14px", "border-radius": "999px", transition: "background-color 140ms ease-out" })
+      .forEach(([property, value]) => track.style.setProperty(property, value, "important"));
+    Object.entries({ position: "absolute", top: "2px", width: "10px", height: "10px", "border-radius": "50%", transition: "left 140ms ease-out, background-color 140ms ease-out" })
+      .forEach(([property, value]) => knob.style.setProperty(property, value, "important"));
+    const toggle = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const route = window.NovaFlowMattingRoute;
+      if (!route || item.getAttribute("aria-disabled") === "true") return;
+      route.set(route.get() === "node" ? "local" : "node");
+      paintAiCutoutRouteSwitch(item);
+    };
+    item.addEventListener("click", toggle, true);
+    item.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") toggle(event); }, true);
+    item.addEventListener("mouseenter", () => { if (item.getAttribute("aria-disabled") !== "true") item.style.setProperty("background", "#373737", "important"); });
+    item.addEventListener("mouseleave", () => item.style.setProperty("background", "#333333", "important"));
+    paintAiCutoutRouteSwitch(item);
+    return item;
+  }
+  function paintAiCutoutRouteSwitch(item) {
+    const route = window.NovaFlowMattingRoute;
+    const nodes = route ? route.nodes() : null;
+    const noGpu = item.getAttribute("data-no-webgpu") === "1";
+    const hasNode = Number(nodes) > 0;
+    // Only a node can matte without WebGPU; otherwise 节点 is a choice while one is online.
+    if (route && !hasNode && route.get() === "node") route.set("local");
+    const on = noGpu ? hasNode : Boolean(route && route.get() === "node");
+    const disabled = noGpu || !hasNode;
+    nfSetAttrIfChanged(item, "aria-checked", on ? "true" : "false");
+    nfSetAttrIfChanged(item, "aria-disabled", disabled ? "true" : "false");
+    item.title = noGpu
+      ? (hasNode ? "这个浏览器不支持 WebGPU，AI 抠图交给算力节点" : "这个浏览器不支持 WebGPU，也没有在线算力节点")
+      : !hasNode
+        ? "没有连上可用的算力节点，AI 抠图在本机浏览器里算"
+        : on ? "开：AI 抠图交给算力节点" : "关：AI 抠图在本机浏览器里算（本机出错时自动交给算力节点）";
+    item.style.setProperty("cursor", disabled ? "not-allowed" : "pointer", "important");
+    item.style.setProperty("opacity", disabled ? "0.45" : "1", "important");
+    const track = item.lastElementChild;
+    const knob = track && track.firstElementChild;
+    if (track) track.style.setProperty("background", on ? "#1ea672" : "#222222", "important");
+    if (knob) {
+      knob.style.setProperty("left", on ? "14px" : "2px", "important");
+      knob.style.setProperty("background", on ? "#e8e8e8" : "#8f98a3", "important");
+    }
+  }
+  async function refreshAiCutoutRouteSwitch(row, schedule) {
+    const item = row.querySelector("[data-novaflow-ai-cutout-route]");
+    const route = window.NovaFlowMattingRoute;
+    if (!(item instanceof HTMLElement) || !route) return;
+    paintAiCutoutRouteSwitch(item);
+    try {
+      const [gpu] = await Promise.all([route.webGpu(), route.probe()]);
+      nfSetAttrIfChanged(item, "data-no-webgpu", gpu ? "0" : "1");
+    } catch (_) { /* stays on 本机 */ }
+    paintAiCutoutRouteSwitch(item);
+    // Nodes come and go: look again while the choice stays open.
+    window.clearTimeout(AI_CUTOUT_ROUTE_TIMER);
+    if (schedule) AI_CUTOUT_ROUTE_TIMER = window.setTimeout(() => {
+      if (row.isConnected && row.style.getPropertyValue("display") === "grid") void refreshAiCutoutRouteSwitch(row, true);
+    }, 15000);
   }
 
   function syncAiAnimationPostSectionStaticLayout(postSection) {
