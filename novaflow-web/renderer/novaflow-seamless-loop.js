@@ -216,6 +216,10 @@
     media.swapping = true;
     media.pendingSrc = src;
     coverWithSnapshot(video, media.container);
+    // Loading a source resets playbackRate to defaultPlaybackRate (1): the 画板's
+    // 帧率 speed would fall back to the clip's own rate from the second loop on.
+    const rate = Number(video.playbackRate) || 1;
+    const keepRate = () => { try { if (video.playbackRate !== rate) video.playbackRate = rate; } catch (_) {} };
     const finish = () => {
       abortSwap(video, media);
       // The page may have put another source in meanwhile: then this media is stale.
@@ -230,6 +234,7 @@
     };
     const onLoaded = () => {
       if (sourceNow(video) !== src) { finish(); return; }
+      keepRate();
       try { if (time > 0) video.currentTime = time; } catch (_) {}
       if (play) {
         const p = video.play();
@@ -242,6 +247,7 @@
     video.addEventListener('loadeddata', onLoaded);
     media.swapTimer = root.setTimeout(finish, SWAP_TIMEOUT_MS);
     try { video.src = src; } catch (_) { finish(); return false; }
+    keepRate();
     return true;
   }
   function abortSwap(video, media) {
