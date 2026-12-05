@@ -269,7 +269,7 @@
       if (!nextKey || nextKey === this.projectAnimationsKey) return
       try {
         const parsed = JSON.parse(this.resource.jsonText)
-        parsed.animations = project.animations || parsed.animations || {}
+        parsed.animations = keepOwnConstraintTimelines(project.animations || parsed.animations || {}, parsed)
         const loader = new this.spine.AtlasAttachmentLoader(this.resource.atlas)
         const json = new this.spine.SkeletonJson(loader)
         json.scale = 1
@@ -885,6 +885,29 @@
       }
       throw error
     }
+  }
+
+  // The app's project animations can key IK / transform / path constraints this imported
+  // skeleton does not have (the 骨骼动画 editor rigged it later, e.g. 正向 keyed on a new IK).
+  // Spine 3.8 reads such an IK / transform timeline with constraint index -1 and throws on
+  // apply, which took the whole page down; those timelines are dropped here.
+  function keepOwnConstraintTimelines(animations, skeleton) {
+    const own = (list) => new Set((Array.isArray(list) ? list : []).map((c) => c && c.name))
+    const names = { ik: own(skeleton.ik), transform: own(skeleton.transform), path: own(skeleton.path) }
+    const out = {}
+    for (const [name, animation] of Object.entries(animations || {})) {
+      if (!animation || typeof animation !== 'object') { out[name] = animation; continue }
+      const next = { ...animation }
+      for (const kind of ['ik', 'transform', 'path']) {
+        const timelines = next[kind]
+        if (!timelines || typeof timelines !== 'object') continue
+        const kept = Object.fromEntries(Object.entries(timelines).filter(([constraint]) => names[kind].has(constraint)))
+        if (Object.keys(kept).length) next[kind] = kept
+        else delete next[kind]
+      }
+      out[name] = next
+    }
+    return out
   }
 
   function animationsSignatureFromJson(jsonText) {
