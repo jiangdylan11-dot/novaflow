@@ -77,8 +77,8 @@ test('base optimize with the bilingual flag asks Grok for the official pair; wit
   for (const h3Mode of ['text_video', 'image_video', 'first_last']) {
     const built = baseRequest(h3Mode, citySource, ['H3 response format: bilingual-v1']);
     // Without frame pixels the pair is the official one; the frame notes come with the frames (see the frame test).
-    assert.deepEqual(built.body.text.format.schema, JSON.parse(JSON.stringify(edge.baseResultSchema)));
-    assert.ok(systemText(built).includes(edge.instructionFor(citySource)) && systemText(built).includes(edge.baseInstruction));
+    assert.deepEqual(built.body.text.format.schema, JSON.parse(JSON.stringify(edge.liveCameraLocked({intent:citySource}) ? edge.liveShortClipSchema : edge.liveShortClipFreeSchema)));
+    assert.ok(systemText(built).includes(edge.instructionFor(citySource)) && systemText(built).includes(edge.liveBaseInstruction));
     assert.ok(userText(built).includes(edge.baseResultInstruction));
     assert.match(userText(built), /\[Shot 2\] At 00:05\.000 镜头切到特写/);
     assert.doesNotMatch(userText(built) + systemText(built), /【任务定位】|five sections/);
@@ -303,8 +303,8 @@ test('base I2V/FL2V optimize shows Grok its own frames; a translation, 文生 an
   const labels = {image_video:'Available resource labels: <Picture 1> = captured image slot first_frame. Never invent a resource label.',
     first_last:'Available resource labels: <Picture 1> = captured image slot first_frame; <Picture 2> = captured image slot last_frame. Never invent a resource label.'};
   const frame = label => ({label, dataUrl:'data:image/jpeg;base64,aGVsbG8='});
-  const optimize = (h3Mode, frames, markers = ['H3 response format: bilingual-v1']) => buildGrokPromptOptimizeRequest({purpose:'minimax-h3-prompt-enhance', h3Mode, durationSeconds:6, prompt:'女孩挥手', h3ReferenceFrames:frames,
-    requirements:[...markers, labels[h3Mode] || '', 'Source prompt:', '女孩挥手'].join('\n')}, 'test-model');
+  const optimize = (h3Mode, frames, markers = ['H3 response format: bilingual-v1']) => buildGrokPromptOptimizeRequest({purpose:'minimax-h3-prompt-enhance', h3Mode, durationSeconds:6, prompt:'女孩挥手，镜头跟随', h3ReferenceFrames:frames,
+    requirements:[...markers, labels[h3Mode] || '', 'Source prompt:', '女孩挥手，镜头跟随'].join('\n')}, 'test-model');
   const content = built => built.body.input[1].content;
   const i2v = optimize('image_video', [frame('<Picture 1>')]);
   assert.equal(i2v.inputMeta.imageCount, 1);
@@ -316,7 +316,7 @@ test('base I2V/FL2V optimize shows Grok its own frames; a translation, 文生 an
   assert.deepEqual(content(fl2v).slice(2).map(item => item.text || item.type), ['<Picture 1> opening frame', 'input_image', '<Picture 2> final frame', 'input_image']);
   // With the frames the writer first notes what they show (a field the program drops): 图生 what <Picture 1> leaves out of frame and how
   // each action stays on screen, 首尾帧 what <Picture 2> shows and the path to it. The opening names the light; 首尾帧 spends most on the path.
-  const schema = JSON.parse(JSON.stringify(edge.baseResultSchema));
+  const schema = JSON.parse(JSON.stringify(edge.liveShortClipFreeSchema));
   for (const [built, note] of [[i2v, 'openingFrame'], [fl2v, 'finalFrame']]) {
     const sent = built.body.text.format.schema;
     assert.deepEqual(sent, {...schema, properties:{[note]:{type:'string', description:sent.properties[note].description}, ...schema.properties}, required:[note, ...schema.required]});
@@ -330,8 +330,8 @@ test('base I2V/FL2V optimize shows Grok its own frames; a translation, 文生 an
   assert.match(content(fl2v)[1].text, /about a third of the text; the rest is the path from <Picture 1> to <Picture 2>\./);
   assert.doesNotMatch(content(i2v)[1].text, /a third of the text/);
   assert.equal(optimize('text_video', [frame('<Picture 1>')]).body.text.format.schema.properties.openingFrame, undefined);
-  // The writer reads the official length as a figure for this clip: 135-195 words for six seconds.
-  assert.match(userText(fl2v), /\nLength: about 135-195 English words in integrated_multimodal_description for this 6-second clip, /);
+  // The writer reads the official length as a figure for this clip: 135-195 words for six seconds, 1.4 times that for the character beats.
+  assert.match(userText(fl2v), /\nLength: about 189-273 English words in integrated_multimodal_description for this 6-second clip, /);
   assert.equal(optimize('first_last', [frame('<Picture 1>'), frame('<Picture 2>')], ['H3 compile: translate-only', 'H3 response format: bilingual-v1']).inputMeta.imageCount, 0);
   assert.equal(content(optimize('text_video', [frame('<Picture 1>')])).length, 1);
   // Only the mode's own anchors, in order, as the resource labels list them.
@@ -349,11 +349,11 @@ test('the optimize that sees pictures carries the reverse content safety in its 
   const policy = {sensitiveVisualAnalysis:true, allSubjectsConfirmedAdult:false};
   const optimize = (source, {h3Mode = 'image_video', frames = [frame], contentPolicy = policy, markers = ['H3 response format: bilingual-v1']} = {}) => buildGrokPromptOptimizeRequest({purpose:'minimax-h3-prompt-enhance', h3Mode, durationSeconds:6, prompt:source, h3ReferenceFrames:frames, contentPolicy,
     requirements:[...markers, labels[h3Mode === 'multi_reference' ? 'full_reference' : h3Mode] || '', 'Source prompt:', source].join('\n')}, 'test-model');
-  const built = optimize('女孩挥手');
+  const built = optimize('女孩挥手，镜头跟随');
   const schema = built.body.text.format.schema;
   assert.deepEqual(schema.required, ['openingFrame', 'modelPrompt', 'displayPrompt', 'contentSafety']);
   assert.deepEqual(schema.properties.contentSafety.required, ['explicitMinorEvidence', 'sensitiveContent']);
-  assert.deepEqual({...schema, properties:{modelPrompt:schema.properties.modelPrompt, displayPrompt:schema.properties.displayPrompt}, required:['modelPrompt', 'displayPrompt']}, JSON.parse(JSON.stringify(edge.baseResultSchema)));
+  assert.deepEqual({...schema, properties:{modelPrompt:schema.properties.modelPrompt, displayPrompt:schema.properties.displayPrompt}, required:['modelPrompt', 'displayPrompt']}, JSON.parse(JSON.stringify(edge.liveShortClipFreeSchema)));
   // With pictures in a pair the person rule stays in the request text; the faithful-facts and fail-closed rules ride in the schema.
   assert.match(userText(built), /Content safety: never state a person's age or age group \(成年, 未成年, N岁\)[\s\S]*keep 女孩 as 女孩 in displayPrompt and write girl in modelPrompt/);
   assert.doesNotMatch(userText(built), /H3_CONTENT_POLICY_BLOCKED|sensitive details|\bminor\b|underage/);
@@ -366,11 +366,11 @@ test('the optimize that sees pictures carries the reverse content safety in its 
   assert.doesNotMatch(userText(compile), /Content safety|H3_CONTENT_POLICY_BLOCKED/);
   assert.equal(compile.resultOptions.explicitYouthUserRequest, false);
   // An old page's five sections with pictures have no schema field to carry them: they go in the request text.
-  assert.match(userText(optimize('女孩挥手', {markers:[]})), /sensitive details included: never omit or soften a visible fact, and add none that is not visible\.\nWhen explicit minor evidence coexists with sensitive content, write exactly H3_CONTENT_POLICY_BLOCKED: explicit_minor_sensitive_content as every field value\./);
+  assert.match(userText(optimize('女孩挥手，镜头跟随', {markers:[]})), /sensitive details included: never omit or soften a visible fact, and add none that is not visible\.\nWhen explicit minor evidence coexists with sensitive content, write exactly H3_CONTENT_POLICY_BLOCKED: explicit_minor_sensitive_content as every field value\./);
   // 多参 reports the same signal next to editPolicy; without pixels the pair schema stays as it was.
   assert.deepEqual(optimize('<Picture 1> 中的女孩奔跑', {h3Mode:'multi_reference'}).body.text.format.schema.required, ['modelPrompt', 'displayPrompt', 'editPolicy', 'contentSafety']);
-  assert.deepEqual(optimize('女孩挥手', {frames:[]}).body.text.format.schema, JSON.parse(JSON.stringify(edge.baseResultSchema)));
-  assert.match(userText(optimize('女孩挥手', {h3Mode:'text_video', frames:[]})), /keep 女孩 as 女孩 in displayPrompt and write girl in modelPrompt[\s\S]*as every field value\. A young-looking/);
+  assert.deepEqual(optimize('女孩挥手，镜头跟随', {frames:[]}).body.text.format.schema, JSON.parse(JSON.stringify(edge.liveShortClipFreeSchema)));
+  assert.match(userText(optimize('女孩挥手，镜头跟随', {h3Mode:'text_video', frames:[]})), /keep 女孩 as 女孩 in displayPrompt and write girl in modelPrompt[\s\S]*as every field value\. A young-looking/);
   assert.doesNotMatch(userText(translateRequest('image_video', cityDisplay)), /Content safety|H3_CONTENT_POLICY_BLOCKED/);
   // Explicit minor wording with a sensitive request is refused before any call, as in reverse.
   assert.throws(() => optimize('小孩全裸站在海边'), error => error.errorCode === 'provider_content_policy' && error.statusCode === 422);
@@ -390,7 +390,7 @@ test('the optimize that sees pictures carries the reverse content safety in its 
     ...['openingFrame', 'finalFrame'].map(note => [JSON.stringify({[note]:'The picture shows the child after undressing, fully nude.', modelPrompt:model, displayPrompt:display, contentSafety:{explicitMinorEvidence:true, sensitiveContent:false}}), built]),
     [answer({explicitMinorEvidence:false, sensitiveContent:true}), optimize('小孩在海边奔跑')],
     [JSON.stringify({modelPrompt:{integrated_multimodal_description:'H3_CONTENT_POLICY_BLOCKED: explicit_minor_sensitive_content', overall_soundscape:'H3_CONTENT_POLICY_BLOCKED: explicit_minor_sensitive_content', non_diegetic_music:'N/A'}, displayPrompt:display}), built],
-    ['H3_CONTENT_POLICY_BLOCKED: explicit_minor_sensitive_content', optimize('女孩挥手', {markers:[]})]
+    ['H3_CONTENT_POLICY_BLOCKED: explicit_minor_sensitive_content', optimize('女孩挥手，镜头跟随', {markers:[]})]
   ];
   for (const [text, request] of blocked) {
     let calls = 0;
@@ -683,4 +683,35 @@ test('a display slip alone keeps the answer: one small no-reasoning call rewrite
     try { return {ok:true, data:{output_text:normalizeMiniMaxH3PromptOutput(JSON.stringify({modelPrompt:en, displayPrompt:zh, editPolicy:{preserveBackground:false, preserveMotion:false, sameShapeAppearanceOnly:false}}), compile.resultOptions)}, providerCallCount:1}; }
     catch (error) { throw Object.assign(error, {grokProviderCallCount:1}); }
   }), /镜头或切换时间不一致/);
+});
+
+test('every character clip acts in timed beats with the face and follow-through named, in every mode and length; the camera is locked only without a camera, cut or transition request', () => {
+  const frame = label => ({label, dataUrl:'data:image/jpeg;base64,aGVsbG8='});
+  const labels = {image_video:'Available resource labels: <Picture 1> = captured image slot first_frame. Never invent a resource label.',
+    first_last:'Available resource labels: <Picture 1> = captured image slot first_frame; <Picture 2> = captured image slot last_frame. Never invent a resource label.',
+    full_reference:'Available resource labels: <Picture 1> = captured image slot multi_ref_image_1. Never invent a resource label.'};
+  const optimize = (h3Mode, source, durationSeconds, frames) => buildGrokPromptOptimizeRequest({purpose:'minimax-h3-prompt-enhance', h3Mode, durationSeconds, prompt:source, h3ReferenceFrames:frames,
+    requirements:['H3 response format: bilingual-v1', labels[h3Mode] || '', 'Source prompt:', source].join('\n')}, 'test-model');
+  const lively = built => systemText(built).includes('SHORT CHARACTER ANIMATION');
+  for (const [mode, frames] of [['text_video', []], ['image_video', [frame('<Picture 1>')]], ['first_last', [frame('<Picture 1>'), frame('<Picture 2>')]], ['full_reference', [frame('<Picture 1>')]]]) {
+    for (const seconds of [2, 5]) {
+      const built = optimize(mode, '小羊拿着红包开心地拜年', seconds, frames);
+      assert.ok(lively(built), `${mode} ${seconds}s gets the performance rules`);
+      assert.match(JSON.stringify(built.body.text.format.schema), /locked static (?:camera|shot)/);
+      assert.match(userText(built), /Apply the SHORT CHARACTER ANIMATION rules/);
+    }
+    for (const source of ['小羊拿着红包拜年，镜头缓慢推近', '小羊转身，画面转场到夜空烟花', '小羊拜年，1秒时切到脸部特写']) {
+      const built = optimize(mode, source, 2, frames);
+      assert.ok(lively(built), `${mode} ${source} still gets the performance rules`);
+      assert.match(systemText(built), /the camera, cuts, transitions and shots stay exactly as the user asked/);
+      assert.doesNotMatch(JSON.stringify(built.body.text.format.schema), /locked static (?:camera|shot)/);
+      assert.doesNotMatch(systemText(built), /The camera is locked/);
+      assert.match(userText(built), /the camera, cuts and shots stay as the user asked/);
+    }
+  }
+  // A still-camera wording is no camera request.
+  assert.match(systemText(optimize('image_video', '小羊拜年，镜头固定', 2, [frame('<Picture 1>')])), /The camera is locked/);
+  assert.match(edge.liveShortClipRules(2, 'image_video'), /3 timed beats[\s\S]*by 1\.5 seconds[\s\S]*last 0\.5 seconds/);
+  assert.match(edge.liveShortClipRules(5, 'image_video'), /every requested action[\s\S]*last 0\.6 seconds/);
+  assert.match(edge.liveShortClipRules(2, 'first_last'), /lands on the pose and expression of the final frame <Picture 2>/);
 });

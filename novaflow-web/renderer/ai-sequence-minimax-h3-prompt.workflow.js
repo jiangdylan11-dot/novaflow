@@ -686,19 +686,21 @@
     const format = globalThis.NovaFlowH3PromptFormat
     // The idle-breathing rule only reaches a request whose own words (source + requirement) ask for it.
     const policy = format.instructionFor(intent)
-    // A clip of at most 3 seconds acts in timed beats with the face and follow-through named; the camera stays as requested.
+    // Every clip acts in timed beats with the face and follow-through named; the camera is locked only with no camera, cut or transition request.
     const lively = typeof format.liveShortClip === 'function' && format.liveShortClip({ mode: protocol.mode, durationSeconds: protocol.durationSeconds, intent })
+    const locked = lively && format.liveCameraLocked({ intent })
+    const reminder = locked ? format.liveShortClipReminder : format.liveShortClipFreeReminder
     if (protocol.mode === 'multi_reference') {
-      const live = lively ? format.liveShortClipRules(protocol.durationSeconds, protocol.mode) + '\n' : ''
-      return buildLegacyInstructions(protocol, compiledPrompt).replace('Source prompt:', live + policy + '\n' + format.referenceInstruction + (lively ? '\n' + format.liveShortClipReminder : '') + '\nH3 response format: bilingual-v1\nSource prompt:')
+      const live = lively ? format.liveShortClipRules(protocol.durationSeconds, protocol.mode, locked) + '\n' : ''
+      return buildLegacyInstructions(protocol, compiledPrompt).replace('Source prompt:', live + policy + '\n' + format.referenceInstruction + (lively ? '\n' + reminder : '') + '\nH3 response format: bilingual-v1\nSource prompt:')
     }
     // Base modes answer in the official three fields: a bilingual pair (Grok) or Chinese fields (local).
     const lines = [
-      ...(lively ? [format.liveShortClipRules(protocol.durationSeconds, protocol.mode)] : []),
+      ...(lively ? [format.liveShortClipRules(protocol.durationSeconds, protocol.mode, locked)] : []),
       policy,
       lively ? format.liveBaseInstruction : format.baseInstruction,
       format.baseResultInstruction,
-      ...(lively ? [format.liveShortClipReminder] : []),
+      ...(lively ? [reminder] : []),
       'H3 response format: bilingual-v1',
       `Protocol: ${protocol.protocolName}; duration: ${protocol.durationSeconds.toFixed(2)} seconds.`,
       resourceLabels(protocol.references),

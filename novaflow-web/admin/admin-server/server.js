@@ -4865,12 +4865,14 @@ const MINIMAX_H3_FRAME_NOTES = {
   image_video: ["openingFrame", "Written first, a short checklist, one line each. Frame: how much of the subject <Picture 1> shows (head only, chest-up, full body) and which body parts are out of frame. Body: the parts it really has, its face included (eyes, mouth, beak, visor), and none it lacks. Hands: what each hand or paw holds, by shape, colour and material only, never with a noun from the request. Light: the light the picture shows. Plan: first, for each thing the request has the subject pick up, take or eat, whether the request says it is the one already in hand; if not, it is a new one that lies within reach, named with its look, and the held thing is set aside first. Then each requested action in order (a requested line quoted word for word), with the move that gets there from the pose the frame shows and how a body part it needs that is out of frame comes into view; and, when the user asks for a cut, which actions play after it (the requested action nearest the cut). Camera, written last from the Frame and Plan lines: when the Plan needs a body part, a thing or a place the Frame line leaves out, the pull-out or tilt that brings it into view; otherwise the move that follows the main action (a push-in toward a changing face, a truck beside a walk, an arc around a turn), even when everything already fits the frame."],
   first_last: ["finalFrame", "Written first, two short notes. (1) What <Picture 2> shows: eyes open or closed, what each hand holds and where, the pose, and whether it is framed closer or wider than <Picture 1> (in this note only: the prompt names no shot size for a framing the pictures fix). (2) How the video gets there: every requested action still happens on screen, then each change <Picture 2> does not show is undone before the end; and when the final shot starts closer or wider than <Picture 2>, the camera move in that shot that reaches its framing (for example a pull-out with large amplitude at slow speed)."]
 };
-// A short character clip (h3PromptEnhance.liveShortClip) plans its timed beats in the note; its camera line stays as it is.
-const MINIMAX_H3_LIVELY_FRAME_NOTE = MINIMAX_H3_FRAME_NOTES.image_video[1]
-  .replace("Then each requested action in order", "Then the three timed beats (anticipation, main action, overshoot and settle), each with its time, its face change and its follow-through, covering each requested action");
-function miniMaxH3FrameNoteSchema(schema, mode, framed, lively = false) {
+// A character clip (h3PromptEnhance.liveShortClip) plans its timed beats in the note; with no camera request it keeps the camera locked.
+const MINIMAX_H3_LIVELY_FRAME_NOTE_FREE = MINIMAX_H3_FRAME_NOTES.image_video[1]
+  .replace("Then each requested action in order", "Then the timed beats (anticipation, main action, overshoot and settle), each with its time, its face change and its follow-through, covering each requested action");
+const MINIMAX_H3_LIVELY_FRAME_NOTE = MINIMAX_H3_LIVELY_FRAME_NOTE_FREE
+  .replace("otherwise the move that follows the main action (a push-in toward a changing face, a truck beside a walk, an arc around a turn), even when everything already fits the frame.", "otherwise a locked static camera (no push-in, zoom, pan, truck or arc): the subject keeps the size and place it has in <Picture 1>.");
+function miniMaxH3FrameNoteSchema(schema, mode, framed, lively = false, locked = true) {
   const note = framed && MINIMAX_H3_FRAME_NOTES[mode];
-  const [name, description] = (note && (lively && mode === "image_video" ? [note[0], MINIMAX_H3_LIVELY_FRAME_NOTE] : note)) || [];
+  const [name, description] = (note && (lively && mode === "image_video" ? [note[0], locked ? MINIMAX_H3_LIVELY_FRAME_NOTE : MINIMAX_H3_LIVELY_FRAME_NOTE_FREE] : note)) || [];
   return name ? { ...schema, properties: { [name]: { type: "string", description }, ...schema.properties }, required: [name, ...schema.required] } : schema;
 }
 // The official base length (110-170 words for five seconds, about 25 more per further second) as a figure for this clip, next to the pair rules.
@@ -9739,11 +9741,12 @@ function buildGrokPromptOptimizeRequest(payload) {
         ? miniMaxH3PromptEnhanceDurationFromText(requirements)
         : miniMaxH3RequestedDuration(payload))
     : 0;
-  // A text/image/first-last/multi-reference clip of at most 3 seconds: timed beats, faces, follow-through; the camera stays as requested.
+  // Every text/image/first-last/multi-reference clip: timed beats, faces, follow-through; the camera is locked only with no camera, cut or transition request.
   const h3Lively = (h3BasePair || (h3Mode === "full_reference" && h3Bilingual)) && !h3TranslateOnly && h3PromptEnhance.liveShortClip({ mode: h3Mode, durationSeconds: h3DurationSeconds, intent: `${prompt}\n${miniMaxH3PromptEnhanceUserRequirement(requirements, prompt)}` });
-  const h3PairSchema = h3Mode === "full_reference" && h3Bilingual ? (h3TranslateOnly ? h3PromptEnhance.referenceResultSchema : h3PromptEnhance.referenceWriterSchema) : h3BasePair ? (h3TranslateOnly ? h3PromptEnhance.baseResultSchema : miniMaxH3FrameNoteSchema(h3Lively ? h3PromptEnhance.liveShortClipSchema : h3PromptEnhance.baseResultSchema, h3Mode, h3Framed, h3Lively)) : null;
+  const h3Locked = h3Lively && h3PromptEnhance.liveCameraLocked({ intent: `${prompt}\n${miniMaxH3PromptEnhanceUserRequirement(requirements, prompt)}` });
+  const h3PairSchema = h3Mode === "full_reference" && h3Bilingual ? (h3TranslateOnly ? h3PromptEnhance.referenceResultSchema : h3Locked ? h3PromptEnhance.liveReferenceWriterSchema : h3PromptEnhance.referenceWriterSchema) : h3BasePair ? (h3TranslateOnly ? h3PromptEnhance.baseResultSchema : miniMaxH3FrameNoteSchema(h3Lively ? (h3Locked ? h3PromptEnhance.liveShortClipSchema : h3PromptEnhance.liveShortClipFreeSchema) : h3PromptEnhance.baseResultSchema, h3Mode, h3Framed, h3Lively, h3Locked)) : null;
   // The idle-breathing rule freezes head, arms and body; it is sent only when the source or the requirement asks for idle breathing.
-  const h3Instruction = isMiniMaxH3 ? h3PromptEnhance.instructionFor(`${prompt}\n${miniMaxH3PromptEnhanceUserRequirement(requirements, prompt)}`) + (h3Lively ? "\n" + h3PromptEnhance.liveShortClipRules(h3DurationSeconds, h3Mode) : "") : "";
+  const h3Instruction = isMiniMaxH3 ? h3PromptEnhance.instructionFor(`${prompt}\n${miniMaxH3PromptEnhanceUserRequirement(requirements, prompt)}`) + (h3Lively ? "\n" + h3PromptEnhance.liveShortClipRules(h3DurationSeconds, h3Mode, h3Locked) : "") : "";
   const isCreate = !prompt && !isAnimation;
   if (!prompt && isMiniMaxH3 && !requirements) throw new Error("请输入 MiniMax H3 视频创意或当前 Prompt");
   if (!prompt && isAnimation && !isMiniMaxH3) throw new Error("请输入Prompt");
@@ -9834,8 +9837,8 @@ function buildGrokPromptOptimizeRequest(payload) {
         "",
         h3TranslateOnly
           ? "H3 compile: translate-only\n" + (h3Mode === "full_reference" ? MINIMAX_H3_REFERENCE_TRANSLATE_INSTRUCTION : h3PromptEnhance.baseTranslateInstruction)
-          : h3Mode === "full_reference" ? h3PromptEnhance.referenceInstruction + (h3Bilingual ? '\n' + h3PromptEnhance.referenceResultInstruction + '\n' + MINIMAX_H3_REFERENCE_PAIR_RULES + (h3Lively ? '\n' + h3PromptEnhance.liveShortClipReminder : '') : '')
-          : h3BasePair ? h3PromptEnhance.baseResultInstruction + "\n" + MINIMAX_H3_BASE_PAIR_RULES + "\n" + miniMaxH3BaseLength(h3DurationSeconds, h3Lively) + (h3Lively ? "\n" + h3PromptEnhance.liveShortClipReminder : "") : h3PromptEnhance.formatInstruction
+          : h3Mode === "full_reference" ? h3PromptEnhance.referenceInstruction + (h3Bilingual ? '\n' + h3PromptEnhance.referenceResultInstruction + '\n' + MINIMAX_H3_REFERENCE_PAIR_RULES + (h3Lively ? '\n' + (h3Locked ? h3PromptEnhance.liveShortClipReminder : h3PromptEnhance.liveShortClipFreeReminder) : '') : '')
+          : h3BasePair ? h3PromptEnhance.baseResultInstruction + "\n" + MINIMAX_H3_BASE_PAIR_RULES + "\n" + miniMaxH3BaseLength(h3DurationSeconds, h3Lively) + (h3Lively ? "\n" + (h3Locked ? h3PromptEnhance.liveShortClipReminder : h3PromptEnhance.liveShortClipFreeReminder) : "") : h3PromptEnhance.formatInstruction
       ].join("\n")
     : (isOrdinaryArtOptimize
       ? (usesStructuredArtPrompt ? ordinaryArtStructuredUserText : ordinaryArtUserText)
@@ -9868,7 +9871,7 @@ function buildGrokPromptOptimizeRequest(payload) {
         content: [
           smartAiInputText(isMiniMaxH3
             ? (h3TranslateOnly ? MINIMAX_H3_TRANSLATOR_ROLE : "You are NovaFlow's dedicated MiniMax H3 prompt compiler. Follow the requested H3 field contract and return only the final structured audiovisual prompt.") + "\n"
-              + (h3Mode === "full_reference" ? (h3Lively ? h3PromptEnhance.liveShortClipRules(h3DurationSeconds, h3Mode) + "\n" : "") + h3PromptEnhance.referenceInstruction : h3BasePair ? (h3TranslateOnly ? "" : h3Instruction + "\n") + (h3Lively ? h3PromptEnhance.liveBaseInstruction : h3PromptEnhance.baseInstruction) : h3Instruction)
+              + (h3Mode === "full_reference" ? (h3Lively ? h3PromptEnhance.liveShortClipRules(h3DurationSeconds, h3Mode, h3Locked) + "\n" : "") + h3PromptEnhance.referenceInstruction : h3BasePair ? (h3TranslateOnly ? "" : h3Instruction + "\n") + (h3Lively ? h3PromptEnhance.liveBaseInstruction : h3PromptEnhance.baseInstruction) : h3Instruction)
             : (isOrdinaryArtOptimize
               ? (usesStructuredArtPrompt
                 ? "你是 NovaFlow 的图片 Prompt 结构化重编译器。用一次艺术总监级决策把完整底稿和真实用户要求编译为严格 JSON 视觉 IR；只输出 schema 内字段，系统将确定性生成六段提示词。"
