@@ -685,6 +685,21 @@
     let a = 0;
     const combine = (opacity, premul, weight) => { a = a * (1 - weight) + opacity * weight; for (let c = 0; c < 3; c++) P[c] = P[c] * (1 - weight) + premul[c] * weight; };
     const groundStart = y0 + .42 * (y1 - y0), groundEnd = y0 + .64 * (y1 - y0);
+    // Faint light is told from the screen by how much more it emits than it absorbs. Per pixel that
+    // margin jumps between the video's compression blocks, so a glow was capped in some blocks and
+    // not in the next: orange and gold squares in the pharaoh card's halo (user 2026-12-06, 不柔和).
+    // The decision reads the margin over a small neighbourhood and fades in instead of switching.
+    const gateR = Math.max(3, Math.round(Math.min(w, h) / 150)), gateStride = w + 1, gateSum = new Float64Array(gateStride * (h + 1));
+    for (let y = 0; y < h; y++) {
+      let row = 0;
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        row += Math.max(data[i + c0] / 255 - rows[y * 3 + c0], data[i + c1] / 255 - rows[y * 3 + c1]) - clamp(1 - data[i + key] / 255 / Math.max(.1, rows[y * 3 + key]));
+        gateSum[(y + 1) * gateStride + x + 1] = row + gateSum[y * gateStride + x + 1];
+      }
+    }
+    const lightMargin = (x, y) => { const x0 = Math.max(0, x - gateR), x1 = Math.min(w, x + gateR + 1), y0 = Math.max(0, y - gateR), y1 = Math.min(h, y + gateR + 1);
+      return (gateSum[y1 * gateStride + x1] - gateSum[y0 * gateStride + x1] - gateSum[y1 * gateStride + x0] + gateSum[y0 * gateStride + x0]) / ((x1 - x0) * (y1 - y0)); };
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const p = y * w + x, i = p * 4, m = coverage[p];
       if (!out[i + 3] && data[i + key] >= rows[y * 3 + key] * 255 - .25
@@ -779,12 +794,17 @@
       const contourLight = localEmission>0 && q >= 0 && d > 0 && d < 24 && m < .025 && a > 0
         ? lightConfidence(P, true) * smooth(.03, .10, Math.max(C[c0]-B[c0],C[c1]-B[c1]))
           * (1-smooth(.005,.035,clamp(1-C[key]/Math.max(.1,B[key])))) * (1-smooth(.005,.025,m))*localEmission : 0;
+      // Both refits read a key-leaning outline as the solid mixed with screen. A mix can never be
+      // brighter than both of them in a non-key channel: such a pixel is a rim light on the
+      // outline (the pale backlit edge of an arm), and recolouring it as the solid made it a soft
+      // yellow fringe where 光效 off keeps a crisp light edge.
+      const rimLit = q >= 0 && d > 0 && d < 18 && !inside ? 1 - smooth(.03, .07, Math.max(C[c0] - Math.max(data[q * 4 + c0] / 255, B[c0]), C[c1] - Math.max(data[q * 4 + c1] / 255, B[c1]))) : 1;
       if (q >= 0 && d > 0 && d < 9 && m > .01 && materialWeight < .2 && !inside) {
         const F = C.map((_, c) => data[q * 4 + c] / 255), delta = F.map((v, c) => v - B[c]);
         const fit = clamp(C.reduce((sum, v, c) => sum + (v - B[c]) * delta[c], 0) / Math.max(.01, delta.reduce((sum, v) => sum + v * v, 0)));
         const residual = Math.hypot(...C.map((v, c) => v - F[c] * fit - B[c] * (1 - fit)));
         const cast = C[key] - (C[c0] + C[c1]) * F[key] / Math.max(.08, F[c0] + F[c1]);
-        const weight = (1 - smooth(.055, .18, residual)) * (1 - smooth(5, 9, d)) * smooth(.005, .045, cast) * (1-contourLight);
+        const weight = (1 - smooth(.055, .18, residual)) * (1 - smooth(5, 9, d)) * smooth(.005, .045, cast) * (1-contourLight) * rimLit;
         if (weight > 0) { combine(fit, F.map(v => v * fit), weight); if (weight > .5) edgePixels++; }
       }
       // Generated rim contamination can include the neighbouring chroma
@@ -798,7 +818,7 @@
         const density=(tintIntegral[y1*tintStride+x1]-tintIntegral[y1*tintStride+x0]-tintIntegral[y0*tintStride+x1]+tintIntegral[y0*tintStride+x0])/((x1-x0)*(y1-y0));
         const redFit=clamp((C[0]-B[0])/Math.max(.1,F[0]-B[0]));
         const weight=smooth(.025,.11,cast)*(1-smooth(7,18,d))*(1-smooth(.22,.44,density))*smooth(.16,.4,F[0]-B[0])
-          *(1-smooth(.02,.12,C[0]-C[c1]))*(1-smooth(1.05,1.35,redFit/Math.max(.01,a)))*(1-contourLight);
+          *(1-smooth(.02,.12,C[0]-C[c1]))*(1-smooth(1.05,1.35,redFit/Math.max(.01,a)))*(1-contourLight)*rimLit;
         if(weight>.01){const fit=Math.min(a,redFit);combine(fit,F.map(v=>v*fit),weight);edgePixels++;}
       }
       // Background-colored fringe immediately outside a solid is not a new
@@ -862,13 +882,19 @@
       if ((m < .15 || coveredLight) && a > .004) {
         const f0 = P[c0] / a, f1 = P[c1] / a, fmax = Math.max(f0, f1);
         const emitC = Math.max(C[c0] - B[c0], C[c1] - B[c1]), absorbC = clamp(1 - C[key] / Math.max(.1, B[key]));
-        if (fmax > .05 && emitC > absorbC + .035) {
+        const lit = fmax > .05 && emitC > absorbC ? smooth(.015, .055, Math.min(emitC - absorbC + .02, lightMargin(x, y))) : 0;
+        if (lit > 0) {
+          const a0 = a, q0 = P[0], q1 = P[1], q2 = P[2];
           // A light outside the subject: over green, an opaque yellow object and a translucent
           // orange light are the same pixel, and dominance-based opacity picked the object, so a
           // ray came out nearly opaque and darkened any brighter backdrop into an olive smear.
           // Take the least opacity that carries the non-key energy (the light at full brightness).
           const light = clamp(Math.max((C[c0] - B[c0]) / Math.max(.1, 1 - B[c0]), (C[c1] - B[c1]) / Math.max(.1, 1 - B[c1])));
-          if (light < a) { a = light; P[c0] = clamp(C[c0] - (1 - a) * B[c0]); P[c1] = clamp(C[c1] - (1 - a) * B[c1]); P[key] = clamp(C[key] - (1 - a) * B[key]); }
+          // Faded in: where the chroma opacity already carries the light (light ≈ a) its colour stays.
+          // A hard switch here recoloured a glow block by block, gold where the two agreed to the last
+          // digit and orange where they differed by a rounding step (the pharaoh card's halo).
+          const take = smooth(.003, .03, a - light);
+          if (take > 0) { a += (light - a) * take; for (const c of [c0, c1, key]) P[c] += (clamp(C[c] - (1 - a) * B[c]) - P[c]) * take; }
           // The key channel: the hue of the light where it is opaque, learned for the clip (or,
           // without a clip profile, for this frame). Only samples showing the light's own key above
           // the screen count, and a measured hue that is itself nearly the screen's (key >= .9 of
@@ -887,6 +913,7 @@
           const ratio = chosen.count >= minimum && measured <= .9 ? measured
             : coveredLight ? (f0 + f1) / (2 * fmax) : -1;
           if (ratio >= 0) P[key] = Math.min(C[key], ratio * Math.max(P[c0], P[c1]));
+          if (lit < 1) { a = a0 + (a - a0) * lit; P[0] = q0 + (P[0] - q0) * lit; P[1] = q1 + (P[1] - q1) * lit; P[2] = q2 + (P[2] - q2) * lit; }
         } else if (m < .15 && absorbC > emitC) {
           // A dark halo or shadow outside the subject: the residual key channel is the screen's
           // share nobody can measure, and unassociated it painted the halo olive. A shadow is dark
@@ -1295,30 +1322,40 @@
     for (let p = 0, i = 0; p < n; p++, i += 4) {
       if (mask[p] < .98) continue;
       const n1 = data[i + o1], n2 = data[i + o2];
-      if (Math.max(n1 - screen[o1], n2 - screen[o2]) < 60) continue;
+      if (Math.max(n1 - screen[o1], n2 - screen[o2]) < 60) {
+        // The jade's dark engraved lines: far darker than the screen, still leaning to its hue. Only
+        // where they join the jade (below), else dark fur with screen spill would turn green.
+        if (data[i + key] <= screen[key] * .75 && data[i + key] - Math.max(n1, n2) >= 20) pale.push(p);
+        continue;
+      }
       // Only pale material (a white veil) is left alone; a jade medallion's darker red and blue are
       // close too, but it is solid: it came out greyed/translucent as covered light and 修复 could not
       // fix it (user 2026-11-21). Sheer material needs 半透明材质 on, which skips this pass entirely.
       if (Math.min(n1, n2) >= .6 * Math.max(n1, n2, 1) && Math.min(n1, n2) >= 150) { pale.push(p); continue; }
       if (data[i + key] - Math.max(n1, n2) >= 30) part[p] = 1;
-      if (result.alpha[p] >= 215 && Math.abs(result.data[i + key] - data[i + key]) <= 40) continue;
+      if (result.alpha[p] >= 215 && Math.abs(result.data[i + key] - data[i + key]) <= (part[p] ? 15 : 40)) continue;
       result.alpha[p] = result.data[i + 3] = Math.round(mask[p] * 255);
       result.data[i] = data[i]; result.data[i + 1] = data[i + 1]; result.data[i + 2] = data[i + 2];
     }
     // …except the pale highlights of such a part: a pale facet leaning well to the key colour right
     // beside solid pixels of the key's own hue is the gem's own shine, not a veil (the jade medallion on
-    // 蓝胜利's head came out with a grey ring, user 2026-12-06).
+    // 蓝胜利's head came out with a grey ring, user 2026-12-06). A broad pale facet (the lion face on
+    // that medallion) is reached through the shine it joins, not only within a few pixels of the jade.
     if (pale.length) {
-      const stride = w + 1, sum = new Int32Array(stride * (h + 1));
-      for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += part[y * w + x]; sum[(y + 1) * stride + x + 1] = row + sum[y * stride + x + 1]; } }
-      const r = Math.max(3, Math.round(Math.min(w, h) / 250));
-      for (const p of pale) {
-        const i = p * 4, x = p % w, y = (p - x) / w;
-        if (data[i + key] - Math.max(data[i + o1], data[i + o2]) < 30) continue;
-        if (result.alpha[p] >= 215 && Math.abs(result.data[i + key] - data[i + key]) <= 40) continue;
-        const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
-        const near = sum[y1 * stride + x1] - sum[y0 * stride + x1] - sum[y1 * stride + x0] + sum[y0 * stride + x0];
-        if (near < (x1 - x0) * (y1 - y0) * .15) continue;
+      const shine = new Uint8Array(n), queue = [];
+      for (const p of pale) { const i = p * 4, lean = data[i + key] - Math.max(data[i + o1], data[i + o2]); if (lean >= (Math.min(data[i + o1], data[i + o2]) >= 150 ? 30 : 20)) shine[p] = 1; }
+      const joins = (p) => { const x = p % w, y = (p - x) / w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < w && yy >= 0 && yy < h && part[yy * w + xx]) return true; }
+        return false; };
+      for (const p of pale) if (shine[p] && joins(p)) { shine[p] = 2; queue.push(p); }
+      for (let k = 0; k < queue.length; k++) {
+        const p = queue[k], x = p % w, y = (p - x) / w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy, q = yy * w + xx;
+          if (xx >= 0 && xx < w && yy >= 0 && yy < h && shine[q] === 1) { shine[q] = 2; queue.push(q); } }
+      }
+      for (const p of queue) {
+        const i = p * 4;
+        if (result.alpha[p] >= 215 && Math.abs(result.data[i + key] - data[i + key]) <= 15) continue;
         result.alpha[p] = result.data[i + 3] = Math.round(mask[p] * 255);
         result.data[i] = data[i]; result.data[i + 1] = data[i + 1]; result.data[i + 2] = data[i + 2];
       }
@@ -1701,6 +1738,7 @@
     const mask = subjectOpacity(options.subjectMask, w, h);
     if (!mask) return result;
     const screen = result.screen.rgb, key = result.screen.kind === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1;
+    const screenLuma = .299 * screen[0] + .587 * screen[1] + .114 * screen[2];
     const solid = new Uint8Array(n);
     for (let p = 0; p < n; p++) if (mask[p] >= .5) solid[p] = 1;
     const distance = nearestSeeds(solid, w, h).distance, band = Math.max(3, Math.round(Math.min(w, h) / 200));
@@ -1715,6 +1753,10 @@
       const cap = Math.round(mask[p] * 255);
       if (result.alpha[p] <= cap) continue;
       if (Math.max(data[i + o1] - screen[o1], data[i + o2] - screen[o2]) <= 10) continue;
+      // A mix of a lit rim and the screen is brighter than the screen; a shadow or the subject's
+      // reflection on the floor is darker, and stays as the chroma solution has it (cutting it to the
+      // mask left a white ring between the hands and their shadow, 红施法 frame 28).
+      if (.299 * data[i] + .587 * data[i + 1] + .114 * data[i + 2] <= screenLuma + 12) continue;
       if (near) {
         const x0 = Math.max(0, x - R), x1 = Math.min(w, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(h, y + R + 1);
         if (near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0) continue;

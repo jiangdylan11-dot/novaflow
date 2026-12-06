@@ -68,3 +68,28 @@ test('the contact shadow under a dark hand meets the hand, no gap between them',
     assert.ok(a >= 150, 'contact shadow opaque at x=' + x + ': ' + a);
   }
 });
+
+test('a pale rim light on the outline stays pale, not recoloured as the body (绿胜利 arm)', () => {
+  const W = 200, H = 200, SCREEN = [0, 60, 240], BODY = [220, 150, 60], RIM = [239, 236, 214];
+  const s = scene(W, H, SCREEN, (x, y) => {
+    if (x >= 60 && x < 120 && y >= 40 && y < 160) return { rgb: BODY, m: 255 };
+    if (x >= 120 && x < 122 && y >= 40 && y < 160) return { rgb: RIM, m: x === 120 ? 240 : 200 };
+  });
+  const r = run(W, H, s);
+  for (let y = 60; y < 140; y += 10) {
+    const i = (y * W + 120) * 4;
+    assert.ok(r.data[i + 2] >= 180, 'rim keeps its pale light at y=' + y + ': ' + [...r.data.slice(i, i + 4)]);
+  }
+});
+
+test('a broad pale facet of a jade medallion keeps its green, not only its rim', () => {
+  const W = 200, H = 200, SCREEN = [2, 238, 54], JADE = [107, 190, 152], FACET = [173, 232, 183];
+  const s = scene(W, H, SCREEN, (x, y) => {
+    const d = Math.hypot(x - 100, y - 100);
+    if (d < 30) return { rgb: Math.abs(x - 100) < 12 && Math.abs(y - 100) < 12 ? FACET : JADE, m: 255 };
+    if (x >= 50 && x < 150 && y >= 50 && y < 170) return { rgb: [210, 200, 196], m: 255 };
+  });
+  const r = run(W, H, s);
+  const i = (100 * W + 100) * 4;
+  assert.ok(r.data[i + 1] - Math.max(r.data[i], r.data[i + 2]) >= 35, 'facet centre stays mint: ' + [...r.data.slice(i, i + 4)]);
+});
