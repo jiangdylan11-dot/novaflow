@@ -1465,13 +1465,58 @@
     const screenLike = new Uint8Array(n), open = new Uint8Array(n);
     for (let p = 0, i = 0; p < n; p++, i += 4) {
       if (lean(i) >= Math.max(30, bLean * .45) && hueGap(i) < .1 && Math.abs(src[i + key] - B[key]) <= B[key] * .25) screenLike[p] = 1;
-      if (screenLike[p] || mask[p] < .5) open[p] = 1;
+      if (mask[p] < .5) open[p] = 1;
     }
+    // Inside the cut, a gap is a small patch of the screen or of pixels leaning hard to it (a horn's
+    // hole too small to hold one pure screen pixel, sheep chef frame 11). A larger patch of that
+    // colour is the subject's own: a blue gem on a blue screen (green_win 1.3 s, 878 px against 40
+    // for the hole) keeps its colour and opacity.
+    const hard = new Uint8Array(n), gap = new Uint8Array(n), stack = [], cap = Math.max(64, n * 1.2e-4);
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      if (mask[p] >= .5 && (screenLike[p] || (lean(i) >= bLean * .6 && Math.abs(src[i + key] - B[key]) <= B[key] * .25))) hard[p] = 1;
+    }
+    // The pixels leaning to the screen at all, in connected pieces: a gap's hard core sits in a
+    // thin ring of them, a gem's bright facet in a whole face shading off to it (green_win frame 2).
+    const loose = new Int32Array(n), looseSize = [0];
+    for (let p = 0, i = 0; p < n; p++, i += 4) if (mask[p] >= .5 && lean(i) >= bLean * .3) loose[p] = -1;
+    for (let start = 0; start < n; start++) {
+      if (loose[start] !== -1) continue;
+      const id = looseSize.length;
+      let size = 1;
+      loose[start] = id; stack.push(start);
+      while (stack.length) {
+        const p = stack.pop(), x = p % w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const q = p + dy * w + dx;
+          if ((dx || dy) && x + dx >= 0 && x + dx < w && q >= 0 && q < n && loose[q] === -1) { loose[q] = id; size++; stack.push(q); }
+        }
+      }
+      looseSize.push(size);
+    }
+    for (let start = 0; start < n; start++) {
+      if (hard[start] !== 1) continue;
+      const patch = [start];
+      hard[start] = 2; stack.push(start);
+      while (stack.length) {
+        const p = stack.pop(), x = p % w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const q = p + dy * w + dx;
+          if ((dx || dy) && x + dx >= 0 && x + dx < w && q >= 0 && q < n && hard[q] === 1) { hard[q] = 2; stack.push(q); patch.push(q); }
+        }
+      }
+      // A speck of a few pixels is a gap only if it shows the screen itself (a gem's own dark facet
+      // edge is not).
+      // (a gap's ring is a few times its core: 1.3 to 5.4 measured; the gem facet's face 12 times)
+      const own = patch.length > cap || looseSize[loose[start]] > Math.min(cap * 3, patch.length * 8);
+      if (!own && (patch.length >= 12 || patch.some(p => screenLike[p]))) for (const p of patch) open[p] = gap[p] = 1;
+      else if (own) for (const p of patch) screenLike[p] = 0;
+    }
+    for (let p = 0; p < n; p++) if (screenLike[p]) open[p] = 1;
     // Only the outline and the pixels round a gap are unmixed: inside the cut a colour that leans
     // to the screen is the subject's own (a jade part, a gem).
     const fromOpen = nearestSeeds(open, w, h).distance, ring = Math.max(3, Math.round(Math.min(w, h) / 300));
     const outside = new Uint8Array(n);
-    for (let p = 0; p < n; p++) if (mask[p] < .98 || screenLike[p]) outside[p] = 1;
+    for (let p = 0; p < n; p++) if (mask[p] < .98 || open[p]) outside[p] = 1;
     const depth = nearestSeeds(outside, w, h).distance, inset = Math.max(3, Math.round(Math.min(w, h) / 250));
     const seeds = new Uint8Array(n);
     let any = 0;
@@ -1492,7 +1537,7 @@
     const floor = options.unmixMaskFloor ?? 0, lumB = .299 * B[0] + .587 * B[1] + .114 * B[2];
     let changed = false;
     for (let p = 0, i = 0; p < n; p++, i += 4) {
-      if (!alpha[p] || seeds[p] || mask[p] < floor || (mask[p] >= .98 && fromOpen[p] > ring)) continue;
+      if (!alpha[p] || seeds[p] || mask[p] < floor || (mask[p] >= .9 && fromOpen[p] > ring)) continue;
       // A thin part with no solid inside near it (a knife's tip) is unmixed as a plain key would.
       const lone = near.distance[p] > reach;
       if (lone && mask[p] < .5) continue;
@@ -1505,7 +1550,7 @@
       // deep red next to it is not taken as the subject colour of a pale rim), or all of it where
       // the pixel is the screen itself.
       const fLean = clamp(qLean, -40, bLean - 30), share = clamp((lean(i) - fLean) / (bLean - fLean));
-      const a = 1 - share, target = screenLike[p] ? 0 : Math.min(alpha[p], a * 255);
+      const a = 1 - share, target = screenLike[p] || gap[p] ? 0 : Math.min(alpha[p], a * 255);
       alpha[p] = Math.round(alpha[p] + (target - alpha[p]) * weight);
       // The subject's own colour: the screen taken out (the subject colour itself when there is too
       // little of it to unmix), its key never above its other channels by more than the subject's.
