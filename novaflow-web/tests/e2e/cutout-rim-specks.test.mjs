@@ -93,3 +93,16 @@ test('a broad pale facet of a jade medallion keeps its green, not only its rim',
   const i = (100 * W + 100) * 4;
   assert.ok(r.data[i + 1] - Math.max(r.data[i], r.data[i + 2]) >= 35, 'facet centre stays mint: ' + [...r.data.slice(i, i + 4)]);
 });
+
+test('the outline inside the mask comes out as 光效 off has it, no see-through pink dots (蓝胜利 hands)', () => {
+  const W = 200, H = 200, SCREEN = [2, 238, 54], HAND = [100, 80, 130], BOUNCE = [88, 97, 98];
+  const s = scene(W, H, SCREEN, (x, y) => {
+    if (x >= 70 && x < 128 && y >= 40 && y < 160) return { rgb: HAND, m: 255 };
+    if (x >= 128 && x < 130 && y >= 40 && y < 160) return { rgb: BOUNCE, m: 250 };
+  });
+  const r = run(W, H, s), off = loadMatting().decolorFrame(s.frame, s.mask, { subjectMask: { data: s.mask, width: W, height: H }, edgeDecolor: true }).data;
+  for (let y = 60; y < 140; y += 10) for (const x of [127, 128, 129]) {
+    const i = (y * W + x) * 4;
+    for (let c = 0; c < 4; c++) assert.ok(Math.abs(r.data[i + c] - off[i + c]) <= 8, 'outline as 光效 off at ' + x + ',' + y + ': ' + [...r.data.slice(i, i + 4)] + ' vs ' + [...off.slice(i, i + 4)]);
+  }
+});

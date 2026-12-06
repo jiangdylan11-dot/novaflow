@@ -1431,22 +1431,23 @@
       const i = p * 4;
       const x0 = Math.max(0, x - R), x1 = Math.min(w, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(h, y + R + 1);
       if (!(near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0)) continue;
-      if (Math.max(Math.abs(plain.data[i] - data[i]), Math.abs(plain.data[i + 1] - data[i + 1]), Math.abs(plain.data[i + 2] - data[i + 2])) <= 12) {
-        // There the glow is light added over the screen: its opacity is how far it lifts the screen
-        // towards white, its colour what it adds, without the screen's own tint (no white gap
-        // between card and glow, no olive band).
+      // The glow is light added over the screen: its opacity is how far it lifts the screen towards
+      // white, its colour what it adds, without the screen's own tint (no white gap between card and
+      // glow, no olive band). Where the plain solution read the frame as an object instead (an olive,
+      // too opaque line along the pharaoh card's edge, a ragged grey outline over white) it is not
+      // taken either; the plain solution stays only where the light reading leaves nothing (a cool
+      // glow the cut left thin by the hand, green_win).
+      {
         let a = 0;
         for (let c = 0; c < 3; c++) a = Math.max(a, (data[i + c] - screen[c]) / Math.max(1, 255 - screen[c]));
         const na = Math.round(clamp(a, 0, 1) * 255);
-        if (na <= result.alpha[p]) continue;
+        if (na <= result.alpha[p]) { if (na > 0) continue; take(plain, p); continue; }
         const col = [0, 0, 0];
         for (let c = 0; c < 3; c++) col[c] = clamp(screen[c] + (data[i + c] - screen[c]) * 255 / na, 0, 255);
         col[key] = Math.min(col[key], Math.max(col[o1], col[o2]));
         result.data[i] = Math.round(col[0]); result.data[i + 1] = Math.round(col[1]); result.data[i + 2] = Math.round(col[2]);
         result.alpha[p] = result.data[i + 3] = na;
-        continue;
       }
-      take(plain, p);
     }
     return result;
   }
@@ -1726,10 +1727,13 @@
   }
 
   // The outline away from any light effect is cut as 光效透明保留 off cuts it: the AI mask's
-  // opacity. There the chroma solution read the screen mixed into a lit rim (a warm rim light on
-  // the arm) as light of its own and kept a soft yellow fringe beyond the mask (绿胜利, user
-  // 2026-12-06). Only pixels lighter than the screen change, so a cast shadow touching the subject
-  // stays; within reach of a substantial glow the glow handling stands.
+  // opacity and 光效关's colour. There the chroma solution read the screen mixed into a lit rim as
+  // light of its own (a soft yellow fringe beyond the mask, 绿胜利) and, just inside the mask, took the
+  // screen's bounce out of the outline as if it were see-through: a ragged, part-transparent edge of
+  // pink and orange dots where 光效 off is round and clean (蓝胜利's hands, user 2026-12-06). Outside
+  // the mask a pixel that came out dark (a cast shadow or the subject's reflection touching it) stays:
+  // cutting that to the mask left a white ring between 红施法's hands and their shadow. Within reach
+  // of a substantial glow the glow handling stands.
   function rimFollowsMask(frame, result, options) {
     if (!result) return result;
     const light = result.lightCore; delete result.lightCore;
@@ -1738,31 +1742,34 @@
     const mask = subjectOpacity(options.subjectMask, w, h);
     if (!mask) return result;
     const screen = result.screen.rgb, key = result.screen.kind === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1;
-    const screenLuma = .299 * screen[0] + .587 * screen[1] + .114 * screen[2];
-    const solid = new Uint8Array(n);
-    for (let p = 0; p < n; p++) if (mask[p] >= .5) solid[p] = 1;
-    const distance = nearestSeeds(solid, w, h).distance, band = Math.max(3, Math.round(Math.min(w, h) / 200));
+    const solid = new Uint8Array(n), open = new Uint8Array(n), plain = new Uint8ClampedArray(n);
+    for (let p = 0; p < n; p++) { if (mask[p] >= .5) solid[p] = 1; else open[p] = 1; plain[p] = Math.round(mask[p] * 255); }
+    const band = Math.max(3, Math.round(Math.min(w, h) / 200));
+    const toSubject = nearestSeeds(solid, w, h).distance, toOpen = nearestSeeds(open, w, h).distance;
     let near = null, stride = w + 1, R = 0;
     if (light) {
       near = new Int32Array(stride * (h + 1)); R = light.reach;
       for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += light.core[y * w + x]; near[(y + 1) * stride + x + 1] = row + near[y * stride + x + 1]; } }
     }
+    let off = null;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const p = y * w + x, i = p * 4;
-      if (mask[p] >= .98 || distance[p] > band) continue;
-      const cap = Math.round(mask[p] * 255);
-      if (result.alpha[p] <= cap) continue;
-      if (Math.max(data[i + o1] - screen[o1], data[i + o2] - screen[o2]) <= 10) continue;
-      // A mix of a lit rim and the screen is brighter than the screen; a shadow or the subject's
-      // reflection on the floor is darker, and stays as the chroma solution has it (cutting it to the
-      // mask left a white ring between the hands and their shadow, 红施法 frame 28).
-      if (.299 * data[i] + .587 * data[i + 1] + .114 * data[i + 2] <= screenLuma + 12) continue;
+      const p = y * w + x, i = p * 4, inside = solid[p] === 1;
+      if (inside ? toOpen[p] > band : toSubject[p] > band) continue;
+      if (!inside) {
+        if (result.alpha[p] <= plain[p]) continue;
+        if (Math.max(data[i + o1] - screen[o1], data[i + o2] - screen[o2]) <= 10) continue;
+        if (Math.max(result.data[i], result.data[i + 1], result.data[i + 2]) <= 64) continue;
+      }
       if (near) {
         const x0 = Math.max(0, x - R), x1 = Math.min(w, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(h, y + R + 1);
         if (near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0) continue;
       }
-      result.alpha[p] = result.data[i + 3] = cap;
-      if (!cap) result.data[i] = result.data[i + 1] = result.data[i + 2] = 0;
+      // 光效关 with its edge clean-up, whichever way the (hidden, always on) 边缘去色 switch is set.
+      off ||= decolorFrame(frame, plain, { ...options, edgeDecolor: true, screen: result.screen }).data;
+      if (inside && result.alpha[p] >= off[i + 3] && Math.abs(result.data[i] - off[i]) + Math.abs(result.data[i + 1] - off[i + 1]) + Math.abs(result.data[i + 2] - off[i + 2]) <= 24) continue;
+      const a = inside ? off[i + 3] : Math.min(off[i + 3], plain[p]);
+      result.alpha[p] = result.data[i + 3] = a;
+      for (let c = 0; c < 3; c++) result.data[i + c] = a ? off[i + c] : 0;
     }
     return result;
   }
