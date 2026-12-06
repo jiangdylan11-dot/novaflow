@@ -1350,19 +1350,17 @@
     // the hands): within a few pixels of the mask the glow keeps the plain solution's opacity.
     const near = new Int32Array(stride * (h + 1)), R = Math.max(6, Math.round(Math.min(w, h) / 80));
     for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += mask[y * w + x] >= .1 ? 1 : 0; near[(y + 1) * stride + x + 1] = row + near[y * stride + x + 1]; } }
-    // Where the plain solution holds more of the screen's colour than the cut (glow over a green
-    // screen round the pharaoh card came out olive, Video_20261012_024, since 24ede56d), the cut's
-    // colour stays, and a pixel the plain solution kept whole (a cast shadow to it) is left alone.
-    const lean = (d, i) => d[i + key] - Math.max(d[i + o1], d[i + o2]);
+    // Not where the plain solution left the frame's own colour, screen and all (it took the glow
+    // round the pharaoh card, Video_20261012_024, for a shadow: since 24ede56d that made a rough
+    // opaque band, olive over the green screen, where 10-14 had a soft glow). A glow the cut left
+    // thin by the hand (green_win) still takes the plain solution.
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const p = y * w + x;
       if (mask[p] >= .1 || plain.alpha[p] <= result.alpha[p] || !emits(p * 4) || !(box(x, y, reach)[0] > 0)) continue;
-      const olive = lean(plain.data, p * 4) > lean(result.data, p * 4) + 10;
-      if (olive && plain.alpha[p] >= 250) continue;
+      const i = p * 4;
+      if (Math.max(Math.abs(plain.data[i] - data[i]), Math.abs(plain.data[i + 1] - data[i + 1]), Math.abs(plain.data[i + 2] - data[i + 2])) <= 12) continue;
       const x0 = Math.max(0, x - R), x1 = Math.min(w, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(h, y + R + 1);
-      if (!(near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0)) continue;
-      // Its opacity, but the cut's colour where the plain one still holds the screen.
-      if (olive) result.alpha[p] = result.data[p * 4 + 3] = plain.alpha[p]; else take(plain, p);
+      if (near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0) take(plain, p);
     }
     return result;
   }
