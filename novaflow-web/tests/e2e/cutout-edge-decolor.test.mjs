@@ -84,7 +84,7 @@ test('the opaque outermost ring of the mask loses screen colour too (browser-dec
 // the screen itself and goes; a jade part leaning to the key as much stays; a gem facet a little
 // darker than the screen, inside the subject, stays, and so does a large part of the screen's colour.
 test('边缘去色 clears the screen in a gap the mask covers, not a jade part or a dark facet', () => {
-  const W = 120, H = 80, SCREEN = [3, 244, 45], FUR = [232, 200, 190], JADE = [40, 200, 110], FACET = [10, 175, 40], SHINE = [90, 200, 100], CORE = [60, 220, 90];
+  const W = 120, H = 80, SCREEN = [3, 244, 45], FUR = [232, 200, 190], JADE = [40, 200, 110], FACET = [10, 175, 40], SHINE = [90, 200, 100], CORE = [60, 220, 90], PALE = [150, 200, 150], GLINT = [100, 240, 110];
   const data = new Uint8ClampedArray(W * H * 4), mask = new Uint8ClampedArray(W * H);
   const where = (x, y) => {
     if (!(x >= 10 && x < 110 && y >= 10 && y < 70)) return null;
@@ -93,12 +93,14 @@ test('边缘去色 clears the screen in a gap the mask covers, not a jade part o
     if (x >= 50 && x < 62 && y >= 30 && y < 45) return 'jade';
     if (x >= 80 && x < 92 && y >= 30 && y < 45) return 'facet';
     if (x >= 40 && x < 44 && y >= 52 && y < 56) return 'core';
+    if (x >= 68 && x < 72 && y >= 52 && y < 56) return 'glint';
+    if (x >= 64 && x < 76 && y >= 48 && y < 60) return 'pale';
     if (x >= 34 && x < 50 && y >= 46 && y < 62) return 'shine';
     return 'fur';
   };
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const p = y * W + x, part = where(x, y);
-    data.set([...(part === 'gap' || part === 'blob' ? SCREEN : part === 'jade' ? JADE : part === 'facet' ? FACET : part === 'shine' ? SHINE : part === 'core' ? CORE : part ? FUR : SCREEN), 255], p * 4);
+    data.set([...(part === 'gap' || part === 'blob' ? SCREEN : part === 'jade' ? JADE : part === 'facet' ? FACET : part === 'shine' ? SHINE : part === 'core' ? CORE : part === 'pale' ? PALE : part === 'glint' ? GLINT : part ? FUR : SCREEN), 255], p * 4);
     if (part) mask[p] = 255;
   }
   const M = loadMatting(), frame = { width: W, height: H, data }, subjectMask = { data: mask, width: W, height: H };
@@ -113,6 +115,9 @@ test('边缘去色 clears the screen in a gap the mask covers, not a jade part o
     // A bright core shading off into a whole face leaning to the screen is a gem's highlight
     // (green_win frame 2), not a gap.
     assert.equal(out[at(42, 54) + 3], 255, 'a highlight in a screen-leaning face stays opaque');
+    // Where the mask is sure, a patch that is not the colour round it mixed with the screen by
+    // half or more is the subject's (green_win frames 1 and 4).
+    assert.equal(out[at(70, 54) + 3], 255, 'a glint less than half screen over its surround stays opaque');
   }
   // A large patch of the screen's own colour inside the cut is the subject's (a blue gem on a blue
   // screen, green_win 1.3 s), with 光效 off where the colour is the mask's alone.

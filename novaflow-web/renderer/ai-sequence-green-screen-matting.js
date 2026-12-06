@@ -1350,10 +1350,19 @@
     // the hands): within a few pixels of the mask the glow keeps the plain solution's opacity.
     const near = new Int32Array(stride * (h + 1)), R = Math.max(6, Math.round(Math.min(w, h) / 80));
     for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += mask[y * w + x] >= .1 ? 1 : 0; near[(y + 1) * stride + x + 1] = row + near[y * stride + x + 1]; } }
+    // Where the plain solution holds more of the screen's colour than the cut (glow over a green
+    // screen round the pharaoh card came out olive, Video_20261012_024, since 24ede56d), the cut's
+    // colour stays, and a pixel the plain solution kept whole (a cast shadow to it) is left alone.
+    const lean = (d, i) => d[i + key] - Math.max(d[i + o1], d[i + o2]);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const p = y * w + x; if (mask[p] >= .1 || plain.alpha[p] <= result.alpha[p] || !emits(p * 4) || !(box(x, y, reach)[0] > 0)) continue;
+      const p = y * w + x;
+      if (mask[p] >= .1 || plain.alpha[p] <= result.alpha[p] || !emits(p * 4) || !(box(x, y, reach)[0] > 0)) continue;
+      const olive = lean(plain.data, p * 4) > lean(result.data, p * 4) + 10;
+      if (olive && plain.alpha[p] >= 250) continue;
       const x0 = Math.max(0, x - R), x1 = Math.min(w, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(h, y + R + 1);
-      if (near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0) take(plain, p);
+      if (!(near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0)) continue;
+      // Its opacity, but the cut's colour where the plain one still holds the screen.
+      if (olive) result.alpha[p] = result.data[p * 4 + 3] = plain.alpha[p]; else take(plain, p);
     }
     return result;
   }
@@ -1493,6 +1502,30 @@
       }
       looseSize.push(size);
     }
+    // Where the AI is sure of the subject, a patch is a gap only if it is the colour round it mixed
+    // with the screen by about half or more: a sheep's horn hole is 0.56-0.82 of the screen over
+    // the fur round it, a gem's bright facet 0.19-0.26 over the facets round it (green_win frames
+    // 1, 2, 4, which a ratio of piece sizes did not tell apart).
+    const screenShare = patch => {
+      let sure = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
+      for (const p of patch) { sure += mask[p]; const x = p % w, y = (p - x) / w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      if (sure / patch.length < .95) return 1;
+      const inPatch = new Set(patch), ring = [[], [], []];
+      for (let y = Math.max(0, y0 - 3); y <= Math.min(h - 1, y1 + 3); y++) for (let x = Math.max(0, x0 - 3); x <= Math.min(w - 1, x1 + 3); x++) {
+        let d = 4;
+        for (let dy = -3; dy <= 3 && d > 1; dy++) for (let dx = -3; dx <= 3; dx++) {
+          const yy = y + dy, xx = x + dx;
+          if (yy >= 0 && yy < h && xx >= 0 && xx < w && inPatch.has(yy * w + xx)) d = Math.min(d, Math.max(Math.abs(dx), Math.abs(dy)));
+        }
+        if (d >= 2 && d <= 3) for (let c = 0; c < 3; c++) ring[c].push(src[(y * w + x) * 4 + c]);
+      }
+      if (!ring[0].length) return 1;
+      const median = list => list.sort((a, b) => a - b)[list.length >> 1];
+      const R = ring.map(median), v = [B[0] - R[0], B[1] - R[1], B[2] - R[2]], vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+      if (vv < 400) return 1;
+      const shares = patch.map(p => clamp(((src[p * 4] - R[0]) * v[0] + (src[p * 4 + 1] - R[1]) * v[1] + (src[p * 4 + 2] - R[2]) * v[2]) / vv));
+      return median(shares);
+    };
     for (let start = 0; start < n; start++) {
       if (hard[start] !== 1) continue;
       const patch = [start];
@@ -1507,7 +1540,8 @@
       // A speck of a few pixels is a gap only if it shows the screen itself (a gem's own dark facet
       // edge is not).
       // (a gap's ring is a few times its core: 1.3 to 5.4 measured; the gem facet's face 12 times)
-      const own = patch.length > cap || looseSize[loose[start]] > Math.min(cap * 3, patch.length * 8);
+      const own = patch.length > cap || looseSize[loose[start]] > Math.min(cap * 3, patch.length * 8)
+        || (patch.length >= 12 && screenShare(patch) < .45);
       if (!own && (patch.length >= 12 || patch.some(p => screenLike[p]))) for (const p of patch) open[p] = gap[p] = 1;
       else if (own) for (const p of patch) screenLike[p] = 0;
     }
