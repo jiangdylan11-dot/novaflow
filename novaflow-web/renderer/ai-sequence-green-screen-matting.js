@@ -295,7 +295,7 @@
     if (kind === "green") {
       const refined = refineChromaMaterial(frame, matteGreen(frame, { ...options, screen }), options);
       const before = options.cleanEdges && refined ? { data: new Uint8ClampedArray(refined.data), alpha: new Uint8ClampedArray(refined.alpha) } : null;
-      return finishShadow(frame, decolorEdges(frame, lightThroughSubject(frame, solidLitSubject(frame, subjectByMask(frame, polish(refined), options, before), options, before), options, plainOf, before), options), options);
+      return dropSpecks(frame, finishShadow(frame, rimFollowsMask(frame, decolorEdges(frame, lightThroughSubject(frame, solidLitSubject(frame, subjectByMask(frame, polish(refined), options, before), options, before), options, plainOf, before), options), options), options), options);
     }
     // Reuse the validated chroma/glow solution with blue and green exchanged.
     const swapped = new Uint8ClampedArray(frame.data);
@@ -307,7 +307,7 @@
     result.screen = screen;
     const refined = refineChromaMaterial(frame, result, options);
     const before = options.cleanEdges && refined ? { data: new Uint8ClampedArray(refined.data), alpha: new Uint8ClampedArray(refined.alpha) } : null;
-    return finishShadow(frame, decolorEdges(frame, lightThroughSubject(frame, solidLitSubject(frame, subjectByMask(frame, polish(refined), options, before), options, before), options, plainOf, before), options), options);
+    return dropSpecks(frame, finishShadow(frame, rimFollowsMask(frame, decolorEdges(frame, lightThroughSubject(frame, solidLitSubject(frame, subjectByMask(frame, polish(refined), options, before), options, before), options, plainOf, before), options), options), options), options);
   }
 
   function nearestSeeds(seeds, w, h) {
@@ -900,7 +900,16 @@
           // of green leaves), keep their colour. A frame with a light effect is left as it was: the
           // dark haze between its sparkles is part of the light.
           P[key] = Math.min(P[key], a * (f0 + f1) / 2);
-          const neutral = litFrame || nearSubject(x, y) ? 0 : 1 - smooth(.5, .85, a);
+          // Next to the subject, a pixel darker in some channel than both the subject beside it and
+          // the screen is no mix of the two: it is the contact shadow under a hand on the floor, and
+          // taken for the hand's rim it came out a faint brown line, a pale gap between hand and
+          // shadow (红施法, user 2026-12-06).
+          let neutral = litFrame ? 0 : 1 - smooth(.5, .85, a);
+          if (neutral > 0 && nearSubject(x, y)) {
+            let darker = 0;
+            if (q >= 0 && m < .1) for (let c = 0; c < 3; c++) darker = Math.max(darker, Math.min(data[q * 4 + c] / 255, B[c]) - C[c]);
+            neutral *= smooth(.04, .09, darker);
+          }
           if (neutral > 0) { a += (absorbC - a) * neutral; for (const c of [c0, c1, key]) P[c] *= 1 - neutral; }
         }
       }
@@ -1048,7 +1057,10 @@
     const shadow = new Uint8Array(n);
     if (options.preserveShadow !== false) for (let p = 0, i = 0; p < n; p++, i += 4) {
       if (mask[p] >= 24 || !alpha[p] || Math.max(out[i], out[i + 1], out[i + 2]) > 80) continue;
-      if (1 - src[i + key] / 255 / Math.max(.1, B[key]) > .03 && srcCast(p) > .15) shadow[p] = 1;
+      // A deep shadow is too dark to lean far in absolute terms (blue 49 over 13, the contact shadow
+      // under a hand, 红施法): there the key channel's share of the pixel says it.
+      const lean = srcCast(p) * 255;
+      if (1 - src[i + key] / 255 / Math.max(.1, B[key]) > .03 && (lean > .15 * 255 || (src[i + key] < B[key] * 255 * .6 && lean > .4 * src[i + key]))) shadow[p] = 1;
     }
     const shadowLike = p => shadow[p] === 1;
     // Interior seeds: opaque, inside the mask, not screen-cast, eroded twice so
@@ -1279,16 +1291,37 @@
       if (mask[p] < .1 && outside[p] >= 128 && Math.max(data[i + o1] - screen[o1], data[i + o2] - screen[o2]) >= 40) strong++;
     }
     if (strong >= limit) return result;
+    const part = new Uint8Array(n), pale = [];
     for (let p = 0, i = 0; p < n; p++, i += 4) {
       if (mask[p] < .98) continue;
       const n1 = data[i + o1], n2 = data[i + o2];
+      if (Math.max(n1 - screen[o1], n2 - screen[o2]) < 60) continue;
       // Only pale material (a white veil) is left alone; a jade medallion's darker red and blue are
       // close too, but it is solid: it came out greyed/translucent as covered light and 修复 could not
       // fix it (user 2026-11-21). Sheer material needs 半透明材质 on, which skips this pass entirely.
-      if (Math.max(n1 - screen[o1], n2 - screen[o2]) < 60 || (Math.min(n1, n2) >= .6 * Math.max(n1, n2, 1) && Math.min(n1, n2) >= 150)) continue;
+      if (Math.min(n1, n2) >= .6 * Math.max(n1, n2, 1) && Math.min(n1, n2) >= 150) { pale.push(p); continue; }
+      if (data[i + key] - Math.max(n1, n2) >= 30) part[p] = 1;
       if (result.alpha[p] >= 215 && Math.abs(result.data[i + key] - data[i + key]) <= 40) continue;
       result.alpha[p] = result.data[i + 3] = Math.round(mask[p] * 255);
       result.data[i] = data[i]; result.data[i + 1] = data[i + 1]; result.data[i + 2] = data[i + 2];
+    }
+    // …except the pale highlights of such a part: a pale facet leaning well to the key colour right
+    // beside solid pixels of the key's own hue is the gem's own shine, not a veil (the jade medallion on
+    // 蓝胜利's head came out with a grey ring, user 2026-12-06).
+    if (pale.length) {
+      const stride = w + 1, sum = new Int32Array(stride * (h + 1));
+      for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += part[y * w + x]; sum[(y + 1) * stride + x + 1] = row + sum[y * stride + x + 1]; } }
+      const r = Math.max(3, Math.round(Math.min(w, h) / 250));
+      for (const p of pale) {
+        const i = p * 4, x = p % w, y = (p - x) / w;
+        if (data[i + key] - Math.max(data[i + o1], data[i + o2]) < 30) continue;
+        if (result.alpha[p] >= 215 && Math.abs(result.data[i + key] - data[i + key]) <= 40) continue;
+        const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+        const near = sum[y1 * stride + x1] - sum[y0 * stride + x1] - sum[y1 * stride + x0] + sum[y0 * stride + x0];
+        if (near < (x1 - x0) * (y1 - y0) * .15) continue;
+        result.alpha[p] = result.data[i + 3] = Math.round(mask[p] * 255);
+        result.data[i] = data[i]; result.data[i + 1] = data[i + 1]; result.data[i + 2] = data[i + 2];
+      }
     }
     return result;
   }
@@ -1325,6 +1358,7 @@
     integrate(core);
     // The glow's faint rim belongs to it: everything lit within reach of its thick part.
     const reach = Math.max(12, Math.round(Math.min(w, h) / 20));
+    result.lightCore = { core, reach };
     const lit = new Uint8Array(n), queue = new Int32Array(n); let tail = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const p = y * w + x; if (glow[p] && box(x, y, reach)[0] > 0) { lit[p] = 1; queue[tail++] = p; } }
     const seeds = tail;
@@ -1358,18 +1392,50 @@
       const p = y * w + x;
       if (mask[p] >= .1 || plain.alpha[p] <= result.alpha[p] || !emits(p * 4) || !(box(x, y, reach)[0] > 0)) continue;
       const i = p * 4;
-      if (Math.max(Math.abs(plain.data[i] - data[i]), Math.abs(plain.data[i + 1] - data[i + 1]), Math.abs(plain.data[i + 2] - data[i + 2])) <= 12) continue;
       const x0 = Math.max(0, x - R), x1 = Math.min(w, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(h, y + R + 1);
-      if (near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0) take(plain, p);
+      if (!(near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0)) continue;
+      if (Math.max(Math.abs(plain.data[i] - data[i]), Math.abs(plain.data[i + 1] - data[i + 1]), Math.abs(plain.data[i + 2] - data[i + 2])) <= 12) {
+        // There the glow is light added over the screen: its opacity is how far it lifts the screen
+        // towards white, its colour what it adds, without the screen's own tint (no white gap
+        // between card and glow, no olive band).
+        let a = 0;
+        for (let c = 0; c < 3; c++) a = Math.max(a, (data[i + c] - screen[c]) / Math.max(1, 255 - screen[c]));
+        const na = Math.round(clamp(a, 0, 1) * 255);
+        if (na <= result.alpha[p]) continue;
+        const col = [0, 0, 0];
+        for (let c = 0; c < 3; c++) col[c] = clamp(screen[c] + (data[i + c] - screen[c]) * 255 / na, 0, 255);
+        col[key] = Math.min(col[key], Math.max(col[o1], col[o2]));
+        result.data[i] = Math.round(col[0]); result.data[i + 1] = Math.round(col[1]); result.data[i + 2] = Math.round(col[2]);
+        result.alpha[p] = result.data[i + 3] = na;
+        continue;
+      }
+      take(plain, p);
     }
     return result;
+  }
+
+  // Where a frame's light effect is: strong glow outside the mask (lifting the screen by 40+ on a
+  // non-key channel, at least half opaque) and everything within a short reach of it. null when the
+  // frame has none to speak of. The outline away from the light is cleaned as in a frame without
+  // one (光效 on left the whole outline yellow and soft when anything glowed, user 2026-12-06).
+  function lightZone(src, mask, alpha, rgb, o1, o2, w, h) {
+    const n = w * h, limit = Math.max(60, n * 6e-5), strong = new Uint8Array(n);
+    let count = 0;
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      if (mask[p] < .1 && alpha[p] >= 128 && Math.max(src[i + o1] - rgb[o1], src[i + o2] - rgb[o2]) >= 40) { strong[p] = 1; count++; }
+    }
+    if (count < limit) return null;
+    const distance = nearestSeeds(strong, w, h).distance, reach = Math.max(10, Math.round(Math.min(w, h) / 40));
+    const zone = new Uint8Array(n);
+    for (let p = 0; p < n; p++) if (distance[p] <= reach) zone[p] = 1;
+    return zone;
   }
 
   // 边缘去色 (default on in AI抠图, 光效 on and off): the subject's soft rim (fine fur outside the AI
   // mask) keeps the screen's colour mixed in, a yellow-green fringe over any other backdrop. Each rim
   // pixel takes the hue of the nearest solid subject colour at its own brightness (white fur ->
-  // a pale fur rim; a jade medallion keeps a green rim). Only colour changes, never opacity. Frames with a substantial light effect outside the
-  // subject are left as they are (a glow's colour is the light's own).
+  // a pale fur rim; a jade medallion keeps a green rim). Only colour changes, never opacity. Pixels near a
+  // substantial light effect outside the subject are left as they are (a glow's colour is the light's own).
   function decolorEdgePixels(frame, data, alpha, screen, options) {
     const { width: w, height: h } = frame, src = frame.data, n = w * h;
     const mask = subjectOpacity(options.subjectMask, w, h);
@@ -1377,12 +1443,7 @@
     const kind = screen.kind || screenKind(screen.rgb);
     if (kind !== "green" && kind !== "blue") return false;
     const key = kind === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1, rgb = screen.rgb;
-    let strong = 0;
-    const limit = Math.max(60, n * 6e-5);
-    for (let p = 0, i = 0; p < n && strong < limit; p++, i += 4) {
-      if (mask[p] < .1 && alpha[p] >= 128 && Math.max(src[i + o1] - rgb[o1], src[i + o2] - rgb[o2]) >= 40) strong++;
-    }
-    if (strong >= limit) return false;
+    const light = lightZone(src, mask, alpha, rgb, o1, o2, w, h);
     const seeds = new Uint8Array(n);
     let any = 0;
     // Reference colours from a few pixels inside the subject: its outermost solid pixels still carry
@@ -1412,7 +1473,7 @@
       // The rim is everything between the solid inside and the outside: the soft fringe beyond the
       // mask and the mask's own outermost pixels, which in browser-decoded frames are opaque and still
       // half screen (a green outline round the dark hands, user 2026-11-21).
-      if (!alpha[p] || seeds[p] || near.distance[p] > reach) continue;
+      if (!alpha[p] || seeds[p] || near.distance[p] > reach || (light && light[p])) continue;
       if (mask[p] >= .5 ? fromBackground[p] > ring : !background[p]) continue;
       // Only screen colour goes: the pixel leans further to the key than the subject next to it
       // does. A rim light or a different colour that does not lean to the screen stays.
@@ -1452,13 +1513,8 @@
     const mask = subjectOpacity(options.subjectMask, w, h);
     if (!mask) return false;
     const key = kind === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1, B = screen.rgb;
-    // Frames with a light effect outside the subject are left to the light handling.
-    let strong = 0;
-    const limit = Math.max(60, n * 6e-5);
-    for (let p = 0, i = 0; p < n && strong < limit; p++, i += 4) {
-      if (mask[p] < .1 && alpha[p] >= 128 && Math.max(src[i + o1] - B[o1], src[i + o2] - B[o2]) >= 40) strong++;
-    }
-    if (strong >= limit) return false;
+    // Near a light effect outside the subject the light handling decides.
+    const light = lightZone(src, mask, alpha, B, o1, o2, w, h);
     const lean = i => src[i + key] - Math.max(src[i + o1], src[i + o2]);
     const bLean = B[key] - Math.max(B[o1], B[o2]);
     // Distance from the screen's hue: the non-key channels against the key (a shade of the screen,
@@ -1569,7 +1625,7 @@
     const floor = options.unmixMaskFloor ?? 0, lumB = .299 * B[0] + .587 * B[1] + .114 * B[2];
     let changed = false;
     for (let p = 0, i = 0; p < n; p++, i += 4) {
-      if (!alpha[p] || seeds[p] || mask[p] < floor || (mask[p] >= .9 && fromOpen[p] > ring)) continue;
+      if (!alpha[p] || seeds[p] || mask[p] < floor || (mask[p] >= .9 && fromOpen[p] > ring) || (light && light[p])) continue;
       // A thin part with no solid inside near it (a knife's tip) is unmixed as a plain key would.
       const lone = near.distance[p] > reach;
       if (lone && mask[p] < .5) continue;
@@ -1630,6 +1686,74 @@
       }
     }
     return typeof ImageData === "function" ? new ImageData(out, frame.width, frame.height) : { width: frame.width, height: frame.height, data: out };
+  }
+
+  // The outline away from any light effect is cut as 光效透明保留 off cuts it: the AI mask's
+  // opacity. There the chroma solution read the screen mixed into a lit rim (a warm rim light on
+  // the arm) as light of its own and kept a soft yellow fringe beyond the mask (绿胜利, user
+  // 2026-12-06). Only pixels lighter than the screen change, so a cast shadow touching the subject
+  // stays; within reach of a substantial glow the glow handling stands.
+  function rimFollowsMask(frame, result, options) {
+    if (!result) return result;
+    const light = result.lightCore; delete result.lightCore;
+    if (options.sheerMaterial || !options.subjectMask?.data || !result.screen?.rgb) return result;
+    const { width: w, height: h, data } = frame, n = w * h;
+    const mask = subjectOpacity(options.subjectMask, w, h);
+    if (!mask) return result;
+    const screen = result.screen.rgb, key = result.screen.kind === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1;
+    const solid = new Uint8Array(n);
+    for (let p = 0; p < n; p++) if (mask[p] >= .5) solid[p] = 1;
+    const distance = nearestSeeds(solid, w, h).distance, band = Math.max(3, Math.round(Math.min(w, h) / 200));
+    let near = null, stride = w + 1, R = 0;
+    if (light) {
+      near = new Int32Array(stride * (h + 1)); R = light.reach;
+      for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += light.core[y * w + x]; near[(y + 1) * stride + x + 1] = row + near[y * stride + x + 1]; } }
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = y * w + x, i = p * 4;
+      if (mask[p] >= .98 || distance[p] > band) continue;
+      const cap = Math.round(mask[p] * 255);
+      if (result.alpha[p] <= cap) continue;
+      if (Math.max(data[i + o1] - screen[o1], data[i + o2] - screen[o2]) <= 10) continue;
+      if (near) {
+        const x0 = Math.max(0, x - R), x1 = Math.min(w, x + R + 1), y0 = Math.max(0, y - R), y1 = Math.min(h, y + R + 1);
+        if (near[y1 * stride + x1] - near[y0 * stride + x1] - near[y1 * stride + x0] + near[y0 * stride + x0] > 0) continue;
+      }
+      result.alpha[p] = result.data[i + 3] = cap;
+      if (!cap) result.data[i] = result.data[i + 1] = result.data[i + 2] = 0;
+    }
+    return result;
+  }
+
+  // Specks of screen noise far from everything (codec grain a shade off the screen colour): each
+  // came out a faint, fully saturated dot, a dusting over a dark backdrop with 光效 on (蓝胜利,
+  // user 2026-12-06). A small patch outside the AI cut that never gets past faint is dropped; a
+  // sparkle is bright somewhere, and a glow's faint rim belongs to a large patch.
+  function dropSpecks(frame, result, options) {
+    if (!result || !options.subjectMask?.data) return result;
+    const { width: w, height: h } = frame, n = w * h, alpha = result.alpha;
+    const mask = subjectOpacity(options.subjectMask, w, h);
+    if (!mask) return result;
+    const cap = Math.max(40, Math.round(n * 4e-5)), seen = new Uint8Array(n), patch = [];
+    for (let s = 0; s < n; s++) {
+      if (seen[s] || !alpha[s] || mask[s] >= .1) continue;
+      patch.length = 0; patch.push(s); seen[s] = 1;
+      let top = 0, big = false;
+      for (let k = 0; k < patch.length; k++) {
+        const p = patch[k], x = p % w;
+        top = Math.max(top, alpha[p]);
+        if (patch.length > cap) { big = true; }
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx, q = p + dy * w + dx;
+          if ((!dx && !dy) || xx < 0 || xx >= w || q < 0 || q >= n || seen[q] || !alpha[q]) continue;
+          if (mask[q] >= .1) { big = true; continue; }
+          seen[q] = 1; patch.push(q);
+        }
+      }
+      if (big || top >= 24) continue;
+      for (const p of patch) { alpha[p] = 0; const i = p * 4; result.data[i] = result.data[i + 1] = result.data[i + 2] = result.data[i + 3] = 0; }
+    }
+    return result;
   }
 
   function finishShadow(frame, result, options) {

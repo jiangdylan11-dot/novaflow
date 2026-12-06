@@ -1,0 +1,70 @@
+// 视频抠图 AI抠图 with 光效透明保留 on (user 2026-12-06, 绿胜利 / 蓝胜利 / 红施法):
+// - faint specks of screen noise far from the subject came out as a dusting of saturated dots;
+// - the pale shine of a jade medallion was greyed as if it were a white veil;
+// - the outline away from any light kept a soft fringe beyond the AI mask (光效 off is clean);
+// - the dark contact shadow under a hand was taken for the hand's rim, a pale gap between them.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const LIB = process.env.MATTING_LIB || join(ROOT, 'renderer/ai-sequence-green-screen-matting.js');
+
+function loadMatting() {
+  const module = { exports: {} };
+  const context = createContext({ module, exports: module.exports, Uint8ClampedArray, Uint8Array, Int32Array, Float32Array, Float64Array, Uint32Array, Map, WeakMap, Set, Math, console, performance, Promise });
+  runInContext('(function(module,exports){' + readFileSync(LIB, 'utf8') + '\n})(module,module.exports)', context);
+  return module.exports;
+}
+
+function scene(W, H, screen, paint) {
+  const data = new Uint8ClampedArray(W * H * 4), mask = new Uint8ClampedArray(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const got = paint(x, y) || { rgb: screen, m: 0 };
+    data.set([...got.rgb, 255], (y * W + x) * 4); mask[y * W + x] = got.m;
+  }
+  return { frame: { width: W, height: H, data }, mask };
+}
+
+const run = (W, H, s, extra = {}) => loadMatting().matte(s.frame, { enabled: true, preserveShadow: true, cleanEdges: true, edgeDecolor: true, subjectMask: { data: s.mask, width: W, height: H }, requireSubjectMask: true, ...extra });
+
+test('faint screen-noise specks far from the subject are dropped, the subject stays', () => {
+  const W = 160, H = 160, SCREEN = [2, 238, 54];
+  const specks = [[20, 20], [130, 25], [140, 140], [15, 120], [100, 12]];
+  const s = scene(W, H, SCREEN, (x, y) => {
+    if (x >= 60 && x < 100 && y >= 50 && y < 120) return { rgb: [200, 190, 185], m: 255 };
+    if (specks.some(([sx, sy]) => Math.abs(x - sx) <= 1 && Math.abs(y - sy) <= 1)) return { rgb: [3, 236, 58], m: 0 };
+  });
+  const r = run(W, H, s);
+  for (const [sx, sy] of specks) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) assert.equal(r.alpha[(sy + dy) * W + sx + dx], 0, 'speck at ' + sx + ',' + sy);
+  assert.equal(r.alpha[80 * W + 80], 255, 'subject kept');
+});
+
+test('a jade medallion keeps the green of its pale shine', () => {
+  const W = 160, H = 160, SCREEN = [2, 238, 54], JADE = [76, 151, 98], SHINE = [198, 243, 197];
+  const s = scene(W, H, SCREEN, (x, y) => {
+    const d = Math.hypot(x - 80, y - 80);
+    if (d < 16) return { rgb: (x >= 75 && x < 78 && y >= 70 && y < 90) ? SHINE : JADE, m: 255 };
+    if (x >= 40 && x < 120 && y >= 40 && y < 130) return { rgb: [210, 200, 196], m: 255 };
+  });
+  const r = run(W, H, s);
+  const i = (80 * W + 76) * 4;
+  assert.ok(r.data[i + 1] - Math.max(r.data[i], r.data[i + 2]) >= 30, 'shine stays green: ' + [...r.data.slice(i, i + 4)]);
+});
+
+test('the contact shadow under a dark hand meets the hand, no gap between them', () => {
+  const W = 200, H = 200, SCREEN = [0, 59, 243], HAND = [80, 60, 70], SHADOW = [10, 13, 49];
+  const s = scene(W, H, SCREEN, (x, y) => {
+    if (x >= 70 && x < 130 && y >= 40 && y < 110) return { rgb: HAND, m: 255 };
+    if (x >= 60 && x < 140 && y >= 110 && y < 116) return { rgb: SHADOW, m: 0 };
+    if (x >= 50 && x < 150 && y >= 116 && y < 160) return { rgb: [5, 25, 120], m: 0 };
+  });
+  const r = run(W, H, s);
+  for (let x = 75; x < 125; x += 5) {
+    const a = r.alpha[112 * W + x];
+    assert.ok(a >= 150, 'contact shadow opaque at x=' + x + ': ' + a);
+  }
+});
