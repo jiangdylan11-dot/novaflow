@@ -14,13 +14,13 @@ import {companionPricingPolicy} from '../packages/shared/src/companion-pricing.m
 const root=new URL('../',import.meta.url);
 const QWEN='qwen/qwen3.8-flash-next',GLM='glm/glm-5.3-flash',DEEPSEEK='deepseek/deepseek-v4.1-flash',DOUBAO='bytedance/doubao-seed-2.1-lite';
 
-test('GLM and Qwen are flat-rate online brains beside DeepSeek, Doubao, Grok and GPT', () => {
-  assert.deepEqual([...XIAOTAO_ONLINE_MODEL_IDS].sort(),[DEEPSEEK,DOUBAO,GLM,QWEN,'openai/gpt-6.1-sol-saver','xai/grok-4.7'].sort());
-  assert.deepEqual([...XIAOTAO_FLAT_RATE_MODEL_IDS].sort(),[DEEPSEEK,DOUBAO,GLM,QWEN].sort());
+test('Qwen is a flat-rate online brain beside DeepSeek, Doubao, Grok and GPT; GLM is not offered', () => {
+  assert.deepEqual([...XIAOTAO_ONLINE_MODEL_IDS].sort(),[DEEPSEEK,DOUBAO,QWEN,'openai/gpt-6.1-sol-saver','xai/grok-4.7'].sort());
+  assert.deepEqual([...XIAOTAO_FLAT_RATE_MODEL_IDS].sort(),[DEEPSEEK,DOUBAO,QWEN].sort());
   for(const id of XIAOTAO_FLAT_RATE_MODEL_IDS)assert.equal(hasXiaotaoModelRate(id),true,id);
   const policy=xiaotaoModelRatePolicy();
   for(const id of XIAOTAO_FLAT_RATE_MODEL_IDS)assert.ok(policy[id].input>0&&policy[id].output>0&&policy[id].cached>=0,id);
-  assert.deepEqual({...policy[GLM],snapshot:undefined},{input:0.15,output:0.5,cached:0.03,snapshot:undefined});
+  assert.equal(xiaotaoOnlineModel(GLM),null);
   assert.deepEqual({...policy[QWEN],snapshot:undefined},{input:0.118,output:0.398,cached:0.015,snapshot:undefined});
 });
 
@@ -47,9 +47,8 @@ test('cloud material recognition accepts every online brain', () => {
   assert.deepEqual([...AIFX_MATERIAL_MODELS].sort(),[...XIAOTAO_ONLINE_MODEL_IDS].sort());
 });
 
-test('Qwen and GLM turn thinking off for ordinary calls and keep it for explicit high effort', () => {
+test('Qwen, DeepSeek and Doubao turn thinking off for ordinary calls and keep it for explicit high effort', () => {
   const body={input:[{role:'user',content:[{type:'input_text',text:'hi'}]}]};
-  assert.deepEqual(responsesToChatCompletions(body,GLM).thinking,{type:'disabled'});
   assert.deepEqual(responsesToChatCompletions(body,DEEPSEEK).thinking,{type:'disabled'});
   assert.deepEqual(responsesToChatCompletions(body,DOUBAO).thinking,{type:'disabled'});
   // RunningHub's Qwen keeps thinking with enable_thinking:false; only effort none stops it.
@@ -57,20 +56,17 @@ test('Qwen and GLM turn thinking off for ordinary calls and keep it for explicit
   assert.equal(qwen.reasoning_effort,'none');assert.equal(qwen.thinking,undefined);assert.equal(qwen.enable_thinking,undefined);
   const high=responsesToChatCompletions({...body,reasoning:{effort:'high'}},QWEN);
   assert.equal(high.reasoning_effort,'high');
-  // GLM thinks on every JSON-schema answer, so it gets room on top of the answer budget.
-  assert.equal(responsesToChatCompletions({...body,max_output_tokens:3000},GLM).max_tokens,7000);
-  assert.equal(responsesToChatCompletions({...body,max_output_tokens:3000},DEEPSEEK).max_tokens,3000);
+  assert.equal(responsesToChatCompletions({...body,max_output_tokens:3000},QWEN).max_tokens,3000);
   const grok=responsesToChatCompletions(body,'xai/grok-4.7');
   assert.equal(grok.thinking,undefined);assert.equal(grok.enable_thinking,undefined);
-  assert.equal(Object.isFrozen(xiaotaoOnlineModel(GLM).thinkingOff),true);
+  assert.equal(Object.isFrozen(xiaotaoOnlineModel(QWEN).thinkingOff),true);
 });
 
-test('Qwen and GLM are offered only with operation billing and an explicit server grant', async () => {
+test('Qwen is offered only with operation billing and an explicit server grant', async () => {
   const base={apiKey:'fixture',model:'xai/grok-4.7',pricingSnapshotReady:true,configRevision:'1'};
   const granted=await companionPricingPolicy({...base,operationTextChatV3:true,creditConfig:{xiaotao_online:{enabled_models:[QWEN,GLM]}}});
   const available=id=>granted.models.find(row=>row.id===id)?.available;
-  assert.equal(available(QWEN),true);assert.equal(available(GLM),true);
+  assert.equal(available(QWEN),true);assert.equal(available(GLM),undefined,'GLM is not an online brain any more');
   const legacy=await companionPricingPolicy({...base,creditConfig:{xiaotao_online:{enabled_models:[QWEN,GLM]}}});
   assert.equal(legacy.models.find(row=>row.id===QWEN).available,false);
-  assert.equal(legacy.models.find(row=>row.id===GLM).available,false);
 });

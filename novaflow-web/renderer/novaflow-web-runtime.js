@@ -65,7 +65,7 @@
     try {const next=await prepareOnlineStyleImage(dataUrl,{maxSide:count>1?640:1024,type:'image/jpeg'});return next.length<dataUrl.length?next:dataUrl;}catch{return dataUrl;}
   }
   // BEGIN GENERATED xiaotao-online-models (run tools/sync-xiaotao-online-models.mjs)
-  const XIAOTAO_ONLINE_MODELS = Object.freeze([{"id":"deepseek/deepseek-v4.1-flash","label":"DeepSeek V4.1 Flash","flatRate":true,"vision":true},{"id":"bytedance/doubao-seed-2.1-lite","label":"豆包 Seed 2.1 Lite","flatRate":true,"vision":true},{"id":"glm/glm-5.3-flash","label":"智谱 GLM-5.3 Flash","flatRate":true,"vision":true,"thinkingHeadroom":4000},{"id":"qwen/qwen3.8-flash-next","label":"千问 Qwen3.8 Flash","flatRate":true,"vision":true},{"id":"xai/grok-4.7","label":"Grok 4.7","flatRate":false,"vision":true},{"id":"openai/gpt-6.1-sol-saver","label":"GPT-6.1 Sol Saver","flatRate":false,"vision":true}].map(model => Object.freeze(model)));
+  const XIAOTAO_ONLINE_MODELS = Object.freeze([{"id":"deepseek/deepseek-v4.1-flash","label":"DeepSeek V4.1 Flash","flatRate":true,"vision":true},{"id":"bytedance/doubao-seed-2.1-lite","label":"豆包 Seed 2.1 Lite","flatRate":true,"vision":true},{"id":"qwen/qwen3.8-flash-next","label":"千问 Qwen3.8 Flash","flatRate":true,"vision":true},{"id":"xai/grok-4.7","label":"Grok 4.7","flatRate":false,"vision":true},{"id":"openai/gpt-6.1-sol-saver","label":"GPT-6.1 Sol Saver","flatRate":false,"vision":true}].map(model => Object.freeze(model)));
   const XIAOTAO_ONLINE_MODEL_IDS = Object.freeze(XIAOTAO_ONLINE_MODELS.map(model => model.id));
   const isXiaotaoOnlineModel = id => XIAOTAO_ONLINE_MODEL_IDS.includes(id);
   const isXiaotaoFlatRateModel = id => XIAOTAO_ONLINE_MODELS.some(model => model.id === id && model.flatRate);
@@ -1015,6 +1015,8 @@
   // Online art is intentionally closed until billing and real-page acceptance.
   // The person picks the model. When its line answers nothing, a style redraw's one retry goes through this one.
   const STYLE_REDRAW_BACKUP_MODEL='deepseek/deepseek-v4.1-flash';
+  // DeepSeek is the default pick, so its own retry needs another line: 豆包 answers on a separate provider route.
+  const STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL='bytedance/doubao-seed-2.1-lite';
   // A style redraw cut off mid-call is sent once more by the tool layer; that send goes straight to the backup line.
   let styleLineInterruptedAt=0;
   async function selectedOnlineBusinessPrompt(action,payload,selected,controller) {
@@ -1110,7 +1112,7 @@
         (payload.currentDrawingVisionOnly===true&&(operationTerms.operation_vision_chat_v3!==true||!images.length)) ||
         !Array.isArray(policy.models) || !policy.models.some(m=>m.id===artModel&&m.available===true))
         return no('online-business-unavailable','\u5728\u7ebf\u7f8e\u5de5\u8ba1\u8d39\u7b56\u7565\u672a\u5f00\u901a\uff0c\u672a\u63d0\u4ea4\u6216\u6263\u8d39\u3002');
-      if(styleRun&&Date.now()-styleLineInterruptedAt<30000&&policy.models.some(m=>m.id===STYLE_REDRAW_BACKUP_MODEL&&m.available===true))artModel=STYLE_REDRAW_BACKUP_MODEL;
+      if(styleRun&&Date.now()-styleLineInterruptedAt<30000){const backup=artModel===STYLE_REDRAW_BACKUP_MODEL?STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL:STYLE_REDRAW_BACKUP_MODEL;if(policy.models.some(m=>m.id===backup&&m.available===true))artModel=backup;}
       styleLineInterruptedAt=0;
       if(images.length){
         const accepted=await payload.confirmImageUpload({count:images.length,images});
@@ -1170,7 +1172,7 @@
           return no('operation-incomplete',incompleteSettlementMessage({charged:result.settlement.settledCredits,uncollected:result.settlement.uncollectedCredits}),{quota,billingUnknown:true});
         if(result?.errorCode==='provider-failed'&&settled&&result.settlement.settledCredits===0&&stage==='structure'&&!retried&&current()){
           console.warn('[NovaFlow] Xiaotao art model answered nothing, retrying once');
-          if(styleRun&&policy.models.some(m=>m.id===STYLE_REDRAW_BACKUP_MODEL&&m.available===true))artModel=STYLE_REDRAW_BACKUP_MODEL;
+          if(styleRun){const backup=artModel===STYLE_REDRAW_BACKUP_MODEL?STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL:STYLE_REDRAW_BACKUP_MODEL;if(policy.models.some(m=>m.id===backup&&m.available===true))artModel=backup;}
           retried=true;recoveryId='';pendingId='';stageToken='';intentId=(root.crypto||crypto).randomUUID();si--;continue;
         }
         if(result?.ok!==true||!settled){

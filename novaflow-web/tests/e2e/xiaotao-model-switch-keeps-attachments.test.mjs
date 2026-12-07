@@ -28,7 +28,8 @@ test('placed reference images survive a model switch and are not duplicated or r
   const { controller, revoked } = load();
   const { state } = controller;
   const [doubao, deepseek] = ['bytedance/doubao-seed-2.1-lite', 'deepseek/deepseek-v4.1-flash'];
-  assert.equal(state.modelId, doubao);
+  assert.equal(state.modelId, deepseek);
+  assert.equal(controller.setModel(doubao), true);
   assert.equal(await controller.stageUploads([image('subject.png'), image('style.png')]), true);
   const placed = [...state.staged].map(item => item.id);
   assert.deepEqual([...state.staged].map(item => item.name), ['subject.png', 'style.png']);
@@ -51,11 +52,11 @@ test('switching the brain keeps the conversation, its history and the current ta
   state.messages.push({ role: 'user', content: '用这两张图做一个10秒视频' }, { role: 'assistant', content: '生成完成：v.mp4' });
   state.history = [{ role: 'user', content: '用这两张图做一个10秒视频' }, { role: 'assistant', content: '生成完成：v.mp4' }];
   state.activeTask = { executor: 'foart', surface: 'video', mode: 'multi_reference', seconds: 10 };
-  assert.equal(controller.setModel('deepseek/deepseek-v4.1-flash'), true);
+  assert.equal(controller.setModel('bytedance/doubao-seed-2.1-lite'), true);
   assert.equal(state.messages.length, 2, 'chat stays on screen');
   assert.equal(state.history.length, 2, 'the new brain reads the same history');
   assert.equal(state.activeTask?.mode, 'multi_reference', 'the task carries over');
-  assert.equal(controller.setModel('bytedance/doubao-seed-2.1-lite'), true);
+  assert.equal(controller.setModel('deepseek/deepseek-v4.1-flash'), true);
   assert.equal(state.messages.length, 2);
   assert.equal(controller.reset(), true);
   assert.equal(state.messages.length, 0, '新对话 still clears it');

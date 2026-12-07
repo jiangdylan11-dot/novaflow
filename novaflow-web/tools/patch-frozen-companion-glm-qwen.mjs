@@ -1,8 +1,9 @@
-// Adds GLM-5.3 Flash and Qwen3.8 Flash to the frozen live companion entry (2.0.566, the one
-// `supabase functions download novaflow-companion` returns), matching 619c4dd4 in the source:
-// both ids join every hard-coded model allow-list, Qwen stops thinking with reasoning_effort
-// 'none', GLM keeps its thinking switch off and gets 4000 extra max_tokens that the credit
-// reservation counts too, and GLM's cached rate is 0.03. The default model is not touched.
+// Adds Qwen3.8 Flash to the frozen live companion entry (2.0.568, the one
+// `supabase functions download novaflow-companion` returns), matching the source model list:
+// the id joins every hard-coded model allow-list and Qwen stops thinking with reasoning_effort
+// 'none' (it ignores thinking:disabled). Its rate is already in the frozen entry. GLM was tried
+// and left out (Dylan, 2026-12-07). The server default model is not touched: the default the
+// person sees is picked by the web page (DeepSeek); the server fallback stays Grok as in source.
 //
 //   node tools/patch-frozen-companion-glm-qwen.mjs <frozen index.ts> <patched index.ts>
 //
@@ -12,29 +13,18 @@ import {createHash} from 'node:crypto';
 import {readFile,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 
-export const FROZEN_INPUT_SHA='92eb5045d77c0feac8f09b72a15b9decbf423844f64b514ccc3217705db2c737';
-const GLM='"glm/glm-5.3-flash"',QWEN='"qwen/qwen3.8-flash-next"',NEW=`${GLM}, ${QWEN}`;
+export const FROZEN_INPUT_SHA='61d71d2aa4ca7dd1bb5024d9a1910c2823ffbf4caa2ed9a1397e8813f9f79a0c';
+const QWEN='"qwen/qwen3.8-flash-next"',NEW=QWEN;
 const FOUR='"xai/grok-4.7", "openai/gpt-6.1-sol-saver", "deepseek/deepseek-v4.1-flash", "bytedance/doubao-seed-2.1-lite"';
-const HEADROOM=`({${GLM}:4000})[String(%s||"").trim()]||0`;
 
 export const FROZEN_EDITS=Object.freeze([
   // Thinking switch per model (must run before the flat-rate list edit, same literal).
   {name:'thinking-off',count:1,
     from:'  if (["deepseek/deepseek-v4.1-flash", "bytedance/doubao-seed-2.1-lite"].includes(chat.model) && (effort == null || effort === "low" || effort === "none")) chat.thinking = {type:"disabled"};',
-    to:`  if (["deepseek/deepseek-v4.1-flash", "bytedance/doubao-seed-2.1-lite", ${GLM}].includes(chat.model) && (effort == null || effort === "low" || effort === "none")) chat.thinking = {type:"disabled"};\n  else if (chat.model === ${QWEN} && (effort == null || effort === "low" || effort === "none")) chat.reasoning_effort = "none";`},
-  {name:'max-tokens-headroom',count:1,
-    from:'  if (Number.isFinite(maxTokens) && maxTokens > 0) chat.max_tokens = Math.min(8192, Math.round(maxTokens));',
-    to:`  if (Number.isFinite(maxTokens) && maxTokens > 0) chat.max_tokens = Math.min(8192, Math.round(maxTokens) + (${HEADROOM.replace('%s','chat.model')}));`},
-  {name:'reservation-headroom',count:1,
-    from:'  const outputBudget = outputTokens == null ? policy2.output_tokens : clampOnlineInt(outputTokens, 0, 1e5, policy2.output_tokens);',
-    to:`  const outputBudget = (outputTokens == null ? policy2.output_tokens : clampOnlineInt(outputTokens, 0, 1e5, policy2.output_tokens)) + (${HEADROOM.replace('%s','model')});`},
+    to:`  if (["deepseek/deepseek-v4.1-flash", "bytedance/doubao-seed-2.1-lite"].includes(chat.model) && (effort == null || effort === "low" || effort === "none")) chat.thinking = {type:"disabled"};\n  else if (chat.model === ${QWEN} && (effort == null || effort === "low" || effort === "none")) chat.reasoning_effort = "none";`},
   {name:'flat-rate-models',count:1,
     from:'var FLAT_RATE_MODELS = Object.freeze(["deepseek/deepseek-v4.1-flash", "bytedance/doubao-seed-2.1-lite"]);',
     to:`var FLAT_RATE_MODELS = Object.freeze(["deepseek/deepseek-v4.1-flash", "bytedance/doubao-seed-2.1-lite", ${NEW}]);`},
-  {name:'glm-rate',count:1,
-    from:'  "glm/glm-5.3-flash": Object.freeze({ input: 0.15, output: 0.5, cached: 0.024 }),',
-    to:'  "glm/glm-5.3-flash": Object.freeze({ input: 0.15, output: 0.5, cached: 0.03 }),'},
-  {name:'glm-rate-snapshot',count:1,from:'"glm/glm-5.3-flash": "runninghub-peak-2026-11-04"',to:'"glm/glm-5.3-flash": "runninghub-list-2026-12-07"'},
   {name:'model-allow-lists',count:14,from:`[${FOUR}]`,to:`[${FOUR}, ${NEW}]`},
   {name:'ui-draft-models',count:1,
     from:'["qwen3.5-9b-heretic", "deepseek/deepseek-v4.1-flash", "bytedance/doubao-seed-2.1-lite", "xai/grok-4.7", "openai/gpt-6.1-sol-saver"]',
