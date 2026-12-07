@@ -109,7 +109,7 @@ test('the prebuilt bundle and brand runtime carry the 半透明材质 switch', (
   const bundle = read('renderer/assets/index-BbIa-2NM.js');
   assert.equal(bundle.split('[nfSheer,nfSetSheer]=(0,_.useState)(!1)').length - 1, 1, 'starts off every time');
   assert.ok(bundle.includes('nfSetCleanEdges(!1),nfSetSheer(!1)'), 'reset when 视频抠图 opens');
-  assert.equal(bundle.split('sheerMaterial:nfSheer').length - 1, 2, 'pipeline and renderAsync options');
+  assert.equal(bundle.split('sheerMaterial:nfSheer').length - 1, 3, 'pipeline, renderAsync and the 光效-off colour pass');
   assert.equal(bundle.split('nfPreserveShadow,nfCleanEdges,nfSheer').length - 1, 4, 'cache key and effect dependencies');
   assert.ok(bundle.includes('"aria-label":`半透明材质`') && bundle.includes('"data-novaflow-sheer-material":`1`'), 'switch markup');
   const brand = read('renderer/novaflow-brand-runtime.js');

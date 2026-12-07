@@ -1821,6 +1821,40 @@
 
   // 光效 off: the frame's own colours under the AI cut. Straight RGBA with the rim decoloured; every
   // soft pixel counts as rim there (a cast shadow kept by the mask was dark green as well).
+  // 半透明材质 with 光效透明保留 off: inside the AI cut, a pixel that leans to the screen is a sheer
+  // material (gauze, thin cloth, glass) with the screen behind it, as the chroma key reads it with 光效
+  // on: its opacity is how far it is from the screen's lean, its colour the material with the screen
+  // taken out (DivinePower's skirt showed the green through, 2026-12-07). A green or jade part of the
+  // subject goes see-through too, which is why it is a switch.
+  function sheerUnderMask(frame, out, alpha, screen, options) {
+    const kind = screen?.rgb && (screen.kind || screenKind(screen.rgb));
+    if (kind !== "green" && kind !== "blue") return alpha;
+    const { width: w, height: h } = frame, src = frame.data, n = w * h;
+    const mask = subjectOpacity(options.subjectMask, w, h);
+    if (!mask) return alpha;
+    const key = kind === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1, B = screen.rgb;
+    const bLean = B[key] - Math.max(B[o1], B[o2]);
+    if (bLean < 30) return alpha;
+    const next = new Uint8ClampedArray(alpha);
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      if (!alpha[p] || mask[p] < .5) continue;
+      const lean = src[i + key] - Math.max(src[i + o1], src[i + o2]);
+      if (lean <= bLean * .08) continue;
+      // The screen's share, read against each other channel: a lavender cloth's own blue hides the
+      // screen from a reading against the larger one and left the cloth cyan.
+      let share = 0;
+      for (const o of [o1, o2]) if (B[key] - B[o] >= 20) share = Math.max(share, (src[i + key] - src[i + o]) / (B[key] - B[o]));
+      const a = clamp(1 - share);
+      if (a < .04) { next[p] = 0; out[i] = out[i + 1] = out[i + 2] = out[i + 3] = 0; continue; }
+      next[p] = Math.min(alpha[p], Math.round(a * 255));
+      for (let c = 0; c < 3; c++) out[i + c] = Math.round(Math.max(0, Math.min(255, (src[i + c] - (1 - a) * B[c]) / a)));
+      // What is left of the screen in the material (the key above the others) goes too.
+      out[i + key] = Math.min(out[i + key], Math.max(out[i + o1], out[i + o2]));
+      out[i + 3] = Math.min(out[i + 3], next[p]);
+    }
+    return next;
+  }
+
   function decolorFrame(frame, alpha, options = {}) {
     const given = alpha;
     const out = new Uint8ClampedArray(frame.data);
@@ -1833,6 +1867,7 @@
       alpha = cut;
       decolorEdgePixels(frame, out, alpha, screen, { reach: Infinity, ...options });
     }
+    if (screen && options.sheerMaterial) alpha = sheerUnderMask(frame, out, alpha, screen, options);
     // The shadow 保留投影 adds outside the mask (shadowUnderMask) is black shade, as opaque as what
     // 去底/羽化/修边 and the brushes left of it (an 擦除 stroke takes it away). Thinned by the sliders
     // it stays black: the frame's own colour there is the screen, which came out as streaks.
