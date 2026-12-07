@@ -12,15 +12,16 @@ import {hasXiaotaoModelRate,xiaotaoModelRatePolicy} from '../packages/shared/src
 import {companionPricingPolicy} from '../packages/shared/src/companion-pricing.mjs';
 
 const root=new URL('../',import.meta.url);
-const QWEN='deepseek/deepseek-v4.1-flash',GLM='bytedance/doubao-seed-2.1-lite';
+const QWEN='qwen/qwen3.8-flash-next',GLM='glm/glm-5.3-flash',DEEPSEEK='deepseek/deepseek-v4.1-flash',DOUBAO='bytedance/doubao-seed-2.1-lite';
 
-test('Doubao is an online brain beside DeepSeek, Grok and GPT', () => {
-  const DOUBAO='bytedance/doubao-seed-2.1-lite';
-  assert.deepEqual([...XIAOTAO_ONLINE_MODEL_IDS].sort(),['deepseek/deepseek-v4.1-flash',DOUBAO,'openai/gpt-6.1-sol-saver','xai/grok-4.7'].sort());
-  assert.deepEqual([...XIAOTAO_FLAT_RATE_MODEL_IDS].sort(),['deepseek/deepseek-v4.1-flash',DOUBAO].sort());
+test('GLM and Qwen are flat-rate online brains beside DeepSeek, Doubao, Grok and GPT', () => {
+  assert.deepEqual([...XIAOTAO_ONLINE_MODEL_IDS].sort(),[DEEPSEEK,DOUBAO,GLM,QWEN,'openai/gpt-6.1-sol-saver','xai/grok-4.7'].sort());
+  assert.deepEqual([...XIAOTAO_FLAT_RATE_MODEL_IDS].sort(),[DEEPSEEK,DOUBAO,GLM,QWEN].sort());
   for(const id of XIAOTAO_FLAT_RATE_MODEL_IDS)assert.equal(hasXiaotaoModelRate(id),true,id);
   const policy=xiaotaoModelRatePolicy();
-  for(const id of [QWEN,GLM])assert.ok(policy[id].input>0&&policy[id].output>0&&policy[id].cached>=0,id);
+  for(const id of XIAOTAO_FLAT_RATE_MODEL_IDS)assert.ok(policy[id].input>0&&policy[id].output>0&&policy[id].cached>=0,id);
+  assert.deepEqual({...policy[GLM],snapshot:undefined},{input:0.15,output:0.5,cached:0.03,snapshot:undefined});
+  assert.deepEqual({...policy[QWEN],snapshot:undefined},{input:0.118,output:0.398,cached:0.015,snapshot:undefined});
 });
 
 test('no source keeps its own hand-written online model list', () => {
@@ -49,8 +50,16 @@ test('cloud material recognition accepts every online brain', () => {
 test('Qwen and GLM turn thinking off for ordinary calls and keep it for explicit high effort', () => {
   const body={input:[{role:'user',content:[{type:'input_text',text:'hi'}]}]};
   assert.deepEqual(responsesToChatCompletions(body,GLM).thinking,{type:'disabled'});
-  assert.deepEqual(responsesToChatCompletions(body,'deepseek/deepseek-v4.1-flash').thinking,{type:'disabled'});
+  assert.deepEqual(responsesToChatCompletions(body,DEEPSEEK).thinking,{type:'disabled'});
+  assert.deepEqual(responsesToChatCompletions(body,DOUBAO).thinking,{type:'disabled'});
+  // RunningHub's Qwen keeps thinking with enable_thinking:false; only effort none stops it.
+  const qwen=responsesToChatCompletions(body,QWEN);
+  assert.equal(qwen.reasoning_effort,'none');assert.equal(qwen.thinking,undefined);assert.equal(qwen.enable_thinking,undefined);
   const high=responsesToChatCompletions({...body,reasoning:{effort:'high'}},QWEN);
+  assert.equal(high.reasoning_effort,'high');
+  // GLM thinks on every JSON-schema answer, so it gets room on top of the answer budget.
+  assert.equal(responsesToChatCompletions({...body,max_output_tokens:3000},GLM).max_tokens,7000);
+  assert.equal(responsesToChatCompletions({...body,max_output_tokens:3000},DEEPSEEK).max_tokens,3000);
   const grok=responsesToChatCompletions(body,'xai/grok-4.7');
   assert.equal(grok.thinking,undefined);assert.equal(grok.enable_thinking,undefined);
   assert.equal(Object.isFrozen(xiaotaoOnlineModel(GLM).thinkingOff),true);
