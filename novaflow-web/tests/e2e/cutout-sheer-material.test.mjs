@@ -112,6 +112,9 @@ test('the prebuilt bundle and brand runtime carry the 半透明材质 switch', (
   assert.equal(bundle.split('sheerMaterial:nfSheer').length - 1, 2, 'pipeline and renderAsync options');
   assert.equal(bundle.split('nfPreserveShadow,nfCleanEdges,nfSheer').length - 1, 4, 'cache key and effect dependencies');
   assert.ok(bundle.includes('"aria-label":`半透明材质`') && bundle.includes('"data-novaflow-sheer-material":`1`'), 'switch markup');
+  // 2026-12-07: with 光效透明保留 off the cut is the AI mask and 半透明材质 cannot tell a sheer cloth
+  // from the subject's own green or light colours, so the switch shows only with 光效 on.
+  assert.ok(bundle.includes('nfCutoutMode!==`key`&&nfGreenScreen&&(0,X.jsxs)(`button`,{type:`button`,role:`switch`,"aria-label":`半透明材质`'), 'shown only with 光效 on');
   const brand = read('renderer/novaflow-brand-runtime.js');
   assert.equal(brand.split('[data-novaflow-sheer-material="1"]').length - 1, 2, 'brand selectors');
 });
