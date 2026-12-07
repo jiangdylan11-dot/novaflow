@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { createContext, runInContext } from 'node:vm';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -105,4 +106,15 @@ test('the outline inside the mask comes out as 光效 off has it, no see-through
     const i = (y * W + x) * 4;
     for (let c = 0; c < 4; c++) assert.ok(Math.abs(r.data[i + c] - off[i + c]) <= 8, 'outline as 光效 off at ' + x + ',' + y + ': ' + [...r.data.slice(i, i + 4)] + ' vs ' + [...off.slice(i, i + 4)]);
   }
+});
+
+test('光效 on: the glow round a gem held in the hands has no dark teal blotches (green_win, real frame)', () => {
+  // A 240 px crop of green_win frame 19: RGBA then the AI mask. Before the fix 126 pixels outside the
+  // mask came out as dark teal glow (opaque, no light in it); the plain glow is light.
+  const raw = gunzipSync(readFileSync(join(ROOT, 'tests/e2e/fixtures/green-win-gem-240.rgba-mask.gz')));
+  const W = 240, H = 240, data = new Uint8ClampedArray(raw.subarray(0, W * H * 4)), mask = new Uint8ClampedArray(raw.subarray(W * H * 4));
+  const r = loadMatting().matte({ width: W, height: H, data }, { enabled: true, preserveShadow: true, cleanEdges: true, edgeDecolor: true, subjectMask: { data: mask, width: W, height: H }, requireSubjectMask: true });
+  let blotch = 0;
+  for (let p = 0; p < W * H; p++) { const i = p * 4; if (mask[p] < 26 && r.alpha[p] >= 40 && Math.max(r.data[i], r.data[i + 1], r.data[i + 2]) < 150) blotch++; }
+  assert.ok(blotch <= 60, blotch + ' dark teal glow pixels round the gem');
 });

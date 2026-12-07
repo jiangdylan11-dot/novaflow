@@ -1519,9 +1519,15 @@
       // glow the cut left thin by the hand, green_win).
       {
         let a = 0;
-        for (let c = 0; c < 3; c++) a = Math.max(a, (data[i + c] - screen[c]) / Math.max(1, 255 - screen[c]));
+        // Read from the two channels the screen is dark in: a lift of the key channel alone is the
+        // screen's own unevenness, and its colour is dropped below, so it left a dark teal blotch
+        // with no light in it round the hands under the gem (green_win, user 2026-12-07).
+        for (const c of [o1, o2]) a = Math.max(a, (data[i + c] - screen[c]) / Math.max(1, 255 - screen[c]));
         const na = Math.round(clamp(a, 0, 1) * 255);
-        if (na <= result.alpha[p]) { if (na > 0) continue; take(plain, p); continue; }
+        // …and only when the plain solution there is light itself: where it read the screen beside
+        // the hand as a dark teal object it made rough dark blotches round the gem (green_win, user
+        // 2026-12-07 「光效那么脏」).
+        if (na <= result.alpha[p]) { if (na > 0) continue; if (Math.max(plain.data[i], plain.data[i + 1], plain.data[i + 2]) >= 150) take(plain, p); continue; }
         const col = [0, 0, 0];
         for (let c = 0; c < 3; c++) col[c] = clamp(screen[c] + (data[i + c] - screen[c]) * 255 / na, 0, 255);
         col[key] = Math.min(col[key], Math.max(col[o1], col[o2]));
