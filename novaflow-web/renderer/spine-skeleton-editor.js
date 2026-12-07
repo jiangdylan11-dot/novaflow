@@ -5338,6 +5338,15 @@
 
   function enterWeightEdit(L) {
     weSetupInv = null
+    const lockedTo = Ops.meshLinkSource(state.json, L.skin, L.slot, L.name)
+    if (lockedTo && attJson({ skin: lockedTo[0], slot: lockedTo[1], name: lockedTo[2] })) {
+      const src = { skin: lockedTo[0], slot: lockedTo[1], name: lockedTo[2] }
+      state.sel = { kind: 'att', ...src }; state.multiAtts = []
+      revealInTree(state.sel)
+      enterWeightEdit(src)
+      status(`「${L.name}」锁定在「${src.name}」上：正在编辑原网格的权重，改动一起作用到锁定的附件`)
+      return
+    }
     const a = attJson(L)
     if (!a) return
     if ((a.type || 'region') === 'region') {
@@ -5787,6 +5796,15 @@
 
   function enterMeshEdit(sel) {
     if (state.mode !== 'setup') { status('编辑网格在「设置」模式下用'); return }
+    // a locked mesh copy (粘贴网格 · 锁定顶点) edits the mesh it follows
+    const lockedTo = Ops.meshLinkSource(state.json, sel.skin, sel.slot, sel.name)
+    if (lockedTo && attJson({ skin: lockedTo[0], slot: lockedTo[1], name: lockedTo[2] })) {
+      state.sel = { kind: 'att', skin: lockedTo[0], slot: lockedTo[1], name: lockedTo[2] }; state.multiAtts = []
+      revealInTree(state.sel)
+      enterMeshEdit(state.sel)
+      status(`「${sel.name}」锁定在「${lockedTo[2]}」上：正在编辑原网格，改动一起作用到锁定的附件`)
+      return
+    }
     const att = skinOf(sel.skin).attachments[sel.slot][sel.name]
     const type = att.type || 'region'
     if (type === 'region') {
@@ -9304,7 +9322,7 @@
   }
 
   // the properties' setup-mode operations (structure, parents, pictures, modes): greyed out in 动画 like in Spine
-  const SETUP_BUTTONS = new Set(['新建…', '设置父级', '换图', '转为皮肤占位符', '加入骨骼', '更换', '设置', '移除', '绑定', '编辑网格', '编辑剪裁', '编辑边界框', '编辑路径'])
+  const SETUP_BUTTONS = new Set(['新建…', '设置父级', '换图', '转为皮肤占位符', '复制网格', '锁定顶点', '不锁定', '加入骨骼', '更换', '设置', '移除', '绑定', '编辑网格', '编辑剪裁', '编辑边界框', '编辑路径'])
   const SETUP_FIELDS = new Set(['结束插槽'])
   function lockSetupOnly(box) {
     const why = '动画模式下不能用：这是设置模式的操作'
@@ -9834,11 +9852,13 @@
     const T = layerTicks()
     const ticked = layers.filter((l) => T.has(l.id))
     const L0 = layerSel()
+    // 全选 = the pictures on show in the folder open now (Dylan 2026-12-07: 全选只选当前文件夹)
+    let shown = []
     dock.append(h('div', { class: 'ld-hd' },
       h('strong', { class: 'ld-title' }, kind === 'mesh' ? '智能蒙皮' : '智能权重'),
       h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${layers.length}`),
-      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「全部已使用图片」开着时只勾用到的）', onclick: () => { for (const l of layers) T.add(l.id); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '勾上当前文件夹里的全部图片（子文件夹里的不算；「全部已使用图片」开着时是列出的全部）', onclick: () => { for (const l of shown) T.add(l.id); renderLayerDock() } }, '全选'),
       h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { for (const l of layers) T.delete(l.id); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }), ...treeTools(), h('span', { class: 'ld-sep' }),
       ...setupDockTools(kind),
@@ -9852,7 +9872,7 @@
     const seen = new Map()
     for (const l of layers) { const k = dirOf(l) + l.name; seen.set(k, (seen.get(k) || 0) + 1) }
     const items = layers.map((l) => ({ ...l, name: dirOf(l) + (seen.get(dirOf(l) + l.name) > 1 ? `${l.name}（${l.slot}${l.skin !== 'default' ? ' · ' + l.skin : ''}）` : l.name), att: l.name, usedName: l.picture }))
-    renderPictureTree(grid, 'layers:' + kind, items, {
+    shown = renderPictureTree(grid, 'layers:' + kind, items, {
       only: 'input[type=checkbox]',
       used: () => true,
       isOn: (it) => T.has(it.id), setOn: (it, on) => { if (on) T.add(it.id); else T.delete(it.id) },
@@ -9938,11 +9958,12 @@
     if (!ticked.length) go.disabled = true
     const L0 = layerSel()
     const picked = L0 ? pictureOf(L0.name, attOf(state.json, L0.skin, L0.slot, L0.name)) : null
+    let shown = [] // 全选: the folder open now
     const head = h('div', { class: 'ld-hd' },
       h('strong', { class: 'ld-title' }, '素材缩放'),
       h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${(items || []).filter(usable).length}`),
-      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「全部已使用图片」开着时只勾用到的）', onclick: () => { for (const it of listedPictures(items)) if (usable(it)) T.add(it.name); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '勾上当前文件夹里的全部图片（子文件夹里的不算；「全部已使用图片」开着时是列出的全部）', onclick: () => { for (const it of shown) if (usable(it)) T.add(it.name); renderLayerDock() } }, '全选'),
       h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { for (const it of listedPictures(items)) T.delete(it.name); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }), ...treeTools(), h('span', { class: 'ld-sep' }),
       h('label', { class: 'ld-f', title: '缩放后图片的像素尺寸是现在的多少' }, '比例',
@@ -9956,7 +9977,7 @@
     if (!items) grid.append(h('div', { class: 'hint' }, '读取图片文件夹…'))
     else {
       const uses = resizeUses()
-      renderPictureTree(grid, 'layers:resize', items, {
+      shown = renderPictureTree(grid, 'layers:resize', items, {
         isOn: (it) => T.has(it.name), setOn: (it, on) => { if (on) T.add(it.name); else T.delete(it.name) }, usable,
         focus: picked && dock.dataset.last !== picked ? picked : null,
         card: (it, j, on) => {
@@ -10310,11 +10331,13 @@
     // cards beside its pictures, a folder card opens it, the path on top goes back
     const nodeAt = (path) => { let node = root; for (const part of String(path || '').split('/').filter(Boolean)) { node = node.dirs.get(part); if (!node) return null } return node }
     if (focus && focus.includes('/')) state.treeAt = focus.slice(0, focus.lastIndexOf('/'))
-    if (!nodeAt(state.treeAt)) state.treeAt = ''
-    const here = used ? root : nodeAt(state.treeAt)
+    // a folder not in the list (yet): the root on show, the folder kept - 生成特效's new folder is read
+    // again after the cards come back, and they open there once it is in (Dylan 2026-12-07)
+    const at = nodeAt(state.treeAt) ? String(state.treeAt || '') : ''
+    const here = used ? root : nodeAt(at)
     const go = (path) => { state.treeAt = path; grid.scrollTop = 0; renderLayerDock() }
     if (!used) {
-      const parts = String(state.treeAt || '').split('/').filter(Boolean)
+      const parts = at.split('/').filter(Boolean)
       const crumbs = h('div', { class: 'ld-crumbs' }, h('button', { class: 'ld-crumb', 'data-crumb': '', onclick: () => go('') }, '根目录'))
       parts.forEach((part, i) => crumbs.append(h('span', { class: 'ld-crumb-sep' }, '/'), h('button', { class: 'ld-crumb', 'data-crumb': parts.slice(0, i + 1).join('/'), onclick: () => go(parts.slice(0, i + 1).join('/')) }, part)))
       if (parts.length) crumbs.append(h('button', { class: 'ld-crumb up', title: '回到上一层', onclick: () => go(parts.slice(0, -1).join('/')) }, '返回上一层'))
@@ -10443,6 +10466,7 @@
     dock.textContent = ''
     const pictures = framePictures()
     const files = pictures || [], ticked = files.filter((f) => isTicked(kind, f.name))
+    let shown = [] // 全选: the folder open now
     const bones = state.json.bones.map((b) => b.name)
     if (!bones.includes(state.frameBone)) state.frameBone = bones.includes('root') ? 'root' : bones[0] || ''
     const sel = h('select', { class: 'ld-sel', 'data-frame-bone': '1', title: '写入时勾选的图片挂到这根骨骼（已有插槽的位置不变，新图居中于骨骼）', onchange: (e) => { state.frameBone = e.target.value } },
@@ -10451,7 +10475,7 @@
       h('strong', { class: 'ld-title' }, kind === 'sequence' ? '序列K帧' : '特效扫光'),
       h('span', { class: 'ld-sep' }),
       h('span', {}, `已选 ${ticked.length} / ${files.length}`),
-      h('button', { class: 'tg', title: '勾上目录里列出的全部（收起的文件夹也算；「全部已使用图片」开着时只勾用到的）', onclick: () => { for (const f of listedPictures(files)) setTicked(kind, f.name, true); renderLayerDock() } }, '全选'),
+      h('button', { class: 'tg', title: '勾上当前文件夹里的全部图片（子文件夹里的不算；「全部已使用图片」开着时是列出的全部）', onclick: () => { for (const f of shown) setTicked(kind, f.name, true); renderLayerDock() } }, '全选'),
       h('button', { class: 'tg', title: '取消目录里列出的全部勾选', onclick: () => { for (const f of listedPictures(files)) setTicked(kind, f.name, false); renderLayerDock() } }, '清空'),
       h('span', { class: 'ld-sep' }),
       h('label', { class: 'ld-f' }, '骨骼', sel),
@@ -10488,7 +10512,7 @@
     const grid = h('div', { class: 'ld-grid' })
     // the frame numbers follow the ticked pictures' order (frameFiles)
     const frameNo = new Map(frameFiles(kind).map((f, i) => [f.name, i + 1]))
-    if (pictures) renderPictureTree(grid, 'frames:' + kind, files, {
+    if (pictures) shown = renderPictureTree(grid, 'frames:' + kind, files, {
       isOn: (f) => isTicked(kind, f.name), setOn: (f, on) => setTicked(kind, f.name, on),
       card: (f, j, on) => {
         const r = rt.atlas && rt.atlas.findRegion(f.name), w = r ? r.originalWidth || r.width : 0, hh = r ? r.originalHeight || r.height : 0
@@ -12248,6 +12272,43 @@
       }, `勾 = 选中的 ${imgs.length} 个图片全部转成网格；不勾 = 全部转回普通图片`) : null)
   }
 
+  // ---------- 复制网格 / 粘贴网格 (Dylan 2026-12-07): one mesh's vertices + weights onto other images / meshes;
+  // 锁定顶点 = they keep following it (like Spine's linked mesh, across slots too), 不锁定 = independent copies
+  const meshClipRef = () => {
+    const c = state.meshClip
+    if (!c || !state.json) return null
+    const a = attJson({ skin: c[0], slot: c[1], name: c[2] })
+    return a && a.type === 'mesh' ? c : null
+  }
+  function copyMesh(sel) {
+    state.meshClip = [sel.skin, sel.slot, sel.name]
+    status(`已复制网格「${sel.name}」：选中别的图片或网格（可多选），点「锁定顶点」或「不锁定」粘贴`, 'ok')
+    refresh()
+  }
+  /** the picked attachments a copied mesh can go onto (images and meshes, not the copied one) */
+  const meshPasteTargets = (list) => {
+    const c = meshClipRef()
+    if (!c) return []
+    return list.filter((a) => !(a.skin === c[0] && a.slot === c[1] && a.name === c[2]) && ['region', 'mesh'].includes((attJson(a) || {}).type || 'region')
+      && !Ops.isPlaceholder(state.json, a.slot, a.name))
+  }
+  function pasteMesh(list, lock) {
+    const c = meshClipRef()
+    if (!c || !list.length) return
+    edit((r) => `已把网格「${c[2]}」粘贴到 ${r.count} 个附件${lock ? '（锁定顶点：改原网格时一起变）' : '（不锁定，各自独立）'}`,
+      (j) => Ops.pasteMesh(j, c, list.map((a) => [a.skin, a.slot, a.name]), lock))
+  }
+  /** the paste row: shown while a mesh is copied and the pick has somewhere to put it */
+  function meshPasteRow(list) {
+    const c = meshClipRef(), targets = meshPasteTargets(list)
+    if (!c || !targets.length) return []
+    const n = targets.length
+    return [h('div', { class: 'hint' }, `粘贴网格「${c[2]}」（顶点 + 权重）到选中的 ${n} 个附件，各自保留自己的图片：`),
+      h('div', { class: 'btns g2' },
+        btn('锁定顶点', () => pasteMesh(targets, true), { title: '粘贴后和原网格锁在一起（像 Spine 的链接网格）：之后编辑原网格的顶点、权重，这些附件跟着一起变；打开它们的编辑网格也是在改原网格' }),
+        btn('不锁定', () => pasteMesh(targets, false), { title: '粘贴一份独立的网格：之后各改各的，互不影响' }))]
+  }
+
   function multiAttachmentBody() {
     const list = selectedAttachments()
     const canCopy = list.every((a) => !Ops.isPlaceholder(state.json, a.slot, a.name))
@@ -12260,6 +12321,7 @@
       canCopy ? ibtn('copy', `复制这 ${list.length} 个附件（Ctrl+D）`, duplicateAttachments) : null,
       ibtn('trash', `删除这 ${list.length} 个附件（Delete）`, deleteSelection)),
     multiAttachmentChecks(list),
+    ...meshPasteRow(list),
     h('div', { class: 'hint' }, 'Ctrl 点选加选 / 取消，Shift 连选，Ctrl+A 全选当前插槽的附件。'),
     h('div', { class: 'btns' }, btn('\u8f6c\u4e3a\u76ae\u80a4\u5360\u4f4d\u7b26', batchConvertToPlaceholders, { full: true, disabled: !canConvert,
       title: canConvert ? `每个附件各转为一个占位符，只放进皮肤 ${state.skin}` : !hasTarget ? '先选择目标非 default 皮肤' : '\u53ea\u80fd\u9009\u62e9 default \u76ae\u80a4\u4e2d\u53ef\u8f6c\u6362\u7684\u666e\u901a\u9644\u4ef6' }))]
@@ -12303,7 +12365,11 @@
       !inPlaceholder && others ? btn('转为皮肤占位符', () => edit(`「${sel.name}」已转为皮肤 ${state.skin} 的占位符`,
         (j) => Ops.convertToPlaceholder(j, sel.slot, sel.name, state.skin),
         () => { state.sel = { kind: 'ph', name: sel.name, slot: sel.slot } }), { disabled: !hasPlaceholderTarget(), title: hasPlaceholderTarget() ? `只放进皮肤 ${state.skin}，其他皮肤之后各放自己的图` : '先选择目标非 default 皮肤' }) : null,
-      !inPlaceholder ? btn('设置父级', () => transferAtt(sel, true), { title: '设置父级：点了以后点另一个插槽，把附件移过去（P）；也可以在工程树里直接拖过去，拖时按住 Ctrl 或 Alt 是复制一份' }) : null))
+      !inPlaceholder ? btn('设置父级', () => transferAtt(sel, true), { title: '设置父级：点了以后点另一个插槽，把附件移过去（P）；也可以在工程树里直接拖过去，拖时按住 Ctrl 或 Alt 是复制一份' }) : null,
+      type === 'mesh' ? btn('复制网格', () => copyMesh(sel), { title: '复制这张网格的顶点和权重；再选别的图片或网格（可多选），点「锁定顶点」或「不锁定」粘贴过去' }) : null))
+    const lockedTo = Ops.meshLinkSource(state.json, sel.skin, sel.slot, sel.name)
+    if (lockedTo) out.push(h('div', { class: 'hint' }, `网格锁定在「${lockedTo[2]}」上：编辑网格和权重改的是原网格，这里跟着变；要单独改，复制原网格后用「不锁定」粘贴。`))
+    if (!inPlaceholder) out.push(...meshPasteRow([sel]))
     return out
   }
 

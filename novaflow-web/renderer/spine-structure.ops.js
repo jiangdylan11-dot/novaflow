@@ -65,6 +65,7 @@
   function tidy(json) {
     for (const k of CONSTRAINT_KINDS) if (Array.isArray(json[k]) && !json[k].length) delete json[k]
     if (json.events && typeof json.events === 'object' && !Object.keys(json.events).length) delete json.events
+    syncMeshLinks(json)
     if (Array.isArray(json[NO_EXPORT])) {
       json[NO_EXPORT] = json[NO_EXPORT].filter(([sk, sl, n]) => { const skin = json.skins.find((x) => x.name === sk); return skin && skin.attachments[sl] && skin.attachments[sl][n] })
       if (!json[NO_EXPORT].length) delete json[NO_EXPORT]
@@ -1285,6 +1286,7 @@
     const s = findSlot(json, slot)
     if (s && s.attachment === name) s.attachment = to
     if (Array.isArray(json[NO_EXPORT])) for (const e of json[NO_EXPORT]) if (e[1] === slot && e[2] === name) e[2] = to
+    if (Array.isArray(json[MESH_LINKS])) for (const l of json[MESH_LINKS]) for (const e of l) if (Array.isArray(e) && e[1] === slot && e[2] === name) e[2] = to
     for (const anim of Object.values(json.animations)) {
       const keys = anim.slots && anim.slots[slot] && anim.slots[slot].attachment
       if (Array.isArray(keys)) for (const k of keys) if (k.name === name) k.name = to
@@ -1570,6 +1572,7 @@
     // keys left over from attachments deleted before the delete cleaned them up (empty placeholders still count)
     if (Array.isArray(json.skins)) pruneDeadKeys(json)
     delete json[EMPTY_PLACEHOLDERS]
+    delete json[MESH_LINKS]
     // Spine's 导出 unticked: the image (and linked meshes drawing from it) stays out of the export
     const drop = Array.isArray(json[NO_EXPORT]) ? json[NO_EXPORT] : []
     delete json[NO_EXPORT]
@@ -1598,6 +1601,7 @@
     const json = clone(keepDrawOrder(input, input))
     delete json[EMPTY_PLACEHOLDERS]
     delete json[NO_EXPORT]
+    delete json[MESH_LINKS]
     return globalThis.NovaFlowMotionAnimation?.expandAxisCurves(json) || json
   }
 
@@ -1614,6 +1618,103 @@
 
   function isExported(json, skin, slot, name) {
     return !(Array.isArray(json[NO_EXPORT]) && json[NO_EXPORT].some(([a, b, c]) => a === skin && b === slot && c === name))
+  }
+
+  // ---------------------------------------------------------------- 复制网格 / 粘贴网格
+
+  /**
+   * 复制网格 → 粘贴 (Dylan 2026-12-07): the copied mesh's vertices, weights, triangles, uvs, hull
+   * and edges go onto other images / meshes, each keeping its own picture. 锁定顶点 keeps them
+   * linked like Spine's linked mesh, across slots too: [source, copy] pairs of [skin, slot, name]
+   * here (lab-only, stripped by `exportable` / `editorData`). Every op's tidy puts the source's
+   * geometry back on its locked copies; the editor edits the source when a locked copy is opened.
+   */
+  const MESH_LINKS = 'nfMeshLinks'
+  const sameRef = (a, b) => !!(a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2])
+  const attAt = (json, ref) => { const sk = (json.skins || []).find((x) => x.name === ref[0]); return (sk && sk.attachments && sk.attachments[ref[1]] && sk.attachments[ref[1]][ref[2]]) || null }
+
+  /**
+   * The source's geometry, as is: like Spine's linked mesh, an unweighted copy reads the vertices in
+   * its own slot bone's space (copies on other bones stay where their bones are), a weighted one
+   * follows the same bones as the source.
+   */
+  function meshGeometryOf(src) {
+    const out = { uvs: clone(src.uvs || []), triangles: clone(src.triangles || []), vertices: clone(src.vertices || []), hull: src.hull }
+    if (Array.isArray(src.edges) && src.edges.length) out.edges = clone(src.edges)
+    return out
+  }
+  const GEO_KEYS = ['uvs', 'triangles', 'vertices', 'hull', 'edges']
+  const sameGeometry = (att, geo) => att.type === 'mesh' && GEO_KEYS.every((k) => JSON.stringify(att[k]) === JSON.stringify(geo[k]))
+
+  /** `geo` onto the attachment at `ref` (an image becomes a mesh); its deform keys go when the vertex layout changes. */
+  function putMesh(json, ref, geo) {
+    const map = attachmentsOf(json, ref[0], ref[1])
+    const old = map[ref[2]]
+    const layout = old.type === 'mesh' ? influenceCounts(old).join(',') : null
+    const next = { ...old, type: 'mesh', ...geo }
+    if (!geo.edges) delete next.edges
+    // a region's placement lives in the vertices now
+    for (const k of ['x', 'y', 'scaleX', 'scaleY', 'rotation']) delete next[k]
+    map[ref[2]] = next
+    if (layout !== influenceCounts(next).join(',')) {
+      for (const an of Object.values(json.animations || {})) {
+        const d1 = an.deform && an.deform[ref[0]]
+        if (d1 && d1[ref[1]]) { delete d1[ref[1]][ref[2]]; if (!Object.keys(d1[ref[1]]).length) delete d1[ref[1]] }
+        if (d1 && !Object.keys(d1).length) delete an.deform[ref[0]]
+        if (an.deform && !Object.keys(an.deform).length) delete an.deform
+      }
+    }
+  }
+
+  /** The locked copies follow their source; a link whose ends are gone or no longer meshes is dropped. */
+  function syncMeshLinks(json) {
+    if (!Array.isArray(json[MESH_LINKS])) return
+    json[MESH_LINKS] = json[MESH_LINKS].filter((l) => {
+      const [s, d] = Array.isArray(l) ? l : []
+      const a = Array.isArray(s) && attAt(json, s), b = Array.isArray(d) && attAt(json, d)
+      if (!a || !b || a.type !== 'mesh' || b.type !== 'mesh' || sameRef(s, d)) return false
+      const geo = meshGeometryOf(a)
+      if (!sameGeometry(b, geo)) putMesh(json, d, geo)
+      return true
+    })
+    if (!json[MESH_LINKS].length) delete json[MESH_LINKS]
+  }
+
+  /** The mesh a locked copy follows, [skin, slot, name], or null. */
+  function meshLinkSource(json, skin, slot, name) {
+    const l = Array.isArray(json && json[MESH_LINKS]) && json[MESH_LINKS].find((x) => Array.isArray(x) && sameRef(x[1], [skin, slot, name]))
+    return l ? l[0].slice() : null
+  }
+
+  /**
+   * 粘贴网格: the mesh at `src` ([skin, slot, name]) onto `targets` (images or meshes). `lock` =
+   * 锁定顶点 (they keep following it), otherwise independent copies (an old lock on a target goes).
+   */
+  function pasteMesh(input, src, targets, lock) {
+    const json = prepare(input)
+    let links = Array.isArray(json[MESH_LINKS]) ? json[MESH_LINKS] : []
+    // a locked copy as the source: the mesh it follows is the one they all follow
+    let root = src
+    for (let i = 0; i < 32; i++) { const l = links.find((x) => sameRef(x[1], root)); if (!l) break; root = l[0] }
+    const s = attAt(json, root) || fail('复制的网格已经不在了')
+    if (s.type !== 'mesh') fail('复制的不是网格')
+    let count = 0
+    for (const t of targets || []) {
+      if (sameRef(t, src) || sameRef(t, root)) continue
+      const a = attAt(json, t) || fail(`找不到附件：${t[2]}`)
+      if (!['region', 'mesh'].includes(a.type || 'region')) fail(`「${t[2]}」不是图片或网格`)
+      putMesh(json, t, meshGeometryOf(s))
+      links = links.filter((x) => !sameRef(x[1], t))
+      if (lock) {
+        // the target's own locked copies follow the source now
+        for (const x of links) if (sameRef(x[0], t)) x[0] = root.slice()
+        links.push([root.slice(), t.slice()])
+      }
+      count++
+    }
+    if (!count) fail('选中的附件里没有别的图片或网格')
+    json[MESH_LINKS] = links
+    return { json: tidy(json), count, source: root.slice() }
   }
 
   // ---------------------------------------------------------------- keys
@@ -3290,6 +3391,7 @@
     // constraints
     createIk, createTransform, createPathConstraint, transformOffsets, autoOrderConstraints, setConstraintProps, renameConstraint, deleteConstraint,
     // helpers
+    pasteMesh, meshLinkSource,
     describe, prepare, tidy, isWeighted, weightBones, toLocal, toWorld, rebaseAttachment, setAttachmentExport, isExported, editorData,
   }
 })
