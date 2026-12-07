@@ -233,7 +233,7 @@
         sumA[k] = ra + sumA[u]; sumE[k] = re + sumE[u]; sumW[k] = rw + sumW[u];
       }
     }
-    const r = Math.max(2, Math.round(Math.min(w, h) / 300));
+    const r = Math.max(2, Math.round(Math.min(w, h) / 300)), R = r * 4;
     const box = (s, x0, y0, x1, y1) => s[y1 * stride + x1] - s[y0 * stride + x1] - s[y1 * stride + x0] + s[y0 * stride + x0];
     const out = new Uint8ClampedArray(alpha), shadow = new Uint8ClampedArray(n);
     let any = false;
@@ -243,8 +243,12 @@
       const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
       const count = box(sumW, x0, y0, x1, y1);
       if (!count) continue;
-      const absorb = box(sumA, x0, y0, x1, y1) / count, emit = box(sumE, x0, y0, x1, y1) / count;
-      const s = Math.round(absorb * smooth(.025, .08, absorb) * (1 - smooth(0, .04, emit - absorb * .5)) * 255);
+      const absorb = box(sumA, x0, y0, x1, y1) / count;
+      // Whether this is shade at all is read over a wider area, so the faint tail of a shadow is
+      // kept or dropped as a whole, not in specks where the grain crosses the line.
+      const X0 = Math.max(0, x - R), X1 = Math.min(w, x + R + 1), Y0 = Math.max(0, y - R), Y1 = Math.min(h, y + R + 1), wide = box(sumW, X0, Y0, X1, Y1);
+      const area = box(sumA, X0, Y0, X1, Y1) / wide, glow = box(sumE, X0, Y0, X1, Y1) / wide;
+      const s = Math.round(Math.max(0, absorb) * smooth(.012, .04, area) * (1 - smooth(0, .04, glow - area * .5)) * 255);
       if (s <= out[p]) continue;
       out[p] = shadow[p] = s; any = true;
     }
@@ -1787,11 +1791,12 @@
       alpha = cut;
       decolorEdgePixels(frame, out, alpha, screen, { reach: Infinity, ...options });
     }
-    // The shadow 保留投影 adds outside the mask (shadowUnderMask) is black shade, unless an 擦除
-    // stroke took it away since.
+    // The shadow 保留投影 adds outside the mask (shadowUnderMask) is black shade, as opaque as what
+    // 去底/羽化/修边 and the brushes left of it (an 擦除 stroke takes it away). Thinned by the sliders
+    // it stays black: the frame's own colour there is the screen, which came out as streaks.
     const shade = options.shadow;
     if (shade && shade.length === alpha.length) for (let p = 0, i = 0; p < shade.length; p++, i += 4) {
-      if (shade[p] > 0 && given[p] >= shade[p] && shade[p] >= out[i + 3]) { out[i] = out[i + 1] = out[i + 2] = 0; out[i + 3] = shade[p]; }
+      if (shade[p] > 0 && shade[p] >= out[i + 3]) { out[i] = out[i + 1] = out[i + 2] = 0; out[i + 3] = Math.min(shade[p], given[p]); }
     }
     const brush = options.brushDecolor;
     if (screen && brush && brush.length === alpha.length) {

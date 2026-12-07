@@ -71,6 +71,26 @@ test('光效 off: the shadow outside the AI mask comes back black, and erasing i
   const erased = new Uint8ClampedArray(got.alpha); erased[p] = 0;
   const out2 = lib.decolorFrame(s.frame, erased, { subjectMask: { data: s.mask, width: W, height: H }, edgeDecolor: true, shadow: got.shadow });
   assert.equal((out2.data || out2)[p * 4 + 3], 0, 'erased shadow stays erased');
+  const thinned = new Uint8ClampedArray(got.alpha); for (let q = 0; q < thinned.length; q++) if (got.shadow[q]) thinned[q] >>= 1;
+  const out3 = lib.decolorFrame(s.frame, thinned, { subjectMask: { data: s.mask, width: W, height: H }, edgeDecolor: true, shadow: got.shadow });
+  const d3 = out3.data || out3;
+  assert.deepEqual([...d3.slice(p * 4, p * 4 + 4)], [0, 0, 0, got.alpha[p] >> 1], '修边/羽化 thin the shadow, it stays black');
+});
+
+test('光效 off: a faint, grainy shadow tail comes back whole, not in specks (蓝胜利 tail shadow)', () => {
+  const W = 240, H = 200, SCREEN = [0, 59, 243];
+  let seed = 7; const rand = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const s = scene(W, H, SCREEN, (x, y) => {
+    if (x >= 100 && x < 140 && y >= 20 && y < 100) return { rgb: [200, 180, 170], m: 255 };
+    const grain = Math.round((rand() - .5) * 24);
+    if (x >= 40 && x < 200 && y >= 120 && y < 180) return { rgb: [0, 57, Math.round(243 * .97) + grain], m: 0 };
+    return { rgb: [0, 59, 243 + Math.min(0, grain)], m: 0 };
+  });
+  const got = loadMatting().shadowUnderMask(s.frame, new Uint8ClampedArray(s.mask), { subjectMask: { data: s.mask, width: W, height: H } });
+  assert.ok(got, 'shadow found');
+  let holes = 0, inside = 0;
+  for (let y = 130; y < 170; y++) for (let x = 50; x < 190; x++) { inside++; if (!got.alpha[y * W + x]) holes++; }
+  assert.equal(holes, 0, holes + ' of ' + inside + ' tail pixels dropped');
 });
 
 test('the bundle shows the sliders with 光效 on and keeps the shadow with it off', () => {
