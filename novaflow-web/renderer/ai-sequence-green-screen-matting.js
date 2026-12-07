@@ -1839,8 +1839,11 @@
     for (let p = 0, i = 0; p < n; p++, i += 4) {
       // The cut's soft outline too (a skirt hem the mask only half covers kept its green); the cast
       // shadow outside the mask is 保留投影's.
-      // Only where the screen's channel is the top one: gold and skin have green above blue too.
-      if (!alpha[p] || mask[p] < .02 || src[i + key] <= Math.max(src[i + o1], src[i + o2])) continue;
+      // Only where the screen's channel is above the lowest and near the top (a lavender cloth over the
+      // screen comes out cyan or pale blue): gold and skin have red on top, a blue cloth blue far above.
+      if (!alpha[p] || mask[p] < .02) continue;
+      const lo = Math.min(src[i + o1], src[i + o2]), hi = Math.max(src[i + o1], src[i + o2]);
+      if (src[i + key] <= lo || src[i + key] < hi - 30) continue;
       // The screen's share, read against each other channel: a lavender cloth's own blue hides the
       // screen from a reading against the larger one (it left the cloth cyan, and a faint green
       // where the cloth thins out).
