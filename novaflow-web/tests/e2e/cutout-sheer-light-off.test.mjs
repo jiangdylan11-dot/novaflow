@@ -19,7 +19,7 @@ function loadMatting() {
   return module.exports;
 }
 
-const W = 96, H = 96, SCREEN = [20, 200, 40], CLOTH = [235, 230, 240], SKIN = [230, 170, 140];
+const W = 96, H = 96, SCREEN = [20, 200, 40], CLOTH = [235, 230, 240], SKIN = [230, 170, 140], GOLD = [214, 168, 60];
 function frame() {
   const data = new Uint8ClampedArray(W * H * 4), mask = new Uint8ClampedArray(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -27,7 +27,7 @@ function frame() {
     if (x >= 20 && x < 76 && y >= 16 && y < 80) {
       mask[y * W + x] = 255;
       // Left half skin, right half a sheer cloth: half cloth, half the screen behind it.
-      rgb = x < 48 ? SKIN : CLOTH.map((c, k) => Math.round(c * .5 + SCREEN[k] * .5));
+      rgb = x < 34 ? SKIN : x < 48 ? GOLD : CLOTH.map((c, k) => Math.round(c * .5 + SCREEN[k] * .5));
     }
     data.set([...rgb, 255], (y * W + x) * 4);
   }
@@ -44,7 +44,8 @@ test('半透明材质 with 光效 off: the sheer cloth lets the background throu
   assert.ok(cloth[3] > 100 && cloth[3] < 160, 'on: the cloth is about half see-through: ' + cloth);
   assert.ok(cloth[1] <= Math.max(cloth[0], cloth[2]), 'no green left in the cloth: ' + cloth);
   assert.ok(Math.min(cloth[0], cloth[1], cloth[2]) > 190, 'the cloth is pale again: ' + cloth);
-  assert.deepEqual(at(sheer, 34, 48), [...SKIN, 255], 'skin unchanged');
+  assert.deepEqual(at(sheer, 26, 48), [...SKIN, 255], 'skin unchanged');
+  assert.deepEqual(at(sheer, 40, 48), [...GOLD, 255], 'gold unchanged (green above blue, but not the top channel)');
 });
 
 test('the bundle hands 半透明材质 to the 光效-off colour pass', () => {

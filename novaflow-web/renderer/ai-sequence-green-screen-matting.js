@@ -1837,13 +1837,16 @@
     if (bLean < 30) return alpha;
     const next = new Uint8ClampedArray(alpha);
     for (let p = 0, i = 0; p < n; p++, i += 4) {
-      if (!alpha[p] || mask[p] < .5) continue;
-      const lean = src[i + key] - Math.max(src[i + o1], src[i + o2]);
-      if (lean <= bLean * .08) continue;
+      // The cut's soft outline too (a skirt hem the mask only half covers kept its green); the cast
+      // shadow outside the mask is 保留投影's.
+      // Only where the screen's channel is the top one: gold and skin have green above blue too.
+      if (!alpha[p] || mask[p] < .02 || src[i + key] <= Math.max(src[i + o1], src[i + o2])) continue;
       // The screen's share, read against each other channel: a lavender cloth's own blue hides the
-      // screen from a reading against the larger one and left the cloth cyan.
+      // screen from a reading against the larger one (it left the cloth cyan, and a faint green
+      // where the cloth thins out).
       let share = 0;
       for (const o of [o1, o2]) if (B[key] - B[o] >= 20) share = Math.max(share, (src[i + key] - src[i + o]) / (B[key] - B[o]));
+      if (share < .06) continue;
       const a = clamp(1 - share);
       if (a < .04) { next[p] = 0; out[i] = out[i + 1] = out[i + 2] = out[i + 3] = 0; continue; }
       next[p] = Math.min(alpha[p], Math.round(a * 255));
