@@ -2,7 +2,7 @@
 // exact-count text patch (GLM was left out). These checks run the patched lines themselves.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FROZEN_EDITS,patchFrozenCompanion} from '../tools/patch-frozen-companion-glm-qwen.mjs';
+import {FROZEN_EDITS,patchFrozenCompanion,unpatchFrozenCompanion} from '../tools/patch-frozen-companion-glm-qwen.mjs';
 
 const QWEN='qwen/qwen3.8-flash-next',DEEPSEEK='deepseek/deepseek-v4.1-flash',DOUBAO='bytedance/doubao-seed-2.1-lite';
 const edit=name=>FROZEN_EDITS.find(item=>item.name===name);
@@ -28,4 +28,12 @@ test('frozen patch turns Qwen thinking off and leaves the others as they were', 
 test('frozen patch refuses an entry that does not match exactly', () => {
   assert.throws(()=>patchFrozenCompanion(fixture().replace(edit('thinking-off').from,'')),/thinking-off: expected 1, found 0/);
   assert.throws(()=>patchFrozenCompanion(fixture()+'\n'+edit('flat-rate-models').from),/flat-rate-models: expected 1, found 2/);
+});
+
+test('--remove takes Qwen back out of the live entry exactly, and refuses a half-patched one', () => {
+  const original=fixture();
+  assert.equal(unpatchFrozenCompanion(patchFrozenCompanion(original)),original);
+  assert.ok(!unpatchFrozenCompanion(patchFrozenCompanion(original)).includes(QWEN));
+  assert.throws(()=>unpatchFrozenCompanion(original),/style-vision-models: expected 1 patched, found 0/);
+  assert.throws(()=>unpatchFrozenCompanion(patchFrozenCompanion(original)+`\nconst x="${QWEN}";`),/still named/);
 });

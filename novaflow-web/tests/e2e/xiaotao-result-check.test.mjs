@@ -107,11 +107,12 @@ test('advice only for the models measured weak at reading pictures', () => {
   assert.equal(C.advice('xai/grok-4.7'), '')
 })
 
-test('the agent sends effects, pictures and videos through the look with the user own model, and shows the note', () => {
+test('the agent sends effects and pictures through the look with the user own model, shows the note, and hands videos straight to the user', () => {
   const agent = readFileSync(join(renderer, 'xiaotao-art-agent.js'), 'utf8')
   assert.ok(agent.includes("op.action==='effect_generate')receipt=await generationChecked('effect',"))
   assert.ok(agent.includes("generationChecked('image',reason=>plannerDrawingPrompt"))
-  assert.ok(agent.includes("receipt=await generationChecked('video',"))
+  assert.ok(!agent.includes("generationChecked('video'"))
+  assert.ok(agent.includes("generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await tools.execute(framed,"))
   assert.ok(agent.includes("summarizeRow(row)+(row?.checkNote?'\\n'+row.checkNote:'')"))
   assert.match(agent, /function resultLooker\(\)[\s\S]{0,1200}selectedModelPayload\(state\.modelId\)/)
   const html = readFileSync(join(renderer, 'index.html'), 'utf8')

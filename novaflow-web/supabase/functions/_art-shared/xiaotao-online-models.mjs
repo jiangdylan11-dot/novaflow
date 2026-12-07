@@ -13,10 +13,6 @@ export const XIAOTAO_ONLINE_MODELS = Object.freeze([
     thinkingOff:Object.freeze({thinking:Object.freeze({type:'disabled'})})}),
   Object.freeze({id:'bytedance/doubao-seed-2.1-lite', label:'豆包 Seed 2.1 Lite', flatRate:true, vision:true,
     thinkingOff:Object.freeze({thinking:Object.freeze({type:'disabled'})})}),
-  // Qwen ignores enable_thinking and thinking:{type:'disabled'} but stops on
-  // reasoning_effort:'none' (checked 2026-12-07).
-  Object.freeze({id:'qwen/qwen3.8-flash-next', label:'千问 Qwen3.8 Flash', flatRate:true, vision:true,
-    thinkingOff:Object.freeze({reasoning_effort:'none'})}),
   Object.freeze({id:'xai/grok-4.7', label:'Grok 4.7', flatRate:false, vision:true, thinkingOff:null}),
   Object.freeze({id:'openai/gpt-6.1-sol-saver', label:'GPT-6.1 Sol Saver', flatRate:false, vision:true, thinkingOff:null})
 ]);

@@ -6,6 +6,11 @@
 // person sees is picked by the web page (DeepSeek); the server fallback stays Grok as in source.
 //
 //   node tools/patch-frozen-companion-glm-qwen.mjs <frozen index.ts> <patched index.ts>
+//   node tools/patch-frozen-companion-glm-qwen.mjs --remove <live index.ts> <unpatched index.ts>
+//
+// --remove takes Qwen3.8 Flash back out of the live entry (Dylan, 2026-12-08): every edit is
+// undone at the same exact count, in reverse order, and the result must not name Qwen3.8 at all.
+// It does not pin a sha, because the live entry it starts from is whatever release last shipped.
 //
 // Every replacement must hit an exact count, and the input must be the pinned frozen entry,
 // so a different entry fails instead of being half-patched.
@@ -44,12 +49,24 @@ export function patchFrozenCompanion(text){
   return out;
 }
 
+export function unpatchFrozenCompanion(text){
+  let out=String(text);
+  for(const edit of [...FROZEN_EDITS].reverse()){
+    const found=out.split(edit.to).length-1;
+    if(found!==edit.count)throw Error(`${edit.name}: expected ${edit.count} patched, found ${found}`);
+    out=out.split(edit.to).join(edit.from);
+  }
+  if(out.includes('qwen3.8-flash-next'))throw Error('Qwen3.8 Flash is still named after the reverse edits');
+  return out;
+}
+
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
-  const [input,output]=process.argv.slice(2);
-  if(!input||!output)throw Error('usage: patch-frozen-companion-glm-qwen.mjs <frozen index.ts> <patched index.ts>');
+  const remove=process.argv.includes('--remove');
+  const [input,output]=process.argv.slice(2).filter(arg=>arg!=='--remove');
+  if(!input||!output)throw Error('usage: patch-frozen-companion-glm-qwen.mjs [--remove] <input index.ts> <output index.ts>');
   const raw=await readFile(input),sha=createHash('sha256').update(raw).digest('hex');
-  if(sha!==FROZEN_INPUT_SHA)throw Error(`frozen entry sha ${sha} is not the pinned ${FROZEN_INPUT_SHA}`);
-  const patched=patchFrozenCompanion(raw.toString('utf8'));
+  if(!remove&&sha!==FROZEN_INPUT_SHA)throw Error(`frozen entry sha ${sha} is not the pinned ${FROZEN_INPUT_SHA}`);
+  const patched=remove?unpatchFrozenCompanion(raw.toString('utf8')):patchFrozenCompanion(raw.toString('utf8'));
   await writeFile(output,patched);
   console.log(JSON.stringify({input:sha,output:createHash('sha256').update(patched).digest('hex'),bytes:Buffer.byteLength(patched)}));
 }
