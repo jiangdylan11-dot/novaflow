@@ -99,4 +99,7 @@ test('the bundle shows the sliders with 光效 on and keeps the shadow with it o
   assert.ok(bundle.includes('(!nfGreenScreen||R===`ai`&&nfCutoutMode!==`key`)&&(0,X.jsxs)(`div`'), 'sliders shown with 光效 on');
   assert.ok(bundle.includes('nfPreserveShadow&&R===`ai`&&!nfGreenScreen&&nfCutoutMode!==`key`&&nfSubjectMask&&(nfShadow=window.NovaFlowGreenScreenMatting?.shadowUnderMask?.(t,b,'), '保留投影 with 光效 off');
   assert.ok(read('renderer/ai-sequence-cutout-pipeline.js').includes('options.prewarm||tuned||'), 'tuned frames are not served from prewarm');
+  // 光效透明保留 starts off on every AI抠图 open (user 2026-12-07), not remembered; 色键 still turns it on.
+  assert.ok(bundle.includes('[nfGreenScreen,nfSetGreenScreen]=(0,_.useState)(!1)') && !bundle.includes('nf_green_screen_light_preserve'), '光效 default off, not stored');
+  assert.ok(bundle.includes('{mode===`key`?nfGreenScreen||nfSetGreenScreen(!0):nfSetGreenScreen(!1);'), 'AI抠图 opens with 光效 off');
 });
