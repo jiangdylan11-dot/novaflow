@@ -141,7 +141,7 @@ test('the run hands the makers a look() that asks the model with the character p
 
 // Local run 2026-11-30: blind one-line effect descriptions gave a giant dollar coin for "icon win" and an invented
 // "Free SPIN" text. The model now rewrites the description looking at the element, and looks at the result.
-test('the makers also get seeEffect() and judgeEffect(): a sentence rewritten to the element that keeps what the layer draws, and a reason when the result is off', async () => {
+test('the makers get seeEffect() but no judgeEffect(): a sentence rewritten to the element that keeps what the layer draws, and no look-and-redo after', async () => {
   const { host } = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }] })
   let given = null; const plain = host.makers; host.makers = (options) => { given = options; return plain(options) }
   const turn = T.create(host)
@@ -150,25 +150,20 @@ test('the makers also get seeEffect() and judgeEffect(): a sentence rewritten to
   host.ask = async (text, pictures) => { asks.push([text, pictures]); return 'A soft golden halo pulses along the rounded outline of the candy, with tiny sparkles drifting outward.' }
   assert.match(await given.seeEffect('data:image/png;base64,AAAA', 'warm golden glow pulses behind winning icon'), /^A soft golden halo/)
   assert.ok(asks[0][0].includes('warm golden glow pulses behind winning icon') && asks[0][0].includes('必须保留这一层原本要画的东西'))
-  host.ask = async () => 'OK'; assert.equal(await given.judgeEffect('data:image/png;base64,AAAA', 'a glow'), '')
-  host.ask = async () => 'REDO：画面里出现了美元符号的金币'; assert.equal(await given.judgeEffect('data:image/png;base64,AAAA', 'a glow'), '画面里出现了美元符号的金币')
+  assert.equal(given.judgeEffect, undefined)
   host.ask = async () => { throw new Error('这条线路现在不能看图') }
-  assert.deepEqual([await given.seeEffect('data:image/png;base64,AAAA', 'x'), await given.judgeEffect('data:image/png;base64,AAAA', 'x')], ['', ''])
+  assert.equal(await given.seeEffect('data:image/png;base64,AAAA', 'x'), '')
 })
 
 // Live 2.0.512: the model ended its sentence with "no solid shapes" (a "no X" makes the generator draw X), and the judge
 // called a layer's own "Free SPIN" lettering off-topic because the frames carry the layer itself.
-test('a "no X" tail is cut from the rewritten effect sentence; the judge is shown the original element too', async () => {
+test('a "no X" tail is cut from the rewritten effect sentence', async () => {
   const { host } = fakeHost({ uploads: [docx, { name: '主介面2倍.psd', psd: psdDoc }] })
   let given = null; const plain = host.makers; host.makers = (options) => { given = options; return plain(options) }
   const turn = T.create(host)
   await turn.handle('按文档做全套动画特效'); await turn.handle('开始')
   host.ask = async () => 'Soft warm pink-gold glow hugging the heart outline, gentle pulsing halo, drifting tiny sparkles, smooth steady loop, no solid shapes.'
   assert.equal(await given.seeEffect('data:image/png;base64,AAAA', 'glow'), 'Soft warm pink-gold glow hugging the heart outline, gentle pulsing halo, drifting tiny sparkles, smooth steady loop.')
-  const asks = []; host.ask = async (text, pictures) => { asks.push([text, pictures]); return 'OK' }
-  await given.judgeEffect('data:image/png;base64,SHEET', 'glow', 'data:image/png;base64,ELEMENT')
-  assert.ok(asks[0][0].startsWith('第一张图是游戏里原有的元素。它本身（它的形状、轮廓、上面本来就有的文字和图案）出现在特效帧里是正常的，不算问题。第二张图是一段做好的游戏特效里的三帧'))
-  assert.deepEqual(asks[0][1], ['data:image/png;base64,ELEMENT', 'data:image/png;base64,SHEET'])
 })
 
 // Live 2.0.512: a candy game whose PSD has a layer called "Syringe" got "medical cross pattern" and "pale blue liquid".

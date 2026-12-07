@@ -107,13 +107,14 @@ test('advice only for the models measured weak at reading pictures', () => {
   assert.equal(C.advice('xai/grok-4.7'), '')
 })
 
-test('the agent sends effects and pictures through the look with the user own model, shows the note, and hands videos straight to the user', () => {
+test('the agent hands pictures, effects and videos straight to the user: no look, no redo (Dylan 2026-12-08)', () => {
   const agent = readFileSync(join(renderer, 'xiaotao-art-agent.js'), 'utf8')
-  assert.ok(agent.includes("op.action==='effect_generate')receipt=await generationChecked('effect',"))
-  assert.ok(agent.includes("generationChecked('image',reason=>plannerDrawingPrompt"))
-  assert.ok(!agent.includes("generationChecked('video'"))
+  assert.ok(!agent.includes('generationChecked'))
+  assert.ok(!agent.includes('checkNote'))
+  assert.ok(agent.includes("op.action==='effect_generate')receipt=await tools.execute(op,"))
+  assert.ok(agent.includes("receipt=await plannerDrawingPrompt(op,message,{asIs:intent?.go===true});"))
   assert.ok(agent.includes("generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await tools.execute(framed,"))
-  assert.ok(agent.includes("summarizeRow(row)+(row?.checkNote?'\\n'+row.checkNote:'')"))
+  // The look itself stays for reading the old effect before a restyle.
   assert.match(agent, /function resultLooker\(\)[\s\S]{0,1200}selectedModelPayload\(state\.modelId\)/)
   const html = readFileSync(join(renderer, 'index.html'), 'utf8')
   assert.ok(html.indexOf('xiaotao-result-check.js') > 0 && html.indexOf('xiaotao-result-check.js') < html.indexOf('xiaotao-art-agent.js'))
@@ -146,9 +147,3 @@ test('the switch clicks the result row under the current picture in the 特效 r
   assert.match(r.checkNote, /第 1 个候选爱心外多出一圈黑色实心描边，已换成第 2 个/)
 })
 
-test('the reason added to a picture redo carries no counting words (上一张 was read as "one picture" and the rewrite was refused for a lost quantity, live 2.0.525)', () => {
-  const agent = readFileSync(join(renderer, 'xiaotao-art-agent.js'), 'utf8')
-  const line = agent.split('\n').find((l) => l.includes("generationChecked('image',reason=>plannerDrawingPrompt"))
-  assert.ok(line); assert.match(line, /前面生成过的结果有这个问题/)
-  assert.doesNotMatch(line, /[一二两三四五六七八九十\d]\s*(?:张|个|颗|幅)/)
-})

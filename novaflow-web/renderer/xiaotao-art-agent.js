@@ -1740,7 +1740,7 @@
         const tool=video?(result.modeLabel||'视频生成'):result.action==='generate_music'?'音乐生成':'音效生成';
         return '已调用'+tool+'工具，生成 '+outputs.length+(video?' 个新视频。':' 段音频。')+'\n实际文件：'+outputs.map(item=>(item.name||item.id)+(Number(item.seconds)>0?'（'+Number(Number(item.seconds).toFixed(2))+' 秒）':'')).join('、');
       };
-      const summarize=rows=>rows.map(row=>summarizeRow(row)+(row?.checkNote?'\n'+row.checkNote:'')).join('\n');
+      const summarize=rows=>rows.map(row=>summarizeRow(row)).join('\n');
       const summarizeRow=row=>(row.action==='image_generate'?imageReceipt(row)
         :row.action==='image_optimize'?row.phase==='applied'?'已按当前模型优化并写入提示词':row.message||'已打开原有优化入口，尚未应用结果'
         :row.action==='use_result'?'已将上次真实成图设为修改输入：'+row.name
@@ -2249,15 +2249,15 @@
               }
             }
             root.console?.debug?.('[Foart tools] execute',op.action,op.name||op.operation?.action||op.operation||current.controls.find(control=>control.id===op.controlId)?.label||op.resourceId||'',op.value??'');
+            // 生图、特效、视频做完都直接交给用户看，不自己看、不重做（Dylan 2026-12-08：AI 看不准，重做也改不好，用户看才对）。
             let receipt;
             if(imageRunPlans.has(op)){drawingPending.length=0;receipt=await runImageRuns(imageRunPlans.get(op),signal,message);}
             else if(['image_optimize','image_generate'].includes(op.action)){
               if(op.generationMode!=='txt2img'&&op.useResult!==true)await placeDrawingPending();
-              receipt=op.action==='image_generate'?await generationChecked('image',reason=>plannerDrawingPrompt(op,reason?message+'\n前面生成过的结果有这个问题：'+reason+'。这次按原来的要求重写提示词，把这个问题改掉。':message,{asIs:!reason&&intent?.go===true}),message,signal):await plannerDrawingPrompt(op,message,{asIs:intent?.go===true});
+              receipt=await plannerDrawingPrompt(op,message,{asIs:intent?.go===true});
               // "先画…然后做成视频": a finished picture is one step of the request, so the planner gets the next round.
               if(op.action==='image_generate'&&receipt?.phase==='completed'&&/然后|接着|之后|再把|再用|再做|做成|转成|导出|保存|配乐|配音|视频|动画/.test(positiveRequest))delete receipt.plannerPrompt;
-            } else if(op.action==='effect_generate')receipt=await generationChecked('effect',()=>tools.execute(op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})}),message,signal);
-            // 视频做完直接交给用户看，不自己看、不重做（Dylan 2026-12-08：看几帧看不准，重做也改不好，还多扣分）。
+            } else if(op.action==='effect_generate')receipt=await tools.execute(op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
             else if(op.action==='media'&&op.operation?.action==='generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await tools.execute(framed,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});}
             else receipt=await tools.execute(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
             receipts.push(receipt);if(!['set_control','activate_control','open'].includes(op.action))finishedOps.add(opKey(op,current));
@@ -2315,8 +2315,7 @@
     const folderAskDone=()=>{for(const row of state.messages)if(row.folderAsk)row.folderAsk=false;};
     const folderNoun=kind=>kind==='image'?'这张图':kind==='video'?'这个视频':kind==='audio'?'这段音频':kind==='project'?'这个工程':'这个文件';
     const FOLDER_PROJECT=/\.(?:foart|nfproj|json|skel)$/i;
-    // 做完先看一眼（xiaotao-result-check.js）：用用户选的在线模型看图，这条线路不能看图就返回 null，不检查。
-    let eyesAdvised=false;
+    // 用用户选的在线模型看图（xiaotao-result-check.js 提供看图工具）：换风格前先看旧特效；这条线路不能看图就返回 null。
     function resultLooker(){
       const chat=api()?.artAgentChat;if(state.provider!=='api'||typeof chat!=='function'||!root.NovaFlowXiaotaoResultCheck)return null;
       return async(text,pictures=[])=>{
@@ -2329,15 +2328,6 @@
         collectBilling(billing,response);
         return response?.ok===true&&typeof response?.data?.reply==='string'?response.data.reply:'';
       };
-    }
-    // kind = effect | image | video。看图的是用户选的模型；看不成（本地模型、线路不能看图）就照旧，不检查。
-    async function generationChecked(kind,run,message,signal){
-      const check=root.NovaFlowXiaotaoResultCheck,ask=resultLooker();if(!check||!ask)return run();
-      const looking='做好了，我先看一眼结果…';
-      let receipt;try{receipt=await check.withCheck({kind,run:async(reason)=>{const r=await run(reason);state.status=looking;notify();return r;},ask,intent:message,signal});}finally{if(state.status===looking){state.status='';notify();}}
-      const tip=receipt?.checked&&!eyesAdvised?check.advice(state.modelId):'';
-      if(tip){eyesAdvised=true;receipt={...receipt,checkNote:String(receipt.checkNote||'')+'\n'+tip};}
-      return receipt;
     }
     async function folderTurn(message) {
       const files=folderApi();if(!files||!message)return null;
@@ -2690,13 +2680,13 @@
         const keptStrength=M.getState?.().strength??null;if(moves)M.setStrength?.(100);
         state.status='正在按这句话重画「'+project.name+'」…';notify();
         const op={action:'effect_generate',mode:'restyle'},ctx={signal,requirements:describe,optimizerRequirements:describe,onStatus:text=>{state.status=String(text||'');notify();},provider:state.provider,modelId:state.modelId};
-        let made;try{made=await generationChecked('effect',()=>tools.execute(op,ctx),message,signal);}finally{if(moves)M.setStrength?.(keptStrength);}
+        let made;try{made=await tools.execute(op,ctx);}finally{if(moves)M.setStrength?.(keptStrength);}
         if(signal.aborted)return say('已停止，工程没有改。');
         if(made?.phase!=='completed')throw new Error(made?.message||'特效没有生成出结果');
         state.status='正在写回「'+project.name+'」…';notify();
         const out=await tools.execute({action:'effect_export',format:'spine'},{signal,requirements:'导出动画工程',onStatus:ctx.onStatus});
         const file=out?.outputs?.[0];
-        return say('已按「'+describe+'」'+(moves?'重新生成':'重画')+'了「'+project.name+'」的特效（插槽 '+target.slot+'，'+target.names.length+' 张图，'+target.duration.toFixed(2)+' 秒'+(target.loop?'循环':'')+'），插槽、帧数、关键帧时间、尺寸和叠加都照原工程，'+(others?'另外 '+others+' 条序列原样保留，':'')+'已下载 '+(file?.name||'工程压缩包')+'。'+(moves?'\n动作按这句话整段重新生成了，没有沿用原来的动作。':'')+(made.checkNote?'\n'+String(made.checkNote).trim():'')+'\n结果也留在特效版块，不满意可以接着说怎么改。');
+        return say('已按「'+describe+'」'+(moves?'重新生成':'重画')+'了「'+project.name+'」的特效（插槽 '+target.slot+'，'+target.names.length+' 张图，'+target.duration.toFixed(2)+' 秒'+(target.loop?'循环':'')+'），插槽、帧数、关键帧时间、尺寸和叠加都照原工程，'+(others?'另外 '+others+' 条序列原样保留，':'')+'已下载 '+(file?.name||'工程压缩包')+'。'+(moves?'\n动作按这句话整段重新生成了，没有沿用原来的动作。':'')+'\n结果也留在特效版块，不满意可以接着说怎么改。');
       }catch(error){
         if(signal.aborted)return say('已停止，工程没有改。');
         return say('「'+project.name+'」没改成：'+String(error?.message||error).replace(/^AI 特效：/,''));
