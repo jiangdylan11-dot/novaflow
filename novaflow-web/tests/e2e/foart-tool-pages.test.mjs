@@ -37,6 +37,20 @@ test('a paged brief keeps the shared rules, its own page, says how to reach the 
   assert.ok(drawing.length < FOART_TOOL_SYSTEM.length * 0.6, drawing.length)
 })
 
+// Budget (2026-12-07): what one planning step really sends is the shared rules plus one page, so each page is held
+// to its own budget and a new feature only spends its own section's room. The whole brief is the fallback for a
+// sentence no section recognises; it has no hard cap, only a cost alarm. Never cut or reword rules to fit.
+const STEP_BUDGET = 24000, WHOLE_BRIEF_ALARM = 45000
+test('each planning step stays inside its budget; the whole brief only raises a cost alarm', () => {
+  const opened = { art: { art: { surface: 'drawing' } }, media: { media: { active: true } }, effects: { effects: { active: true } }, animation: { animation: {} }, tools: { productionTools: [{ active: true }] } }
+  for (const page of FOART_TOOL_PAGES) {
+    const step = foartToolSystemFor(ctx(opened[page]), '')
+    assert.deepEqual(foartToolPages(ctx(opened[page]), ''), [page])
+    assert.ok(step.length < STEP_BUDGET, page + ' step ' + step.length + ' >= ' + STEP_BUDGET + ': split this page into smaller pages')
+  }
+  assert.ok(FOART_TOOL_SYSTEM.length < WHOLE_BRIEF_ALARM, 'whole brief ' + FOART_TOOL_SYSTEM.length + ': check the cost of the unrecognised-sentence fallback')
+})
+
 test('the server planner uses the paged brief for the request context', () => {
   for (const path of ['../../packages/shared/src/companion-chat.mjs', '../../supabase/functions/_art-shared/companion-chat.mjs']) {
     const source = readFileSync(new URL(path, import.meta.url), 'utf8')

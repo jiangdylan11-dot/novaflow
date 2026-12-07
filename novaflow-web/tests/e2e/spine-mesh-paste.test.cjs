@@ -75,7 +75,8 @@ test('桃子: paste_mesh is in the plan contract, the tools and the editor', asy
   const fs = require('node:fs'), { pathToFileURL } = require('node:url')
   const C = await import(pathToFileURL(path.resolve(__dirname, '../../packages/shared/src/foart-tool-plan.mjs')).href)
   assert.ok(C.FOART_TOOL_SYSTEM.includes('paste_mesh'))
-  assert.ok(C.FOART_TOOL_SYSTEM.length < 35200, 'brief budget ' + C.FOART_TOOL_SYSTEM.length)
+  const page = C.foartToolSystemFor({ schema: C.FOART_TOOL_SCHEMA, controls: [], animation: {} }, '')
+  assert.ok(page.includes('paste_mesh') && page.length < 24000, 'animation page budget ' + page.length)
   const attachments = [{ skinName: 'default', slotName: 'A', name: 'src', type: 'mesh' }, { skinName: 'default', slotName: 'B', name: 'pic', type: 'region' }, { skinName: 'default', slotName: 'C', name: 'clip', type: 'clipping' }]
   const context = { schema: C.FOART_TOOL_SCHEMA, controls: [], animation: { active: true, loaded: true, attachments } }
   const plan = (o) => ({ schema: C.FOART_TOOL_SCHEMA, status: 'act', reply: '粘贴网格', operations: [{ action: 'animation', operation: 'paste_mesh', skinName: 'default', slotName: 'A', attachmentName: 'src', lock: true, attachments: [{ skinName: 'default', slotName: 'B', attachmentName: 'pic' }], ...o }] })

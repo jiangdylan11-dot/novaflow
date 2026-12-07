@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
 import vm from 'node:vm';
-import {FOART_TOOL_SCHEMA,FOART_MOTIONS,FOART_TOOL_SYSTEM,validateFoartPlan,foartPlanResponseFormat} from '../../packages/shared/src/foart-tool-plan.mjs';
+import {FOART_TOOL_SCHEMA,FOART_MOTIONS,FOART_TOOL_SYSTEM,foartToolSystemFor,validateFoartPlan,foartPlanResponseFormat} from '../../packages/shared/src/foart-tool-plan.mjs';
 const recipesSource=await readFile(new URL('../../renderer/motion-recipes.js',import.meta.url),'utf8');
 const opsSource=await readFile(new URL('../../renderer/spine-structure.ops.js',import.meta.url),'utf8');
 const editorSource=(await readFile(new URL('../../renderer/spine-skeleton-editor.js',import.meta.url),'utf8')).replace(/\r\n/g,'\n');
@@ -229,8 +229,9 @@ test('effect layers stay out of what the planner is sent, effect requests count 
  const agent=await readFile(new URL('../../renderer/xiaotao-art-agent.js',import.meta.url),'utf8');
  for(const word of ['配上','特效','光效','动效','扫光','金币'])assert.ok(agent.includes('|'+word+'|'),word+' routes to the tools');
  assert.ok(agent.includes("row.action==='animation'&&row.phase==='applied'&&!!row.message"));
- // 35200 since 2026-11-28: the theme rules grew by ~560 characters (follow by default, 桃子 writes the theme out, short requests are completed).
- assert.ok(FOART_TOOL_SYSTEM.length<35200,'the tool brief stays inside its budget: '+FOART_TOOL_SYSTEM.length);
+ // Budget per planning step since 2026-12-07 (the brief is paged): see foart-tool-pages.test.mjs.
+ const page=foartToolSystemFor({schema:FOART_TOOL_SCHEMA,controls:[],animation:{}},'');
+ assert.ok(page.length<24000,'the animation page stays inside its budget: '+page.length);
 });
 
 test('a motion named after an existing animation goes into it; the planner context stays lean',()=>{
