@@ -167,7 +167,7 @@ test('the bundle wires 边缘去色 and the 去色 brush', () => {
   assert.equal(bundle.split('nfSetSheer(!1),nfSetEdgeDecolor(!0),').length - 1, 2, 'reset on every open');
   assert.ok(bundle.includes('"data-novaflow-edge-decolor":`1`'), 'switch');
   assert.ok(bundle.includes('edgeDecolor:nfEdgeDecolor&&nfCutoutMode!==`key`'), 'render option');
-  assert.ok(bundle.includes('decolorFrame(t,b,{subjectMask:nfSubjectMask,edgeDecolor:nfEdgeDecolor,sheerMaterial:nfSheer,brushDecolor:nfDec,brushRestore:nfRes,shadow:nfShadow?.shadow})'), '光效 off result');
+  assert.ok(bundle.includes('decolorFrame(t,b,{subjectMask:nfSubjectMask,edgeDecolor:nfEdgeDecolor,brushDecolor:nfDec,brushRestore:nfRes,shadow:nfShadow?.shadow})'), '光效 off result');
   assert.ok(bundle.includes('children:`去色`') && bundle.includes('Ke(`decolor`)'), '去色 brush button');
   assert.ok(bundle.includes('e.mode===`decolor`?`destination-over`:`source-over`'), 'painted behind');
   assert.ok(read('renderer/ai-sequence-green-screen-matting.js').includes('edgeDecolor:!!options.edgeDecolor'), 'reaches the workers');

@@ -8891,6 +8891,10 @@
     if (isAiSequenceSkeletonSurfaceSuppressActive()) return true;
     if (isAiSequenceSecondarySwitchQuietWindowActive()) return true;
     if (body.classList.contains("novaflow-skeleton-animation-layout")) return false;
+    // 视频 is wanted and React shows its rows: a stray piece of 骨骼 / 美工 in the page
+    // (美工's split column lingers after a quick 美工→视频) is not a 骨骼 mount; taking
+    // it for one tore the 视频 layout down and nothing put it back
+    if (body.getAttribute("data-nf-animation-secondary") === "ai" && areAiAnimationRowsShown()) return true;
     if (hasSkeletonAnimationMountEvidence()) return false;
     if (body.classList.contains("novaflow-ai-sequence-intent")) return true;
     if (
@@ -45559,6 +45563,16 @@
     // cheap - two full refreshes here cost ~500 ms per switch on the real page
     relayout() {
       try { applySecondaryEntryLayout(); } catch (_) { void 0; }
+    },
+    // 视频 rows on screen without the section's layout classes (torn down by a wrong
+    // 骨骼 reading): one full pass puts the layout back; the column pass alone does not
+    repairAiSection() {
+      const body = document.body;
+      if (!body || !body.classList.contains("novaflow-primary-target-animation")) return false;
+      if (body.getAttribute("data-nf-animation-secondary") !== "ai" || !areAiAnimationRowsShown()) return false;
+      if (body.classList.contains("novaflow-ai-animation-section-layers") && body.classList.contains("novaflow-ai-bottom-workspace-active")) return false;
+      try { runAiAnimationRuntimeRefreshBatch(true, { forceFull: true }); } catch (_) { void 0; }
+      return true;
     }
   });
   // 飘带计算's presets for 动画编辑 (motion-calculation.*): its header buttons apply a

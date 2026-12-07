@@ -449,8 +449,11 @@
     if (wanted && !secondaryActive(wanted)) { healAt = now; window.NovaFlowBrandRuntimeAnimation?.syncSecondary(); return; }
     const ai = secondaryButton('AI序列动画');
     if (!ai || !secondaryActive(ai)) return;
-    // the AI sequence section without the runtime's layout
-    if (!document.body.classList.contains('novaflow-ai-animation-section-layers') || rawAnimationPanelShowing()) { healAt = now; window.NovaFlowBrandRuntimeAnimation?.relayout(); }
+    // the AI sequence section without the runtime's layout: a full pass restores the
+    // classes (the column pass alone never did - the page stayed raw until the next switch)
+    const runtime = window.NovaFlowBrandRuntimeAnimation;
+    if (state.active && runtime?.repairAiSection?.()) { healAt = now; return; }
+    if (!document.body.classList.contains('novaflow-ai-animation-section-layers') || rawAnimationPanelShowing()) { healAt = now; runtime?.relayout(); }
   }
   function beginSwitch(mode) {
     endSwitch();
