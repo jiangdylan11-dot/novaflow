@@ -51,6 +51,10 @@ test('半透明材质 with 光效 off: the sheer cloth lets the background throu
   assert.deepEqual(at(sheer, 40, 48), [...GOLD, 255], 'gold unchanged (green above blue, but not the top channel)');
   assert.deepEqual(at(sheer, 28, 64), at(plain, 28, 64), 'the subject\'s own green comes out as with the switch off');
   assert.equal(at(sheer, 28, 64)[3], 255, 'and solid');
+  // 修复 over the cloth brings it back whole: the pass leaves brushed pixels alone.
+  const restore = new Float32Array(W * H); restore[48 * W + 62] = 1;
+  const fixed = api.decolorFrame(f, new Uint8ClampedArray(mask), { ...opts, sheerMaterial: true, brushRestore: restore });
+  assert.deepEqual(at(fixed, 62, 48), at(plain, 62, 48).map((v, k) => k < 3 ? f.data[(48 * W + 62) * 4 + k] : v), '修复 wins over 半透明材质');
   assert.deepEqual(at(sheer, 40, 74), [...FUR, 255], 'warm fur (red on top, green above blue) unchanged');
 });
 

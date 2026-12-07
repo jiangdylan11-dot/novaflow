@@ -1835,7 +1835,7 @@
     const key = kind === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1, B = screen.rgb;
     const bLean = B[key] - Math.max(B[o1], B[o2]);
     if (bLean < 30) return alpha;
-    const next = new Uint8ClampedArray(alpha);
+    const next = new Uint8ClampedArray(alpha), restore = options.brushRestore;
     const shares = new Float32Array(n), pales = new Float32Array(n);
     for (let p = 0, i = 0; p < n; p++, i += 4) {
       // The cut's soft outline too (a skirt hem the mask only half covers kept its green); the cast
@@ -1902,7 +1902,8 @@
     // ragged. Only a screen patch the cloth surrounds reaches into it.
     for (let p = 0; p < n; p++) if (mask[p] < .9 && solid[p] !== 2) pales[p] = 0;
     for (let p = 0, i = 0; p < n; p++, i += 4) {
-      const pale = pales[p];
+      // A 修复 stroke wins: it puts back what the pass would take (the medallion's facets).
+      const pale = pales[p] * (1 - (restore && restore.length === n ? restore[p] : 0));
       if (!shares[p] || pale <= 0) continue;
       const share = shares[p] * pale;
       const a = clamp(1 - share);
