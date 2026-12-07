@@ -35,5 +35,8 @@ test('--remove takes Qwen back out of the live entry exactly, and refuses a half
   assert.equal(unpatchFrozenCompanion(patchFrozenCompanion(original)),original);
   assert.ok(!unpatchFrozenCompanion(patchFrozenCompanion(original)).includes(QWEN));
   assert.throws(()=>unpatchFrozenCompanion(original),/style-vision-models: expected 1 patched, found 0/);
-  assert.throws(()=>unpatchFrozenCompanion(patchFrozenCompanion(original)+`\nconst x="${QWEN}";`),/still named/);
+  assert.throws(()=>unpatchFrozenCompanion(patchFrozenCompanion(original)+`\nconst x=["${QWEN}"];`),/still offered/);
+  // The frozen price snapshot already named Qwen before the patch; that line stays and is fine.
+  const snapshot=`\nvar SNAPSHOTS = {"${QWEN}": "runninghub-2026-11-04"};`;
+  assert.equal(unpatchFrozenCompanion(patchFrozenCompanion(original+snapshot)),original+snapshot);
 });

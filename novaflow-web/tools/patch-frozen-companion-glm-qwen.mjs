@@ -9,7 +9,8 @@
 //   node tools/patch-frozen-companion-glm-qwen.mjs --remove <live index.ts> <unpatched index.ts>
 //
 // --remove takes Qwen3.8 Flash back out of the live entry (Dylan, 2026-12-08): every edit is
-// undone at the same exact count, in reverse order, and the result must not name Qwen3.8 at all.
+// undone at the same exact count, in reverse order, and no model list or thinking switch may
+// still offer Qwen3.8 (its price snapshot line stays, as it was before the patch).
 // It does not pin a sha, because the live entry it starts from is whatever release last shipped.
 //
 // Every replacement must hit an exact count, and the input must be the pinned frozen entry,
@@ -56,7 +57,9 @@ export function unpatchFrozenCompanion(text){
     if(found!==edit.count)throw Error(`${edit.name}: expected ${edit.count} patched, found ${found}`);
     out=out.split(edit.to).join(edit.from);
   }
-  if(out.includes('qwen3.8-flash-next'))throw Error('Qwen3.8 Flash is still named after the reverse edits');
+  // The price snapshot names Qwen3.8 on its own (it was there before the patch); only a model
+  // list ending in it or its thinking switch would still offer it.
+  if(/"qwen\/qwen3\.8-flash-next"\s*\]|chat\.model === "qwen\/qwen3\.8-flash-next"/.test(out))throw Error('Qwen3.8 Flash is still offered after the reverse edits');
   return out;
 }
 
