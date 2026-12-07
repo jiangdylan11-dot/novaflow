@@ -118,3 +118,14 @@ test('光效 on: the glow round a gem held in the hands has no dark teal blotche
   for (let p = 0; p < W * H; p++) { const i = p * 4; if (mask[p] < 26 && r.alpha[p] >= 40 && Math.max(r.data[i], r.data[i + 1], r.data[i + 2]) < 150) blotch++; }
   assert.ok(blotch <= 60, blotch + ' dark teal glow pixels round the gem');
 });
+
+test('光效 on: the green screen gone cyan round a pale ring is not kept as a teal haze (DivinePower staff, real frame)', () => {
+  // A 240x300 crop of DivinePower frame 3 round the staff's ring: RGBA then the AI mask. Before the fix
+  // 389 pixels round the ring came out teal (the screen lifted in blue only, no light); now about 270.
+  const raw = gunzipSync(readFileSync(join(ROOT, 'tests/e2e/fixtures/divine-power-staff-240x300.rgba-mask.gz')));
+  const W = 240, H = 300, data = new Uint8ClampedArray(raw.subarray(0, W * H * 4)), mask = new Uint8ClampedArray(raw.subarray(W * H * 4));
+  const r = loadMatting().matte({ width: W, height: H, data }, { enabled: true, preserveShadow: true, cleanEdges: true, edgeDecolor: true, subjectMask: { data: mask, width: W, height: H }, requireSubjectMask: true });
+  let teal = 0;
+  for (let p = 0; p < W * H; p++) { const i = p * 4; if (mask[p] < 26 && r.alpha[p] > 25 && r.data[i + 2] - r.data[i] > 25 && r.data[i + 1] - r.data[i] > 25) teal++; }
+  assert.ok(teal <= 320, teal + ' teal haze pixels round the ring');
+});

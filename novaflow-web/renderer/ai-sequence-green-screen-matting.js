@@ -172,6 +172,7 @@
   // (-) or grows (+) the edge in pixels like the AI 修边, 羽化 softens it (0-10 px). 0 = unchanged.
   function matte(frame, options = {}) {
     const result = matteScreen(frame, options) || (options.keepUndetected ? untouched(frame) : null);
+    if (result && options.subjectMask?.data) dropScreenTint(frame, result, options);
     if (!result || !options.keyTune) return result;
     const keep = options.subjectMask?.data ? untunedPixels(frame, result, options) : null;
     if (!keep) return tuneResult(result, options.keyTune);
@@ -179,6 +180,41 @@
     tuneResult(result, options.keyTune);
     for (let p = 0, i = 0; p < alpha.length; p++, i += 4) if (keep[p]) {
       result.alpha[p] = alpha[p]; for (let c = 0; c < 4; c++) result.data[i + c] = data[i + c];
+    }
+    return result;
+  }
+
+  // A faint haze round the subject that is only the screen a little lighter and nearer the next hue
+  // (a green screen gone cyan by a pale ring, DivinePower's staff; user 2026-12-07 「青色这个是脏的」)
+  // is not light: a light lifts the far channel too (red, for green and blue screens alike). Only
+  // the faint part away from any substantial glow goes; a real cyan glow has a strong core nearby.
+  function dropScreenTint(frame, result, options) {
+    const kind = result.screen?.kind;
+    if (kind !== "green" && kind !== "blue" || !result.screen.rgb) return result;
+    const { width: w, height: h, data } = frame, n = w * h;
+    const mask = subjectOpacity(options.subjectMask, w, h);
+    if (!mask) return result;
+    const S = result.screen.rgb, key = kind === "green" ? 1 : 2, near = kind === "green" ? 2 : 1, far = 0, FAINT = 96;
+    // A cool cast shadow also lifts blue, but it darkens the screen channel; the haze keeps it.
+    // A real glow reaches out from its bright part without a break: whatever lit pixels outside the
+    // subject connect to a strong one belong to it (the cyan glow round green_win's gem).
+    const lit = new Uint8Array(n), queue = new Int32Array(n); let tail = 0;
+    // Seeds are strong light of that same tint (a cyan glow): a pale rim light beside the haze lifts
+    // red as well and does not vouch for it.
+    const tint = (i) => { const ln = data[i + near] - S[near], lf = data[i + far] - S[far]; return ln > 0 && lf < .35 * ln && data[i + key] >= S[key] - 12; };
+    for (let p = 0; p < n; p++) if (mask[p] < .1 && result.alpha[p] >= 96 && tint(p * 4)) { lit[p] = 1; queue[tail++] = p; }
+    for (let k = 0; k < tail; k++) {
+      const p = queue[k], x = p % w, y = (p - x) / w;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy, q = yy * w + xx;
+        if (xx >= 0 && xx < w && yy >= 0 && yy < h && !lit[q] && mask[q] < .1 && result.alpha[q] > 0) { lit[q] = 1; queue[tail++] = q; }
+      }
+    }
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      const a = result.alpha[p];
+      if (!a || a >= FAINT || mask[p] >= .1 || lit[p]) continue;
+      if (!tint(i)) continue;
+      result.alpha[p] = 0; result.data[i] = result.data[i + 1] = result.data[i + 2] = result.data[i + 3] = 0;
     }
     return result;
   }
