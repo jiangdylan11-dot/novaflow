@@ -15229,7 +15229,13 @@
     return [...groups].slice(0, 30).map(([key, layers]) => ({ effect: key.split(' ')[0], layers }))
   }
   function agentAttachments() {
-    return (state.json?.skins || []).flatMap(skin=>Object.entries(skin.attachments || {}).filter(([slotName])=>!agentFxName(slotName)).flatMap(([slotName,items])=>Object.entries(items).map(([name,a])=>({skinName:skin.name,slotName,name,type:a.type||'region',vertexCount:a.uvs?.length/2||0,hull:a.hull||0,weighted:!!(a.uvs&&a.vertices?.length>a.uvs.length)})))).slice(0,100)
+    return (state.json?.skins || []).flatMap(skin=>Object.entries(skin.attachments || {}).filter(([slotName])=>!agentFxName(slotName)).flatMap(([slotName,items])=>Object.entries(items).map(([name,a])=>({skinName:skin.name,slotName,name,type:a.type||'region',vertexCount:a.uvs?.length/2||0,hull:a.hull||0,weighted:!!(a.uvs&&a.vertices?.length>a.uvs.length)}))))
+      // the context is trimmed to fit: the picked attachments, then the meshes (复制网格 / 粘贴 for 桃子), then the rest
+      .map((a,i)=>({a,i,rank:(agentPicked(a)?0:2)+(/mesh$/.test(a.type)?0:1)})).sort((x,y)=>x.rank-y.rank||x.i-y.i).map(x=>x.a).slice(0,100)
+  }
+  function agentPicked(a) {
+    const s = state.sel, list = state.multiAtts || []
+    return !!(s && s.kind === 'att' && s.skin === a.skinName && s.slot === a.slotName && s.name === a.name) || list.some((m) => m.skin === a.skinName && m.slot === a.slotName && m.name === a.name)
   }
   function agentEditVertices() {
     if (!state.weightEdit && !state.meshEdit) return []
@@ -16200,8 +16206,20 @@
     return { phase: 'applied', operation: 'resize_pictures', pictures: r.pictures, regions: r.regions, meshes: r.meshes, skipped: r.skipped.length, percent: op.percent, text: r.text, context: agentContext() }
   }
 
+  /** 桃子's 复制网格 → 粘贴: the source mesh's vertices + weights onto op.attachments, locked (锁定顶点) or not, one undo step */
+  function agentPasteMesh(op) {
+    const src = [op.skinName, op.slotName, op.attachmentName]
+    const targets = (op.attachments || []).map((t) => [t.skinName, t.slotName, t.attachmentName])
+    if (state.mode !== 'setup') setMode('setup')
+    state.meshClip = src
+    const r = edit((x) => `桃子已把网格「${src[2]}」粘贴到 ${x.count} 个附件`, (j) => Ops.pasteMesh(j, src, targets, !!op.lock))
+    if (!r) throw new Error('网格没有粘贴，已保留原工程')
+    return { phase: 'applied', operation: 'paste_mesh', count: r.count, source: src[2], lock: !!op.lock, context: agentContext() }
+  }
+
   function agentAction(op) {
     if (!state.json) throw new Error('请先新建或导入动画工程')
+    if (op && op.operation === 'paste_mesh') return agentPasteMesh(op)
     if (op && op.operation === 'motion') return agentMotion(op)
     if (op && op.operation === 'add_effect') return agentAddEffect(op)
     if (op && op.operation === 'resize_pictures') return agentResizePictures(op)

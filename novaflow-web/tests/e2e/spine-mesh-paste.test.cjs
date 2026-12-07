@@ -70,3 +70,21 @@ test('weights copy along; a locked copy used as the source links to the original
   assert.deepEqual(Ops.meshLinkSource(j, 'default', 'B', 'pic'), ['default', 'A', 'src2'])
   assert.throws(() => Ops.pasteMesh(j, ['default', 'A', 'src2'], [['default', 'A', 'src2']], true), /没有别的/)
 })
+
+test('桃子: paste_mesh is in the plan contract, the tools and the editor', async () => {
+  const fs = require('node:fs'), { pathToFileURL } = require('node:url')
+  const C = await import(pathToFileURL(path.resolve(__dirname, '../../packages/shared/src/foart-tool-plan.mjs')).href)
+  assert.ok(C.FOART_TOOL_SYSTEM.includes('paste_mesh'))
+  assert.ok(C.FOART_TOOL_SYSTEM.length < 35200, 'brief budget ' + C.FOART_TOOL_SYSTEM.length)
+  const attachments = [{ skinName: 'default', slotName: 'A', name: 'src', type: 'mesh' }, { skinName: 'default', slotName: 'B', name: 'pic', type: 'region' }, { skinName: 'default', slotName: 'C', name: 'clip', type: 'clipping' }]
+  const context = { schema: C.FOART_TOOL_SCHEMA, controls: [], animation: { active: true, loaded: true, attachments } }
+  const plan = (o) => ({ schema: C.FOART_TOOL_SCHEMA, status: 'act', reply: '粘贴网格', operations: [{ action: 'animation', operation: 'paste_mesh', skinName: 'default', slotName: 'A', attachmentName: 'src', lock: true, attachments: [{ skinName: 'default', slotName: 'B', attachmentName: 'pic' }], ...o }] })
+  assert.doesNotThrow(() => C.validateFoartPlan(plan({}), context))
+  assert.throws(() => C.validateFoartPlan(plan({ attachmentName: 'nope' }), context))
+  assert.throws(() => C.validateFoartPlan(plan({ attachments: [{ skinName: 'default', slotName: 'C', attachmentName: 'clip' }] }), context))
+  assert.throws(() => C.validateFoartPlan(plan({ lock: 'yes' }), context))
+  const R = (f) => fs.readFileSync(path.resolve(__dirname, '../../renderer', f), 'utf8')
+  assert.match(R('xiaotao-foart-tools.js'), /op\.operation==='paste_mesh'/)
+  assert.match(R('spine-skeleton-editor.js'), /op\.operation === 'paste_mesh'\) return agentPasteMesh\(op\)/)
+  assert.ok(R('foart-tool-contract.js').includes('paste_mesh'))
+})
