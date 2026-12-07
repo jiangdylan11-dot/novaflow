@@ -15,7 +15,9 @@
     const report=()=>{root.__NOVAFLOW_CUTOUT_PIPELINE_METRICS__={received:masks.size,completed,running,firstReadyMs,committed,completedBeforeCommit};};
     const stop=()=>{stopped=true;cache?.clear();for(const dispose of remove)dispose();};
     async function read(index,options){
-      if(!valid()||!committed||options.prewarm||options.globalEdit||options.frameEdit||options.preserveShadow!==preserveShadow||!!options.cleanEdges!==!!cleanEdges||!!options.sheerMaterial!==!!sheerMaterial||!!options.edgeDecolor!==!!edgeDecolor)return null;
+      // Prewarmed frames carry no 去底/羽化/修边; a frame with any of them set is matted again.
+      const tuned=options.keyTune&&(Number(options.keyTune.floor)||Number(options.keyTune.feather)||Number(options.keyTune.trim));
+      if(!valid()||!committed||options.prewarm||tuned||options.globalEdit||options.frameEdit||options.preserveShadow!==preserveShadow||!!options.cleanEdges!==!!cleanEdges||!!options.sheerMaterial!==!!sheerMaterial||!!options.edgeDecolor!==!!edgeDecolor)return null;
       if(!jobs.has(index)){jobs.set(index,{promise:Promise.resolve()});return null;}
       await jobs.get(index)?.promise;
       if(!valid())return null;

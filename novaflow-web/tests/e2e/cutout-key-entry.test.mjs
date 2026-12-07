@@ -108,18 +108,18 @@ test('the bundle runs 色键 on the verified AI frames, without AI, mask or old 
   assert.ok(bundle.includes('nfStartCutoutSubject(cap,mode)}'), 'both ways capture frames first');
   assert.ok(!bundle.includes('if(mode===`ai`||nfGreenScreen)nfStartCutoutSubject(cap);else'), 'the live-video key start is gone');
   assert.ok(bundle.includes('requireSubjectMask:R===`ai`&&nfCutoutMode!==`key`,fallbackScreen:'), 'no subject mask in 色键');
-  assert.ok(bundle.includes('keyTune:nfCutoutMode===`key`?{floor:nfKeyFloor,feather:nfKeyFeather,trim:Be}:null'), 'sliders reach the matte');
+  assert.ok(bundle.includes('keyTune:{floor:nfKeyFloor,feather:nfKeyFeather,trim:Be}'), 'sliders reach the matte in AI抠图 too');
   assert.ok(bundle.includes('"data-novaflow-key-tune":`1`') && !bundle.includes('nfKeySolid') && !bundle.includes('children:`实心`'), '实心 is gone');
   assert.equal(bundle.split('children:`去底`').length - 1, 2, '去底 in both panels');
   assert.ok(bundle.includes('nfCutoutMode!==`key`&&(0,X.jsxs)(`button`,{type:`button`,role:`switch`,"aria-label":`边缘净化`'), '边缘净化 hidden in 色键');
   assert.equal(bundle.split('nfPreserveShadow,nfCleanEdges,nfSheer,nfEdgeDecolor,nfCutoutMode,nfKeyFloor,nfKeyFeather').length - 1, 4, 'cache key and effect dependencies');
   // AI抠图, 光效透明保留 off: the bare mask with 去底 / 羽化, then the bundle's own 修边.
   assert.ok(bundle.includes('let b=nfGreenScreen?bt(yt(d.getImageData(0,0,r,i)),je,Ne):window.NovaFlowGreenScreenMatting.tuneMask('), 'mask mode uses the shared sliders');
-  const legacyAt = bundle.indexOf('!nfGreenScreen&&(0,X.jsxs)(`div`,{"data-novaflow-soft-green-active"');
+  const legacyAt = bundle.indexOf('(!nfGreenScreen||R===`ai`&&nfCutoutMode!==`key`)&&(0,X.jsxs)(`div`,{"data-novaflow-soft-green-active"');
   const legacy = bundle.slice(legacyAt, bundle.indexOf('data-novaflow-manual-brush', legacyAt));
   const ROW = '(0,X.jsxs)(`div`,{"data-novaflow-ai-cutout-param-row":`1`';
   const shown = legacy.split(ROW).slice(1).map((part, n, parts) => ({ hidden: (n === 0 ? legacy.split(ROW)[0] : parts[n - 1]).endsWith('!1&&'), label: part.match(/children:`([^`]{1,4})`/)[1] })).filter(r => !r.hidden).map(r => r.label);
-  assert.deepEqual(shown, ['去底', '羽化', '修边'], 'mask mode shows three sliders: ' + shown);
+  assert.deepEqual(shown, ['去底', '羽化', '修边'], 'AI抠图 shows three sliders with 光效 on or off: ' + shown);
 });
 
 test('the 视频抠图 row offers AI抠图 / 色键抠图', () => {

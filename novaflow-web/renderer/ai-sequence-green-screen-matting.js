@@ -172,7 +172,83 @@
   // (-) or grows (+) the edge in pixels like the AI 修边, 羽化 softens it (0-10 px). 0 = unchanged.
   function matte(frame, options = {}) {
     const result = matteScreen(frame, options) || (options.keepUndetected ? untouched(frame) : null);
-    return result && options.keyTune ? tuneResult(result, options.keyTune) : result;
+    if (!result || !options.keyTune) return result;
+    const keep = options.subjectMask?.data ? untunedPixels(frame, result, options) : null;
+    if (!keep) return tuneResult(result, options.keyTune);
+    const data = new Uint8ClampedArray(result.data), alpha = new Uint8ClampedArray(result.alpha);
+    tuneResult(result, options.keyTune);
+    for (let p = 0, i = 0; p < alpha.length; p++, i += 4) if (keep[p]) {
+      result.alpha[p] = alpha[p]; for (let c = 0; c < 4; c++) result.data[i + c] = data[i + c];
+    }
+    return result;
+  }
+
+  // AI抠图 with 光效透明保留 on takes the same 去底/羽化/修边 as 光效 off (user 2026-12-07), on the
+  // subject and its shadow: a glow is a field of faint pixels and the sliders would thin, soften and
+  // shrink it as if it were the edge. Outside the mask, the glow (near a substantial light, or
+  // farther from the subject than any slider reaches, and not dark like a shadow) keeps the matte.
+  function untunedPixels(frame, result, options) {
+    const { width: w, height: h } = frame, n = w * h;
+    const mask = subjectOpacity(options.subjectMask, w, h);
+    if (!mask) return null;
+    const kind = result.screen?.kind, keep = new Uint8Array(n), solid = new Uint8Array(n);
+    for (let p = 0; p < n; p++) if (mask[p] >= .5) solid[p] = 1;
+    const reach = nearestSeeds(solid, w, h).distance;
+    const zone = kind === "green" || kind === "blue"
+      ? lightZone(frame.data, mask, result.alpha, result.screen.rgb, 0, kind === "blue" ? 1 : 2, w, h) : null;
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      if (solid[p] || !result.alpha[p]) continue;
+      if (Math.max(result.data[i], result.data[i + 1], result.data[i + 2]) <= 64) continue;
+      if ((zone && zone[p]) || reach[p] > 12) keep[p] = 1;
+    }
+    return keep;
+  }
+
+  // 保留投影 with 光效透明保留 off (user 2026-12-07): the cut is the AI mask, which holds the subject
+  // and not its shadow on the floor, so the shadow was always gone. Outside the mask a pixel that
+  // darkens the screen without adding light of its own is shade: black, as opaque as the share of
+  // the screen's light it blocks (the rule the 光效 on matte uses for a shadow). Returns the alpha
+  // with the shadow added and the shadow's own opacity (for decolorFrame's colour), or null.
+  function shadowUnderMask(frame, alpha, options = {}) {
+    const { width: w, height: h, data } = frame || {};
+    if (!data || !alpha || alpha.length !== w * h) return null;
+    const screen = options.screen || detectScreen(frame), kind = screen && (screen.kind || screenKind(screen.rgb));
+    if (kind !== "green" && kind !== "blue") return null;
+    const mask = subjectOpacity(options.subjectMask, w, h);
+    if (!mask) return null;
+    const rows = chromaScreenRows(frame, screen), key = kind === "blue" ? 2 : 1, c0 = 0, c1 = key === 1 ? 2 : 1;
+    // Read over a few pixels: the video's grain made a per-pixel reading ragged and broken at the
+    // shadow's faint edge, where the 光效 on matte has it smooth.
+    const n = w * h, stride = w + 1, sumA = new Float64Array(stride * (h + 1)), sumE = new Float64Array(stride * (h + 1)), sumW = new Float64Array(stride * (h + 1));
+    for (let y = 0; y < h; y++) {
+      let ra = 0, re = 0, rw = 0;
+      const B = rows.subarray(y * 3, y * 3 + 3);
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x, i = p * 4;
+        if (mask[p] < .5) {
+          ra += clamp(1 - data[i + key] / 255 / Math.max(.1, B[key]));
+          re += Math.max(data[i + c0] / 255 - B[c0], data[i + c1] / 255 - B[c1]); rw++;
+        }
+        const k = (y + 1) * stride + x + 1, u = y * stride + x + 1;
+        sumA[k] = ra + sumA[u]; sumE[k] = re + sumE[u]; sumW[k] = rw + sumW[u];
+      }
+    }
+    const r = Math.max(2, Math.round(Math.min(w, h) / 300));
+    const box = (s, x0, y0, x1, y1) => s[y1 * stride + x1] - s[y0 * stride + x1] - s[y1 * stride + x0] + s[y0 * stride + x0];
+    const out = new Uint8ClampedArray(alpha), shadow = new Uint8ClampedArray(n);
+    let any = false;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (mask[p] >= .5) continue;
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+      const count = box(sumW, x0, y0, x1, y1);
+      if (!count) continue;
+      const absorb = box(sumA, x0, y0, x1, y1) / count, emit = box(sumE, x0, y0, x1, y1) / count;
+      const s = Math.round(absorb * smooth(.025, .08, absorb) * (1 - smooth(0, .04, emit - absorb * .5)) * 255);
+      if (s <= out[p]) continue;
+      out[p] = shadow[p] = s; any = true;
+    }
+    return any ? { alpha: out, shadow } : null;
   }
 
   function untouched(frame) {
@@ -1700,6 +1776,7 @@
   // 光效 off: the frame's own colours under the AI cut. Straight RGBA with the rim decoloured; every
   // soft pixel counts as rim there (a cast shadow kept by the mask was dark green as well).
   function decolorFrame(frame, alpha, options = {}) {
+    const given = alpha;
     const out = new Uint8ClampedArray(frame.data);
     for (let p = 0, i = 3; p < alpha.length; p++, i += 4) out[i] = alpha[p];
     const screen = options.screen || detectScreen(frame);
@@ -1709,6 +1786,12 @@
       unmixScreenPixels(frame, out, cut, screen, options);
       alpha = cut;
       decolorEdgePixels(frame, out, alpha, screen, { reach: Infinity, ...options });
+    }
+    // The shadow 保留投影 adds outside the mask (shadowUnderMask) is black shade, unless an 擦除
+    // stroke took it away since.
+    const shade = options.shadow;
+    if (shade && shade.length === alpha.length) for (let p = 0, i = 0; p < shade.length; p++, i += 4) {
+      if (shade[p] > 0 && given[p] >= shade[p] && shade[p] >= out[i + 3]) { out[i] = out[i + 1] = out[i + 2] = 0; out[i + 3] = shade[p]; }
     }
     const brush = options.brushDecolor;
     if (screen && brush && brush.length === alpha.length) {
@@ -2141,5 +2224,5 @@
       return new Uint8Array(await blob.arrayBuffer());
     })().catch(error=>{rawCalibration=null;throw error;});
   }
-  return { detectScreen, detectSequenceScreen, matte, decolorFrame, tuneMask, removeShadowAlpha, applyBrush, render, renderAsync, workerStats, parallelism, createFrameCache,referenceFrameIndices,prepareSequenceReference,registerPreparedFrame,rawEncodeCalibration };
+  return { detectScreen, detectSequenceScreen, matte, decolorFrame, tuneMask, removeShadowAlpha, shadowUnderMask, applyBrush, render, renderAsync, workerStats, parallelism, createFrameCache,referenceFrameIndices,prepareSequenceReference,registerPreparedFrame,rawEncodeCalibration };
 });
