@@ -1821,6 +1821,101 @@
 
   // 光效 off: the frame's own colours under the AI cut. Straight RGBA with the rim decoloured; every
   // soft pixel counts as rim there (a cast shadow kept by the mask was dark green as well).
+  // 半透明材质 with 光效透明保留 off: inside the AI cut, a pixel that leans to the screen is a sheer
+  // material (gauze, thin cloth, glass) with the screen behind it, as the chroma key reads it with 光效
+  // on: its opacity is how far it is from the screen's lean, its colour the material with the screen
+  // taken out (DivinePower's skirt showed the green through, 2026-12-07). A green or jade part of the
+  // subject goes see-through too, which is why it is a switch.
+  function sheerUnderMask(frame, out, alpha, screen, options) {
+    const kind = screen?.rgb && (screen.kind || screenKind(screen.rgb));
+    if (kind !== "green" && kind !== "blue") return alpha;
+    const { width: w, height: h } = frame, src = frame.data, n = w * h;
+    const mask = subjectOpacity(options.subjectMask, w, h);
+    if (!mask) return alpha;
+    const key = kind === "blue" ? 2 : 1, o1 = 0, o2 = key === 1 ? 2 : 1, B = screen.rgb;
+    const bLean = B[key] - Math.max(B[o1], B[o2]);
+    if (bLean < 30) return alpha;
+    const next = new Uint8ClampedArray(alpha);
+    const shares = new Float32Array(n), pales = new Float32Array(n);
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      // The cut's soft outline too (a skirt hem the mask only half covers kept its green); the cast
+      // shadow outside the mask is 保留投影's.
+      // Only where the screen's channel is above the lowest and near the top (a lavender cloth over the
+      // screen comes out cyan or pale blue): gold and skin have red on top, a blue cloth blue far above.
+      if (!alpha[p] || mask[p] < .02) continue;
+      const lo = Math.min(src[i + o1], src[i + o2]), hi = Math.max(src[i + o1], src[i + o2]);
+      if (src[i + key] <= lo || src[i + key] < src[i + o1] || src[i + key] < src[i + o2] - 30) continue;
+      // The screen's share, read against each other channel: a lavender cloth's own blue hides the
+      // screen from a reading against the larger one (it left the cloth cyan, and a faint green
+      // where the cloth thins out).
+      let share = 0;
+      for (const o of [o1, o2]) if (B[key] - B[o] >= 20) share = Math.max(share, (src[i + key] - src[i + o]) / (B[key] - B[o]));
+      if (share < .06) continue;
+      // A sheer cloth over the screen keeps its own light in the channels the screen lacks (DivinePower's
+      // skirt: red 0.4-0.9 of green); the subject's own green (a jade frame, the monkey's medallion, a
+      // gem) has little (0-0.3) and stays solid.
+      shares[p] = share;
+      pales[p] = smooth(.35, .5, lo / Math.max(1, src[i + key]));
+    }
+    // Connected pieces of candidate pixels picked by `inside`, with what borders them in the cut.
+    const label = new Uint8Array(n), stack = [];
+    const pieces = (inside, visit) => {
+      label.fill(0);
+      for (let start = 0; start < n; start++) {
+        if (label[start] || !inside(start)) continue;
+        const patch = [start], ring = [];
+        label[start] = 1; stack.push(start);
+        while (stack.length) {
+          const p = stack.pop(), x = p % w;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const q = p + dy * w + dx;
+            if (!(dx || dy) || x + dx < 0 || x + dx >= w || q < 0 || q >= n || label[q] === 1) continue;
+            if (inside(q)) { label[q] = 1; stack.push(q); patch.push(q); continue; }
+            if (label[q] === 2 || mask[q] < .02) continue;
+            label[q] = 2; ring.push(q);
+          }
+        }
+        for (const q of ring) label[q] = 0;
+        visit(patch, ring);
+      }
+    };
+    // Where the cloth is thinnest the screen shows almost pure (green spots under DivinePower's skirt):
+    // a patch of strong green the cloth surrounds is the screen too. One the gold or fur round it holds
+    // (the medallion, the jade frame) is the subject's.
+    const solid = new Uint8Array(n);
+    pieces(p => shares[p] > 0 && pales[p] < 1, (patch, ring) => {
+      let cloth = 0;
+      for (const q of ring) if (shares[q] && pales[q] >= 1) cloth++;
+      // DivinePower's spots are all cloth round (419 to 6, 116 to 0); the medallion and the jade frame
+      // touch their pale rims but as much else (427 to 391, at most 3 to 1).
+      if (cloth >= 8 * (ring.length - cloth)) for (const p of patch) { pales[p] = 1; solid[p] = 2; }
+      else for (const p of patch) solid[p] = 1;
+    });
+    // And the other way: a pale piece the subject's own green holds (the medallion's light facets) is
+    // the subject's too.
+    pieces(p => shares[p] > 0 && pales[p] > 0 && !solid[p], (patch, ring) => {
+      let held = 0;
+      for (const q of ring) if (solid[q] === 1) held++;
+      if (held * 2 >= ring.length) for (const p of patch) pales[p] = 0;
+    });
+    // The cut's soft outline (fur, hair) is 边缘去色's: unmixing it here left the monkey's tail and cheek
+    // ragged. Only a screen patch the cloth surrounds reaches into it.
+    for (let p = 0; p < n; p++) if (mask[p] < .9 && solid[p] !== 2) pales[p] = 0;
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      const pale = pales[p];
+      if (!shares[p] || pale <= 0) continue;
+      const share = shares[p] * pale;
+      const a = clamp(1 - share);
+      if (a < .04) { next[p] = 0; out[i] = out[i + 1] = out[i + 2] = out[i + 3] = 0; continue; }
+      next[p] = Math.min(alpha[p], Math.round(a * 255));
+      for (let c = 0; c < 3; c++) out[i + c] = Math.round(Math.max(0, Math.min(255, (src[i + c] - (1 - a) * B[c]) / a)));
+      // What is left of the screen in the material (the key above the others) goes too.
+      out[i + key] = Math.round(out[i + key] + (Math.min(out[i + key], Math.max(out[i + o1], out[i + o2])) - out[i + key]) * pale);
+      out[i + 3] = Math.min(out[i + 3], next[p]);
+    }
+    return next;
+  }
+
   function decolorFrame(frame, alpha, options = {}) {
     const given = alpha;
     const out = new Uint8ClampedArray(frame.data);
@@ -1833,6 +1928,7 @@
       alpha = cut;
       decolorEdgePixels(frame, out, alpha, screen, { reach: Infinity, ...options });
     }
+    if (screen && options.sheerMaterial) alpha = sheerUnderMask(frame, out, alpha, screen, options);
     // The shadow 保留投影 adds outside the mask (shadowUnderMask) is black shade, as opaque as what
     // 去底/羽化/修边 and the brushes left of it (an 擦除 stroke takes it away). Thinned by the sliders
     // it stays black: the frame's own colour there is the screen, which came out as streaks.
