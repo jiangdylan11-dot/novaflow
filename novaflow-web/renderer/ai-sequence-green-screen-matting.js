@@ -230,6 +230,12 @@
         const solid = smooth(.4, .7, alpha[p] / 255) * smooth(SCREEN_NEAR, SCREEN_FAR, far);
         if (solid > own) { own = solid; top[i + 3] = Math.round(solid * 255); }
       }
+      // The outline of the 光效 off cut keeps a little screen spill (a green rim the 光效 on matte
+      // does not have, user 2026-12-08): there the screen's channel is held to the other two.
+      if (inward[p] <= band + 1 && own > 0) {
+        const cap = Math.max(top[i], top[i + o2]);
+        if (top[i + key] > cap) top[i + key] = cap;
+      }
       let aT = own;
       if (aT <= 0) continue;
       if (options.sheerMaterial) {
