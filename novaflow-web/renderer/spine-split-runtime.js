@@ -31204,8 +31204,14 @@
       contentRoot.addEventListener('pointerdown', (event) => {
         if (event.button === 0 && isNativeLayerHotkeyTarget(event.target) && !event.target.closest('button, [role="button"]')) contentRoot.focus({ preventScroll: true })
       }, true)
+      contentRoot.addEventListener('click', (event) => {
+        if (event.button !== 0 || !isSplitCanvasUploadable()) return
+        if (event.target && event.target.closest && event.target.closest('button, input, select, textarea, a, [role="button"]')) return
+        openSourceFilePicker(event)
+      })
       overlay.appendChild(contentRoot)
     }
+    contentRoot.style.cursor = isSplitCanvasUploadable() ? 'pointer' : ''
     splitCanvasViewControls(overlay)
     splitCanvasZoomHud(overlay)
     const canvasHandlers = canvasInteractive
@@ -31238,7 +31244,7 @@
         webkitAppRegion: 'no-drag'
       }
     }), [
-      h('div', Object.assign({}, canvasHandlers, { style: checkerStyle({ position: 'relative', minHeight: 0, overflow: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: canvasInteractive ? splitCanvasIdlePanCursor() : 'default' }) }), [
+      h('div', Object.assign({}, canvasHandlers, { style: checkerStyle({ position: 'relative', minHeight: 0, overflow: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: canvasInteractive ? splitCanvasIdlePanCursor() : (isSplitCanvasUploadable() ? 'pointer' : 'default') }) }), [
         h('div', Object.assign({}, sourceDropHandlers, {
           'data-novaflow-split-drop-capture': '1',
           style: {
@@ -31282,6 +31288,74 @@
     })
     ordered.forEach((set) => { if (!used.has(set)) nodes.push(renderSet(set)) })
     return nodes
+  }
+
+  // 上传资源 and a click on the empty canvas both open this one picker; the file goes the
+  // same way as a picture dropped on the canvas.
+  let sourceFilePickerInput = null
+  function openSourceFilePicker(event) {
+    if (event) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    if (isSplitEditToolActive()) {
+      setMessage('请先执行或退出当前编辑工具', true)
+      render()
+      return false
+    }
+    if (state.busy) {
+      setMessage('当前任务执行中，暂不能置入图片', true)
+      render()
+      return false
+    }
+    if (!sourceFilePickerInput || !sourceFilePickerInput.isConnected) {
+      sourceFilePickerInput = h('input', {
+        type: 'file',
+        accept: 'image/png,image/jpeg,image/webp',
+        'data-novaflow-spine-split-source-picker': '1',
+        onchange: async (changeEvent) => {
+          const input = changeEvent.currentTarget
+          const file = input && input.files && input.files[0]
+          if (input) input.value = ''
+          if (!file) return
+          try {
+            const imported = await importSourceFile(file)
+            if (!imported) syncSplitWorkspace()
+          } catch (error) {
+            setMessage(String(error && error.message || error || '置入图片失败'), true)
+            render()
+            syncSplitWorkspace()
+          }
+        },
+        style: { position: 'fixed', left: '-10000px', top: '-10000px', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' }
+      })
+      document.body.appendChild(sourceFilePickerInput)
+    }
+    sourceFilePickerInput.click()
+    return true
+  }
+
+  // The canvas only stands in for 上传资源 while 美工 holds nothing at all.
+  function isSplitCanvasUploadable() {
+    return !sourceResourceList().length && !state.source && !splitCanvasSource().src && !isSplitEditToolActive() && !state.busy
+  }
+
+  function renderRightWorkspaceResourceHead(count) {
+    const text = (value, color) => h('div', { style: { fontSize: '11px', lineHeight: '17px', fontWeight: '400', color, whiteSpace: 'nowrap' } }, value)
+    return h('div', {
+      'data-novaflow-spine-split-resource-head': '1',
+      style: { height: '57px', minHeight: '57px', maxHeight: '57px', flexShrink: '0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '14px 12px', borderBottom: '1px solid #2b2b2b', boxSizing: 'border-box' }
+    }, [
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: '0' } }, [text('资源列表', '#c5c5c5'), text(String(count), '#979797')]),
+      h('button', {
+        type: 'button',
+        title: 'PNG / JPG / WEBP 图片；也可以直接拖进画布',
+        'data-novaflow-canvas-bar-button': 'idle',
+        'data-novaflow-spine-split-resource-upload': '1',
+        onclick: openSourceFilePicker,
+        style: { height: '28px', minHeight: '28px', padding: '4px 8px', border: '0', borderRadius: '7px', background: 'var(--nf-cb-hover-bg, #282828)', backgroundColor: 'var(--nf-cb-hover-bg, #282828)', color: 'var(--nf-cb-hover-fg, #c5c5c5)', fontSize: '11px', lineHeight: '11px', fontWeight: '500', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: '0', whiteSpace: 'nowrap', cursor: 'pointer', boxShadow: 'none', outline: '0', boxSizing: 'border-box' }
+      }, '上传资源')
+    ])
   }
 
   function renderRightWorkspacePanel() {
@@ -31620,7 +31694,10 @@
     const sourceCards = sourceEntries.map((entry) => entry.node)
     panel.__novaflowSpineSplitRightSignature = panelSignature
     panel.innerHTML = ''
-    panel.appendChild(h('div', { style: { height: '100%', minHeight: '0', display: 'grid', gridTemplateRows: showRightWorkspaceMergeButton ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)', gap: showRightWorkspaceMergeButton ? '8px' : '0', padding: SPLIT_RIGHT_PANEL_INSET, boxSizing: 'border-box', background: SPLIT_RIGHT_PANEL_BACKGROUND, color: '#e5e7eb', overflow: 'hidden' } }, [
+    // 视频's 资源列表 head (57 tall over a #2B2B2B rule: title, count, 上传资源) over the list.
+    panel.appendChild(h('div', { style: { height: '100%', minHeight: '0', display: 'flex', flexDirection: 'column', background: SPLIT_RIGHT_PANEL_BACKGROUND, color: '#e5e7eb', overflow: 'hidden', boxSizing: 'border-box' } }, [
+    renderRightWorkspaceResourceHead(sourceCards.length),
+    h('div', { style: { flex: '1 1 auto', minHeight: '0', display: 'grid', gridTemplateRows: showRightWorkspaceMergeButton ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)', gap: showRightWorkspaceMergeButton ? '8px' : '0', padding: SPLIT_RIGHT_PANEL_INSET, boxSizing: 'border-box', overflow: 'hidden' } }, [
       (sourceCards.length || sets.length) ? h('div', {
         'data-novaflow-layer-scroll': '1',
         onwheel: handleContainedWheel,
@@ -31667,9 +31744,9 @@
           ]),
           expanded ? h('div', { style: { display: 'grid', gap: SPLIT_RIGHT_CHILD_LAYER_GAP, padding: `0 ${SPLIT_RIGHT_CHILD_LAYER_INSET}`, minHeight: '0', boxSizing: 'border-box' } }, setParts.slice().reverse().map((part) => renderLayerRow(part, setParts, set.id))) : null
         ])
-      })])) : h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', minHeight: '0', height: '100%', color: 'rgba(230,230,230,0.78)', fontSize: '12px', lineHeight: '1.7', padding: '18px', boxSizing: 'border-box' } }, '资源和图层区域'),
+      })])) : h('div', { 'data-novaflow-spine-split-resource-empty': '1', style: { display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', minHeight: '0', height: '100%', color: '#7e7e7e', fontSize: '11px', lineHeight: '16.5px', padding: '0', transform: 'translateY(-28px)', boxSizing: 'border-box' } }, '暂无内容'),
       showRightWorkspaceMergeButton ? renderRightWorkspaceMergeButton() : null
-    ]))
+    ])]))
     restoreLayerScroll(panel)
   }
 
