@@ -339,14 +339,22 @@
         // Photoshop exports an absolute images directory. The folder picker supplies
         // paths relative to the selected folder, so anchor it to the JSON's directory.
         const dirs = resolve(jsonDir).split('/').filter(Boolean), exported = '/' + resolve(imageDir) + '/'
+        let anchored = false
         for (let i = 0; i < dirs.length; i++) {
           const anchor = '/' + dirs.slice(i).join('/') + '/', at = exported.lastIndexOf(anchor)
           if (at < 0) continue
           roots.add(resolve(jsonDir + '/' + exported.slice(at + anchor.length)))
+          anchored = true
           break
         }
+        // The JSON was picked on its own (no folder name above it): try the exported
+        // directory's trailing parts beside the JSON, e.g. images, 主界面背景/images.
+        if (!anchored) {
+          const segs = resolve(imageDir).split('/').filter(Boolean)
+          for (let i = segs.length - 1; i >= 1; i--) roots.add(resolve(jsonDir + '/' + segs.slice(i).join('/')))
+        }
       } else roots.add(resolve(jsonDir + '/' + imageDir))
-    }
+    } else roots.add(resolve(jsonDir)) // Spine's default: pictures beside the JSON
     const wanted = new Set()
     const skins = Array.isArray(skeleton.skins) ? skeleton.skins : Object.values(skeleton.skins || {}).map((attachments) => ({ attachments }))
     for (const skin of skins) for (const map of Object.values(skin.attachments || {})) for (const [name, att] of Object.entries(map || {})) {

@@ -74,6 +74,14 @@ test('Photoshop absolute images directory resolves duplicate copies beside the J
   assert.equal(f.cache.images[0].dataUrl, '高级房/images/e/chicken.png')
 })
 
+test('Photoshop absolute images directory resolves when the JSON is picked alone (no folder name above it)', async () => {
+  const j = skeleton(); j.skeleton.images = 'E:/some/2026_12甜入心境/主界面背景/images/'
+  j.skins = { default: { char: { char: { width: 32, height: 48 } } } }
+  const f = await importFolder(j, ['char.png', 'aa.png', 'images/char.png'], null, '甜入心境_主介面2倍.json')
+  assert.equal(f.count, 1)
+  assert.equal(f.cache.images[0].dataUrl, 'images/char.png')
+})
+
 test('relative images directories resolve against the selected JSON including parent paths', async () => {
   const j = skeleton(); j.skeleton.images = '../images/e/'
   j.skins = { default: { chicken: { chicken: {} } } }
