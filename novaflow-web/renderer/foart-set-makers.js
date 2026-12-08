@@ -370,7 +370,7 @@
       const cut = []
       let x0 = W, y0 = H, x1 = -1, y1 = -1
       for (const [i, entry] of entries) {
-        const result = matting.matte(entry.frame, { enabled: true, preserveShadow: false, cleanEdges: true, edgeDecolor: true, sheerMaterial: false, subjectMask: { data: masks.get(i), width: W, height: H }, requireSubjectMask: true, sequenceProfile: profile, sequence })
+        const result = matting.matte(entry.frame, { enabled: true, lightOnly: true, preserveShadow: false, cleanEdges: true, edgeDecolor: true, sheerMaterial: false, subjectMask: { data: masks.get(i), width: W, height: H }, requireSubjectMask: true, sequenceProfile: profile, sequence })
         const rgba = result ? new Uint8Array(result.data) : new Uint8Array(stride * 4)
         for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (rgba[(y * W + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
         cut.push(rgba)

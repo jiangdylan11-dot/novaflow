@@ -171,6 +171,10 @@
   // with AI抠图's mask mode adjust the result: 去底 clears faint leftovers (0-100), 修边 shrinks
   // (-) or grows (+) the edge in pixels like the AI 修边, 羽化 softens it (0-10 px). 0 = unchanged.
   function matte(frame, options = {}) {
+    return subjectOverLight(frame, matteLight(frame, options), options);
+  }
+
+  function matteLight(frame, options) {
     const result = matteScreen(frame, options) || (options.keepUndetected ? untouched(frame) : null);
     if (result && options.subjectMask?.data) dropScreenTint(frame, result, options);
     if (!result || !options.keyTune) return result;
@@ -183,6 +187,54 @@
     }
     return result;
   }
+
+  // 光效透明保留 on, green/blue screen (user 2026-12-08): what he did by hand, saving 光效 off and
+  // 光效 on and stacking off over on in 视频编辑, done per frame. The subject is the 光效 off cut
+  // (the AI mask with 光效关's 去底/羽化/修边 and edge clean-up); the light around it, and its shadow
+  // (taken once, from the 光效 on matte), stay translucent from under it. Only where the mask holds
+  // the screen itself (a glass orb or a gap the mask took in) does the 光效 on cut show through:
+  // there 光效关 left a green patch.
+  function subjectOverLight(frame, result, options) {
+    const kind = result?.screen?.kind, given = options.subjectMask;
+    if (!result || options.lightOnly || kind !== "green" && kind !== "blue" || !given?.data || !result.screen.rgb) return result;
+    const { width: w, height: h, data } = frame, n = w * h;
+    if (given.data.length !== n || result.alpha.length !== n) return result;
+    let alpha = new Uint8ClampedArray(given.data);
+    const tune = options.keyTune || {};
+    if (Number(tune.trim)) alpha = trimEdge(alpha, null, w, h, Number(tune.trim)).alpha;
+    alpha = tuneMask(alpha, w, h, tune);
+    const top = decolorFrame(frame, alpha, { ...options, edgeDecolor: true, screen: result.screen, shadow: null }).data;
+    const S = result.screen.rgb, out = result.data, under = result.alpha;
+    const key = kind === "blue" ? 2 : 1, o2 = key === 1 ? 2 : 1, bgDiff = Math.max(1, S[key] - Math.max(S[0], S[o2]));
+    for (let p = 0, i = 0; p < n; p++, i += 4) {
+      let aT = top[i + 3] / 255;
+      if (aT <= 0) continue;
+      if (options.sheerMaterial) {
+        // 半透明材质: the subject has see-through parts (a glass orb shows the screen tinted and
+        // bent, far from its exact colour). Whatever leans to the screen's hue is the 光效 on cut.
+        aT *= 1 - smooth(.1, .3, (data[i + key] - Math.max(data[i], data[i + o2])) / bgDiff);
+      } else {
+        // The screen itself: within a few levels of it on every channel, and keyed by the 光效 on
+        // cut. A green part of the subject (a lollipop stripe, a jade medallion) is farther off.
+        const far = Math.max(Math.abs(data[i] - S[0]), Math.abs(data[i + 1] - S[1]), Math.abs(data[i + 2] - S[2]));
+        aT *= 1 - (1 - smooth(SCREEN_NEAR, SCREEN_FAR, far)) * (1 - smooth(.25, .5, under[p] / 255));
+      }
+      if (aT <= 0) continue;
+      // Not a plain over: both cuts hold the same edge coverage, and stacking them thickened the
+      // outline. The light adds only the opacity the subject does not already give.
+      const a = Math.max(aT, under[p] / 255), aB = a - aT;
+      // Where the 光效 on cut kept white or grey material solid and only took a little screen cast
+      // out of it (pale cloth gone greenish), that colour stands; on a coloured part (mint, jade)
+      // the change is damage.
+      if (under[p] >= 250 && out[i + key] <= data[i + key] && data[i + key] - out[i + key] <= 40
+        && Math.min(data[i], data[i + o2]) >= .85 * Math.max(data[i], data[i + o2], 1)
+        && Math.abs(out[i] - data[i]) <= 6 && Math.abs(out[i + o2] - data[i + o2]) <= 6) { out[i + 3] = under[p] = 255; continue; }
+      for (let c = 0; c < 3; c++) out[i + c] = Math.round((top[i + c] * aT + out[i + c] * aB) / a);
+      under[p] = out[i + 3] = Math.round(a * 255);
+    }
+    return result;
+  }
+  const SCREEN_NEAR = 24, SCREEN_FAR = 48;
 
   // A faint haze round the subject that is only the screen a little lighter and nearer the next hue
   // (a green screen gone cyan by a pale ring, DivinePower's staff; user 2026-12-07 「青色这个是脏的」)
