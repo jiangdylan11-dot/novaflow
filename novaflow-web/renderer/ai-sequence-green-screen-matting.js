@@ -218,18 +218,8 @@
     const top = decolorFrame(frame, alpha, { ...options, edgeDecolor: true, screen: result.screen, shadow: null }).data;
     const S = result.screen.rgb, out = result.data, under = result.alpha;
     const key = kind === "blue" ? 2 : 1, o2 = key === 1 ? 2 : 1, bgDiff = Math.max(1, S[key] - Math.max(S[0], S[o2]));
-    const open = new Uint8Array(n);
-    for (let p = 0; p < n; p++) if (alpha[p] < 26) open[p] = 1;
-    const inward = nearestSeeds(open, w, h).distance, band = Math.max(3, Math.round(Math.min(w, h) / 200));
     for (let p = 0, i = 0; p < n; p++, i += 4) {
-      const own = top[i + 3] / 255;
-      // The outline of the 光效 off cut keeps a little screen spill (a green rim the 光效 on matte
-      // does not have, user 2026-12-08): there the screen's channel is held to the other two.
-      if (inward[p] <= band + 1 && own > 0 && alpha[p] < 250) {
-        const cap = Math.max(top[i], top[i + o2]);
-        if (top[i + key] > cap) top[i + key] = cap;
-      }
-      let aT = own;
+      let aT = top[i + 3] / 255;
       if (aT <= 0) continue;
       if (options.sheerMaterial) {
         // 半透明材质: the subject has see-through parts (a glass orb shows the screen tinted and
