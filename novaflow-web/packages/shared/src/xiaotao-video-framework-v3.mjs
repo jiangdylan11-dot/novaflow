@@ -66,7 +66,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // Live 2.0.370, DeepSeek: 3 of 7 drafts came back with Chinese prose in modelPrompt and were rejected, twice in a row
     // on one request. The schema's field notes alone did not hold it; the contract is now the last thing the model reads.
     const LANGUAGE_CONTRACT='Output contract: modelPrompt is written entirely in ENGLISH prose, even though the source prompt and requirements are Chinese; only literal dialogue, quoted on-screen text and proper names keep their original wording. displayPrompt is the faithful Simplified Chinese translation of modelPrompt. Use quotation marks only for spoken lines and on-screen text, never for emphasis.';
-    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged):\n'+additional:'')+'\n\n'+LANGUAGE_CONTRACT;
+    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional:'')+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
@@ -115,5 +115,10 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
   // Names and style words may stay Chinese in the English text; mostly Chinese prose fails.
   const prose=model.replace(/<d>[\s\S]*?<\/d>|"([^"\n]*)"|“([^”\n]*)”/g,''),han=(prose.match(/[\u3400-\u9fff]/g)||[]).length;
   if(han>8&&(prose.match(/[A-Za-z]{2,}/g)||[]).join('').length<han*2)invalidBecause('英文稿里还有大段中文');
+  // Live 2.0.583, DeepSeek: "水面持续波浪" came back with no water at all, and "水面现在是静态的" as "flat still water".
+  // Asked water motion must be in the draft as moving water; the retry is told why.
+  if(/波浪|浪花|海浪|水浪|起伏的水|水面|水流|流水|\bwaves?\b/i.test(intent.prompt+'\n'+(intent.requirements||''))&&/波浪|浪|起伏|流动|流淌|荡漾|翻滚|涌|\bwaves?\b|ripple|swell|surf/i.test(intent.prompt+'\n'+(intent.requirements||''))&&
+    (!/\bwaves?\b|ripple|swell|crest|trough|surf|\bcurrent\b|\bflow/i.test(model)||/\b(?:still|static|flat|calm|motionless|unmoving|placid)\b[^.]{0,30}\b(?:water|surface|sea|lake|pond|cream|juice)\b/i.test(model)))
+    invalidBecause('用户要求的水面动态没有写进去：水面要从头到尾持续翻滚起伏，写出波浪方向，船和漂浮物随浪起伏，不能写成静止或平坦的水面');
   return {displayPrompt:display,modelPrompt:restoreChineseTerms(model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
 }
