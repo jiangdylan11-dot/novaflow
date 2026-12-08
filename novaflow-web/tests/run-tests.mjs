@@ -15,6 +15,7 @@ const ROOT = resolve(HERE, '..');
 
 const SUITES = [
   { name: 'video-matting', file: 'e2e/video-matting.test.mjs', needs: [], timeoutMs: 60000 },
+  { name: 'crypto-safe', file: 'e2e/crypto-safe.test.mjs', needs: [], timeoutMs: 30000 },
   { name: 'cutout-edge-clean', file: 'e2e/cutout-edge-clean.test.mjs', needs: [], timeoutMs: 60000 },
   { name: 'cutout-sheer-material', file: 'e2e/cutout-sheer-material.test.mjs', needs: [], timeoutMs: 60000 },
   { name: 'cutout-key-entry', file: 'e2e/cutout-key-entry.test.mjs', needs: [], timeoutMs: 60000 },
