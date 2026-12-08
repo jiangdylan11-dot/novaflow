@@ -398,7 +398,8 @@
       onSelect: (clip) => { if (!preview) return; if (maskEdit && (!clip || clip.id !== maskEdit.clipId)) endMask(true); syncClipBox(); preview.draw() },
       onTime: (t) => { if (!preview) return; preview.tick(t); syncTime() },
       onTransport: (playing) => { if (!preview) return; preview.setPlaying(playing); transport.querySelector('[data-act="play"]').innerHTML = playing ? TRANSPORT_ICONS.pause : TRANSPORT_ICONS.play },
-      resolveDrop: (payload, event) => resolvePayload(payload, event),
+      // dropped on a lane: the same frame-rate rule as the other ways in
+      resolveDrop: async (payload, event) => { const resolved = await resolvePayload(payload, event); if (resolved) adoptFps(resolved.source); return resolved },
       dropPayload: (event) => resourceDragPayload(event),
     })
     preview = modules.preview.mount({
@@ -678,9 +679,15 @@
     $('ve-canvas-w').addEventListener('change', () => applyCanvas($('ve-canvas-w').value, $('ve-canvas-h').value))
     $('ve-canvas-h').addEventListener('change', () => applyCanvas($('ve-canvas-w').value, $('ve-canvas-h').value))
     $('ve-canvas-from-clip').addEventListener('click', () => { const c = editor.selectedClip() || editor.allClips().find((x) => x.transform); if (!c || !c.transform) { setStatus('先选中一个视频或图片片段', true); return } applyCanvas(c.source.width, c.source.height); editor.setTransform(c.id, editor.fitTransform(c.source)); preview.draw() })
-    // the output frame rate is the first video clip's own (measured on import); no control for it
-    let fpsAdopted = false
-    const adoptFps = (source) => { if (fpsAdopted || !source || source.kind !== 'video' || !(source.fps > 0)) return; fpsAdopted = true; editor.setCanvas(editor.state.canvas.width, editor.state.canvas.height, source.fps); shell.setAttribute('data-nf-ve-fps', String(editor.state.canvas.fps)) }
+    // the output frame rate is the own rate (measured on import) of the video that goes onto a
+    // timeline holding no video yet, by any way in; later videos are resampled to it. An emptied
+    // timeline lets the next video set it again. 30 only when the rate could not be measured.
+    const adoptFps = (source) => {
+      if (!source || source.kind !== 'video') return
+      if (editor.allClips().some((c) => c.source && c.source.kind === 'video')) return
+      editor.setCanvas(editor.state.canvas.width, editor.state.canvas.height, source.fps > 0 ? source.fps : 30)
+      shell.setAttribute('data-nf-ve-fps', String(editor.state.canvas.fps))
+    }
 
     // ---- clip panel
     // time plus the frame number, so an A / D step shows even where the tenths do not change
@@ -810,6 +817,7 @@
     function pasteAtPlayhead() {
       if (!clipboard) return false
       const src = clipboard
+      adoptFps(src.source)
       const pasted = editor.addClip({ source: src.source, name: src.name, trackId: src.trackId, start: editor.playhead(), transform: src.transform ? { ...src.transform } : undefined, fadeIn: src.fadeIn, fadeOut: src.fadeOut })
       pasted.offset = src.offset; pasted.end = src.end; pasted.rate = src.rate || 1; editor.syncLength(pasted); pasted.audioDetached = src.audioDetached
       if (src.mask && src.maskRevision > 0) editor.setMask(pasted.id, cloneMask(src.mask), src.maskRevision)
