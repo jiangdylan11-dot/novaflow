@@ -5507,8 +5507,14 @@
     if (!added.length && !removed.length) { renderWeightPanel(); return }
     const L = { skin: we.skin, slot: we.slot, name: we.name }
     if (had.length <= 1 && next.length > 1) {
-      we.extra = []
-      batchEdit([L], `已绑定 ${next.length} 根骨骼并自动算好权重`, (j, x) => weighOneLayer(j, x, next))
+      // every bone clicked stays bound (Spine), also one the solver gave nothing (a point bone, one off the picture)
+      we.extra = next.slice()
+      batchEdit([L], `已绑定 ${next.length} 根骨骼并自动算好权重`, (j, x) => weighOneLayer(j, x, next), (res) => {
+        const c = weightContext()
+        const got = c ? ME().boneCounts(c.model) : new Map()
+        const none = next.filter((b) => !got.get(b))
+        if (none.length) status(`${res.text}；${none.map((b) => `「${rt.skeleton.bones[b].data.name}」`).join('')}离网格太远或是点骨骼，没分到权重，仍在列表里，可以选中直接刷`)
+      })
       return
     }
     let model = ctx.model

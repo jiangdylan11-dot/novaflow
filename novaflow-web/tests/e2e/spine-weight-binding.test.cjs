@@ -49,6 +49,10 @@ test('first explicit multi-bone binding passes only selected bones to automatic 
   assert.equal(f.batches.length, 1)
   assert.deepEqual(plain(f.state.weightEdit.order), [2,3])
   assert.equal(f.writes.length, 0)
+  // a bone the solver gives nothing (a point bone, one off the picture) stays bound, like Spine
+  f.model.weighted = true
+  f.model.points.forEach(p => { p.w = [[2,1]] })
+  assert.deepEqual(plain(f.run('weightBones(weightContext())')), [2,3])
 })
 
 test('existing imported weights keep their binding; an empty binding unbinds the mesh where it is (Spine)', () => {
