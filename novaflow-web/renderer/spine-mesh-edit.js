@@ -744,6 +744,18 @@
     return m
   }
 
+  /**
+   * Every bone taken off (Spine): a weighted mesh back to a plain one on the slot's bone.
+   * The points keep where they are in the setup pose; toAttachment writes them in the slot bone's space.
+   */
+  function toUnweighted(model) {
+    if (!model.weighted) return model
+    const m = copy(model)
+    m.weighted = false
+    for (const p of m.points) p.w = null
+    return m
+  }
+
   /** Set one bone's weight on a vertex; the others keep their ratio and fill the rest. */
   function setWeight(w, bone, value) {
     const v = Math.max(0, Math.min(1, value))
@@ -895,6 +907,6 @@
   const remapOf = (model) => model.points.map((p) => p.src)
 
   return { fromAttachment, toAttachment, triangulate, sampleAt, placeAt, addPoint, removePoints, movePoints, reset, newHull, trace, generate, remapOf, pointInPoly,
-    fromImageMesh, toWeighted, setWeight, paintWeights, smoothWeights, pruneWeights, removeBone, boneCounts,
+    fromImageMesh, toWeighted, toUnweighted, setWeight, paintWeights, smoothWeights, pruneWeights, removeBone, boneCounts,
     traceOutline, TRACE_DEFAULTS, constrainedDelaunay, boneOrder, orderInfluences, nudgeWeights, meanWeight, addEdge, removeEdge }
 })

@@ -1368,6 +1368,14 @@ test('自动蒙皮 + 权重: a generated mesh in place, painted weights sum to o
   r = Ops.setMesh(r.json, 'default', sd.name, c.name, MeshEdit.toAttachment(mw, c2.mats, c2.slotBone), MeshEdit.remapOf(mw))
   const w1 = worldOfSlot(r.json, sd.name)
   for (let i = 0; i < w1.length; i++) assert(near(w1[i], c2.world[i], 0.05), 'weighted mesh keeps its place ' + i)
+  // the last bone taken off (Spine): a plain mesh on the slot's bone again, every vertex where it was
+  const c3 = meshCtx(r.json, sd.name)
+  const mu = MeshEdit.toUnweighted(MeshEdit.fromAttachment(c3.json, c3.world, { width: c3.json.width, height: c3.json.height }))
+  assert(!mu.weighted && mu.points.every((p) => p.w === null))
+  const ru = Ops.setMesh(r.json, 'default', sd.name, c.name, MeshEdit.toAttachment(mu, c3.mats, c3.slotBone), MeshEdit.remapOf(mu))
+  assert(!Ops.isWeighted(ru.json.skins[0].attachments[sd.name][c.name]), 'no weights left')
+  const w2 = worldOfSlot(ru.json, sd.name)
+  for (let i = 0; i < w2.length; i++) assert(near(w2[i], c2.world[i], 0.05), 'unbound mesh keeps its place ' + i)
   // the production solver gives heat weights for these vertices
   const V = Array.from(c2.world), bones = [c2.mats[c2.slotBone], c2.mats[other]].map((m) => ({ ax: m.worldX, ay: m.worldY, bx: m.worldX + 30 * m.a, by: m.worldY + 30 * m.c }))
   const hw = AW.heatWeights(V, Array.from(c2.json.triangles), bones)

@@ -5485,7 +5485,13 @@
     const we = state.weightEdit, ctx = weightContext()
     if (!we || !we.binding || !ctx) return
     const next = we.binding.slice()
-    if (!next.length) { status('至少要绑定一根骨骼'); return }
+    // every bone taken off (Spine): the mesh goes back to a plain one on its slot's bone, where it is now
+    if (!next.length) {
+      we.binding = null
+      if (ctx.model.weighted) unbindAll(ctx)
+      else renderWeightPanel()
+      return
+    }
     const had = ME().boneOrder(ctx.model)
     const was = weightBones(ctx)
     we.binding = null
@@ -5657,6 +5663,13 @@
   const BONE_PALETTE = ['#4cc9f0', '#f72585', '#7b5cff', '#ff7f11', '#7ae582', '#ffd166', '#ef476f', '#06d6a0', '#c77dff', '#ff9e00', '#48bfe3', '#f9c74f', '#90be6d', '#f8961e', '#577590', '#e07a5f']
   const boneColor = (i) => BONE_PALETTE[Math.abs(i | 0) % BONE_PALETTE.length]
 
+  /** The last bone off (Spine): no weights left, the vertices stay put on the slot's bone. */
+  function unbindAll(ctx) {
+    const we = state.weightEdit
+    we.bone = null; we.order = null; we.extra = []; we.vsel = new Set()
+    edit(`「${we.name}」已解除绑定，不再带权重`, (j) => Ops.setMesh(j, we.skin, we.slot, we.name, ME().toAttachment(ME().toUnweighted(ctx.model), ctx.mats, ctx.slotBone), ME().remapOf(ctx.model)))
+  }
+
   function weightAction(kind) {
     const we = state.weightEdit, ctx = weightContext()
     if (!we || !ctx) return
@@ -5673,6 +5686,7 @@
     if (kind === 'delete') {
       if (we.bone == null) return
       const rest = weightBones(ctx).filter((b) => b !== we.bone)
+      if (!rest.length) { unbindAll(ctx); return }
       we.extra = we.extra.filter((b) => b !== we.bone)
       const gone = we.bone
       we.bone = rest[0] != null ? rest[0] : null
@@ -5836,7 +5850,7 @@
         h('i', { style: `background:${boneColor(i)}` }), h('span', { class: 'n' }, name(i)), right(i)))),
       h('div', { class: 'mrow' },
         h('button', { class: 'mt', 'aria-pressed': String(binding), title: binding ? '完成绑定（Enter）' : '选择要绑定的骨骼：点了以后在画面或工程树里点骨骼加入 / 移出，再点一次完成', onclick: () => weightAction('bind') }, '绑定'),
-        h('button', { class: 'mt', title: '把列表里选中的骨骼从这张网格上去掉，它的权重分给其它骨骼', disabled: binding || we.bone == null || bones.length <= 1, onclick: () => weightAction('delete') }, '删除')))
+        h('button', { class: 'mt', title: '把列表里选中的骨骼从这张网格上去掉，它的权重分给其它骨骼；删掉最后一根 = 解除绑定，网格不再带权重', disabled: binding || we.bone == null || !model.weighted, onclick: () => weightAction('delete') }, '删除')))
     const wl = p.querySelector('.wl')
     if (wl) wl.scrollTop = keepScroll
   }
