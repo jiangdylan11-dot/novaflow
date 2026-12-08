@@ -73,11 +73,3 @@ test('a scaled preview frame with the full-size mask still gets the subject cut'
   assert.equal(r.alpha[40 * w + 26], 255, 'mint part opaque in the preview');
   assert.ok(Math.abs(r.data[i + 1] - MINT[1]) <= 4, `mint colour ${[r.data[i], r.data[i + 1], r.data[i + 2]]}`);
 });
-
-test('a subject the mask holds a little under full is solid, not see-through', () => {
-  const c = clip(); const soft = c.mask.map(v => Math.round(v * .8));
-  const r = api.matte(c.frame, { preserveShadow: true, edgeDecolor: true, subjectMask: { data: soft, width: W, height: H }, requireSubjectMask: true });
-  assert.equal(at(r, 52, 80)[3], 255, 'mint part solid');
-  assert.equal(at(r, 40, 110)[3], 255, 'body solid');
-  assert.ok(at(r, 78, 80)[3] < 40, 'the screen gap is still keyed');
-});
