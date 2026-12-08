@@ -216,8 +216,21 @@
     const top = decolorFrame(frame, alpha, { ...options, edgeDecolor: true, screen: result.screen, shadow: null }).data;
     const S = result.screen.rgb, out = result.data, under = result.alpha;
     const key = kind === "blue" ? 2 : 1, o2 = key === 1 ? 2 : 1, bgDiff = Math.max(1, S[key] - Math.max(S[0], S[o2]));
+    // The mask is often a little under full inside the subject (.6-.9 at a feather's root, a lollipop
+    // stripe). 光效 off leaves that see-through, and where the 光效 on cut had keyed the same pixel
+    // nothing covered it: the backdrop showed through as grey patches (user 2026-12-08). Away from
+    // the outline, a pixel the mask counts as subject and that is not the screen is solid.
+    const open = new Uint8Array(n);
+    for (let p = 0; p < n; p++) if (alpha[p] < 26) open[p] = 1;
+    const inward = nearestSeeds(open, w, h).distance, band = Math.max(3, Math.round(Math.min(w, h) / 200));
     for (let p = 0, i = 0; p < n; p++, i += 4) {
-      let aT = top[i + 3] / 255;
+      let own = top[i + 3] / 255;
+      if (!options.sheerMaterial && inward[p] > band && alpha[p] >= 102) {
+        const far = Math.max(Math.abs(data[i] - S[0]), Math.abs(data[i + 1] - S[1]), Math.abs(data[i + 2] - S[2]));
+        const solid = smooth(.4, .7, alpha[p] / 255) * smooth(SCREEN_NEAR, SCREEN_FAR, far);
+        if (solid > own) { own = solid; top[i + 3] = Math.round(solid * 255); }
+      }
+      let aT = own;
       if (aT <= 0) continue;
       if (options.sheerMaterial) {
         // 半透明材质: the subject has see-through parts (a glass orb shows the screen tinted and
@@ -239,7 +252,13 @@
       if (under[p] >= 250 && out[i + key] <= data[i + key] && data[i + key] - out[i + key] <= 40
         && Math.min(data[i], data[i + o2]) >= .85 * Math.max(data[i], data[i + o2], 1)
         && Math.abs(out[i] - data[i]) <= 6 && Math.abs(out[i + o2] - data[i + o2]) <= 6) { out[i + 3] = under[p] = 255; continue; }
-      for (let c = 0; c < 3; c++) out[i + c] = Math.round((top[i + c] * aT + out[i + c] * aB) / a);
+      // Inside the subject the mask is often a little under full (.8-.9), and the opacity the 光效 on
+      // cut adds there came in its colour, which on the subject is the damage (grey/olive patches on a
+      // lollipop's green stripe and at a feather's root, user 2026-12-08). There it takes the
+      // subject's colour; outside the subject, and where the subject was cut as screen or glass,
+      // it stays the light's.
+      const sub = smooth(.3, .7, alpha[p] / 255) * (aT / own);
+      for (let c = 0; c < 3; c++) out[i + c] = Math.round((top[i + c] * aT + (out[i + c] * (1 - sub) + top[i + c] * sub) * aB) / a);
       under[p] = out[i + 3] = Math.round(a * 255);
     }
     return result;
