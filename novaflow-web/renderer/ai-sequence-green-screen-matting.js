@@ -198,8 +198,18 @@
     const kind = result?.screen?.kind, given = options.subjectMask;
     if (!result || options.lightOnly || kind !== "green" && kind !== "blue" || !given?.data || !result.screen.rgb) return result;
     const { width: w, height: h, data } = frame, n = w * h;
-    if (given.data.length !== n || result.alpha.length !== n) return result;
-    let alpha = new Uint8ClampedArray(given.data);
+    const mw = Number(given.width), mh = Number(given.height);
+    if (!(mw > 0 && mh > 0) || given.data.length !== mw * mh || result.alpha.length !== n) return result;
+    // The preview works on scaled frames while the mask stays full size: read it at the frame's
+    // size (skipping it left the preview on the plain 光效 on matte, user 2026-12-08).
+    let alpha = mw === w && mh === h ? new Uint8ClampedArray(given.data) : new Uint8ClampedArray(n);
+    if (mw !== w || mh !== h) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const sx = clamp((x + .5) * mw / w - .5, 0, mw - 1), sy = clamp((y + .5) * mh / h - .5, 0, mh - 1);
+      const x0 = Math.floor(sx), y0 = Math.floor(sy), x1 = Math.min(mw - 1, x0 + 1), y1 = Math.min(mh - 1, y0 + 1), dx = sx - x0, dy = sy - y0;
+      alpha[y * w + x] = Math.round((given.data[y0 * mw + x0] * (1 - dx) + given.data[y0 * mw + x1] * dx) * (1 - dy) + (given.data[y1 * mw + x0] * (1 - dx) + given.data[y1 * mw + x1] * dx) * dy);
+    }
+    // 保留投影 off: the mask can hold the shadow on the floor; 光效 off takes it out the same way.
+    if (options.preserveShadow === false) alpha = removeShadowAlpha(frame, alpha, { preserveShadow: false, subjectMask: given, screen: result.screen }) || alpha;
     const tune = options.keyTune || {};
     if (Number(tune.trim)) alpha = trimEdge(alpha, null, w, h, Number(tune.trim)).alpha;
     alpha = tuneMask(alpha, w, h, tune);

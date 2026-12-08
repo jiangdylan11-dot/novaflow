@@ -64,3 +64,12 @@ test('lightOnly keeps the plain 光效 on matte (特效 sets)', () => {
   const r = cut({ lightOnly: true }), merged = cut();
   assert.ok(at(r, 52, 80)[3] <= at(merged, 52, 80)[3]);
 });
+
+test('a scaled preview frame with the full-size mask still gets the subject cut', () => {
+  const c = clip(), w = W / 2, h = H / 2, small = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let k = 0; k < 4; k++) small[(y * w + x) * 4 + k] = c.frame.data[((y * 2) * W + x * 2) * 4 + k];
+  const r = api.matte({ width: w, height: h, data: small }, { preserveShadow: true, edgeDecolor: true, subjectMask: { data: c.mask, width: W, height: H }, requireSubjectMask: true });
+  const i = (40 * w + 26) * 4;
+  assert.equal(r.alpha[40 * w + 26], 255, 'mint part opaque in the preview');
+  assert.ok(Math.abs(r.data[i + 1] - MINT[1]) <= 4, `mint colour ${[r.data[i], r.data[i + 1], r.data[i + 2]]}`);
+});
