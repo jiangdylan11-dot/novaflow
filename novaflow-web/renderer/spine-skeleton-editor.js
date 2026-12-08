@@ -3177,7 +3177,7 @@
     const m = setupMatrices()[parent]
     const len = m ? m.length || 0 : 0
     const name = nextBoneName()
-    edit(`已新建骨骼 ${name}`, (j) => Ops.addBone(j, { name, parent, x: len, length: 40 }),
+    edit(`已新建骨骼 ${name}`, (j) => Ops.addBone(j, { name, parent, x: len }),
       () => { state.sel = { kind: 'bone', name }; state.multi = [name]; revealInTree(state.sel) })
   }
 
@@ -5128,9 +5128,63 @@
       const len = b.data.length
       const o = toScreen(b.worldX, b.worldY)
       const t = toScreen(b.worldX + len * b.a, b.worldY + len * b.c)
-      out.push({ name: b.data.name, o, t, len: Math.hypot(t[0] - o[0], t[1] - o[1]) })
+      const u = toScreen(b.worldX + b.a, b.worldY + b.c)
+      const own = bone(b.data.name)
+      out.push({ name: b.data.name, o, t, len: Math.hypot(t[0] - o[0], t[1] - o[1]), ang: Math.atan2(u[1] - o[1], u[0] - o[0]), icon: own && own.icon && BONE_ICON_KEYS.includes(own.icon) ? own.icon : null })
     }
     return out
+  }
+
+  /** Spine's bone icons (a short pick of them, Dylan 2026-12-08); 'bone' = the usual bone shape. */
+  const BONE_ICON_KEYS = Ops.BONE_ICONS
+  const BONE_ICON_NAMES = { bone: '骨骼', cross: '十字', circle: '圆', square: '方块', triangle: '三角', diamond: '菱形', arrowsH: '左右箭头', arrowLeft: '左箭头', arrowRight: '右箭头', arrowsV: '上下箭头', arrowUp: '上箭头', arrowDown: '下箭头', move: '移动', rotate: '旋转', star: '星' }
+  /**
+   * One icon at (cx, cy), turned with the bone (ang = the bone's direction on screen), r = half size.
+   * Closed shapes fill + stroke with the current styles, arrows are strokes.
+   */
+  function drawBoneIcon(ctx, key, cx, cy, ang, r) {
+    ctx.save()
+    ctx.translate(cx, cy); ctx.rotate(ang)
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round'
+    const head = (x, y, dx, dy) => { // arrowhead at (x, y) pointing (dx, dy)
+      const k = r * 0.45
+      ctx.moveTo(x - dx * k - dy * k, y - dy * k + dx * k); ctx.lineTo(x, y); ctx.lineTo(x - dx * k + dy * k, y - dy * k - dx * k)
+    }
+    const arrow = (x0, y0, x1, y1, both) => {
+      const l = Math.hypot(x1 - x0, y1 - y0), dx = (x1 - x0) / l, dy = (y1 - y0) / l
+      ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); head(x1, y1, dx, dy); if (both) head(x0, y0, -dx, -dy)
+    }
+    ctx.beginPath()
+    let closed = true
+    if (key === 'bone') {
+      ctx.moveTo(-r, 0); ctx.lineTo(-r * 0.5, -r * 0.45); ctx.lineTo(r, 0); ctx.lineTo(-r * 0.5, r * 0.45); ctx.closePath()
+    } else if (key === 'circle') ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2)
+    else if (key === 'square') ctx.rect(-r * 0.7, -r * 0.7, r * 1.4, r * 1.4)
+    else if (key === 'triangle') { ctx.moveTo(r, 0); ctx.lineTo(-r * 0.6, -r * 0.85); ctx.lineTo(-r * 0.6, r * 0.85); ctx.closePath() }
+    else if (key === 'diamond') { ctx.moveTo(r, 0); ctx.lineTo(0, -r); ctx.lineTo(-r, 0); ctx.lineTo(0, r); ctx.closePath() }
+    else if (key === 'star') {
+      for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * 0.42 : r; ctx[i ? 'lineTo' : 'moveTo'](Math.cos(a) * q, Math.sin(a) * q) }
+      ctx.closePath()
+    } else {
+      closed = false
+      // screen y is down: the bone's "up" is -y
+      if (key === 'cross') { ctx.moveTo(-r, 0); ctx.lineTo(-r * 0.3, 0); ctx.moveTo(r * 0.3, 0); ctx.lineTo(r, 0); ctx.moveTo(0, -r); ctx.lineTo(0, -r * 0.3); ctx.moveTo(0, r * 0.3); ctx.lineTo(0, r) }
+      else if (key === 'arrowsH') arrow(-r, 0, r, 0, true)
+      else if (key === 'arrowLeft') arrow(r, 0, -r, 0)
+      else if (key === 'arrowRight') arrow(-r, 0, r, 0)
+      else if (key === 'arrowsV') arrow(0, r, 0, -r, true)
+      else if (key === 'arrowUp') arrow(0, r, 0, -r)
+      else if (key === 'arrowDown') arrow(0, -r, 0, r)
+      else if (key === 'move') { arrow(-r, 0, r, 0, true); arrow(0, r, 0, -r, true) }
+      else if (key === 'rotate') {
+        const a0 = -Math.PI * 0.85, a1 = Math.PI * 0.55, q = r * 0.78
+        ctx.arc(0, 0, q, a0, a1)
+        const ex = Math.cos(a1) * q, ey = Math.sin(a1) * q
+        head(ex, ey, -Math.sin(a1), Math.cos(a1))
+      }
+    }
+    if (closed) { ctx.fill(); ctx.stroke() } else ctx.stroke()
+    ctx.restore()
   }
 
   function hitBone(sx, sy) {
@@ -5143,6 +5197,8 @@
         const u = Math.max(0, Math.min(1, ((sx - s.o[0]) * vx + (sy - s.o[1]) * vy) / (s.len * s.len)))
         d = Math.hypot(sx - (s.o[0] + vx * u), sy - (s.o[1] + vy * u))
       }
+      // an icon is picked anywhere on it
+      if (s.icon) d = Math.min(d, Math.max(0, Math.hypot(sx - s.o[0], sy - s.o[1]) - 6))
       if (state.unselectable.has(s.name)) continue
       if (d <= 7 && (!best || d <= best.d)) best = { name: s.name, d }
     }
@@ -6572,7 +6628,12 @@
       ctx.lineWidth = on ? 1.6 : 1.2
       ctx.strokeStyle = on ? '#1EA672' : base
       ctx.fillStyle = on ? 'rgba(30,166,114,.55)' : hover ? 'rgba(255,255,255,.35)' : 'rgba(0,0,0,.25)'
-      if (s.len < 8) {
+      if (s.icon) {
+        // Spine: the icon sits on the joint and turns with the bone; a length still shows as a thin line
+        if (s.len >= 8) { ctx.beginPath(); ctx.moveTo(s.o[0], s.o[1]); ctx.lineTo(s.t[0], s.t[1]); ctx.stroke() }
+        ctx.lineWidth = on ? 1.8 : 1.5
+        drawBoneIcon(ctx, s.icon, s.o[0], s.o[1], s.ang, 8)
+      } else if (s.len < 8) {
         ctx.beginPath(); ctx.arc(s.o[0], s.o[1], 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
       } else {
         const vx = (s.t[0] - s.o[0]) / s.len, vy = (s.t[1] - s.o[1]) / s.len
@@ -9183,6 +9244,33 @@
     } }, label, h('span', { class: 'chev' }))
     return b
   }
+  /** A small canvas showing one bone icon (picker button and its grid). */
+  function boneIconCanvas(key, px) {
+    const c = h('canvas', { width: px * 2, height: px * 2, style: `width:${px}px;height:${px}px;display:block;pointer-events:none` })
+    const g = c.getContext('2d')
+    g.scale(2, 2)
+    g.strokeStyle = '#d6d6d6'; g.fillStyle = 'rgba(214,214,214,.35)'; g.lineWidth = 1.4
+    drawBoneIcon(g, key, px / 2, px / 2, 0, px * 0.36)
+    return c
+  }
+
+  /** Spine's bone icon picker: the current icon on a button, a grid of the choices under it. */
+  function boneIconPicker(value, onPick) {
+    const cur = BONE_ICON_KEYS.includes(value) ? value : 'bone'
+    const b = h('button', { class: 'btn small', title: BONE_ICON_NAMES[cur], style: 'width:40px;padding:0;display:inline-flex;align-items:center;justify-content:center', onclick: (e) => {
+      e.stopPropagation()
+      const r = b.getBoundingClientRect()
+      const menu = h('div', { class: 'menu', id: 'menu', style: `left:${Math.round(r.left)}px;top:${Math.round(r.bottom + 4)}px;display:grid;grid-template-columns:repeat(5,30px);gap:4px;padding:6px` },
+        BONE_ICON_KEYS.map((k) => h('button', { title: BONE_ICON_NAMES[k], 'data-bone-icon': k,
+          style: `width:30px;height:30px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:6px;${k === cur ? 'background:#1EA672' : ''}`,
+          onclick: () => { closeMenu(); if (k !== cur) onPick(k) } }, boneIconCanvas(k, 18))))
+      mountMenu(menu)
+      const mr = menu.getBoundingClientRect()
+      if (mr.bottom > innerHeight - 8) menu.style.top = Math.round(r.top - mr.height - 4) + 'px'
+    } }, boneIconCanvas(cur, 18))
+    return b
+  }
+
   function closeMenu() { const m = document.getElementById('menu'); if (m) m.remove(); const k = document.getElementById('menuMask'); if (k) k.remove() }
   /** A menu over a transparent mask: a click anywhere else closes it and goes no further (the app's dropdowns). */
   function mountMenu(menu) { closeMenu(); document.body.append(h('div', { class: 'menu-mask', id: 'menuMask', onpointerdown: (e) => { e.stopPropagation(); closeMenu() } }), menu) }
@@ -12101,6 +12189,7 @@
     out.push(field('颜色', h('div', { class: 'cols3' }, colIn,
       check('名称', state.alwaysName.has(name), (v) => { v ? state.alwaysName.add(name) : state.alwaysName.delete(name) }, { title: '画面里一直显示名字' }),
       check('可选', !state.unselectable.has(name), (v) => { v ? state.unselectable.delete(name) : state.unselectable.add(name) }, { title: '取消后画面里点不到（工程树里还能选）' }))))
+    out.push(field('图标', boneIconPicker(b.icon || 'bone', (k) => edit(`已修改 ${name} 图标`, (j) => Ops.setBoneProps(j, name, { icon: k })))))
     out.push(field('继承', h('div', { class: 'cols3' },
       check('旋转', ir, (v) => setInherit(v, is, iff), { disabled: !setup }),
       check('缩放', is, (v) => setInherit(ir, v, iff), { disabled: !setup }),
@@ -15282,7 +15371,7 @@
       axes: state.axes, displayedTransform: shownTarget?xformValues(shownTarget):null,
       animations: Object.keys(state.json.animations || {}).slice(0, 40), selectedBones: selected,
       // selected bones first, so a trimmed list still holds what the user is working on
-      bones: state.json.bones.filter(b=>!agentFxName(b.name)).sort((a,b)=>(selectedSet.has(b.name)?1:0)-(selectedSet.has(a.name)?1:0)).slice(0, 100).map(({name,parent,length,x,y,rotation,scaleX,scaleY,shearX,shearY})=>agentLean({name,parent,length,x,y,rotation,scaleX,scaleY,shearX,shearY},AGENT_BONE_DEFAULTS)),
+      bones: state.json.bones.filter(b=>!agentFxName(b.name)).sort((a,b)=>(selectedSet.has(b.name)?1:0)-(selectedSet.has(a.name)?1:0)).slice(0, 100).map(({name,parent,length,x,y,rotation,scaleX,scaleY,shearX,shearY,icon})=>agentLean({name,parent,length,x,y,rotation,scaleX,scaleY,shearX,shearY,icon},AGENT_BONE_DEFAULTS)),
       boneCount: state.json.bones.filter(b=>!agentFxName(b.name)).length, slotCount: state.json.slots.filter(x=>!agentFxName(x.name)).length, effects: agentEffects(),
       slots: state.json.slots.filter(x=>!agentFxName(x.name)).slice(0,60).map(({name,bone,attachment,color,blend})=>agentLean({name,bone,attachment,color,blend},{color:'ffffffff',blend:'normal'})),
       skins: state.json.skins.map(s=>s.name).slice(0,60),
@@ -16292,8 +16381,8 @@
       if(typeof name!=='string'||!name.trim()||name.length>100||!state.json.bones.some(b=>b.name===(creating?op.parentBoneName:name))||creating&&state.json.bones.some(b=>b.name===name))throw new Error('骨骼名称或父级无效')
       if(creating&&name!==name.trim())throw new Error('骨骼名称不能以空格开头或结尾')
       const props=['length','rotation','x','y','scaleX','scaleY','shearX','shearY'],entries=Object.entries(op.values||{})
-      if(!op.values||Array.isArray(op.values)||!entries.length||entries.some(([k,v])=>!props.includes(k)||!Number.isFinite(v)||Math.abs(v)>(k.startsWith('scale')?100:100000)||k==='length'&&v<0))throw new Error('骨骼设置属性超出原生范围')
-      const before=state.json.bones.find(b=>b.name===name),changed=creating||entries.some(([k,v])=>(before[k]??(k.startsWith('scale')?1:0))!==v)
+      if(!op.values||Array.isArray(op.values)||!entries.length||entries.some(([k,v])=>k==='icon'?!Ops.BONE_ICONS.includes(v):!props.includes(k)||!Number.isFinite(v)||Math.abs(v)>(k.startsWith('scale')?100:100000)||k==='length'&&v<0))throw new Error('骨骼设置属性超出原生范围')
+      const before=state.json.bones.find(b=>b.name===name),changed=creating||entries.some(([k,v])=>(before[k]??(k==='icon'?'bone':k.startsWith('scale')?1:0))!==v)
       setMode('setup')
       // Typed poses use the skeleton's parent-space local values. Show those
       // same values, rather than the projection along its rotated own axes.

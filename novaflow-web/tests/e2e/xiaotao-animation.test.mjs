@@ -84,6 +84,16 @@ test('native bone creation and setup revision preserve slots and all animation k
  }
  assert.deepEqual(f.state.json,before);
 });
+test('桃子 sets a bone icon like the 图标 picker; a wrong icon is refused and the export leaves icons out',()=>{
+ const f=native(),ctx={schema:FOART_TOOL_SCHEMA,controls:[],animation:f.api.agentContext()};
+ const set={operation:'update_bone',boneName:'root',values:{icon:'star'}};
+ validateFoartPlan(wire(set),ctx);f.api.agentAction(set);assert.equal(f.state.json.bones.find(b=>b.name==='root').icon,'star');
+ const bad={operation:'update_bone',boneName:'root',values:{icon:'hand'}};
+ assert.throws(()=>f.api.agentAction(bad));assert.throws(()=>validateFoartPlan(wire(bad),ctx));
+ f.api.agentAction({operation:'update_bone',boneName:'root',values:{icon:'bone'}});assert.equal(f.state.json.bones.find(b=>b.name==='root').icon,undefined);
+ const Ops=globalThis.NovaFlowSpineStructureOps;
+ if(Ops){const j=Ops.setBoneProps(f.state.json,'root',{icon:'move'}).json;assert.equal(j.bones[0].icon,'move');assert.equal(Ops.exportable(j).bones[0].icon,undefined);}
+});
 test('animation rejects an invalid whole key batch before mutation and requires existing bones and animations',()=>{
  const f=native(),before=JSON.stringify(f.state.json);
  for(const keys of [[{boneName:'invented',frame:0,values:{rotation:10}}],[{boneName:'root',frame:0,values:{scaleX:101}}],[{boneName:'root',frame:0,values:{rotation:10}},{boneName:'root',frame:-1,values:{rotation:20}}]])assert.throws(()=>f.api.agentAction({operation:'key_bones',name:'idle',keys}));

@@ -235,6 +235,8 @@
   }
 
   const BONE_PROPS = ['length', 'x', 'y', 'rotation', 'scaleX', 'scaleY', 'shearX', 'shearY']
+  /** Spine's bone looks offered in the editor (a short pick, Dylan 2026-12-08); 'bone' = the usual shape. */
+  const BONE_ICONS = Object.freeze(['bone', 'cross', 'circle', 'square', 'triangle', 'diamond', 'arrowsH', 'arrowLeft', 'arrowRight', 'arrowsV', 'arrowUp', 'arrowDown', 'move', 'rotate', 'star'])
 
   function setBoneProps(input, name, props) {
     const json = prepare(input)
@@ -254,6 +256,12 @@
     if (props.color !== undefined) {
       if (props.color) bone.color = props.color
       else delete bone.color
+    }
+    // Spine's bone icon (editor only: the 3.8 export leaves it out)
+    if (props.icon !== undefined) {
+      if (props.icon && !BONE_ICONS.includes(props.icon)) fail(`没有这个骨骼图标：${props.icon}`)
+      if (props.icon && props.icon !== 'bone') bone.icon = props.icon
+      else delete bone.icon
     }
     return { json: tidy(json) }
   }
@@ -1573,6 +1581,7 @@
     if (Array.isArray(json.skins)) pruneDeadKeys(json)
     delete json[EMPTY_PLACEHOLDERS]
     delete json[MESH_LINKS]
+    for (const b of json.bones || []) delete b.icon
     // Spine's 导出 unticked: the image (and linked meshes drawing from it) stays out of the export
     const drop = Array.isArray(json[NO_EXPORT]) ? json[NO_EXPORT] : []
     delete json[NO_EXPORT]
@@ -3371,7 +3380,7 @@
 
   return {
     // bones
-    addBone, setBoneProps, duplicateBone, renameBone, deleteBone, reparentBone, keepWorld, localFromWorld, worldFromLocal, branch, children,
+    BONE_ICONS, addBone, setBoneProps, duplicateBone, renameBone, deleteBone, reparentBone, keepWorld, localFromWorld, worldFromLocal, branch, children,
     // animations
     createAnimation, renameAnimation, deleteAnimation, duplicateAnimation,
     // slots + attachments
