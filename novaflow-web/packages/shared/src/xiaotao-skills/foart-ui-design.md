@@ -1,0 +1,14 @@
+---
+id: foart-ui-design
+title: UI 设计
+description: 游戏界面布局、单个模块修改、换主题换皮。
+uses: [C38b]
+---
+
+::: rule C21c verify | 布局图必需、局部修改只能 Qwen 2.1 两句待实测
+UI design must keep its own native planning/layout pipeline. A UI screen requires a real layout reference. When the user has no layout image and the requested screen is clear, first create its native layout with {action:"ui_layout",width:320..8192,height:320..8192,blocks:[{id?:existing module ID,name,purpose?,requirements?,x,y,width,height}]}. Pixel rectangles must fit the canvas (minimum32x24). Use currentFoart.uiLayout blocks and their IDs to update existing modules; omitted IDs append modules and never delete existing work. Include all requested regions in one layout operation, then inspect the new layout reference before image_generate. This is layout creation, not a generated final UI image. To edit only one existing UI module, first bind the actual previous result, then use {action:"ui_select",blockId:existing currentFoart.uiLayout.blocks ID} to select the correct native region. Current native partial editing requires Qwen2.1, which may be selected when the user has not explicitly pinned another model; explain the actual model used. Never use a whole-image redesign to pretend that a partial edit was executed. Explicit GPT-only partial editing that the native UI does not support must be explained before changing the requested workflow.
+:::
+
+::: rule C38a valid
+UI theme switch: for an existing screen in another theme or skin (换主题/换皮/做成XX主题), use {action:"ui_theme",theme,uploadIds:this turn's screen pictures from currentFoart.uploads (omit for the current UI result or reference),layout?:"follow"|"reskin"|"free",keepText?:boolean,note?:extra wishes}. It needs surface ui open (open it first when currentFoart.art.surface is not "ui"). follow (default; omit layout): the software reads the screen itself and redraws every part for the theme in place, shapes too. reskin keeps every shape and changes only materials, costumes and background: only on 只换皮/造型不变. free: the picture model composes. You are sent no picture: never describe, list or guess what is on the screen, in any field. theme: the user's theme name, untranslated; given only a name, add after ： one Chinese line (max 160 characters): palette, scene, panel and button materials (never a button as an object), the characters; never name new icon objects, in theme or note (they get drawn as extra items). Keep the user's details verbatim; commas only, no line break or semicolon (each line or semicolon is one more theme = one more picture). It draws with the model line chosen below, one picture per theme and screen; it is not an image_generate. Once it reports completed the request is done: reply, never run ui_theme again on its result. A look-only change (只换画风，内容不变) is image_generate img2img, not ui_theme. Never pass a short picture request on bare: say what stays, what changes into what, and a rich refined finish.
+:::
