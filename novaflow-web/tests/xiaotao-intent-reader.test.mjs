@@ -45,6 +45,16 @@ test('a reading places the pictures of the turn exactly where it says',()=>{
   assert.equal(placed({surface:'video',mode:'text_video',first:'none',last:'none'}),'');
   assert.equal(placed({surface:'image',mode:'img2img',first:'new1'}),'img2img:a.png,img2img:b.png');
 });
+test('a loop with one new picture puts that picture at both ends, whatever slot the brain kept',()=>{
+  const files=[{kind:'image',name:'new.png'}];
+  const read=(first,last,loop=true)=>reader.parseReading(JSON.stringify({sure:true,kind:'make',surface:'video',mode:'first_last',first,last,loop}),{pictureCount:1});
+  const placed=reading=>upload.routeTo(files,reading).place.map(item=>item.destination.id+':'+item.name).join();
+  for(const [first,last] of [['new1','keep'],['new1','old.png'],['old.png','first'],['keep','new1'],['keep','keep']])
+    assert.equal(placed(read(first,last)),'first_frame:new.png,last_frame:new.png',first+'/'+last);
+  // not a loop: changing one frame keeps the other
+  assert.equal(placed(read('new1','keep',false)),'first_frame:new.png');
+});
+
 test('the turn follows the reading: a follow-up keeps its frames, talk is answered in words',async()=>{
   const made={surface:'video',mode:'first_last',loop:true,baseRequest:'做一个2秒循环待机动画',outputs:[{id:'r0',name:'a.mp4'}]};
   const generate={action:'media',operation:{action:'generate_video',target:'video',prompt:'猴子向下坠落后恢复原位'}};

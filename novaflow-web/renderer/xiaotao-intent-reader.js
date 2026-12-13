@@ -133,6 +133,9 @@
         if (first === 'none') return null;
         // "first" with a kept first frame means: copy that frame to the end. With a new picture it is simply that picture.
         reading.first = first; reading.last = last === 'none' ? first : last === 'first' ? (first === 'keep' ? 'first' : first) : last;
+        // A loop brought with one new picture loops that picture: both ends are it. A brain that kept a slot (or named
+        // the page's old file) left the old picture in it (Dylan 2026-12-13: 上传了新图/新对话，循环动画还是带进老图).
+        if (data.loop === true && pictureCount === 1) {reading.first = 'new1'; reading.last = 'new1';}
       } else {reading.first = first; reading.last = last;}
       reading.loop = data.loop === true || (mode === 'first_last' && (reading.first === reading.last || reading.last === 'first'));
     } else if (surface === 'image') {
