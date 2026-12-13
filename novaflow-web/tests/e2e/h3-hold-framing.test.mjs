@@ -49,3 +49,16 @@ test('a list of what the backdrop must not do is dropped from both texts',()=>{
   assert.match(held.model,/The backdrop stays bright\./);
   assert.match(held.display,/整个背景保持纯蓝。/);
 });
+
+test('a finished prompt sent back for a revision: its shot size words ask no camera move, a real camera request still does',()=>{
+  const source='【参考帧对齐】\n@首帧 对齐视频第 0.00 秒。\n\n【画面与动作】\n【镜头 1】3D CG，全景镜头中，一只猴子站在蓝色背景前。镜头固定。\n\n【背景音乐】\n手鼓。';
+  assert.equal(format.liveCameraLocked({intent:source+'\n动作再大一点'}),true);
+  assert.equal(format.liveCameraLocked({intent:source+'\n镜头慢慢推近'}),false);
+  assert.equal(format.liveCameraLocked({intent:'用全景镜头拍一只猴子'}),false);
+});
+
+test('first and last frames also keep the subject size and place',()=>{
+  const held=holdFraming(intent({h3Mode:'first_last',images:[{},{}]}),model,display);
+  assert.match(held.model,/keeps the size and place it has in <Picture 1>/);
+  assert.match(held.display,/主体保持参考图中的大小和位置/);
+});
