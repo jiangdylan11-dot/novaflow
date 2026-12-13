@@ -434,7 +434,9 @@ export function validateFoartPlan(plan,context){
   // A brain that lists operations means to act, whatever status word it wrote beside them: "打开音频" came back as a
   // reply carrying the open operation, was refused as "操作数量无效", and the page never opened (live 2.0.395, 豆包).
   if(Array.isArray(plan.operations)&&plan.operations.length>0&&plan.status!=='act')plan.status='act';
-  need(Array.isArray(plan.operations)&&plan.operations.length<=6&&(plan.status==='act'?plan.operations.length>0:plan.operations.length===0),'Foart 工具操作数量无效');
+  // The words go back to the brain on its retry, so they say what to write instead.
+  need(Array.isArray(plan.operations)&&plan.operations.length<=6,'Foart 工具操作数量无效：operations 必须是 0～6 个操作的数组');
+  need(plan.status!=='act'||plan.operations.length>0,'Foart 工具操作数量无效：status 为 act 却没有列出操作；要做事就在 operations 里写出这一步的操作，只回答（例如直接给出提示词文字）就用 status reply、operations 留空');
   const controls=new Map(context.controls.map(c=>[c.id,c]));
   for(const op of plan.operations){
     need(plain(op)&&FOART_ACTIONS.includes(op.action),'Foart 工具类型无效');
@@ -621,6 +623,10 @@ export function readFoartPlan(text,context){
   if(Array.isArray(value?.operations)&&value.operations.length>0&&['reply','clarify','done'].includes(value.status))value={...value,status:'act'};
   // Native buttons can replace controls or enable a previously disabled tool.
   // Execute only the independently valid prefix, then inspect its real result.
+  // A brain that answers without acting sometimes leaves operations out; a long list is cut to the six this plan may run
+  // (only the first runs before the next look anyway). "写视频提示词，先不要生成" failed three times as 操作数量无效 (live 2.0.587, DeepSeek).
+  if(plain(value)&&value.operations===undefined&&['reply','clarify','done'].includes(value.status))value={...value,operations:[]};
+  if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length>6)value={...value,operations:value.operations.slice(0,6)};
   if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length<=6){
     const boundary=value.operations.findIndex(op=>['open','art_action','assign_upload','ui_layout','ui_theme','frame_open'].includes(op?.action)||op?.action==='activate_control'&&context.controls.some(c=>c.id===op.controlId&&c.kind==='button'));
     if(boundary>=0)value={...value,operations:value.operations.slice(0,boundary+1)};

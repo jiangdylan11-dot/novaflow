@@ -220,3 +220,11 @@ test('UI region selection requires an actual layout module',()=>{
  assert.throws(()=>validateFoartPlan(plan([{action:'ui_select',blockId:'invented'}]),context));
 });
 
+
+test('操作数量出错时告诉大脑怎么改，只回答不写 operations 也接受，太长的方案只取前 6 步', ()=>{
+  const body=(status,operations)=>JSON.stringify({schema:FOART_TOOL_SCHEMA,status,reply:'好的',...(operations===undefined?{}:{operations})});
+  assert.throws(()=>readFoartPlan(body('act',[]),context()),/status 为 act 却没有列出操作.*status reply/);
+  assert.deepEqual(readFoartPlan(body('reply'),context()).operations,[]);
+  const seven=Array.from({length:7},()=>({action:'set_control',controlId:'control-1',value:'high'}));
+  assert.equal(readFoartPlan(body('act',seven),context()).operations.length,6);
+});

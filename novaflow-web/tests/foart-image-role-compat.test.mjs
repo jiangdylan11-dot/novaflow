@@ -8,7 +8,7 @@ for(const path of ['../packages/shared/src/companion-chat.mjs','../supabase/func
   const source=await readFile(new URL(path,import.meta.url),'utf8');
   const start=source.indexOf('export function companionInput('),end=source.indexOf('function prepareCompanionRequest(',start);
   assert.ok(start>=0&&end>start);
-  const ctx={atob,btoa,isArtPromptLanguage:()=>true,validateFoartContext:x=>x,xiaotaoFileKind:()=>'',FOART_TOOL_SYSTEM:'tool',foartToolSystemFor:()=>'tool',XIAOTAO_VISION_SYSTEM:'vision',XIAOTAO_TEXT_SYSTEM:'text',artPromptLanguageSystem:x=>x,need:(x,m)=>{if(!x)throw Error(m)}};
+  const ctx={atob,btoa,isArtPromptLanguage:()=>true,validateFoartContext:x=>x,xiaotaoFileKind:()=>'',FOART_TOOL_SYSTEM:'tool',foartToolSystemFor:()=>'tool',xiaotaoPlanSystem:()=>'tool',XIAOTAO_VISION_SYSTEM:'vision',XIAOTAO_TEXT_SYSTEM:'text',artPromptLanguageSystem:x=>x,need:(x,m)=>{if(!x)throw Error(m)}};
   vm.createContext(ctx);vm.runInContext(source.slice(start,end).replace('export function','function')+'\nglobalThis.input=companionInput;',ctx);
   const image=role=>({role,dataUrl:'data:image/png;base64,iVBORw0KGgo='});
   const payload={requestId:'request-123456',promptLanguage:'en',message:'fixture',mode:'foart',foartContext:{},images:['subject','style','pose'].map(image)};

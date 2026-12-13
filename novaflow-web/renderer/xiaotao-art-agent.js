@@ -1537,6 +1537,13 @@
       const total=turns.reduce((sum,value)=>sumCredits(sum,value)??sum,0),recent=turns.slice(-3).map(value=>String(value)).join('、');
       return '\n\n（供回答用的事实，用户问到费用才用，没问就不要提）桃子在线大脑按实际用量结算，每一轮扣了多少显示在那一轮回复的下方。到现在已实际扣费合计 '+total+' 积分，最近几轮依次是 '+recent+' 积分。图片和视频的生成怎么收费看页面上所选线路标的价格；这里没有给出的数字不要编。';
     }
+    // What Foart itself can do, for a turn answered in words: asked "怎么把视频压缩小一点？", the brain listed HandBrake and
+    // ffmpeg and said it had no tool (live 2.0.587), while 工具 has MP4 压缩. The list is 桃子's own skill directory.
+    function toolFacts(){
+      const list=root.NovaFlowFoartToolContract?.XIAOTAO_SKILL_CATALOGUE;
+      if(!Array.isArray(list)||!list.length)return '';
+      return '\n\n（供回答用的事实）Foart 自己能做的事：'+list.map(item=>item.title+'（'+item.description+'）').join('；')+'。用户问怎么做某件事时，Foart 里能做的就先说用哪个版块或工具，并说可以帮他打开或直接做；Foart 做不到的再讲通用办法。不要说没有可用的工具。';
+    }
     function clearBillingNotice(billing) {if(billing)state.billingNotices=state.billingNotices.filter(item=>item.id!==billing.id);}
     function turnCharge(billing) {const amount=billingByTurn(state.billingNotices).get(turnSeq)??null;return {amount,plannerOnly:!!billing?.confirmedCount&&amount===billing.confirmed,unknown:billing?.unknown===true};}
     function stopStatusPolling() {if (statusTimer !== null) {timers.clearTimeout(statusTimer); statusTimer = null;}}
@@ -1744,7 +1751,7 @@
       const summarizeRow=row=>(row.action==='image_generate'?imageReceipt(row)
         :row.action==='image_optimize'?row.phase==='applied'?'已按当前模型优化并写入提示词':row.message||'已打开原有优化入口，尚未应用结果'
         :row.action==='use_result'?'已将上次真实成图设为修改输入：'+row.name
-        :row.action==='media'?row.results.map(r=>r.action?.startsWith('generate_')?mediaGenerationReceipt(r):r.action==='save_mix'?'已将实际混音保存到资源列表：'+r.name+'（'+Number(r.seconds||0).toFixed(2)+' 秒）':r.fileName?'导出完成：'+r.fileName:r.action==='optimize_video_prompt'?'已优化并写入'+r.modeLabel+'提示词':'已执行视频/音频操作：'+({trim:'裁切',split:'分割',move:'移动',rate:'变速',volume:'音量调整',fade:'淡入淡出',duplicate:'复制片段',remove:'移除片段',import_resource:'导入时间轴',save_mix:'保存实际混音资源',select_clip:'选择片段',loops:'片段循环',track_gain:'音轨音量',track_mute:'静音',track_solo:'独奏',clip_transform:'画面变换',clip_visibility:'画面显示',play:'播放',pause:'暂停',seek:'调整播放位置'}[r.action]||r.action)).join('\n')
+        :row.action==='media'?row.results.map(r=>r.action?.startsWith('generate_')?mediaGenerationReceipt(r):r.action==='save_mix'?'已将实际混音保存到资源列表：'+r.name+'（'+Number(r.seconds||0).toFixed(2)+' 秒）':r.fileName?'导出完成：'+r.fileName:r.action==='optimize_video_prompt'?'已优化并写入'+r.modeLabel+'提示词'+((r.executedPrompt||r.displayPrompt)?'：\n'+String(r.executedPrompt||r.displayPrompt).slice(0,2000):''):'已执行视频/音频操作：'+({trim:'裁切',split:'分割',move:'移动',rate:'变速',volume:'音量调整',fade:'淡入淡出',duplicate:'复制片段',remove:'移除片段',import_resource:'导入时间轴',save_mix:'保存实际混音资源',select_clip:'选择片段',loops:'片段循环',track_gain:'音轨音量',track_mute:'静音',track_solo:'独奏',clip_transform:'画面变换',clip_visibility:'画面显示',play:'播放',pause:'暂停',seek:'调整播放位置'}[r.action]||r.action)).join('\n')
         :row.action==='tool'?row.operation==='run'?'工具处理结果：'+row.outputs.map(o=>o.name+'（'+o.bytes+' 字节'+(o.keptOriginal?'，原文件更小，已保留原文件':'')+'）').join('、'):row.message
         :row.action==='particle'?row.message
         :row.action==='effect_generate'?row.message||'特效生成完成：'+row.outputs.map(o=>o.id+'，'+o.frames+' 帧').join('；')
@@ -2980,7 +2987,7 @@
         const uploadModel=state.modelId;
         const uploadCurrent=()=>operation===serial&&!stopped&&state.provider==='api'&&state.modelId===uploadModel&&typeof uploadOwner?.current==='function'&&uploadOwner.current()===true;
         activeChatHasImages=mode==='chat' && images.length>0;
-        const payload = {requestId:activeRequest, provider:state.provider, ...selectedModelPayload(state.modelId), ...selectedPricingPayload(), mode, promptLanguage:mode==='creation'?'zh-CN':'en', conversationId:capabilityOnly?undefined:state.conversationId || undefined, message:requestMessage+((turnReading?.kind==='talk'||/积分|多少钱|扣了|扣费|费用|价格|收费|花了/.test(message))&&state.provider==='api'?chargeFacts():''), history:capabilityOnly&&!promptConversation?[]:memoryHistory(copy(state.history)), artContext:operationTextOnly?{}:copy(snapshot.artContext), images, ...(state.provider === 'api' ? {uploads:capabilityOnly?[]:requestUploads.filter(file=>!reverseImage||images.some(image=>image.name===file.name)).map(({kind, name}) => ({kind, name}))} : communityUploads() ? {uploads:qwenUsesUploads ? communityUploads() : []} : {}), ...(contextFingerprint ? {contextFingerprint} : {}), ...(operationVision&&images.length?{imageSessionGuard:uploadCurrent,confirmImageUpload:async info=>uploadCurrent()&&await onlineBusinessUi(uploadModel).confirmImageUpload(info)&&uploadCurrent()}:{})};
+        const payload = {requestId:activeRequest, provider:state.provider, ...selectedModelPayload(state.modelId), ...selectedPricingPayload(), mode, promptLanguage:mode==='creation'?'zh-CN':'en', conversationId:capabilityOnly?undefined:state.conversationId || undefined, message:requestMessage+((turnReading?.kind==='talk'||/积分|多少钱|扣了|扣费|费用|价格|收费|花了/.test(message))&&state.provider==='api'?chargeFacts():'')+(turnReading?.kind==='talk'?toolFacts():''), history:capabilityOnly&&!promptConversation?[]:memoryHistory(copy(state.history)), artContext:operationTextOnly?{}:copy(snapshot.artContext), images, ...(state.provider === 'api' ? {uploads:capabilityOnly?[]:requestUploads.filter(file=>!reverseImage||images.some(image=>image.name===file.name)).map(({kind, name}) => ({kind, name}))} : communityUploads() ? {uploads:qwenUsesUploads ? communityUploads() : []} : {}), ...(contextFingerprint ? {contextFingerprint} : {}), ...(operationVision&&images.length?{imageSessionGuard:uploadCurrent,confirmImageUpload:async info=>uploadCurrent()&&await onlineBusinessUi(uploadModel).confirmImageUpload(info)&&uploadCurrent()}:{})};
         if (typeof api()?.artAgentChat !== 'function') fail('桃子接口尚未就绪，请刷新官网页面并检查 Foart状态');
         const deviceEpoch=localCapabilityEpoch;
         if(state.provider==='local' && state.modelId==='qwen3.5-9b-heretic')state.qwenExecutionDevice=null;
