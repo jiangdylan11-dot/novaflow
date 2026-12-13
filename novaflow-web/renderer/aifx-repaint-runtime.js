@@ -5417,7 +5417,8 @@
     const entry = activeResourceEntry()
     const candidate = state.candidates[state.selectedCandidate]
     // 没点开结果、手上是一段特效视频：存的就是这段素材本身（原来弹框里「点击存储」做的事）
-    if (!(candidate && state.result) && state.source && !state.icon && !state.motion) {
+    // 2026-12-14 用户：自己上传的视频、序列帧也要能存。动作视频（视频加特效里放进来的）一样存
+    if (!(candidate && state.result) && state.source && !state.icon) {
       const name = defaultTemplateName()
       await saveCurrentAsTemplate(name)
       setStatus('已存入模板库', name)
@@ -7324,6 +7325,16 @@
     })
 
     window.addEventListener('resize', drawPreview)
+    // 2026-12-14 用户：资源列表里的素材在画板上不显示。画板的像素大小只在窗口改变大小时重算；面板刚打开、左右栏一伸缩，
+    // 画板的框变了但像素还是打开那一刻量到的（实测 1×230，什么都看不见）。画板的框一变就重画
+    if (typeof ResizeObserver === 'function' && refs.preview) {
+      let queued = false
+      new ResizeObserver(() => {
+        if (queued) return
+        queued = true
+        requestAnimationFrame(() => { queued = false; drawPreview() })
+      }).observe(refs.preview)
+    }
   }
 
   const syncRangeProgress = (input) => {
@@ -7476,8 +7487,9 @@
     putAttr(refs.dock, 'data-fits', modeFits() ? '1' : '0')
     put(refs.promptCount, 'textContent', String(state.supplement || '').length + ' / 400')
     const viewingResult = Boolean(state.result && state.resultFrames.length && state.selectedCandidate >= 0)
-    put(refs.saveResultTemplate, 'hidden', !(viewingResult || (state.source && !state.icon && !state.motion)))
-    putAttr(refs.saveResultTemplate, 'title', viewingResult ? '把正在看的这一版特效存进模板库，以后当素材直接取用' : '把这段特效视频存进模板库，以后直接取用')
+    // 三个模式都有：看着结果时存结果；手上是一段视频 / 序列帧（不是图）时存它本身
+    put(refs.saveResultTemplate, 'hidden', !(viewingResult || (state.source && !state.icon)))
+    putAttr(refs.saveResultTemplate, 'title', viewingResult ? '把正在看的这一版特效存进模板库，以后当素材直接取用' : '把这段视频（或序列帧）存进模板库，以后直接取用')
     put(refs.saveResultTemplate, 'disabled', state.isGenerating)
     put(refs.sendResultSkeleton, 'hidden', !(state.result && state.resultFrames.length && state.selectedCandidate >= 0))
     put(refs.sendResultSkeleton, 'disabled', state.isGenerating)

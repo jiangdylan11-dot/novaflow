@@ -237,8 +237,8 @@ test('the dock shows no 以这版为准再生成 and no 提前 / 延后', () => 
 // Dylan, 2026-11-26: 存入模板库 is out in the dock, so the library dialog no longer carries its own 点击存储 card.
 test('the template library has no save card of its own; the dock button stores a result or the effect clip in hand', () => {
   assert.ok(!runtime.includes('grid.appendChild(add)'))
-  assert.ok(runtime.includes("if (!(candidate && state.result) && state.source && !state.icon && !state.motion) {"))
-  assert.ok(runtime.includes("put(refs.saveResultTemplate, 'hidden', !(viewingResult || (state.source && !state.icon && !state.motion)))"))
+  assert.ok(runtime.includes("if (!(candidate && state.result) && state.source && !state.icon) {"))
+  assert.ok(runtime.includes("put(refs.saveResultTemplate, 'hidden', !(viewingResult || (state.source && !state.icon)))"))
 })
 
 // Dylan, 2026-11-26: 特效 → 视频 → 特效 and the dock came back scrambled. 视频's prompt-frame finder picks, by position, the
@@ -712,6 +712,10 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
     const keep = new Function('state', runtime.slice(rf, rt) + '; return restyleKeepPrompt')({ lifecycle: 'once' })('golden-red flames, the ice crystals become burning flames and sparks')
     assert.ok(keep.includes('Every shape, outline, position, size and movement of <Subject 1> is kept exactly') && keep.includes('golden-red flames, the ice crystals become burning flames and sparks'))
   }
+  // 2026-12-14 用户：资源列表里的素材在画板上不显示 —— the board redraws when its box changes, not only on a window resize
+  assert.ok(runtime.includes('}).observe(refs.preview)'))
+  // 2026-12-14 用户：存入模板库要能存自己上传的视频和序列帧，三个模式都有
+  assert.ok(runtime.includes("put(refs.saveResultTemplate, 'hidden', !(viewingResult || (state.source && !state.icon)))") && runtime.includes('if (!(candidate && state.result) && state.source && !state.icon) {'))
   // 2026-12-03 用户同意改：a video dropped while 视频加特效 is the chosen mode is a motion clip even on a pure black background
   assert.ok(runtime.includes("const chosenVideo = !options.resource && state.mode === 'video'") && runtime.includes(": chosenVideo || !isBlackPlate(decoded.frames))"))
   // words that only say where (the icon, the button) are not handed to the model: it would draw one
