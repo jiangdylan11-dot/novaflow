@@ -2471,13 +2471,14 @@
 
   /** Pick something; the properties under the tree follow it (Spine). */
   function select(sel, additive, opts) {
-    // 动画工具 keep working on the picked bone(s) while an animation row is clicked (user 2026-12-13:
-    // switching animations greyed them and 飘带 did nothing until the bone was picked again)
+    // 动画工具 keep working on the picked bone(s) while something that is not a bone is picked - an
+    // animation row, a slot, an image (user 2026-12-13: that greyed them and 飘带's presets did nothing
+    // until a bone was picked again). Picking nothing (empty stage) still leaves them without a bone.
     const prev = state.sel
-    if (sel && sel.kind === 'anim') {
-      if (prev && prev.kind === 'bone') state.animBones = { primary: prev.name, list: state.chainPick && state.chainRoots ? state.chainRoots.slice() : selectedBones() }
-      else if (!prev || prev.kind !== 'anim') state.animBones = null
-    } else state.animBones = null
+    if (sel && sel.kind !== 'bone') {
+      if (prev && prev.kind === 'bone') state.toolBones = { primary: prev.name, list: state.chainPick && state.chainRoots ? state.chainRoots.slice() : selectedBones() }
+      else if (!prev) state.toolBones = null
+    } else state.toolBones = null
     state.dopeExtra = null
     state.imgSel?.clear()
     if (state.weightEdit && state.weightEdit.binding && sel && sel.kind === 'bone' && rt.skeleton && rt.skeleton.findBone(sel.name)) {
@@ -16493,12 +16494,12 @@
   }
 
   const tickedOf = () => tickedLayers()
-  /** The bones picked before an animation row was clicked, while they still exist (see select). */
-  function animBones() {
-    const keep = state.sel && state.sel.kind === 'anim' && state.animBones && state.json
+  /** The bones picked before something that is not a bone was picked, while they still exist (see select). */
+  function toolBones() {
+    const keep = state.sel && state.sel.kind !== 'bone' && state.toolBones && state.json
     const has = (n) => state.json.bones.some((b) => b.name === n)
-    if (!keep || !has(state.animBones.primary)) return { primary: null, list: [] }
-    return { primary: state.animBones.primary, list: state.animBones.list.filter(has) }
+    if (!keep || !has(state.toolBones.primary)) return { primary: null, list: [] }
+    return { primary: state.toolBones.primary, list: state.toolBones.list.filter(has) }
   }
 
   window.NovaFlowSkeletonEditorAPI = {
@@ -16544,7 +16545,7 @@
     loadSource: (src, opts) => loadSource(src, opts),
     json: () => state.json,
     loaded: () => !!state.json,
-    selectedBone: () => (state.sel && state.sel.kind === 'bone' ? state.sel.name : animBones().primary || null),
+    selectedBone: () => (state.sel && state.sel.kind === 'bone' ? state.sel.name : toolBones().primary || null),
     /** The picked slot (a slot row, or an image's slot) with its bone; 透明度计算 works on it. */
     selectedSlot: () => {
       const sel = state.sel
@@ -16554,7 +16555,7 @@
     },
     selectBone: (name, additive) => { if (state.json && state.json.bones.some((b) => b.name === name)) select({ kind: 'bone', name }, !!additive) },
     /** The bones the user picked (Ctrl+click adds), without 自动链条's overlay: 飘带 solves one chain per root. */
-    selectedBones: () => (state.chainPick && state.chainRoots ? state.chainRoots.slice() : state.sel && state.sel.kind === 'anim' ? animBones().list : selectedBones()),
+    selectedBones: () => { if (state.chainPick && state.chainRoots) return state.chainRoots.slice(); const own = selectedBones(); return own.length || !state.sel || state.sel.kind === 'bone' ? own : toolBones().list },
     toast: (msg, kind) => status(msg, kind),
     /** 飘带's 自动链条: the picked bone's chain shows as picked with it (the pick itself stays the parent). */
     selectChain: (names) => {
