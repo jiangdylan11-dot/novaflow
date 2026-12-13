@@ -3,7 +3,7 @@
 // a prompt, or start generation. Each request receives an isolated H3 factory.
 import {createHash} from 'node:crypto';
 import {restoreChineseTerms} from './h3-chinese-terms.mjs';
-import {createH3Workflow} from './xiaotao-h3-factory-v3.mjs';
+import {createH3Format,createH3Workflow} from './xiaotao-h3-factory-v3.mjs';
 import {companionInput} from './companion-chat.mjs';
 
 const FIELDS=new Set(['mode','requestId','h3Mode','durationSeconds','prompt','requirements','references','images']);
@@ -121,5 +121,26 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
   if(/波浪|浪花|海浪|水浪|起伏的水|水面|水流|流水|\bwaves?\b/i.test(intent.prompt+'\n'+(intent.requirements||''))&&/波浪|浪|起伏|流动|流淌|荡漾|翻滚|涌|\bwaves?\b|ripple|swell|surf/i.test(intent.prompt+'\n'+(intent.requirements||''))&&
     (!/\bwaves?\b|ripple|swell|crest|trough|surf|\bcurrent\b|\bflow/i.test(model)||/\b(?:still|static|flat|calm|motionless|unmoving|placid)\b[^.]{0,30}\b(?:water|surface|sea|lake|pond|cream|juice)\b/i.test(model)))
     invalidBecause('用户要求的水面动态没有写进去：水面要从头到尾持续翻滚起伏，写出波浪方向，船和漂浮物随浪起伏，不能写成静止或平坦的水面');
-  return {displayPrompt:display,modelPrompt:restoreChineseTerms(model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
+  const held=holdFraming(intent,model,display);
+  return {displayPrompt:held.display,modelPrompt:restoreChineseTerms(held.model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
+}
+
+// Live 2.0.589 (灵猴 a1.png on a plain blue): with a locked camera the writer wrote only "The camera holds a static shot", the video
+// darkened the blue from the second frame and pushed in; "镜头推近了" was even read as a camera request. The sentence that holds
+// (local A/B, same seeds) names the backdrop colour with its hex value and says it stays from the first frame to the last, and
+// keeps the subject's size and place, in positive words only (no vignette / never darker made the video model do exactly that).
+// The writer is asked for it; here it is made sure of, so it does not depend on the model remembering it.
+export function holdFraming(intent,model,display) {
+  const words=intent.prompt+'\n'+(intent.requirements||'');
+  if(!['image_video','first_last','text_video'].includes(intent.h3Mode)||!createH3Format().liveCameraLocked({intent:words}))return {model,display};
+  const hex=/((?:[a-z-]+ ){0,2})(#[0-9a-f]{6})\b/i.exec(model);
+  const frame=intent.h3Mode==='image_video'&&Array.isArray(intent.images);
+  if(!hex&&!frame)return {model,display};
+  const en=['The camera holds a static shot'+(frame?', and the subject keeps the size and place it has in <Picture 1>':'')+'.',hex?'The whole backdrop is one flat, evenly lit '+(hex[1].trim()||'colour')+' ('+hex[2]+', the exact colour of <Picture 1>) from the first frame to the last.':''].filter(Boolean).join(' ');
+  const zh=['镜头固定'+(frame?'，主体保持参考图中的大小和位置':'')+'。',hex?'整个背景从第一帧到最后一帧都保持同一种均匀的 '+hex[2]+'。':''].filter(Boolean).join('');
+  const putEn=text=>/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i.test(text)?text.replace(/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i,en)
+    :text.replace(/(integrated_multimodal_description:[^\n]*?)(\s*\n|$)/,(m,body,end)=>body.replace(/\s*$/,'')+' '+en+end);
+  const putZh=text=>/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/.test(text)?text.replace(/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/,zh)
+    :text.replace(/(【画面与动作】\n(?:【镜头 1】)?[^\n]*?)(\n|$)/,(m,body,end)=>body+zh+end);
+  return {model:putEn(model),display:putZh(display)};
 }

@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {holdFraming} from '../../packages/shared/src/xiaotao-video-framework-v3.mjs';
+const require=createRequire(import.meta.url);
+require('../../renderer/h3-prompt-format.js');
+const format=globalThis.NovaFlowH3PromptFormat;
+
+test('a complaint that the camera moved, or a size kept as the picture, locks the camera; a camera request does not',()=>{
+  for(const words of ['镜头推近了，猴子要和原图一样大、位置不动','画面放大了','镜头全程固定不动，不推近也不拉远','镜头动了，别动','背景纯蓝'])
+    assert.equal(format.liveCameraLocked({intent:words}),true,words);
+  for(const words of ['镜头慢慢推近猴子的脸','最后镜头拉远','来个特写'])
+    assert.equal(format.liveCameraLocked({intent:words}),false,words);
+});
+
+const model='For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\nintegrated_multimodal_description: [Shot 1] 3D CG, a monkey stands on a plain electric blue #0041FF backdrop. The camera holds a static shot. At 0.30 seconds he lifts the idol.\n\noverall_soundscape: A creak.\n\nnon_diegetic_music: A flute.';
+const display='【参考帧对齐】\n@参考图 是视频第 0.00 秒的起始画面，完整参考。\n\n【画面与动作】\n【镜头 1】3D CG，猴子站在纯蓝背景前。镜头保持固定。0.30 秒时他举起金像。\n\n【环境声音】\n一声轻响。';
+const intent=(extra={})=>({h3Mode:'image_video',prompt:'用这张图做施法动作，背景保持纯蓝',images:[{key:'first_frame'}],...extra});
+
+test('a locked image clip states the kept size and place and the backdrop colour to the last frame, in positive words',()=>{
+  const held=holdFraming(intent(),model,display);
+  assert.match(held.model,/The camera holds a static shot, and the subject keeps the size and place it has in <Picture 1>\. The whole backdrop is one flat, evenly lit electric blue \(#0041FF, the exact colour of <Picture 1>\) from the first frame to the last\./);
+  assert.match(held.display,/镜头固定，主体保持参考图中的大小和位置。整个背景从第一帧到最后一帧都保持同一种均匀的 #0041FF。0\.30 秒/);
+  assert.doesNotMatch(held.model,/\bno (?:zoom|push|vignette)|never darker/i);
+});
+
+test('a camera request keeps the writer text unchanged',()=>{
+  const held=holdFraming(intent({prompt:'镜头慢慢推近猴子的脸'}),model,display);
+  assert.equal(held.model,model);assert.equal(held.display,display);
+});
+
+test('without a camera sentence the hold is added to the end of the description and the action section',()=>{
+  const held=holdFraming(intent(),model.replace(' The camera holds a static shot.',''),display.replace('镜头保持固定。',''));
+  assert.match(held.model,/he lifts the idol\. The camera holds a static shot, and the subject keeps/);
+  assert.match(held.display,/他举起金像。镜头固定，主体保持参考图中的大小和位置。/);
+});
