@@ -469,6 +469,46 @@ test('reparentBone keeps world pose, moves branch after a later parent, meshes s
   assert.throws(() => Ops.reparentBone(wild, j.bones[1].name, Ops.branch(j, j.bones[1].name).slice(-1)[0], mats))
 })
 
+test('splitBone (Spine 拆分): pieces along the bone, nested chain keeps children, meshes and slots put', () => {
+  const base = load(wild)
+  const j = Ops.prepare(wild)
+  const src = j.bones.find((b) => b.parent && b.length > 5 && j.bones.some((c) => c.parent === b.name) && j.slots.some((s) => s.bone === b.name))
+    || j.bones.find((b) => b.parent && b.length > 5 && j.bones.some((c) => c.parent === b.name))
+  const tip = (b) => ({ x: b.worldX + b.a * b.data.length, y: b.worldY + b.c * b.data.length })
+  for (const nested of [true, false]) for (const fibonacci of [false, true]) {
+    const r = Ops.splitBone(wild, src.name, { count: 4, nested, fibonacci })
+    assert.strictEqual(r.bones.length, 3)
+    // side by side: the original bones keep their indices; nested moves the children after the chain (weights remapped, checked below)
+    if (!nested) r.json.bones.slice(0, wild.bones.length).forEach((b, i) => assert.strictEqual(b.name, j.bones[i].name))
+    r.json.bones.forEach((b, i) => assert(!b.parent || r.json.bones.findIndex((p) => p.name === b.parent) < i, `${b.name} after its parent`))
+    const sk = load(r.json)
+    const pieces = [src.name, ...r.bones].map((n) => sk.findBone(n))
+    const lens = pieces.map((b) => b.data.length)
+    assert(near(lens.reduce((a, b) => a + b, 0), src.length, 0.01), 'lengths add up')
+    if (fibonacci) assert(lens[0] > lens[lens.length - 1], 'fibonacci gets shorter')
+    else lens.forEach((l) => assert(near(l, src.length / 4, 0.01)))
+    // each piece starts where the one before ends, the last ends at the old tip
+    for (let i = 1; i < pieces.length; i++) { const t = tip(pieces[i - 1]); assert(near(pieces[i].worldX, t.x, 0.05) && near(pieces[i].worldY, t.y, 0.05), `piece ${i} joins`) }
+    const end = tip(pieces[pieces.length - 1]), old = tip(base.findBone(src.name))
+    assert(near(end.x, old.x, 0.05) && near(end.y, old.y, 0.05), 'ends at the old tip')
+    for (let i = 1; i < pieces.length; i++) assert.strictEqual(pieces[i].data.parent.name, nested ? pieces[i - 1].data.name : base.findBone(src.name).data.parent.name)
+    // every original bone stays where it was; nested: the children hang on the last piece
+    for (const b of base.bones) sameWorld(b, sk.findBone(b.data.name), `nested=${nested} ${b.data.name}`)
+    for (const c of j.bones.filter((b) => b.parent === src.name)) assert.strictEqual(r.json.bones.find((b) => b.name === c.name).parent, nested ? r.bones[2] : src.name)
+    for (const slot of sk.slots) {
+      const att = slot.getAttachment()
+      if (!(att instanceof spine.MeshAttachment)) continue
+      const os = base.findSlot(slot.data.name), n = att.worldVerticesLength
+      const v1 = new Float32Array(n), v2 = new Float32Array(n)
+      os.getAttachment().computeWorldVertices(os, 0, n, v1, 0, 2)
+      att.computeWorldVertices(slot, 0, n, v2, 0, 2)
+      for (let i = 0; i < n; i++) assert(near(v1[i], v2[i], 0.05), `${slot.data.name} v${i}`)
+    }
+  }
+  assert.throws(() => Ops.splitBone(wild, j.bones[0].name, { count: 3 }))
+  assert.throws(() => Ops.splitBone(wild, src.name, { count: 1 }))
+})
+
 test('addSlot then add image attachment', () => {
   let r = Ops.addSlot(wild, wild.bones[1].name)
   const j = Ops.prepare(wild)

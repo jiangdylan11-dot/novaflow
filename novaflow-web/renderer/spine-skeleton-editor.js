@@ -2471,6 +2471,13 @@
 
   /** Pick something; the properties under the tree follow it (Spine). */
   function select(sel, additive, opts) {
+    // 动画工具 keep working on the picked bone(s) while an animation row is clicked (user 2026-12-13:
+    // switching animations greyed them and 飘带 did nothing until the bone was picked again)
+    const prev = state.sel
+    if (sel && sel.kind === 'anim') {
+      if (prev && prev.kind === 'bone') state.animBones = { primary: prev.name, list: state.chainPick && state.chainRoots ? state.chainRoots.slice() : selectedBones() }
+      else if (!prev || prev.kind !== 'anim') state.animBones = null
+    } else state.animBones = null
     state.dopeExtra = null
     state.imgSel?.clear()
     if (state.weightEdit && state.weightEdit.binding && sel && sel.kind === 'bone' && rt.skeleton && rt.skeleton.findBone(sel.name)) {
@@ -3179,6 +3186,49 @@
     const name = nextBoneName()
     edit(`已新建骨骼 ${name}`, (j) => Ops.addBone(j, { name, parent, x: len }),
       () => { state.sel = { kind: 'bone', name }; state.multi = [name]; revealInTree(state.sel) })
+  }
+
+  // 拆分's last answers, kept for the session (Spine's dialog opens with them too)
+  const splitOpts = { count: 4, nested: false, fibonacci: false }
+
+  /**
+   * Spine's 拆分 dialog (user 2026-12-13, Dylan's screenshot): 输入拆分的骨骼数量 (slider + field),
+   * 嵌套 / 斐波纳契, 确定 / 取消. Ops.splitBone does the work as one undo step.
+   */
+  function splitBoneDialog(name) {
+    if (document.querySelector('.dialog.split')) return
+    const done = (ok) => {
+      mask.remove(); window.removeEventListener('keydown', onKey, true)
+      if (!ok) return
+      const count = Math.round(Number(field.value))
+      if (!(count >= 2 && count <= 100)) { status('拆分数量要在 2 到 100 之间', 'error'); return }
+      Object.assign(splitOpts, { count, nested: nested.checked, fibonacci: fib.checked })
+      edit((r) => `已把 ${name} 拆分成 ${r.bones.length + 1} 根骨骼${splitOpts.nested ? '（嵌套）' : ''}`, (j) => Ops.splitBone(j, name, splitOpts),
+        (r) => { state.sel = { kind: 'bone', name }; state.multi = [name, ...r.bones]; revealInTree(state.sel) })
+    }
+    // modal: Enter = 确定, Esc = 取消; typing in the field still works
+    const onKey = (e) => {
+      if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); done(e.key === 'Enter') }
+      else if (e.target !== field) { e.preventDefault(); e.stopImmediatePropagation() }
+      else e.stopPropagation()
+    }
+    const range = h('input', { type: 'range', min: 2, max: 20, step: 1, value: Math.min(20, splitOpts.count), oninput: () => { field.value = range.value } })
+    const field = h('input', { type: 'number', min: 2, max: 100, step: 1, value: splitOpts.count, oninput: () => { const v = Math.round(Number(field.value)); if (v >= 2) range.value = String(Math.min(20, v)) } })
+    const nested = h('input', { type: 'checkbox', checked: splitOpts.nested })
+    const fib = h('input', { type: 'checkbox', checked: splitOpts.fibonacci })
+    const mask = h('div', { class: 'mask', onclick: (e) => { if (e.target === mask) done(false) } },
+      h('div', { class: 'dialog ask split' },
+        h('div', { class: 'hd' }, h('b', {}, '拆分'), h('button', { class: 'xx', title: '取消', onclick: () => done(false) }, '×')),
+        h('div', { class: 'msg' },
+          h('div', {}, '输入拆分的骨骼数量：'),
+          h('div', { class: 'split-count' }, field, range),
+          h('div', { class: 'split-opts' },
+            h('label', { title: '勾选：每根新骨骼是前一根的子骨骼（一条链）；不勾：都和原骨骼同一个父级' }, nested, '嵌套'),
+            h('label', { title: '勾选：骨骼长度按斐波纳契数列依次变短；不勾：等长' }, fib, '斐波纳契'))),
+        h('div', { class: 'ft' }, btn('取消', () => done(false)), btn('确定', () => done(true), { primary: true }))))
+    document.body.append(mask)
+    window.addEventListener('keydown', onKey, true)
+    field.focus(); field.select()
   }
 
   function newSlot(boneName) {
@@ -4243,7 +4293,8 @@
     return new RegExp('^' + stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '_?\\d+$').test(key)
   }
 
-  // 换图's 工程里用这张图的都换 (user 2026-10-16): off by default, kept for the session once ticked
+  // 换图's 工程里用这张图的都换 (user 2026-10-16): off every time the picker opens (user 2026-12-13: kept on
+  // for the session, swapping one copied attachment swapped the original and every copy until a refresh)
   let swapAllUses = false
 
   /**
@@ -4290,6 +4341,7 @@
     const sk = state.json.skins.find((x) => x.name === sel.skin)
     const a = sk && sk.attachments[sel.slot] && sk.attachments[sel.slot][sel.name]
     const uses = attachmentsShowing(state.json, pictureOf(sel.name, a) || sel.name).length
+    swapAllUses = false
     openImagePicker(`给「${sel.name}」换图`, (r) => swapImage(sel, r, { all: swapAllUses && uses > 1 }), {
       toggle: { label: `工程里用这张图的都换（${uses} 处）`, title: '打开：所有皮肤、所有插槽里用同一张图的附件一起换成新图（名字跟着改）；关闭：只换这一个', get: () => swapAllUses, set: (v) => { swapAllUses = v } },
     })
@@ -12226,6 +12278,8 @@
         { label: '路径约束', icon: 'path', run: () => newPathConstraint([name]), title: '这根骨骼沿路径走（点路径）；多根请 Ctrl 选' },
       ]),
       btn('设置父级', () => setParent(name), { disabled: !parent, title: '设置父级：点了以后在画面或工程树里点一根骨骼，选中的对象挂到它下面（P）' })))
+    out.push(h('div', { class: 'btns' }, btn('拆分', () => splitBoneDialog(name), { full: true, disabled: !setup || !parent || !(b.length > 0),
+      title: !setup ? '在设置模式里拆分' : !parent ? '根骨骼不能拆分' : !(b.length > 0) ? '骨骼长度为 0，先设置长度' : '把这根骨骼沿长度拆成几根更短的骨骼（Spine 的拆分）' })))
     if (state.skin !== 'default' && parent) {
       const sk = skinOf(state.skin)
       const inSkin = !!(sk && Array.isArray(sk.bones) && sk.bones.includes(name))
@@ -16439,6 +16493,14 @@
   }
 
   const tickedOf = () => tickedLayers()
+  /** The bones picked before an animation row was clicked, while they still exist (see select). */
+  function animBones() {
+    const keep = state.sel && state.sel.kind === 'anim' && state.animBones && state.json
+    const has = (n) => state.json.bones.some((b) => b.name === n)
+    if (!keep || !has(state.animBones.primary)) return { primary: null, list: [] }
+    return { primary: state.animBones.primary, list: state.animBones.list.filter(has) }
+  }
+
   window.NovaFlowSkeletonEditorAPI = {
     agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
     agentPrepareSingleBoneRotation, agentValidateSingleBoneRotation, agentDiscardSingleBoneRotation, agentDiscardSingleBoneRotationUndo, agentCancelSingleBoneRotation, agentCommitSingleBoneRotation, agentUndoSingleBoneRotation,
@@ -16482,7 +16544,7 @@
     loadSource: (src, opts) => loadSource(src, opts),
     json: () => state.json,
     loaded: () => !!state.json,
-    selectedBone: () => (state.sel && state.sel.kind === 'bone' ? state.sel.name : null),
+    selectedBone: () => (state.sel && state.sel.kind === 'bone' ? state.sel.name : animBones().primary || null),
     /** The picked slot (a slot row, or an image's slot) with its bone; 透明度计算 works on it. */
     selectedSlot: () => {
       const sel = state.sel
@@ -16492,7 +16554,7 @@
     },
     selectBone: (name, additive) => { if (state.json && state.json.bones.some((b) => b.name === name)) select({ kind: 'bone', name }, !!additive) },
     /** The bones the user picked (Ctrl+click adds), without 自动链条's overlay: 飘带 solves one chain per root. */
-    selectedBones: () => (state.chainPick && state.chainRoots ? state.chainRoots.slice() : selectedBones()),
+    selectedBones: () => (state.chainPick && state.chainRoots ? state.chainRoots.slice() : state.sel && state.sel.kind === 'anim' ? animBones().list : selectedBones()),
     toast: (msg, kind) => status(msg, kind),
     /** 飘带's 自动链条: the picked bone's chain shows as picked with it (the pick itself stays the parent). */
     selectChain: (names) => {

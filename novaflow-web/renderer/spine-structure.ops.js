@@ -267,6 +267,71 @@
   }
 
   /**
+   * Spine's 拆分 (Split, user 2026-12-13): the bone becomes `count` shorter bones along its own
+   * length. The bone keeps its name, children, slots, weights and keys and takes the first piece;
+   * the new pieces come after it (`bone2`, `bone3`, ... appended, so weighted vertices keep their
+   * bone indices) with no keys. `nested`: each piece is a child of the one before (a chain);
+   * otherwise every piece hangs on the bone's parent, placed and turned like the bone. `fibonacci`:
+   * the pieces get shorter along the bone (5, 3, 2, 1, 1 ...); otherwise equal lengths.
+   * Nested: the bone's child bones move to the last piece, where they stay put (the chain goes on
+   * through them); its slots stay on the first piece.
+   */
+  function splitBone(input, name, opts) {
+    const json = prepare(input)
+    const o = opts || {}
+    const src = requireBone(json, name)
+    if (!src.parent) fail('根骨骼不能拆分')
+    const count = Math.round(num(o.count, 0))
+    if (!(count >= 2 && count <= 100)) fail('拆分数量要在 2 到 100 之间')
+    const length = num(src.length, 0)
+    if (!(length > 0)) fail('骨骼长度为 0，不能拆分；先设置长度')
+    let parts = new Array(count).fill(1)
+    if (o.fibonacci) { parts = [1, 1]; while (parts.length < count) parts.push(parts.at(-1) + parts.at(-2)); parts = parts.slice(0, count).reverse() }
+    const total = parts.reduce((a, b) => a + b, 0)
+    const lengths = parts.map((p) => length * p / total)
+    const r3 = (v) => Math.round(v * 1000) / 1000
+    const taken = new Set(json.bones.map((b) => b.name))
+    const made = []
+    // where a point `d` along the bone sits in its parent's space (Spine: bone x axis = rotation + shearX, scaled by scaleX)
+    const ang = (num(src.rotation, 0) + num(src.shearX, 0)) * Math.PI / 180, sx = num(src.scaleX, 1)
+    src.length = r3(lengths[0])
+    const kids = children(json, src.name)
+    let prev = src.name, along = lengths[0], lastAt = 0
+    for (let i = 1; i < count; i++) {
+      const bone = { name: uniqueName(taken, src.name) }
+      taken.add(bone.name)
+      if (o.nested) {
+        bone.parent = prev
+        bone.x = r3(lengths[i - 1])
+      } else {
+        bone.parent = src.parent
+        for (const k of ['rotation', 'scaleX', 'scaleY', 'shearX', 'shearY', 'transform']) if (src[k] !== undefined) bone[k] = src[k]
+        bone.x = r3(num(src.x, 0) + along * Math.cos(ang) * sx)
+        bone.y = r3(num(src.y, 0) + along * Math.sin(ang) * sx)
+        for (const k of ['x', 'y']) if (!bone[k]) delete bone[k]
+      }
+      bone.length = r3(lengths[i])
+      if (src.color) bone.color = src.color
+      if (src.icon) bone.icon = src.icon
+      json.bones.push(bone)
+      made.push(bone.name)
+      prev = bone.name
+      lastAt = along
+      along += lengths[i]
+    }
+    let out = json
+    if (o.nested) {
+      for (const kid of kids) {
+        out = reparentBone(out, kid, prev).json
+        const k = requireBone(out, kid)
+        k.x = r3(num(k.x, 0) - lastAt)
+        if (!k.x) delete k.x
+      }
+    }
+    return { json: tidy(out), bone: name, bones: made }
+  }
+
+  /**
    * Copy a bone (optionally with its whole branch, its slots + attachments, the
    * constraints that drive it and every animation key) next to the original.
    */
@@ -3393,7 +3458,7 @@
     // dopesheet
     keyTracks, moveKeys, scaleKeys, adjustKeys, deleteKeys, copyKeys, pasteKeys, retargetClip, setKeyCurve, keyCurve, setKeyBezier, keyBezier, nextKeyTime,
     // skins
-    createSkin, renameSkin, deleteSkin, deleteSkins, copyAttachmentToSkin, duplicateAttachment, hasDeformKeys,
+    splitBone, createSkin, renameSkin, deleteSkin, deleteSkins, copyAttachmentToSkin, duplicateAttachment, hasDeformKeys,
     createEvent, setEventProps, renameEvent, deleteEvent, keyEvent, setSkinMembership,
     // skin placeholders
     isPlaceholder, placeholderList, addPlaceholder, fillPlaceholder, clearPlaceholder, convertToPlaceholder, convertToPlaceholders, deletePlaceholder, exportable, pruneDeadKeys,
