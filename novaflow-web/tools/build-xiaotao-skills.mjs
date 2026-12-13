@@ -75,7 +75,7 @@ if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
   const output=renderSkillsModule(skills);
   if(process.argv.includes('--check')){
     let current='';try{current=await readFile(destination,'utf8');}catch{}
-    if(current!==output)throw Error('xiaotao-skills.generated.mjs 不是最新的，请运行 node tools/build-xiaotao-skills.mjs');
+    if(current.replace(/\r\n/g,'\n')!==output)throw Error('xiaotao-skills.generated.mjs 不是最新的，请运行 node tools/build-xiaotao-skills.mjs');
   }else await writeFile(destination,output);
   console.log('桃子技能 '+(process.argv.includes('--check')?'已核对':'已生成')+'：'+summary.skills+' 个技能、'+summary.rules+' 条规则，覆盖旧工具说明 '+summary.chunks+' 段');
 }

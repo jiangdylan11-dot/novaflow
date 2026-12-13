@@ -14,7 +14,7 @@ test('每一段旧工具说明都原样搬进了技能', async()=>{
 test('生成的技能模块是最新的', async()=>{
   const skills=await loadSkills();
   const current=await readFile(new URL('../packages/shared/src/xiaotao-skills.generated.mjs',import.meta.url),'utf8');
-  assert.equal(current,renderSkillsModule(skills));
+  assert.equal(current.replace(/\r\n/g,'\n'),renderSkillsModule(skills));
   assert.equal(XIAOTAO_SKILLS[0].id,'core');
 });
 
