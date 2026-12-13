@@ -45,7 +45,14 @@ const byId = new Map(XIAOTAO_SKILLS.map((skill) => [skill.id, skill]));
 const ruleById = new Map(XIAOTAO_SKILLS.flatMap((skill) => skill.rules.map((rule) => [rule.id, rule])));
 const ALL = Object.freeze(XIAOTAO_SKILLS.map((skill) => skill.id).filter((id) => id !== 'core'));
 
-export function xiaotaoSkillsFor(context, message = '') {
+// 版块还没打开时，技能标题后面提醒先打开它：规则要求先 open，再用新快照里的控件。
+// 每个技能所在的版块（open 的 surface），版块没打开时标题后面提醒先打开。
+const SKILL_SURFACES = Object.freeze({
+  'foart-image': 'drawing', 'foart-style': 'drawing', 'foart-image-edit': 'drawing', 'foart-separation': 'drawing', 'foart-ui-design': 'ui',
+  'foart-video': 'video', 'foart-video-edit': 'video', 'foart-audio': 'audio', 'foart-effects': 'effects',
+  'foart-animation-rig': 'animation', 'foart-animation-motion': 'animation', 'foart-particle': 'particle', 'foart-tools': 'tools',
+});
+function openSections(context) {
   const c = context && typeof context === 'object' ? context : {};
   const sections = new Set();
   if (['drawing', 'ui'].includes(c.art?.surface) || c.artEditor) sections.add('art');
@@ -53,6 +60,11 @@ export function xiaotaoSkillsFor(context, message = '') {
   if (c.effects?.active) sections.add('effects');
   if (c.animation || c.particle) sections.add('animation');
   if (Array.isArray(c.productionTools) && c.productionTools.length) sections.add('tools');
+  return sections;
+}
+
+export function xiaotaoSkillsFor(context, message = '') {
+  const sections = openSections(context);
   for (const [section, words] of Object.entries(SECTION_WORDS)) if (words.test(String(message || ''))) sections.add(section);
   if (!sections.size) return [...ALL];
   const picked = new Set([...ALWAYS, ...[...sections].flatMap((section) => XIAOTAO_SKILL_SECTIONS[section])]);
@@ -75,11 +87,22 @@ function ruleTexts(skill, loadedRules) {
 export function xiaotaoSkillSystemFor(context, message = '') {
   const skills = xiaotaoSkillsFor(context, message);
   const loadedRules = new Set();
-  const parts = [ruleTexts(byId.get('core'), loadedRules).join('\n')];
+  // The operation list (C10a…g) stays one block, as in the old brief: split across skills, DeepSeek wrote media ops flat
+  // ({action:"media",prompt…} instead of operation:{…}) and never opened 视频 first (live 2.0.587, "做一段5秒的视频").
+  const operationPieces = [...new Set(skills.flatMap((id) => [...byId.get(id).rules.map((rule) => rule.id), ...byId.get(id).uses]))]
+    .filter((id) => /^C10[b-z]$/.test(id)).sort().map((id) => ruleById.get(id));
+  const core = ruleTexts(byId.get('core'), loadedRules);
+  const listAt = byId.get('core').rules.filter((rule) => liveText(rule)).findIndex((rule) => rule.id === 'C10a');
+  for (const rule of operationPieces) loadedRules.add(rule.id);
+  core.splice(listAt + 1, 0, ...operationPieces.map(liveText).filter(Boolean));
+  const parts = [core.join('\n')];
+  const open = openSections(context);
   for (const id of skills) {
     const skill = byId.get(id);
     const texts = ruleTexts(skill, loadedRules);
-    if (texts.length) parts.push('【技能：' + skill.title + '】\n' + texts.join('\n'));
+    const section = Object.keys(XIAOTAO_SKILL_SECTIONS).find((key) => XIAOTAO_SKILL_SECTIONS[key].includes(id));
+    const closed = section && !open.has(section) ? '（版块还没打开：先 {action:"open",surface:"' + SKILL_SURFACES[id] + '"}，下一步再用这里的操作）' : '';
+    if (texts.length) parts.push('【技能：' + skill.title + closed + '】\n' + texts.join('\n'));
   }
   const rest = ALL.filter((id) => !skills.includes(id));
   if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description).join('\n')

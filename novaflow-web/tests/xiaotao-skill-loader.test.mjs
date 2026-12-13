@@ -81,3 +81,14 @@ test('精简后的规则用现行文字，并入的规则不再重复，原文�
   assert.doesNotMatch(system,/GPT Image 2\.5, Nano Banana/);
   assert.match(system,/any label in modelLines/);
 });
+
+test('操作清单和旧说明一样放在一起；版块没打开时提醒先打开', ()=>{
+  const {system}=xiaotaoSkillSystemFor({animation:{bones:[]}},'做一段5秒的视频：一只小猫在雪地里奔跑');
+  const list=system.slice(system.indexOf('Each operation is one of'),system.indexOf('Control IDs, resources'));
+  assert.match(list,/\{action:"media",operation:/);
+  assert.match(list,/pose_select/);
+  assert.match(system,/【技能：视频生成（版块还没打开：先 \{action:"open",surface:"video"\}/);
+  assert.match(system,/【技能：音频（版块还没打开：先 \{action:"open",surface:"audio"\}/);
+  assert.doesNotMatch(system,/【技能：动作（/);
+  assert.doesNotMatch(xiaotaoSkillSystemFor({media:{active:true}},'剪掉前两秒').system,/【技能：视频剪辑（/);
+});

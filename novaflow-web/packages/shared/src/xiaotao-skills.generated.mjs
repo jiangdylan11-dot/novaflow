@@ -487,7 +487,8 @@ export const XIAOTAO_SKILLS = Object.freeze([
   "title": "视频生成",
   "description": "H3 各模式生成视频、参考绑定。",
   "uses": [
-   "C10g"
+   "C10g",
+   "C19"
   ],
   "rules": [
    {
