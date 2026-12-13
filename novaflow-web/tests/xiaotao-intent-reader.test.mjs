@@ -100,3 +100,10 @@ test('the rule-based reading of the understanding cases: where it stood and wher
   assert.ok(now.right>=40,'rules read '+now.right+'/'+now.total);
   assert.equal(isRight({kind:'make',surface:'video',mode:'first_last',first:'new2',last:'new1'},CASES.find(item=>item.id==='pair-reversed').want),true);
 });
+
+test('one new picture for a 首尾帧 video fills both ends unless the other end is kept',()=>{
+  const files=[{kind:'image',name:'a1.png'}];
+  const placed=reading=>upload.routeTo(files,reading).place.map(item=>item.destination.id+':'+item.name).join();
+  assert.equal(placed({surface:'video',mode:'first_last',first:'new1',last:'none'}),'first_frame:a1.png,last_frame:a1.png');
+  assert.equal(placed({surface:'video',mode:'first_last',first:'new1',last:'keep'}),'first_frame:a1.png');
+});

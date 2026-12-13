@@ -340,11 +340,12 @@
   }
   // Placements from a reading of the turn (xiaotao-intent-reader.js): the brain said which of this turn's pictures
   // goes where; this only turns that into the same placement rows planRoutes makes.
+  // One picture for 首尾帧 fills both ends unless the other end is kept (live 2.0.594 left 尾帧 empty: 请先上传首帧与尾帧).
   function routeTo(files, reading) {
     const list = Array.from(files || []), place = [];
     const pick = name => {const hit = /^new([1-9])$/.exec(name || ''); return hit ? list[Number(hit[1]) - 1] || null : null;};
     if (reading?.surface === 'video') {
-      if (reading.mode === 'first_last') {const first = pick(reading.first), last = pick(reading.last); if (first) place.push(imagePlace(first, 'first_frame')); if (last) place.push(imagePlace(last, 'last_frame'));}
+      if (reading.mode === 'first_last') {const first = pick(reading.first), last = pick(reading.last) || (first && reading.last !== 'keep' && list.filter(item => item.kind === 'image').length === 1 ? first : null); if (first) place.push(imagePlace(first, 'first_frame')); if (last) place.push(imagePlace(last, 'last_frame'));}
       else if (reading.mode === 'image_video') {const first = pick(reading.first); if (first) place.push(imagePlace(first, 'image_video'));}
       else if (reading.mode === 'multi_reference') for (const file of list) place.push(carried(file, destinationById('multi_reference')));
     } else if (reading?.surface === 'image' && reading.mode === 'img2img') for (const file of list.filter(item => item.kind === 'image')) place.push(imagePlace(file, 'img2img'));

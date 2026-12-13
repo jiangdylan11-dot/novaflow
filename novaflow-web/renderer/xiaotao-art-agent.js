@@ -1926,9 +1926,13 @@
           if(root.NovaFlowAudioStudio?.isOpen?.()!==true||root.NovaFlowAudioStudio?.sub?.()!=='video')await tools.execute({action:'open',surface:'video'},{signal});
           if(videoPage()?.genType!==reading.mode){uploadApi()?.switchMode?.(root.document,reading.mode);for(let i=0;i<30&&videoPage()?.genType!==reading.mode;i++)await new Promise(done=>root.setTimeout(done,100));}
           // "首尾都用第一张": the frame already at the start is put at the end as well.
-          if(reading.mode==='first_last'&&reading.first==='keep'&&reading.last==='first'){
+          // An empty 尾帧 with a 首帧 in place is filled the same way: a 首尾帧 video cannot be submitted with one end empty
+          // (live 2.0.594: one picture went to 首帧 only, the turn stopped on 请先上传首帧与尾帧 with the planning paid).
+          const frames=reading.mode==='first_last'?(await Promise.resolve().then(()=>root.NovaFlowAiSequenceGeneration?.optimizationContext?.()).catch(()=>null))?.resources||[]:[];
+          const lastEmpty=frames.some(item=>item.key==='last_frame')&&!frames.some(item=>item.key==='last_frame'&&item.occupied);
+          if(reading.mode==='first_last'&&(reading.first==='keep'&&reading.last==='first'||lastEmpty)){
             try{
-              const frame=(await root.NovaFlowAiSequenceGeneration.optimizationContext()).resources.find(item=>item.key==='first_frame'&&item.occupied&&item.previewUrl);
+              const frame=frames.find(item=>item.key==='first_frame'&&item.occupied&&item.previewUrl);
               if(frame){const blob=await (await root.fetch(frame.previewUrl)).blob(),name=frame.fileName||'first_frame.png';
                 await host().place({destination:uploadApi().destinationById('last_frame'),file:new root.File([blob],name,{type:blob.type||'image/png'}),kind:'image',name});
                 state.messages.push({role:'status',content:'已放入首尾帧尾帧：'+name});notify();}
