@@ -62,3 +62,13 @@ test('first and last frames also keep the subject size and place',()=>{
   assert.match(held.model,/keeps the size and place it has in <Picture 1>/);
   assert.match(held.display,/主体保持参考图中的大小和位置/);
 });
+
+test('a revision whose source already holds the backdrop keeps one hold sentence; looking at the camera asks no move',()=>{
+  const twiceZh=display.replace('镜头保持固定。','镜头保持固定。整个背景从第一帧到最后一帧都保持同一种均匀的 #0041FF。');
+  const twiceEn=model.replace('The camera holds a static shot.','The camera holds a static shot. The whole backdrop is one flat, evenly lit electric blue (#0041FF, the exact colour of <Picture 1>) from the first frame to the last.');
+  const held=holdFraming(intent(),twiceEn,twiceZh);
+  assert.equal(held.display.split('整个背景从第一帧到最后一帧').length,2);
+  assert.equal(held.model.split('The whole backdrop is one flat').length,2);
+  assert.equal(format.liveCameraLocked({intent:'她开心地跟镜头打招呼，眼睛直视镜头'}),true);
+  assert.equal(format.liveCameraLocked({intent:'看镜头，然后镜头拉远'}),false);
+});

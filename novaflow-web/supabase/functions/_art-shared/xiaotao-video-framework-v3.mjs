@@ -153,5 +153,8 @@ export function holdFraming(intent,model,display) {
   // A list of what the backdrop must not do (不压暗、不变色、无暗角 / no vignette, never darker) made the video model do it: drop it.
   const calmEn=text=>text.replace(/(\b(?:backdrop|background)\b[^.\n]*?)(?:,|;| -)\s*(?:with\s+)?(?:no|never|without|not)\b[^.\n]*\./gi,'$1.');
   const calmZh=text=>text.replace(/(背景[^。\n]*?)[，,；]\s*(?:不|没有|无)(?:压暗|变暗|变色|变灰|出现|会|要)[^。\n]*。/g,'$1。');
-  return {model:calmEn(putEn(model)),display:calmZh(putZh(display))};
+  // A revision's source already carries the hold sentence and the writer copies it: keep one.
+  const oneEn=text=>hex?text.replace(/\s*The whole backdrop is one flat, evenly lit [^()]*\([^)]*\) from the first frame to the last\./g,''):text;
+  const oneZh=text=>hex?text.replace(/整个背景从第一帧到最后一帧都保持同一种均匀的[^。]*。/g,''):text;
+  return {model:calmEn(putEn(oneEn(model))),display:calmZh(putZh(oneZh(display)))};
 }
