@@ -6541,6 +6541,8 @@
       ? '<path d="M3 13 3.8 9.1 13.5 2.5 6.9 12.2Z" fill="currentColor" fill-opacity=".35" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="3.4" cy="12.6" r="1.7" fill="currentColor"/>'
       : '<circle cx="8" cy="8" r="3.6" fill="currentColor" fill-opacity=".35" stroke="currentColor" stroke-width="1.3"/>'
     const ring = role === 'ctrl' ? '<circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.2"/>' : ''
+    // a picked bone icon (属性 → 图标) shows here too, like on the stage (Dylan 2026-12-13)
+    if (b.icon && b.icon !== 'bone' && BONE_ICON_KEYS.includes(b.icon)) return h('span', { class: 'ico bico', style: `color:${col}`, 'data-bone-icon': b.icon }, boneIconCanvas(b.icon, 15, col))
     return h('span', { class: 'ico bico', style: `color:${col}`, html: `<svg viewBox="0 0 16 16">${body}${ring}</svg>` })
   }
   const num0 = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0)
@@ -9318,11 +9320,12 @@
     return b
   }
   /** A small canvas showing one bone icon (picker button and its grid). */
-  function boneIconCanvas(key, px) {
+  function boneIconCanvas(key, px, color) {
     const c = h('canvas', { width: px * 2, height: px * 2, style: `width:${px}px;height:${px}px;display:block;pointer-events:none` })
     const g = c.getContext('2d')
     g.scale(2, 2)
-    g.strokeStyle = '#d6d6d6'; g.fillStyle = 'rgba(214,214,214,.35)'; g.lineWidth = 1.4
+    // color = '#rrggbb' (the tree row's colour); the fill is it at 35 %
+    g.strokeStyle = color || '#d6d6d6'; g.fillStyle = color ? color + '59' : 'rgba(214,214,214,.35)'; g.lineWidth = 1.4
     drawBoneIcon(g, key, px / 2, px / 2, 0, px * 0.36)
     return c
   }
