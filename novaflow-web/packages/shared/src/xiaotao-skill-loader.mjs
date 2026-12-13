@@ -1,0 +1,92 @@
+// 桃子技能加载器（技能化第二步，默认不启用）：按当前打开的版块和这句话挑技能，拼出这一轮的说明和回答格式。
+// 规则全部来自 xiaotao-skills.generated.mjs（由 xiaotao-skills/*.md 生成）；这里只决定带哪几份。
+// 挑选宁多勿少：一个版块打开就带上它的全部技能；什么都判断不出来时带上全部技能。
+import {withXiaotaoFoartRole} from './xiaotao-role-policy.mjs';
+import {XIAOTAO_SKILLS} from './xiaotao-skills.generated.mjs';
+import {foartPlanResponseFormat} from './foart-tool-plan.mjs';
+
+// 每个版块包含的技能。版块和旧说明分页一一对应，保证换成技能后每一轮带的规则不少于原来。
+export const XIAOTAO_SKILL_SECTIONS = Object.freeze({
+  art: Object.freeze(['foart-image', 'foart-style', 'foart-image-edit', 'foart-separation', 'foart-ui-design']),
+  media: Object.freeze(['foart-video', 'foart-video-edit', 'foart-audio']),
+  effects: Object.freeze(['foart-effects']),
+  animation: Object.freeze(['foart-animation-rig', 'foart-animation-motion', 'foart-particle']),
+  tools: Object.freeze(['foart-tools']),
+});
+// 工程文件规则在旧说明里属于每轮都带的部分，所以每轮都带。
+const ALWAYS = Object.freeze(['foart-project']);
+// 每个技能能用的操作；常驻技能的通用操作每轮都有。回答格式只列这些操作。
+export const XIAOTAO_SKILL_ACTIONS = Object.freeze({
+  core: Object.freeze(['open', 'set_control', 'activate_control', 'assign_upload', 'draw']),
+  'foart-image': Object.freeze(['image_generate', 'image_optimize', 'use_result']),
+  'foart-style': Object.freeze(['image_generate', 'image_optimize', 'use_result']),
+  'foart-image-edit': Object.freeze(['art_action', 'art_outpaint', 'art_layer', 'art_transfer_place', 'use_result']),
+  'foart-separation': Object.freeze(['art_action', 'art_layer']),
+  'foart-ui-design': Object.freeze(['ui_layout', 'ui_select', 'ui_theme', 'image_generate', 'image_optimize', 'use_result']),
+  'foart-video': Object.freeze(['media']),
+  'foart-video-edit': Object.freeze(['media', 'frame_open', 'frame_select']),
+  'foart-audio': Object.freeze(['media']),
+  'foart-effects': Object.freeze(['effect_generate', 'effect_export']),
+  'foart-animation-rig': Object.freeze(['animation', 'pose_select']),
+  'foart-animation-motion': Object.freeze(['animation']),
+  'foart-particle': Object.freeze(['particle']),
+  'foart-tools': Object.freeze(['tool']),
+  'foart-project': Object.freeze(['psd', 'spine_open', 'art_action']),
+});
+// 和旧分页同一组词：这句话点名了哪个版块，就带上那个版块的技能。
+const SECTION_WORDS = Object.freeze({
+  art: /美工|生图|画|图片|图像|插画|海报|头像|拆图|扩图|抠图|放大|局部|万物迁移|UI|界面|主题|换皮|PSD|图层|蒙版|遮罩/i,
+  media: /视频|音频|音乐|音效|配乐|配音|剪辑|时间轴|轨道|片段|帧编辑|淡入|淡出|变速|混音|H3/i,
+  effects: /特效/,
+  animation: /动画|骨骼|骨架|蒙皮|权重|网格|插槽|皮肤|约束|关键帧|待机|呼吸|动作|粒子|Spine|\.skel|atlas/i,
+  tools: /压缩|格式转换|转成?\s*(?:PNG|JPG|WEBP|MP4|WEBM)|去黑|图集|查看器|工具/i,
+});
+const byId = new Map(XIAOTAO_SKILLS.map((skill) => [skill.id, skill]));
+const ruleById = new Map(XIAOTAO_SKILLS.flatMap((skill) => skill.rules.map((rule) => [rule.id, rule])));
+const ALL = Object.freeze(XIAOTAO_SKILLS.map((skill) => skill.id).filter((id) => id !== 'core'));
+
+export function xiaotaoSkillsFor(context, message = '') {
+  const c = context && typeof context === 'object' ? context : {};
+  const sections = new Set();
+  if (['drawing', 'ui'].includes(c.art?.surface) || c.artEditor) sections.add('art');
+  if (c.media?.active || c.frameEditor) sections.add('media');
+  if (c.effects?.active) sections.add('effects');
+  if (c.animation || c.particle) sections.add('animation');
+  if (Array.isArray(c.productionTools) && c.productionTools.length) sections.add('tools');
+  for (const [section, words] of Object.entries(SECTION_WORDS)) if (words.test(String(message || ''))) sections.add(section);
+  if (!sections.size) return [...ALL];
+  const picked = new Set([...ALWAYS, ...[...sections].flatMap((section) => XIAOTAO_SKILL_SECTIONS[section])]);
+  return ALL.filter((id) => picked.has(id));
+}
+
+function ruleTexts(skill, loadedRules) {
+  const out = [];
+  for (const rule of skill.rules) if (!loadedRules.has(rule.id)) { loadedRules.add(rule.id); out.push(rule.text); }
+  for (const id of skill.uses) if (!loadedRules.has(id)) { loadedRules.add(id); out.push(ruleById.get(id).text); }
+  return out;
+}
+
+// 这一轮的系统说明：身份 + 常驻规则 + 选中的技能 + 没带上的技能目录。
+export function xiaotaoSkillSystemFor(context, message = '') {
+  const skills = xiaotaoSkillsFor(context, message);
+  const loadedRules = new Set();
+  const parts = [ruleTexts(byId.get('core'), loadedRules).join('\n')];
+  for (const id of skills) {
+    const skill = byId.get(id);
+    const texts = ruleTexts(skill, loadedRules);
+    if (texts.length) parts.push('【技能：' + skill.title + '】\n' + texts.join('\n'));
+  }
+  const rest = ALL.filter((id) => !skills.includes(id));
+  if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description).join('\n')
+    + '\n要用这些技能，先用一个 open 操作打开它所在的版块；它的规则会在下一步带上。');
+  return { system: withXiaotaoFoartRole(parts.join('\n\n')), skills: ['core', ...skills], rules: [...loadedRules] };
+}
+
+// 回答格式只列选中技能能用的操作；其余字段、校验和旧格式完全一致。
+export function xiaotaoSkillResponseFormat(context, message = '', options = {}) {
+  const format = foartPlanResponseFormat(context, options);
+  const allowed = new Set(['core', ...xiaotaoSkillsFor(context, message)].flatMap((id) => XIAOTAO_SKILL_ACTIONS[id] || []));
+  const items = format.schema.properties.operations.items;
+  const anyOf = items.anyOf.filter((schema) => allowed.has(schema.properties?.action?.const));
+  return { ...format, schema: { ...format.schema, properties: { ...format.schema.properties, operations: { ...format.schema.properties.operations, items: { ...items, anyOf } } } } };
+}

@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {xiaotaoSkillsFor,xiaotaoSkillSystemFor,xiaotaoSkillResponseFormat,XIAOTAO_SKILL_ACTIONS} from '../packages/shared/src/xiaotao-skill-loader.mjs';
+import {FOART_TOOL_CHUNKS,foartToolPages,foartPlanResponseFormat} from '../packages/shared/src/foart-tool-plan.mjs';
+import {XIAOTAO_SKILLS} from '../packages/shared/src/xiaotao-skills.generated.mjs';
+
+const CASES=[
+  ['空白页面，没说版块',{},'你好'],
+  ['美工生图',{art:{surface:'drawing'}},'画一只猫'],
+  ['美工编辑器',{art:{surface:'drawing'},artEditor:{layers:[]}},'把背景扩大'],
+  ['UI',{art:{surface:'ui'}},'换成赛博朋克主题'],
+  ['视频',{media:{active:true}},'剪掉前两秒'],
+  ['帧编辑',{frameEditor:{frames:10}},'改第三帧'],
+  ['特效',{effects:{active:true}},'加一圈火焰'],
+  ['动画',{animation:{bones:[]}},'做个待机'],
+  ['粒子',{particle:{}},'粒子寿命长一点'],
+  ['工具',{productionTools:[{id:'png'}]},'压缩这张图'],
+  ['空白页面点名视频',{},'帮我做个视频'],
+  ['美工里说动画',{art:{surface:'drawing'}},'把这张图做成动画'],
+  ['工程文件',{uploads:[{id:'u1',summary:'PSD'}]},'这个 PSD 里有什么'],
+];
+const chunkOf=id=>Number(/^C(\d+)/.exec(id)[1]);
+
+test('每种情况下，技能方式带的规则不少于旧分页方式', ()=>{
+  for(const [name,context,message] of CASES){
+    const pages=foartToolPages(context,message);
+    const oldChunks=new Set(FOART_TOOL_CHUNKS.map(([tag],i)=>tag==='core'||pages.includes(tag)?i+1:0).filter(Boolean));
+    const loaded=new Set(xiaotaoSkillSystemFor(context,message).rules.map(chunkOf));
+    const missing=[...oldChunks].filter(n=>!loaded.has(n));
+    assert.deepEqual(missing,[],name+' 少了旧说明 '+missing.map(n=>'C'+n).join(','));
+  }
+});
+
+test('判断不出版块时带上全部技能、全部规则、全部操作', ()=>{
+  const all=xiaotaoSkillSystemFor({},'你好');
+  assert.equal(all.skills.length,XIAOTAO_SKILLS.length);
+  assert.equal(new Set(all.rules.map(chunkOf)).size,FOART_TOOL_CHUNKS.length);
+  assert.deepEqual(xiaotaoSkillResponseFormat({},'你好'),foartPlanResponseFormat({}));
+});
+
+test('打开一个版块时只带这个版块的技能，其余只列目录', ()=>{
+  const {system,skills}=xiaotaoSkillSystemFor({effects:{active:true}},'加一圈火焰');
+  assert.deepEqual(skills,['core','foart-effects','foart-project']);
+  assert.match(system,/其他技能（本轮没带规则）/);
+  assert.match(system,/骨骼架设：/);
+  assert.doesNotMatch(system,/create_slot/);
+});
+
+test('回答格式只列选中技能的操作', ()=>{
+  const format=xiaotaoSkillResponseFormat({productionTools:[{id:'png'}]},'压缩');
+  const actions=new Set(format.schema.properties.operations.items.anyOf.map(s=>s.properties.action.const));
+  for(const a of XIAOTAO_SKILL_ACTIONS.core)assert.ok(actions.has(a),a);
+  assert.ok(actions.has('tool'));
+  assert.ok(!actions.has('animation')&&!actions.has('media')&&!actions.has('image_generate'));
+});
+
+test('每个技能都写明了能用的操作', ()=>{
+  for(const s of XIAOTAO_SKILLS)assert.ok(XIAOTAO_SKILL_ACTIONS[s.id],s.id);
+  assert.deepEqual(xiaotaoSkillsFor({animation:{}},'做个待机'),['foart-animation-motion','foart-animation-rig','foart-particle','foart-project']);
+});
