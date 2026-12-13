@@ -121,6 +121,10 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
   if(/波浪|浪花|海浪|水浪|起伏的水|水面|水流|流水|\bwaves?\b/i.test(intent.prompt+'\n'+(intent.requirements||''))&&/波浪|浪|起伏|流动|流淌|荡漾|翻滚|涌|\bwaves?\b|ripple|swell|surf/i.test(intent.prompt+'\n'+(intent.requirements||''))&&
     (!/\bwaves?\b|ripple|swell|crest|trough|surf|\bcurrent\b|\bflow/i.test(model)||/\b(?:still|static|flat|calm|motionless|unmoving|placid)\b[^.]{0,30}\b(?:water|surface|sea|lake|pond|cream|juice)\b/i.test(model)))
     invalidBecause('用户要求的水面动态没有写进去：水面要从头到尾持续翻滚起伏，写出波浪方向，船和漂浮物随浪起伏，不能写成静止或平坦的水面');
+  // Live 2.0.591: a revision whose source had lost its sound sections came back with 背景音乐 无 though nobody asked for silence.
+  if(!/安静|静音|无声|没声音|不要声音|无音乐|没有音乐|不要音乐|去掉音乐|无配乐|不要配乐|去掉配乐|不要背景音乐|去掉背景音乐|\bsilen|no music/i.test(intent.prompt+'\n'+(intent.requirements||''))&&
+    /^\s*non_diegetic_music\s*:\s*(?:N\/A|none|无)?\s*$/im.test(model))
+    invalidBecause('背景音乐被写成了无：用户没有要求安静，要按画面写合适的背景音乐（乐器、速度、节奏随动作起伏）');
   const held=holdFraming(intent,model,display);
   return {displayPrompt:held.display,modelPrompt:restoreChineseTerms(held.model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
 }
@@ -142,5 +146,8 @@ export function holdFraming(intent,model,display) {
     :text.replace(/(integrated_multimodal_description:[^\n]*?)(\s*\n|$)/,(m,body,end)=>body.replace(/\s*$/,'')+' '+en+end);
   const putZh=text=>/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/.test(text)?text.replace(/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/,zh)
     :text.replace(/(【画面与动作】\n(?:【镜头 1】)?[^\n]*?)(\n|$)/,(m,body,end)=>body+zh+end);
-  return {model:putEn(model),display:putZh(display)};
+  // A list of what the backdrop must not do (不压暗、不变色、无暗角 / no vignette, never darker) made the video model do it: drop it.
+  const calmEn=text=>text.replace(/(\b(?:backdrop|background)\b[^.\n]*?)(?:,|;| -)\s*(?:with\s+)?(?:no|never|without|not)\b[^.\n]*\./gi,'$1.');
+  const calmZh=text=>text.replace(/(背景[^。\n]*?)[，,；]\s*(?:不|没有|无)(?:压暗|变暗|变色|变灰|出现|会|要)[^。\n]*。/g,'$1。');
+  return {model:calmEn(putEn(model)),display:calmZh(putZh(display))};
 }

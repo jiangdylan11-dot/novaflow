@@ -34,3 +34,18 @@ test('without a camera sentence the hold is added to the end of the description 
   assert.match(held.model,/he lifts the idol\. The camera holds a static shot, and the subject keeps/);
   assert.match(held.display,/他举起金像。镜头固定，主体保持参考图中的大小和位置。/);
 });
+
+test('a revision of a finished prompt keeps the camera locked: its 【镜头 1】 marker and 全景镜头框住 ask no move',()=>{
+  assert.equal(format.liveCameraLocked({intent:'【镜头 1】3D CG，全景镜头框住一只猴子。镜头固定。\n背景变暗了，其他不变'}),true);
+  assert.equal(format.liveCameraLocked({intent:'【镜头 1】猴子。\n【镜头 2】切到近景'}),false);
+});
+
+test('a list of what the backdrop must not do is dropped from both texts',()=>{
+  const held=holdFraming(intent({prompt:'【镜头 1】全景镜头框住猴子',requirements:'背景变暗了，其他不变'}),
+    model.replace('#0041FF backdrop.','#0041FF backdrop. The backdrop stays bright, with no vignette and never darker.'),
+    display.replace('镜头保持固定。','镜头保持固定。整个背景保持纯蓝，不压暗、不变色、不出现渐变或暗角。'));
+  assert.doesNotMatch(held.model,/no vignette|never darker/);
+  assert.doesNotMatch(held.display,/不压暗|暗角/);
+  assert.match(held.model,/The backdrop stays bright\./);
+  assert.match(held.display,/整个背景保持纯蓝。/);
+});

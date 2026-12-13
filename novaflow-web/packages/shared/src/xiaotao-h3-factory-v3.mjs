@@ -781,8 +781,9 @@ const baseResultSchema = {type:'object', additionalProperties:false, properties:
 // the face named with each and the follow-through. The camera is locked only when the words ask for no camera move, cut or
 // transition (运镜, 切镜, 转场, push in...); with such a request the camera, cuts and shots stay as asked.
 // A complaint that the camera moved (镜头推近了, 画面放大了) or a size/place kept as the picture (和原图一样大, 位置不动) asks for a still camera too.
+// A revision sends the last prompt back as its source: its 【镜头 1】 marker and a framing such as 全景镜头框住 describe the shot, they ask no move.
 const LIVELY_ONE_ACTION_SECONDS = 3;
-const STILL_CAMERA_WORDS = /镜头(?:全程|始终|一直|要)?(?:保持)?(?:固定|不动|锁定|静止)|(?:镜头|画面)?(?:又|还|一直|老是|总是)?(?:推近|推进|拉近|拉远|放大|缩小|变近|变远|晃动?|乱动|动|移动)了|推得太近|(?:和|跟|与)原图一样大|大小(?:不变|一样|保持不变)|位置不(?:动|变)|固定(?:镜头|机位)|(?:不要?|无|没有|别)(?:任何)?(?:运镜|推拉|推近|推镜|拉远|移动镜头|镜头运动)|\b(?:static|locked(?:-off)?|fixed|still) (?:shot|camera)\b|\bcamera (?:is |stays |remains |holds )?(?:locked|static|still|fixed)\b|\bno camera (?:move|movement|motion)s?\b|\b(?:no|without) (?:push[- ]?in|zoom|pan)\b/gi;
+const STILL_CAMERA_WORDS = /【镜头 ?1】|(?:全景|中景|近景|远景|全身|特写)镜头框住|镜头(?:全程|始终|一直|要)?(?:保持)?(?:固定|不动|锁定|静止)|(?:镜头|画面)?(?:又|还|一直|老是|总是)?(?:推近|推进|拉近|拉远|放大|缩小|变近|变远|晃动?|乱动|动|移动)了|推得太近|(?:和|跟|与)原图一样大|大小(?:不变|一样|保持不变)|位置不(?:动|变)|固定(?:镜头|机位)|(?:不要?|无|没有|别)(?:任何)?(?:运镜|推拉|推近|推镜|拉远|移动镜头|镜头运动)|\b(?:static|locked(?:-off)?|fixed|still) (?:shot|camera)\b|\bcamera (?:is |stays |remains |holds )?(?:locked|static|still|fixed)\b|\bno camera (?:move|movement|motion)s?\b|\b(?:no|without) (?:push[- ]?in|zoom|pan)\b/gi;
 const CAMERA_WORDS = /运镜|转场|切镜|分镜|镜头|推近|推进|拉近|拉远|拉开|摇镜|摇摄|跟拍|环绕|航拍|俯拍|仰拍|变焦|特写|近景|远景|全景|切到|切换到|切成|\bcamera\b|\bcuts? to\b|\btransition|\bpush(?:es)?[- ]?in\b|\bpull(?:s)?[- ]?(?:out|back)\b|\bzoom|\bpans?\b|\btilts?\b|\bdolly|\btrucks?\b|\borbit|\btracking shot|\bclose-up|\[Shot [2-9]/i;
 function liveShortClip(options = {}) {
   const mode = baseModeName(options.mode) || (isReferenceMode({mode:options.mode}) ? 'reference' : '');
