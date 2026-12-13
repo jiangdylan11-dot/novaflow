@@ -1962,8 +1962,8 @@
   // neither tickets nor project snapshots are written to browser storage.
   const foartOperationSessions = new WeakMap();
   // Staged candidate only: a separate release gate must explicitly enable it.
-  // 桃子技能化对比测试：只有本机 localStorage foart.xiaotaoSkillRules=1 时请求才带测试标记，服务器改用技能方式拼说明。
-  function skillRulesTest() { try { return root.localStorage?.getItem('foart.xiaotaoSkillRules') === '1'; } catch { return false; } }
+  // 桃子技能版规则（Dylan 2026-12-13 定为正式版）：默认带标记，服务器按技能拼说明；本机 localStorage foart.xiaotaoSkillRules=0 可退回旧长规则做对比。
+  function skillRulesTest() { try { return root.localStorage?.getItem('foart.xiaotaoSkillRules') !== '0'; } catch { return true; } }
   function foartOperationCopy(value) {
     const json=JSON.stringify(value);
     if(typeof json!=='string'||json.length>60000||/data:(?:image|audio|video)\//i.test(json))throw Error('操作上下文无效或含未开放的媒体');
