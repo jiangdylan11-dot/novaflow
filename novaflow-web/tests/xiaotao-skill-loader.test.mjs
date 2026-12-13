@@ -19,13 +19,14 @@ const CASES=[
   ['美工里说动画',{art:{surface:'drawing'}},'把这张图做成动画'],
   ['工程文件',{uploads:[{id:'u1',summary:'PSD'}]},'这个 PSD 里有什么'],
 ];
-const chunkOf=id=>Number(/^C(\d+)/.exec(id)[1]);
+// Rules written after the move into skills (V1…) belong to no old chunk.
+const chunkOf=id=>/^C(\d+)/.test(id)?Number(/^C(\d+)/.exec(id)[1]):0;
 
 test('每种情况下，技能方式带的规则不少于旧分页方式', ()=>{
   for(const [name,context,message] of CASES){
     const pages=foartToolPages(context,message);
     const oldChunks=new Set(FOART_TOOL_CHUNKS.map(([tag],i)=>tag==='core'||pages.includes(tag)?i+1:0).filter(Boolean));
-    const loaded=new Set(xiaotaoSkillSystemFor(context,message).rules.map(chunkOf));
+    const loaded=new Set(xiaotaoSkillSystemFor(context,message).rules.map(chunkOf).filter(Boolean));
     const missing=[...oldChunks].filter(n=>!loaded.has(n));
     assert.deepEqual(missing,[],name+' 少了旧说明 '+missing.map(n=>'C'+n).join(','));
   }
@@ -34,7 +35,7 @@ test('每种情况下，技能方式带的规则不少于旧分页方式', ()=>{
 test('判断不出版块时带上全部技能、全部规则、全部操作', ()=>{
   const all=xiaotaoSkillSystemFor({},'你好');
   assert.equal(all.skills.length,XIAOTAO_SKILLS.length);
-  assert.equal(new Set(all.rules.map(chunkOf)).size,FOART_TOOL_CHUNKS.length);
+  assert.equal(new Set(all.rules.map(chunkOf).filter(Boolean)).size,FOART_TOOL_CHUNKS.length);
   assert.deepEqual(xiaotaoSkillResponseFormat({},'你好'),foartPlanResponseFormat({}));
 });
 

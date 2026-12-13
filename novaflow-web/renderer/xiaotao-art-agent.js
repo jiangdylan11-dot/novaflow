@@ -1875,8 +1875,11 @@
               // went out as "一只猴子站在画面中央").
               // Measured live (2.0.370, DeepSeek, 首尾帧): 4 of 7 drafts were sent back by the checks, so two tries left one
               // request in five on the blind brief. Four tries, each told why the last was sent back, then the text-only one.
-              const tries=[{source:bindMaterials(brief),images:includeReferenceImages},{source:bindMaterials(message),images:includeReferenceImages},
-                {source:bindMaterials(brief),images:includeReferenceImages},{source:bindMaterials(message),images:includeReferenceImages},
+              // A revision's brief is the finished prompt with the change in it: a retry from the bare sentence (动作再大一点) would
+              // write a new video from nothing (live 2.0.595: the idol, the light and the music were gone). It stays on the brief.
+              const alone=/【画面与动作】/.test(brief)?brief:message;
+              const tries=[{source:bindMaterials(brief),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
+                {source:bindMaterials(brief),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 ...(includeReferenceImages&&pictureFacts?[{source:bindMaterials(brief),images:false}]:[])];
               for(const attempt of tries){
                 if(signal.aborted)break;
