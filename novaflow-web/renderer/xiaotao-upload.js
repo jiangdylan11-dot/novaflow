@@ -324,8 +324,9 @@
       else if (imageDecision === 'pair') place.push(imagePlace(file, pairIndex++ === 0 ? 'first_frame' : 'last_frame'));
       else {
         place.push(imagePlace(file, decision));
-        // "把首帧换成这张" changes that one frame; only a picture given with no slot named fills both ends of a loop.
-        if ((task.loop||requestedDecision==='first_last_pair') && decision === 'first_frame' && images.length === 1 && (!imageHits.includes('first_frame') || /循环|loop/i.test(text))) place.push(imagePlace(file, 'last_frame'));
+        // "把首帧换成这张" changes that one frame. A picture given with no slot named fills both ends of a loop, and of a new 首尾帧 clip
+        // (live 2.0.595: the new picture opened the clip and the last task's monkey stayed at the end).
+        if ((task.loop||requestedDecision==='first_last_pair'||requestedDecision==='first_last_unspecified'||!imageHits.length&&!task.revision) && decision === 'first_frame' && images.length === 1 && (!imageHits.includes('first_frame') || /循环|loop/i.test(text))) place.push(imagePlace(file, 'last_frame'));
       }
     }
     // A message's pictures replace the 图生图 references, whether or not it says "作为参考": they belong

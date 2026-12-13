@@ -592,3 +592,11 @@ await test('two pictures never share the single 图生视频 slot, and a missed 
 });
 console.log(`${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
+
+await test('one new picture for a new 首尾帧 clip fills both ends; naming 首帧 changes only that end', () => {
+  const env = load();
+  const image = {kind:'image', name:'girl.jpg'};
+  const ids = text => env.api.planRoutes(text, [image]).place.map(item => item.destination.id).join();
+  assert.equal(ids('用这张图做一个2秒的首尾帧视频，她开心地跟镜头打招呼'), 'first_frame,last_frame');
+  assert.equal(ids('这张做首尾帧的首帧'), 'first_frame');
+});
