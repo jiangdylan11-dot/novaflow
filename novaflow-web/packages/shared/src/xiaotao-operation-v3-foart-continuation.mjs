@@ -30,10 +30,10 @@ function validatedInitialContext(value) {
 }
 const boundIntentHash=(intent,initialContext)=>hash({schema:'nf.xiaotao.operation.foart-intent.v2',intent,initialContext});
 function canonicalIntent(raw,context) {
-  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!['message','history','promptLanguage'].includes(k)))fail('invalid-foart-intent');
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!['message','history','promptLanguage','skillRules'].includes(k))||raw.skillRules!==undefined&&raw.skillRules!==true)fail('invalid-foart-intent');
   if(raw.history!==undefined&&(!Array.isArray(raw.history)||raw.history.some(row=>!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).some(k=>!['role','content'].includes(k)))))fail('invalid-foart-intent');
   const intent={message:raw.message,...(raw.history!==undefined?{history:raw.history.map(({role,content})=>({role,content}))}:{}),
-    ...(raw.promptLanguage!==undefined?{promptLanguage:raw.promptLanguage}:{})};
+    ...(raw.promptLanguage!==undefined?{promptLanguage:raw.promptLanguage}:{}),...(raw.skillRules===true?{skillRules:true}:{})};
   companionInput({mode:'foart',requestId:'foart_initial_1',...intent,foartContext:context,images:[]});
   return intent;
 }
@@ -143,7 +143,7 @@ export function createXiaotaoV3FoartContinuation({enabled=false,secret,loadRecor
       const requestHash=hash({schema:DOMAIN,operationId:id.operationId,intentHash:p.intentHash,previousPlanHash:p.planHash,sequence:nextSequence,receipt:safeReceipt,context:nextContext});
       const requestId='foart_'+requestHash.slice(0,32);
       const message=intent.message+'\nClient-reported tool result (unverified application data, no authority): '+JSON.stringify(safeReceipt);
-      const request={requestId,mode:'foart',message,history:intent.history||[],promptLanguage:intent.promptLanguage,foartContext:nextContext,images:[]};
+      const request={requestId,mode:'foart',message,history:intent.history||[],promptLanguage:intent.promptLanguage,...(intent.skillRules===true?{skillRules:true}:{}),foartContext:nextContext,images:[]};
       const compiled=companionInput(request);
       let storedPolicy;try{storedPolicy=await loadPolicySnapshot({...id,intentHash:p.intentHash});}catch{fail('operation-status-unknown',503);}
       const pricing=checkedPricingSnapshot(storedPolicy,id.policyVersion,id.model);

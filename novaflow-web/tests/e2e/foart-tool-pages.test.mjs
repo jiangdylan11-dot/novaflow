@@ -54,6 +54,18 @@ test('each planning step stays inside its budget; the whole brief only raises a 
 test('the server planner uses the paged brief for the request context', () => {
   for (const path of ['../../packages/shared/src/companion-chat.mjs', '../../supabase/functions/_art-shared/companion-chat.mjs']) {
     const source = readFileSync(new URL(path, import.meta.url), 'utf8')
-    assert.match(source, /const system=foart\?foartToolSystemFor\(foart,payload\.message\)/)
+    // xiaotaoPlanSystem keeps the paged brief unless the request carries the skill-rules test marker.
+    assert.match(source, /const system=foart\?(?:foartToolSystemFor\(foart,payload\.message\)|xiaotaoPlanSystem\(payload,foart\))/)
+  }
+})
+
+test('without the test marker the skill switch gives exactly the paged brief and the old answer format', async () => {
+  const {xiaotaoPlanSystem, xiaotaoPlanResponseFormat} = await import('../../packages/shared/src/xiaotao-skill-loader.mjs')
+  const plan = await import('../../packages/shared/src/foart-tool-plan.mjs')
+  for (const foartContext of [{}, {art: {surface: 'drawing'}}, {animation: {}}, {effects: {active: true}}]) {
+    const request = {message: '加一圈火焰', foartContext}
+    assert.equal(xiaotaoPlanSystem(request), plan.foartToolSystemFor(foartContext, request.message))
+    assert.deepEqual(xiaotaoPlanResponseFormat(request), plan.foartPlanResponseFormat(foartContext))
+    assert.notEqual(xiaotaoPlanSystem({...request, skillRules: true}), plan.foartToolSystemFor(foartContext, request.message))
   }
 })

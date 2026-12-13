@@ -58,3 +58,15 @@ test('每个技能都写明了能用的操作', ()=>{
   for(const s of XIAOTAO_SKILLS)assert.ok(XIAOTAO_SKILL_ACTIONS[s.id],s.id);
   assert.deepEqual(xiaotaoSkillsFor({animation:{}},'做个待机'),['foart-animation-motion','foart-animation-rig','foart-particle','foart-project']);
 });
+
+test('测试标记随操作意图一路带到每一步，别的值一律拒绝', async()=>{
+  const {canonicalizeXiaotaoV3FoartIntent}=await import('../packages/shared/src/xiaotao-operation-v3-foart-continuation.mjs');
+  const {FOART_TOOL_SCHEMA}=await import('../packages/shared/src/foart-tool-plan.mjs');
+  const context={schema:FOART_TOOL_SCHEMA,controls:[]};
+  const bound=canonicalizeXiaotaoV3FoartIntent({message:'压缩这张图',skillRules:true},context);
+  assert.equal(bound.intent.skillRules,true);
+  assert.match(bound.compiled.systemText,/其他技能（本轮没带规则）|【技能：/);
+  const plain=canonicalizeXiaotaoV3FoartIntent({message:'压缩这张图'},context);
+  assert.notEqual(plain.intentHash,bound.intentHash);
+  assert.throws(()=>canonicalizeXiaotaoV3FoartIntent({message:'压缩这张图',skillRules:false},context));
+});

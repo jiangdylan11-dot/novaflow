@@ -3,7 +3,7 @@
 // 挑选宁多勿少：一个版块打开就带上它的全部技能；什么都判断不出来时带上全部技能。
 import {withXiaotaoFoartRole} from './xiaotao-role-policy.mjs';
 import {XIAOTAO_SKILLS} from './xiaotao-skills.generated.mjs';
-import {foartPlanResponseFormat} from './foart-tool-plan.mjs';
+import {foartPlanResponseFormat,foartToolSystemFor} from './foart-tool-plan.mjs';
 
 // 每个版块包含的技能。版块和旧说明分页一一对应，保证换成技能后每一轮带的规则不少于原来。
 export const XIAOTAO_SKILL_SECTIONS = Object.freeze({
@@ -89,4 +89,13 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   const items = format.schema.properties.operations.items;
   const anyOf = items.anyOf.filter((schema) => allowed.has(schema.properties?.action?.const));
   return { ...format, schema: { ...format.schema, properties: { ...format.schema.properties, operations: { ...format.schema.properties.operations, items: { ...items, anyOf } } } } };
+}
+
+// 开关：只有请求自己带了 skillRules:true（测试标记）才用技能方式，其余请求和原来完全一样。
+// 测试标记不授予任何权限，只换说明的拼法；计费、校验、执行都不变。
+export function xiaotaoPlanSystem(request, context = request?.foartContext) {
+  return request?.skillRules === true ? xiaotaoSkillSystemFor(context, request.message).system : foartToolSystemFor(context, request?.message);
+}
+export function xiaotaoPlanResponseFormat(request, options = {}) {
+  return request?.skillRules === true ? xiaotaoSkillResponseFormat(request.foartContext, request.message, options) : foartPlanResponseFormat(request?.foartContext, options);
 }

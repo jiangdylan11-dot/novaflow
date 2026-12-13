@@ -1962,6 +1962,8 @@
   // neither tickets nor project snapshots are written to browser storage.
   const foartOperationSessions = new WeakMap();
   // Staged candidate only: a separate release gate must explicitly enable it.
+  // 桃子技能化对比测试：只有本机 localStorage foart.xiaotaoSkillRules=1 时请求才带测试标记，服务器改用技能方式拼说明。
+  function skillRulesTest() { try { return root.localStorage?.getItem('foart.xiaotaoSkillRules') === '1'; } catch { return false; } }
   function foartOperationCopy(value) {
     const json=JSON.stringify(value);
     if(typeof json!=='string'||json.length>60000||/data:(?:image|audio|video)\//i.test(json))throw Error('操作上下文无效或含未开放的媒体');
@@ -2057,7 +2059,7 @@
         (payload.promptLanguage!==undefined&&typeof payload.promptLanguage!=='string')||typeof root.crypto?.randomUUID!=='function')throw Error('操作参数无效');
       const initialContext=foartOperationCopy(payload.foartContext);
       if(initialContext?.schema!=='nf.foart.tool-plan.v1'||!Array.isArray(initialContext.controls))throw Error('操作上下文无效');
-      const originalIntent=foartOperationCopy({message:payload.message,history:payload.history,...(payload.promptLanguage!==undefined?{promptLanguage:payload.promptLanguage}:{})});
+      const originalIntent=foartOperationCopy({message:payload.message,history:payload.history,...(payload.promptLanguage!==undefined?{promptLanguage:payload.promptLanguage}:{}),...(skillRulesTest()?{skillRules:true}:{})});
       request=foartOperationRequest(payload.requestId,payload.signal,guard);
       const policy=await companionPricing();
       if(!guard()||request.controller.signal.aborted)throw Object.assign(Error('登录会话已变化，未提交操作。'),{code:'assistant-selection-changed'});
