@@ -1832,6 +1832,20 @@
           if(!brief)return op;
           try{
             if(['generate_video','optimize_video_prompt'].includes(action)){
+              // A 首尾帧 video with only 首帧 filled cannot be written for or submitted (live 2.0.595: the picture went to 首帧 by the
+              // page's own routing, the draft was written blind and the submit stopped on 请先上传首帧与尾帧): the end repeats the start.
+              if(!videoDraft&&root.NovaFlowAiSequenceGeneration?.capture?.()?.genType==='first_last'){
+                try{
+                  const frames=(await root.NovaFlowAiSequenceGeneration.optimizationContext())?.resources||[];
+                  const frame=frames.find(item=>item.key==='first_frame'&&item.occupied&&item.previewUrl);
+                  if(frame&&!frames.some(item=>item.key==='last_frame'&&item.occupied)){
+                    const blob=await (await root.fetch(frame.previewUrl)).blob(),name=frame.fileName||'first_frame.png';
+                    await host().place({destination:uploadApi().destinationById('last_frame'),file:new root.File([blob],name,{type:blob.type||'image/png'}),kind:'image',name});
+                    for(let i=0;i<50;i++){const now=(await root.NovaFlowAiSequenceGeneration.optimizationContext())?.resources||[];if(now.some(item=>item.key==='last_frame'&&item.occupied))break;await new Promise(done=>root.setTimeout(done,100));}
+                    state.messages.push({role:'status',content:'已放入首尾帧尾帧：'+name});notify();
+                  }
+                }catch(error){root.console?.warn?.('[Foart tools] empty end frame not filled:',String(error?.message||error));}
+              }
               if(videoDraft)return {...op,operation:{...op.operation,prompt:videoDraft}};
               // "好的，开始生成" changes nothing: the finished draft on the page goes out as it is.
               const h3=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow,page=root.NovaFlowAiSequenceGeneration?.capture?.();
