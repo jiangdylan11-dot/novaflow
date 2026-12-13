@@ -70,3 +70,14 @@ test('测试标记随操作意图一路带到每一步，别的值一律拒绝',
   assert.notEqual(plain.intentHash,bound.intentHash);
   assert.throws(()=>canonicalizeXiaotaoV3FoartIntent({message:'压缩这张图',skillRules:false},context));
 });
+
+test('精简后的规则用现行文字，并入的规则不再重复，原文只留着核对', ()=>{
+  const {system}=xiaotaoSkillSystemFor({},'你好');
+  const rules=XIAOTAO_SKILLS.flatMap(s=>s.rules);
+  for(const r of rules.filter(r=>r.current!==undefined)){
+    assert.ok(!system.includes(r.text),r.id+' 原文不该再出现');
+    if(r.current)assert.ok(system.includes(r.current),r.id+' 现行文字没带上');
+  }
+  assert.doesNotMatch(system,/GPT Image 2\.5, Nano Banana/);
+  assert.match(system,/any label in modelLines/);
+});

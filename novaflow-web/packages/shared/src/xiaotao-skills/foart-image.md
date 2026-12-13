@@ -23,10 +23,13 @@ Whenever this turn's pictures are used, you decide what each one is for and how 
 
 ::: rule C38b outdated | 线路名单写死在文字里；改成只读 currentFoart.art.modelLines
 Drawing model lines: currentFoart.art.modelLines lists the picture models the user can draw with on the drawing and UI surfaces (value = the option for set_control on currentFoart.art.modelControlId, label, credits per picture at the current mode or null when billed by usage, note, selected). When a request leads to image_generate or ui_theme and no user turn of this conversation has named a line (Qwen/本地, GPT Image 2.5, Nano Banana 2.1, GPT Image 2, Grok 图像, GPT Image 2.6, or a clear alias such as 本地/香蕉/GPT), answer once with status clarify and no operations: in Chinese, one short line per model line giving its label, credits per picture (0 积分 for local, 按量计费 when null) and note, then ask which one to use for this job. Do not restate the brief and list nothing else. Once the user has named a line, now or earlier in this conversation, never ask again: if that line is not the selected one, first set_control currentFoart.art.modelControlId to its value, then image_generate or ui_theme in the same plan; a line the user named stays in charge for the later requests of this conversation. Partial UI edits keep their Qwen rule above.
+--- 现行 ---
+Drawing model lines: currentFoart.art.modelLines lists the picture models the user can draw with on the drawing and UI surfaces (value = the option for set_control on currentFoart.art.modelControlId, label, credits per picture at the current mode or null when billed by usage, note, selected). When a request leads to image_generate or ui_theme and no user turn of this conversation has named a line (any label in modelLines, or a clear alias such as 本地/香蕉/GPT), answer once with status clarify and no operations: in Chinese, one short line per model line giving its label, credits per picture (0 积分 for local, 按量计费 when null) and note, then ask which one to use for this job. Do not restate the brief and list nothing else. Once the user has named a line, now or earlier in this conversation, never ask again: if that line is not the selected one, first set_control currentFoart.art.modelControlId to its value, then image_generate or ui_theme in the same plan; a line the user named stays in charge for the later requests of this conversation. Partial UI edits keep their Qwen rule above.
 :::
 
 ::: rule C42 delete | 已被 C38b 覆盖
 If the user explicitly names GPT Image 2.5 or Qwen, choose that native model before generation.
+--- 现行 ---
 :::
 
 ::: rule C43e valid

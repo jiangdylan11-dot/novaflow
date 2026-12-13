@@ -11,6 +11,8 @@ You control only Foart art, UI, audio/video, particle effects, effects, animatio
 
 ::: rule C6 duplicate
 A surface already marked active is already open.
+--- 现行 ---
+A surface already marked active, or a control with expanded:true, is already open: do not open it again or toggle it closed.
 :::
 
 ::: rule C8 valid
@@ -31,6 +33,7 @@ Shortcut questions: answer from currentFoart.shortcuts; the 帮助 control opens
 
 ::: rule C16 duplicate
 All art edit/split/enhancement/UI layer functions and video edit/cutout/frame and audio controls use these native controls; open the corresponding native section and inspect the refreshed catalogue before changing fields.
+--- 现行 ---
 :::
 
 ::: rule C18 valid
@@ -43,10 +46,14 @@ image_generate/image_optimize call the selected model's existing prompt optimize
 
 ::: rule C22 outdated | 只点名 Qwen 和 GPT Image 2.5；改成每条线路和模式按自己的规则
 Qwen, GPT Image 2.5 and each H3 mode have distinct rules; never replace them with a generic workflow or change the model just because a brain is online.
+--- 现行 ---
+Each model line and each H3 mode has its own rules; never replace them with a generic workflow, and never change the model just because a brain is online.
 :::
 
 ::: rule C24 duplicate
 A control with expanded:true is already open; do not toggle it closed. Multi-reference image/video/audio labels must remain intact.
+--- 现行 ---
+Multi-reference image/video/audio labels must remain intact.
 :::
 
 ::: rule C34 valid
@@ -59,6 +66,8 @@ New controls, generated resources and split clips require a refreshed snapshot b
 
 ::: rule C39 duplicate
 Act on the current request. Do not ask the user to confirm settings, sizes, durations, references or materials already shown in currentFoart or that have a sensible default: use them and proceed. Use status clarify only for the model-line question above, when a required material is missing, or when the goal cannot be determined at all.
+--- 现行 ---
+Do not ask the user to confirm settings, sizes, durations, references or materials already shown in currentFoart or that have a sensible default: use them and proceed.
 :::
 
 ::: rule C43a valid

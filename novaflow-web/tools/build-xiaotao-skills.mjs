@@ -25,7 +25,12 @@ export function parseSkill(name,source){
   while((match=pattern.exec(body))){
     const [, id,status,note,ruleText]=match;
     if(!SKILL_RULE_STATUSES.includes(status))throw Error(name+': 规则 '+id+' 的类别 '+status+' 不认识');
-    rules.push(Object.freeze({id,status,...(note?{note}:{}),text:ruleText}));
+    // 精简：原文保留在上面（核对用），「--- 现行 ---」下面是桃子实际读到的文字；空的表示已并入别的规则或删除。
+    const [text,current]=ruleText.split(/\n--- 现行 ---(?:\n|$)/);
+    if(current===undefined&&['duplicate','outdated','delete'].includes(status))throw Error(name+': 规则 '+id+' 标成 '+status+'，需要写「--- 现行 ---」');
+    if(status==='outdated'&&!current?.trim())throw Error(name+': 规则 '+id+' 过时要写改后的文字');
+    if(current?.trim()&&squash(current)===squash(text))throw Error(name+': 规则 '+id+' 现行文字和原文一样');
+    rules.push(Object.freeze({id,status,...(note?{note}:{}),text,...(current===undefined?{}:{current:current.trim()})}));
     consumed=consumed.replace(match[0],'');
   }
   if(consumed.trim())throw Error(name+': 有不在 ::: rule 块里的文字：'+consumed.trim().slice(0,80));
@@ -59,7 +64,8 @@ export function checkSkills(skills,chunks=FOART_TOOL_CHUNKS){
   });
   const extra=[...owner.keys()].filter(id=>/^C\d+[a-z]?$/.test(id)&&!seen.has(id));
   if(extra.length)throw Error('多出来的旧编号：'+extra.join(', '));
-  return {skills:skills.length,rules:owner.size,chunks:chunks.length};
+  const rules=[...owner.values()].map(o=>o.rule);
+  return {skills:skills.length,rules:owner.size,chunks:chunks.length,changed:rules.filter(r=>r.current).length,removed:rules.filter(r=>r.current==='').length};
 }
 
 export function renderSkillsModule(skills){
@@ -77,5 +83,5 @@ if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
     let current='';try{current=await readFile(destination,'utf8');}catch{}
     if(current.replace(/\r\n/g,'\n')!==output)throw Error('xiaotao-skills.generated.mjs 不是最新的，请运行 node tools/build-xiaotao-skills.mjs');
   }else await writeFile(destination,output);
-  console.log('桃子技能 '+(process.argv.includes('--check')?'已核对':'已生成')+'：'+summary.skills+' 个技能、'+summary.rules+' 条规则，覆盖旧工具说明 '+summary.chunks+' 段');
+  console.log('桃子技能 '+(process.argv.includes('--check')?'已核对':'已生成')+'：'+summary.skills+' 个技能、'+summary.rules+' 条规则（改写 '+summary.changed+'、删除或并入 '+summary.removed+'），覆盖旧工具说明 '+summary.chunks+' 段');
 }

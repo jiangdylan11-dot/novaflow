@@ -59,10 +59,15 @@ export function xiaotaoSkillsFor(context, message = '') {
   return ALL.filter((id) => picked.has(id));
 }
 
+// 规则有「现行」文字就用现行文字；现行为空表示已并入同一技能里的别的规则，不再重复写。
+const liveText = (rule) => (rule.current === undefined ? rule.text : rule.current);
 function ruleTexts(skill, loadedRules) {
   const out = [];
-  for (const rule of skill.rules) if (!loadedRules.has(rule.id)) { loadedRules.add(rule.id); out.push(rule.text); }
-  for (const id of skill.uses) if (!loadedRules.has(id)) { loadedRules.add(id); out.push(ruleById.get(id).text); }
+  for (const rule of [...skill.rules, ...skill.uses.map((id) => ruleById.get(id))]) {
+    if (loadedRules.has(rule.id)) continue;
+    loadedRules.add(rule.id);
+    if (liveText(rule)) out.push(liveText(rule));
+  }
   return out;
 }
 

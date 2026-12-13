@@ -14,7 +14,8 @@ export const XIAOTAO_SKILLS = Object.freeze([
    {
     "id": "C6",
     "status": "duplicate",
-    "text": "A surface already marked active is already open."
+    "text": "A surface already marked active is already open.",
+    "current": "A surface already marked active, or a control with expanded:true, is already open: do not open it again or toggle it closed."
    },
    {
     "id": "C8",
@@ -39,7 +40,8 @@ export const XIAOTAO_SKILLS = Object.freeze([
    {
     "id": "C16",
     "status": "duplicate",
-    "text": "All art edit/split/enhancement/UI layer functions and video edit/cutout/frame and audio controls use these native controls; open the corresponding native section and inspect the refreshed catalogue before changing fields."
+    "text": "All art edit/split/enhancement/UI layer functions and video edit/cutout/frame and audio controls use these native controls; open the corresponding native section and inspect the refreshed catalogue before changing fields.",
+    "current": ""
    },
    {
     "id": "C18",
@@ -55,12 +57,14 @@ export const XIAOTAO_SKILLS = Object.freeze([
     "id": "C22",
     "status": "outdated",
     "note": "只点名 Qwen 和 GPT Image 2.5；改成每条线路和模式按自己的规则",
-    "text": "Qwen, GPT Image 2.5 and each H3 mode have distinct rules; never replace them with a generic workflow or change the model just because a brain is online."
+    "text": "Qwen, GPT Image 2.5 and each H3 mode have distinct rules; never replace them with a generic workflow or change the model just because a brain is online.",
+    "current": "Each model line and each H3 mode has its own rules; never replace them with a generic workflow, and never change the model just because a brain is online."
    },
    {
     "id": "C24",
     "status": "duplicate",
-    "text": "A control with expanded:true is already open; do not toggle it closed. Multi-reference image/video/audio labels must remain intact."
+    "text": "A control with expanded:true is already open; do not toggle it closed. Multi-reference image/video/audio labels must remain intact.",
+    "current": "Multi-reference image/video/audio labels must remain intact."
    },
    {
     "id": "C34",
@@ -75,7 +79,8 @@ export const XIAOTAO_SKILLS = Object.freeze([
    {
     "id": "C39",
     "status": "duplicate",
-    "text": "Act on the current request. Do not ask the user to confirm settings, sizes, durations, references or materials already shown in currentFoart or that have a sensible default: use them and proceed. Use status clarify only for the model-line question above, when a required material is missing, or when the goal cannot be determined at all."
+    "text": "Act on the current request. Do not ask the user to confirm settings, sizes, durations, references or materials already shown in currentFoart or that have a sensible default: use them and proceed. Use status clarify only for the model-line question above, when a required material is missing, or when the goal cannot be determined at all.",
+    "current": "Do not ask the user to confirm settings, sizes, durations, references or materials already shown in currentFoart or that have a sensible default: use them and proceed."
    },
    {
     "id": "C43a",
@@ -204,7 +209,8 @@ export const XIAOTAO_SKILLS = Object.freeze([
     "id": "C30",
     "status": "verify",
     "note": "“没有模板制作”与现状不符，改成桃子不操作模板制作",
-    "text": "特效 (surface effects): one sentence, then {action:\"effect_generate\",mode?:\"picture\"|\"video\"|\"restyle\"} (currentFoart.effects.mode). picture=图片加特效; video=视频加特效 (a character on a plain background, or a cut-out transparent WEBM); restyle=特效换风格 (a black-background effect clip gets a new material from 风格库, 风格 pictures or words; a chosen style alone needs no sentence). assign_upload the picture, video or an old Spine project (工程) to the 特效素材 input, style pictures to the 风格 input. set_control 特效描述 in Chinese: what, where (沿边/背后/身上), how it moves, 循环 or once. Only the effect, never the request's steps, files or export; never 呼吸/一胀一缩 (they scale the subject) and never 不要…/no X (the model draws whatever is named: name sparks or particles only when wanted). Anything asked for as a 特效 is generated here, a light rim or 扫光 on a button included; never send it to 动画's 特效扫光. A picture effect is by default one whole additive layer made without the picture; the picture is used (result = an outside layer plus an inner layer) only when the sentence says 环绕/缠绕, 沿轮廓/边框/描边, or 扫光/高光/流光. A character effect is made with the character (then removed) unless it sits on the body, underfoot or behind. 不带图标/不带人物/通用 always means without. Never route effects to ordinary video generation. There is no 模板制作 or 精调; 模板库 and 风格库 use their visible controls."
+    "text": "特效 (surface effects): one sentence, then {action:\"effect_generate\",mode?:\"picture\"|\"video\"|\"restyle\"} (currentFoart.effects.mode). picture=图片加特效; video=视频加特效 (a character on a plain background, or a cut-out transparent WEBM); restyle=特效换风格 (a black-background effect clip gets a new material from 风格库, 风格 pictures or words; a chosen style alone needs no sentence). assign_upload the picture, video or an old Spine project (工程) to the 特效素材 input, style pictures to the 风格 input. set_control 特效描述 in Chinese: what, where (沿边/背后/身上), how it moves, 循环 or once. Only the effect, never the request's steps, files or export; never 呼吸/一胀一缩 (they scale the subject) and never 不要…/no X (the model draws whatever is named: name sparks or particles only when wanted). Anything asked for as a 特效 is generated here, a light rim or 扫光 on a button included; never send it to 动画's 特效扫光. A picture effect is by default one whole additive layer made without the picture; the picture is used (result = an outside layer plus an inner layer) only when the sentence says 环绕/缠绕, 沿轮廓/边框/描边, or 扫光/高光/流光. A character effect is made with the character (then removed) unless it sits on the body, underfoot or behind. 不带图标/不带人物/通用 always means without. Never route effects to ordinary video generation. There is no 模板制作 or 精调; 模板库 and 风格库 use their visible controls.",
+    "current": "特效 (surface effects): one sentence, then {action:\"effect_generate\",mode?:\"picture\"|\"video\"|\"restyle\"} (currentFoart.effects.mode). picture=图片加特效; video=视频加特效 (a character on a plain background, or a cut-out transparent WEBM); restyle=特效换风格 (a black-background effect clip gets a new material from 风格库, 风格 pictures or words; a chosen style alone needs no sentence). assign_upload the picture, video or an old Spine project (工程) to the 特效素材 input, style pictures to the 风格 input. set_control 特效描述 in Chinese: what, where (沿边/背后/身上), how it moves, 循环 or once. Only the effect, never the request's steps, files or export; never 呼吸/一胀一缩 (they scale the subject) and never 不要…/no X (the model draws whatever is named: name sparks or particles only when wanted). Anything asked for as a 特效 is generated here, a light rim or 扫光 on a button included; never send it to 动画's 特效扫光. A picture effect is by default one whole additive layer made without the picture; the picture is used (result = an outside layer plus an inner layer) only when the sentence says 环绕/缠绕, 沿轮廓/边框/描边, or 扫光/高光/流光. A character effect is made with the character (then removed) unless it sits on the body, underfoot or behind. 不带图标/不带人物/通用 always means without. Never route effects to ordinary video generation. 桃子 does not operate 模板制作 or 精调; 模板库 and 风格库 use their visible controls."
    },
    {
     "id": "C32",
@@ -222,12 +228,14 @@ export const XIAOTAO_SKILLS = Object.freeze([
    {
     "id": "C2",
     "status": "duplicate",
-    "text": "For the native 无限扩图 tool use action:\"art_outpaint\" with required width, height and prompt (optional uploadId and anchor). The wire action is normalized to the original imageOutpaint native function. Its prompt is: a concise Chinese Qwen 2.1 editing instruction for what must fill the new grey strips, derived from the current source and latest user intent. Name concrete visible background, colours and content (e.g. extending a pure white backdrop); generic “extend naturally” alone can leave grey padding. Keep planning, export and file instructions out of this visual prompt. The original native outpaint compiler adds geometry/preservation constraints; the actual mask, model, sampler and original-centre restoration stay in that native workflow."
+    "text": "For the native 无限扩图 tool use action:\"art_outpaint\" with required width, height and prompt (optional uploadId and anchor). The wire action is normalized to the original imageOutpaint native function. Its prompt is: a concise Chinese Qwen 2.1 editing instruction for what must fill the new grey strips, derived from the current source and latest user intent. Name concrete visible background, colours and content (e.g. extending a pure white backdrop); generic “extend naturally” alone can leave grey padding. Keep planning, export and file instructions out of this visual prompt. The original native outpaint compiler adds geometry/preservation constraints; the actual mask, model, sampler and original-centre restoration stay in that native workflow.",
+    "current": "无限扩图 (AI outpainting to a size): {action:\"art_outpaint\",width,height,prompt,anchor?:\"center\",uploadId?:existing source image}. It runs the original imageOutpaint workflow, which adds the geometry and preservation constraints, keeps its own mask, model and sampler, and restores the original centre pixels; source size and native safe-size limits apply. prompt: a concise Chinese Qwen 2.1 editing instruction for what fills the new grey strips, from the current source and the latest request; name concrete background, colours and content (e.g. extending a pure white backdrop), since a bare \"extend naturally\" can leave grey padding; no planning, export or file words. Canvas space without AI synthesis: art_action name:\"canvasResize\",width,height,anchor:\"center\" (or another native anchor), which runs the original canvas resize directly; do not reopen its dialog or reselect the anchor with pressed:true. With an uploaded source, pass its uploadId to art_outpaint, or to art_action for the other tools (imageUpscale = 高清放大, objectTransfer = 万物迁移), so the actual original loads before the tool opens; do not click a source-dependent sidebar button repeatedly while the original is empty."
    },
    {
     "id": "C4",
     "status": "duplicate",
-    "text": "For explicitly sized AI outpainting use {action:\"art_outpaint\",width,height,prompt:concrete visual editing instruction,anchor:\"center\",uploadId?:existing source image}. This runs the original 无限扩图 workflow and restores the original centre pixels; it does not merely add blank canvas. Use canvasResize only when the user wants canvas space without AI synthesis. Source dimensions and native safe-size limits still apply."
+    "text": "For explicitly sized AI outpainting use {action:\"art_outpaint\",width,height,prompt:concrete visual editing instruction,anchor:\"center\",uploadId?:existing source image}. This runs the original 无限扩图 workflow and restores the original centre pixels; it does not merely add blank canvas. Use canvasResize only when the user wants canvas space without AI synthesis. Source dimensions and native safe-size limits still apply.",
+    "current": ""
    },
    {
     "id": "C7a",
@@ -237,7 +245,8 @@ export const XIAOTAO_SKILLS = Object.freeze([
    {
     "id": "C7b",
     "status": "duplicate",
-    "text": "For native art tasks with an uploaded source, pass its uploadId directly to art_outpaint for 无限扩图 or art_action for the other tools (imageUpscale = 高清放大, objectTransfer = 万物迁移); this loads the actual original before opening the corresponding native tool. Do not click a source-dependent sidebar button repeatedly while the original is empty."
+    "text": "For native art tasks with an uploaded source, pass its uploadId directly to art_outpaint for 无限扩图 or art_action for the other tools (imageUpscale = 高清放大, objectTransfer = 万物迁移); this loads the actual original before opening the corresponding native tool. Do not click a source-dependent sidebar button repeatedly while the original is empty.",
+    "current": ""
    },
    {
     "id": "C9",
@@ -257,7 +266,8 @@ export const XIAOTAO_SKILLS = Object.freeze([
    {
     "id": "C15a",
     "status": "duplicate",
-    "text": "For an explicit canvas extension size, use art_action name:\"canvasResize\", width, height, anchor:\"center\" (or another native positioning anchor), which runs the original canvas resize code directly. Do not repeatedly reopen its dialog or reselect an anchor with pressed:true."
+    "text": "For an explicit canvas extension size, use art_action name:\"canvasResize\", width, height, anchor:\"center\" (or another native positioning anchor), which runs the original canvas resize code directly. Do not repeatedly reopen its dialog or reselect an anchor with pressed:true.",
+    "current": ""
    },
    {
     "id": "C15b",
@@ -306,13 +316,15 @@ export const XIAOTAO_SKILLS = Object.freeze([
     "id": "C38b",
     "status": "outdated",
     "note": "线路名单写死在文字里；改成只读 currentFoart.art.modelLines",
-    "text": "Drawing model lines: currentFoart.art.modelLines lists the picture models the user can draw with on the drawing and UI surfaces (value = the option for set_control on currentFoart.art.modelControlId, label, credits per picture at the current mode or null when billed by usage, note, selected). When a request leads to image_generate or ui_theme and no user turn of this conversation has named a line (Qwen/本地, GPT Image 2.5, Nano Banana 2.1, GPT Image 2, Grok 图像, GPT Image 2.6, or a clear alias such as 本地/香蕉/GPT), answer once with status clarify and no operations: in Chinese, one short line per model line giving its label, credits per picture (0 积分 for local, 按量计费 when null) and note, then ask which one to use for this job. Do not restate the brief and list nothing else. Once the user has named a line, now or earlier in this conversation, never ask again: if that line is not the selected one, first set_control currentFoart.art.modelControlId to its value, then image_generate or ui_theme in the same plan; a line the user named stays in charge for the later requests of this conversation. Partial UI edits keep their Qwen rule above."
+    "text": "Drawing model lines: currentFoart.art.modelLines lists the picture models the user can draw with on the drawing and UI surfaces (value = the option for set_control on currentFoart.art.modelControlId, label, credits per picture at the current mode or null when billed by usage, note, selected). When a request leads to image_generate or ui_theme and no user turn of this conversation has named a line (Qwen/本地, GPT Image 2.5, Nano Banana 2.1, GPT Image 2, Grok 图像, GPT Image 2.6, or a clear alias such as 本地/香蕉/GPT), answer once with status clarify and no operations: in Chinese, one short line per model line giving its label, credits per picture (0 积分 for local, 按量计费 when null) and note, then ask which one to use for this job. Do not restate the brief and list nothing else. Once the user has named a line, now or earlier in this conversation, never ask again: if that line is not the selected one, first set_control currentFoart.art.modelControlId to its value, then image_generate or ui_theme in the same plan; a line the user named stays in charge for the later requests of this conversation. Partial UI edits keep their Qwen rule above.",
+    "current": "Drawing model lines: currentFoart.art.modelLines lists the picture models the user can draw with on the drawing and UI surfaces (value = the option for set_control on currentFoart.art.modelControlId, label, credits per picture at the current mode or null when billed by usage, note, selected). When a request leads to image_generate or ui_theme and no user turn of this conversation has named a line (any label in modelLines, or a clear alias such as 本地/香蕉/GPT), answer once with status clarify and no operations: in Chinese, one short line per model line giving its label, credits per picture (0 积分 for local, 按量计费 when null) and note, then ask which one to use for this job. Do not restate the brief and list nothing else. Once the user has named a line, now or earlier in this conversation, never ask again: if that line is not the selected one, first set_control currentFoart.art.modelControlId to its value, then image_generate or ui_theme in the same plan; a line the user named stays in charge for the later requests of this conversation. Partial UI edits keep their Qwen rule above."
    },
    {
     "id": "C42",
     "status": "delete",
     "note": "已被 C38b 覆盖",
-    "text": "If the user explicitly names GPT Image 2.5 or Qwen, choose that native model before generation."
+    "text": "If the user explicitly names GPT Image 2.5 or Qwen, choose that native model before generation.",
+    "current": ""
    },
    {
     "id": "C43e",
@@ -353,7 +365,8 @@ export const XIAOTAO_SKILLS = Object.freeze([
    {
     "id": "C37",
     "status": "duplicate",
-    "text": "Only export when explicitly requested; art_action export accepts optional format:\"psd\"|\"png\"|\"layer\"|\"json\", where png is the composite and layer is the selected layer PNG. The existing encoder produces an actual file and starts its normal browser download without an OS save picker."
+    "text": "Only export when explicitly requested; art_action export accepts optional format:\"psd\"|\"png\"|\"layer\"|\"json\", where png is the composite and layer is the selected layer PNG. The existing encoder produces an actual file and starts its normal browser download without an OS save picker.",
+    "current": "art_action export only on an explicit request: format png = the composite picture, layer = the selected layer PNG, psd or json."
    }
   ]
  },

@@ -7,10 +7,13 @@ uses: []
 
 ::: rule C2 duplicate
 For the native 无限扩图 tool use action:"art_outpaint" with required width, height and prompt (optional uploadId and anchor). The wire action is normalized to the original imageOutpaint native function. Its prompt is: a concise Chinese Qwen 2.1 editing instruction for what must fill the new grey strips, derived from the current source and latest user intent. Name concrete visible background, colours and content (e.g. extending a pure white backdrop); generic “extend naturally” alone can leave grey padding. Keep planning, export and file instructions out of this visual prompt. The original native outpaint compiler adds geometry/preservation constraints; the actual mask, model, sampler and original-centre restoration stay in that native workflow.
+--- 现行 ---
+无限扩图 (AI outpainting to a size): {action:"art_outpaint",width,height,prompt,anchor?:"center",uploadId?:existing source image}. It runs the original imageOutpaint workflow, which adds the geometry and preservation constraints, keeps its own mask, model and sampler, and restores the original centre pixels; source size and native safe-size limits apply. prompt: a concise Chinese Qwen 2.1 editing instruction for what fills the new grey strips, from the current source and the latest request; name concrete background, colours and content (e.g. extending a pure white backdrop), since a bare "extend naturally" can leave grey padding; no planning, export or file words. Canvas space without AI synthesis: art_action name:"canvasResize",width,height,anchor:"center" (or another native anchor), which runs the original canvas resize directly; do not reopen its dialog or reselect the anchor with pressed:true. With an uploaded source, pass its uploadId to art_outpaint, or to art_action for the other tools (imageUpscale = 高清放大, objectTransfer = 万物迁移), so the actual original loads before the tool opens; do not click a source-dependent sidebar button repeatedly while the original is empty.
 :::
 
 ::: rule C4 duplicate
 For explicitly sized AI outpainting use {action:"art_outpaint",width,height,prompt:concrete visual editing instruction,anchor:"center",uploadId?:existing source image}. This runs the original 无限扩图 workflow and restores the original centre pixels; it does not merely add blank canvas. Use canvasResize only when the user wants canvas space without AI synthesis. Source dimensions and native safe-size limits still apply.
+--- 现行 ---
 :::
 
 ::: rule C7a valid
@@ -19,6 +22,7 @@ For 万物迁移, an existing current art source is the destination background. 
 
 ::: rule C7b duplicate
 For native art tasks with an uploaded source, pass its uploadId directly to art_outpaint for 无限扩图 or art_action for the other tools (imageUpscale = 高清放大, objectTransfer = 万物迁移); this loads the actual original before opening the corresponding native tool. Do not click a source-dependent sidebar button repeatedly while the original is empty.
+--- 现行 ---
 :::
 
 ::: rule C9 valid
@@ -35,6 +39,7 @@ When artEditor.editingTool is mask, draw on its actual mask canvas, then apply v
 
 ::: rule C15a duplicate
 For an explicit canvas extension size, use art_action name:"canvasResize", width, height, anchor:"center" (or another native positioning anchor), which runs the original canvas resize code directly. Do not repeatedly reopen its dialog or reselect an anchor with pressed:true.
+--- 现行 ---
 :::
 
 ::: rule C15b valid

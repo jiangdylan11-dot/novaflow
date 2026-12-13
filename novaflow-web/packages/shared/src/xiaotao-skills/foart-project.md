@@ -11,4 +11,6 @@ Project files in currentFoart.uploads carry a summary (PSD: groups and layers as
 
 ::: rule C37 duplicate
 Only export when explicitly requested; art_action export accepts optional format:"psd"|"png"|"layer"|"json", where png is the composite and layer is the selected layer PNG. The existing encoder produces an actual file and starts its normal browser download without an OS save picker.
+--- 现行 ---
+art_action export only on an explicit request: format png = the composite picture, layer = the selected layer PNG, psd or json.
 :::
