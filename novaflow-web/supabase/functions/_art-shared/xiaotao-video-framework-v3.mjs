@@ -121,8 +121,9 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
   if(/波浪|浪花|海浪|水浪|起伏的水|水面|水流|流水|\bwaves?\b/i.test(intent.prompt+'\n'+(intent.requirements||''))&&/波浪|浪|起伏|流动|流淌|荡漾|翻滚|涌|\bwaves?\b|ripple|swell|surf/i.test(intent.prompt+'\n'+(intent.requirements||''))&&
     (!/\bwaves?\b|ripple|swell|crest|trough|surf|\bcurrent\b|\bflow/i.test(model)||/\b(?:still|static|flat|calm|motionless|unmoving|placid)\b[^.]{0,30}\b(?:water|surface|sea|lake|pond|cream|juice)\b/i.test(model)))
     invalidBecause('用户要求的水面动态没有写进去：水面要从头到尾持续翻滚起伏，写出波浪方向，船和漂浮物随浪起伏，不能写成静止或平坦的水面');
-  // Live 2.0.591: a revision whose source had lost its sound sections came back with 背景音乐 无 though nobody asked for silence.
-  if(!/安静|静音|无声|没声音|不要声音|无音乐|没有音乐|不要音乐|去掉音乐|无配乐|不要配乐|去掉配乐|不要背景音乐|去掉背景音乐|\bsilen|no music/i.test(intent.prompt+'\n'+(intent.requirements||''))&&
+  // Live 2.0.591: a revision of a prompt that had music came back with 背景音乐 无 though nobody asked for silence.
+  const hadMusic=/【背景音乐】\s*\n?\s*(?!无|N\/A)[^\s【]/.test(intent.prompt||'')||/non_diegetic_music\s*:\s*(?!N\/A|none|无)\S/i.test(intent.prompt||'');
+  if(hadMusic&&!/安静|静音|无声|没声音|不要声音|无音乐|没有音乐|不要音乐|去掉音乐|无配乐|不要配乐|去掉配乐|不要背景音乐|去掉背景音乐|\bsilen|no music/i.test(intent.prompt+'\n'+(intent.requirements||''))&&
     /^\s*non_diegetic_music\s*:\s*(?:N\/A|none|无)?\s*$/im.test(model))
     invalidBecause('背景音乐被写成了无：用户没有要求安静，要按画面写合适的背景音乐（乐器、速度、节奏随动作起伏）');
   const held=holdFraming(intent,model,display);
