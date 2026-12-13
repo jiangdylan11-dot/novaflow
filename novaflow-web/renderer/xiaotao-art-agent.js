@@ -1126,7 +1126,7 @@
         if(first&&first.ok!==true&&first.providerSubmitted!==true){await new Promise(done=>root.setTimeout(done,1500));currentId=root.crypto.randomUUID();return Promise.resolve(chat({...requestBody(),requestId:currentId})).catch(()=>null);}
         return first;};
       const requestBody=()=>({requestId:id,provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'en',
-        message:reader.buildQuestion({message,history:state.history||[],page,last,pictureCount:pictures.length,asked,facts:[memoryApi()?.summaryText?.()||'',chargeFacts().replace(/^\s+/,'')].filter(Boolean).join('\n')}),history:[],artContext:{},readingOnly:true,
+        message:reader.buildQuestion({message,history:state.history||[],page,last,pictureCount:pictures.length,asked,facts:[memoryApi()?.summaryText?.()||'',chargeFacts().replace(/^\s+/,''),toolFacts().replace(/^\s+/,'')].filter(Boolean).join('\n')}),history:[],artContext:{},readingOnly:true,
         images:pictures.map((item,index)=>({dataUrl:thumbs[index],role:'attachment',source:index+1,name:item.name})),uploads:[],
         ...(pictures.length?{imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true}:{})});
       let currentId=id;const call=ask();

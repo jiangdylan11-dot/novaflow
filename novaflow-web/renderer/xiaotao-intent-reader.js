@@ -48,7 +48,7 @@
       '【页面】' + describePage(page),
       '【上一个任务】' + describeLast(last),
       talk ? '【之前的对话】\n' + talk : '【之前的对话】无',
-      ...(facts ? ['【桃子知道的事实，回答时用得上才用】' + String(facts).slice(0, 1200)] : []),
+      ...(facts ? ['【桃子知道的事实，回答时用得上才用】' + String(facts).slice(0, 2400)] : []),
       '【这一句带的图片】' + (pictureCount ? pictureCount + ' 张，按顺序是 图1' + (pictureCount > 1 ? ' 到 图' + pictureCount : '') + '，你能直接看到它们。' : '没有带图片。'),
       asked ? '【用户原来的要求】' + clip(asked.original, 1000) + '\n【桃子刚才问】' + clip(asked.question, 200) + '\n【用户的回答】' + clip(message, 600)
         : '【用户这一句】' + clip(message, 1200),
