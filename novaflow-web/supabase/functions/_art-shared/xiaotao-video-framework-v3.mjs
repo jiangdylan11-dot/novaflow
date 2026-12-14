@@ -133,7 +133,9 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
     /^\s*non_diegetic_music\s*:\s*(?:N\/A|none|无)?\s*$/im.test(model))
     invalidBecause('背景音乐被写成了无：用户没有要求安静，要按画面写合适的背景音乐（乐器、速度、节奏随动作起伏）');
   // Live 2.0.602: 「右边的划船」 came back as hugging the candy cane and rocking; an action the user names is in the draft.
-  const asked=(/【画面与动作】|integrated_multimodal_description/.test(intent.prompt||'')?'':intent.prompt||'')+'\n'+(intent.requirements||'');
+  // Live 2.0.605: these two checks sent back all four drafts and the raw brief went out (camera moved, brows drawn). They ask
+  // once: a retry, which carries 上一稿被退回的原因, is not held to them, so a written draft always comes back.
+  const asked=/上一稿被退回的原因/.test(intent.prompt||'')?'':(/【画面与动作】|integrated_multimodal_description/.test(intent.prompt||'')?'':intent.prompt||'')+'\n'+(intent.requirements||'');
   const lost=(asked.match(/划船|划桨|划水|跳舞|跳跃|挥手|鼓掌|点头|摇头|鞠躬|转身|转圈|眨眼|拍手|踢腿|游泳|奔跑|喝水|吃东西|弹琴|唱歌|飞起|飞翔/g)||[])
     .filter((word,i,all)=>all.indexOf(word)===i&&!display.includes(word.slice(0,1)));
   if(DIRECTED_MOTION.test(asked)&&!/[向往朝从]\S{0,3}[左右上下]|[左右]侧?(?:前进|流|划|飘|飞|跑|冲|吹)/.test(display.split('【环境声音】')[0]))invalidBecause('动作没有写方向：按画面写清朝哪边前进或用力（向左、向右、向上、向下），水、尘土、头发、衣服、烟或泡泡的反应和动作方向一致');
