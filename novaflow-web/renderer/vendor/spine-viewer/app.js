@@ -1585,15 +1585,42 @@ function createPlayerOnSharedGl(runtimeApi, runtimeVersion, mount, config) {
   const entry = canvas && canvas.__sharedGl;
   if (!entry) return player;
   const draw = player.drawFrame;
+  // A big scene (effects scaled up 4x, padded 3x) asked for a 6289 px canvas;
+  // the browser clamps a WebGL buffer that large and the copy below came out
+  // empty. While the player draws, it sees a canvas scaled down to fit the
+  // buffer limit; the picture keeps its framing and CSS stretches it back.
+  const domClientWidth = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth").get;
+  const domClientHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight").get;
+  let renderScale = 1;
+  Object.defineProperty(canvas, "clientWidth", { configurable: true, get() { return domClientWidth.call(this) * renderScale; } });
+  Object.defineProperty(canvas, "clientHeight", { configurable: true, get() { return domClientHeight.call(this) * renderScale; } });
   player.drawFrame = function drawFrameShared(...args) {
     // Grow the shared buffer to this canvas before the player sizes its viewport.
     const ratio = window.devicePixelRatio || 1;
-    const needWidth = Math.ceil((canvas.clientWidth || 0) * ratio) + 2;
-    const needHeight = Math.ceil((canvas.clientHeight || 0) * ratio) + 2;
+    const cssWidth = domClientWidth.call(canvas) || 0;
+    const cssHeight = domClientHeight.call(canvas) || 0;
+    const gl = entry.gl;
+    if (!entry.maxSide) entry.maxSide = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS)) - 2;
+    if (!entry.maxArea) entry.maxArea = 4096 * 4096;
+    const fullWidth = cssWidth * ratio, fullHeight = cssHeight * ratio;
+    const scale = fullWidth && fullHeight
+      ? Math.min(1, entry.maxSide / fullWidth, entry.maxSide / fullHeight, Math.sqrt(entry.maxArea / (fullWidth * fullHeight)))
+      : 1;
+    const needWidth = Math.ceil(fullWidth * scale) + 2;
+    const needHeight = Math.ceil(fullHeight * scale) + 2;
     if (entry.canvas.width < needWidth) entry.canvas.width = needWidth;
     if (entry.canvas.height < needHeight) entry.canvas.height = needHeight;
+    // The browser may still clamp the buffer below what was asked: remember that ceiling.
+    if (gl.drawingBufferWidth < entry.canvas.width || gl.drawingBufferHeight < entry.canvas.height) {
+      entry.maxArea = Math.min(entry.maxArea, gl.drawingBufferWidth * gl.drawingBufferHeight * 0.9);
+      entry.canvas.width = Math.min(entry.canvas.width, gl.drawingBufferWidth);
+      entry.canvas.height = Math.min(entry.canvas.height, gl.drawingBufferHeight);
+    }
     entry.gl.__opaqueFxCanvas = Boolean(this.__opaqueFxCanvas);
-    const result = draw.apply(this, args);
+    renderScale = scale;
+    let result;
+    try { result = draw.apply(this, args); }
+    finally { renderScale = 1; }
     const width = canvas.width, height = canvas.height;
     if (width && height && !this.disposedShared) {
       const ctx = canvas.__ctx2d || (canvas.__ctx2d = nativeGetContext.call(canvas, "2d"));
