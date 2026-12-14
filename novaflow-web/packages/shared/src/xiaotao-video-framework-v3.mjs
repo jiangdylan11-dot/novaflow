@@ -69,8 +69,9 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // 动作再大一点 came back as the same motions with 猛/深/大幅 added: say next to the words what a resize is.
     const resize=/(?:动作|幅度|动静)?(?:再|更|要)?(?:大|夸张|激烈)(?:一点|一些|点|些)|幅度(?:再|更)?大|更夸张|bigger|larger/i.test(additional)?'\nBigger means each action becomes a larger movement of the body: the arms reach overhead or fully out, a dip becomes a deep squat, a heel lift becomes a hop or jump, the lean and twist go further and the face is bigger. A stronger adverb on the same motion (猛, 深, 大幅) is not bigger.'
       :/(?:动作|幅度)?(?:再|更|要)?(?:小|收敛|轻)(?:一点|一些|点|些)|幅度(?:再|更)?小|smaller|subtler/i.test(additional)?'\nSmaller means each action becomes a smaller movement of the body: the arms stay near the body, a squat becomes a dip, a jump becomes a heel lift, the face is quieter.':'';
-    // Live 602: the paddle and the water went opposite ways because nothing said which way the boat heads. Said next to the words, in frame terms.
-    const row=/划船|划桨|划水|\brow(?:s|ing)?\b|paddl/i.test(prepared.prompt+'\n'+additional)?'\n\nRowing: look at the picture and write in both prompts which side of the frame the boat heads to (to the left / to the right, 向左 / 向右), that each stroke sweeps the paddle blade through the water toward the opposite side, and that the water, foam and bubbles stream past the hull toward that same opposite side.':'';
+    // Live 602: the paddle and the water went opposite ways because nothing said which way the boat heads. Any travel, push, throw or flow
+    // gets its directions said next to the words, in frame terms.
+    const row=DIRECTED_MOTION.test(prepared.prompt+'\n'+additional)?'\n\nDirections: look at the picture and write in both prompts, in frame terms (向左 / 向右 / 向上 / 向下), which way each moving thing heads, which way its action pushes (a stroke, kick or step drives the opposite way), and which way the water, dust, hair, cloth, smoke or bubbles react; all of them agree.':'';
     const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
@@ -134,7 +135,7 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
   const asked=(/【画面与动作】|integrated_multimodal_description/.test(intent.prompt||'')?'':intent.prompt||'')+'\n'+(intent.requirements||'');
   const lost=(asked.match(/划船|划桨|划水|跳舞|跳跃|挥手|鼓掌|点头|摇头|鞠躬|转身|转圈|眨眼|拍手|踢腿|游泳|奔跑|喝水|吃东西|弹琴|唱歌|飞起|飞翔/g)||[])
     .filter((word,i,all)=>all.indexOf(word)===i&&!display.includes(word.slice(0,1)));
-  if(/划船|划桨|划水/.test(asked)&&!(display.split('【环境声音】')[0].match(/[^。]*划[^。]*。/g)||[]).some(line=>/[向往朝从]\S{0,3}[左右]/.test(line)))invalidBecause('划船没有写方向：按画面写清船朝左还是朝右前进，桨从船头往船尾划，水和泡沫从船头往船尾流过');
+  if(DIRECTED_MOTION.test(asked)&&!/[向往朝从]\S{0,3}[左右上下]|[左右]侧?(?:前进|流|划|飘|飞|跑|冲|吹)/.test(display.split('【环境声音】')[0]))invalidBecause('动作没有写方向：按画面写清朝哪边前进或用力（向左、向右、向上、向下），水、尘土、头发、衣服、烟或泡泡的反应和动作方向一致');
   if(lost.length)invalidBecause('用户点名的动作没有写进去：'+lost.join('、')+'，每个点名的动作都要在画面里做出来');
   const held=holdFraming(intent,model,display);
   return {displayPrompt:held.display,modelPrompt:restoreChineseTerms(held.model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
@@ -145,6 +146,8 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
 // (local A/B, same seeds) names the backdrop colour with its hex value and says it stays from the first frame to the last, and
 // keeps the subject's size and place, in positive words only (no vignette / never darker made the video model do exactly that).
 // The writer is asked for it; here it is made sure of, so it does not depend on the model remembering it.
+// Something that travels, pushes, throws or flows: its directions are written in frame terms and agree (live 602 rowing).
+const DIRECTED_MOTION=/划船|划桨|划水|奔跑|跑步|跑向|冲刺|骑马|骑车|开车|飞向|飞过|游泳|游向|推车|推开|扔|投掷|抛出|踢球|吹风|风吹|刮风|喷水|喷火|水流|河流|瀑布|\b(?:row|rows|rowing|paddl\w*|runs|running|rides|riding|swims|swimming|throws|throwing|wind|flows|flowing)\b/i;
 export function holdFraming(intent,model,display) {
   const words=intent.prompt+'\n'+(intent.requirements||'');
   if(!['image_video','first_last','text_video'].includes(intent.h3Mode)||!createH3Format().liveCameraLocked({intent:words}))return {model,display};
