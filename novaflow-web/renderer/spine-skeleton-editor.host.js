@@ -729,6 +729,8 @@
   const packRaw = () => { try { return JSON.parse(localStorage.getItem(PACK_KEY) || '{}').raw === true } catch { return false } }
   const rawPick = () => { try { const o = JSON.parse(localStorage.getItem(PACK_KEY) || '{}').rawPick; return o && typeof o === 'object' ? o : {} } catch { return {} } }
   const activeRawPick = () => (packRaw() ? rawPick() : {})
+  // 压缩强度 for the PNG / WEBP pages (user 2026-12-14: default 0, the best picture), 0-100 in steps of 10
+  const packStrength = () => { try { const v = Number(JSON.parse(localStorage.getItem(PACK_KEY) || '{}').strength); return Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v / 10) * 10)) : 0 } catch { return 0 } }
   const setPackOption = (k, v) => { try { const o = JSON.parse(localStorage.getItem(PACK_KEY) || '{}'); o[k] = v; localStorage.setItem(PACK_KEY, JSON.stringify(o)) } catch { /* storage blocked */ } }
   const setPackPages = (v) => { try { const o = JSON.parse(localStorage.getItem(PACK_KEY) || '{}'); o.pages = v === 'webp' ? 'webp' : 'png'; localStorage.setItem(PACK_KEY, JSON.stringify(o)) } catch { /* storage blocked */ } }
 
@@ -826,7 +828,7 @@
         cancel.disabled = true; cancel.textContent = '正在取消…'; controller.abort()
       })
       b.insertAdjacentElement('afterend', cancel)
-      api.exportSelectedProjects({ mode: packMode(), version: chosenVersion || undefined, skel: exportSkel(), pageFormat: packPages(), blendJpg: packJpg(), jpgPick: jpgPick(), rawPick: activeRawPick(), signal: controller.signal })
+      api.exportSelectedProjects({ mode: packMode(), version: chosenVersion || undefined, skel: exportSkel(), pageFormat: packPages(), blendJpg: packJpg(), jpgPick: jpgPick(), rawPick: activeRawPick(), strength: packStrength(), signal: controller.signal })
         .catch((error) => {
           if (error?.name === 'AbortError') window.alert('导出已取消，已经写出的文件会保留。')
           else window.alert('导出失败：' + error.message)
@@ -919,6 +921,9 @@
       + '<div class="nf-atlas-row" style="display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap">' + label('图集')
       + '<button type="button" class="nf-atlas-button" data-pages="png">PNG</button><button type="button" class="nf-atlas-button" data-pages="webp">WEBP</button>'
       + '<button type="button" class="nf-atlas-button" data-settings="1" style="margin-left:auto">打包设置…</button></div>'
+      + '<div class="nf-atlas-row" data-nf-skeleton-row="strength" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;flex-wrap:nowrap;margin-top:8px">'
+      + label('压缩强度', ';flex:0 0 auto') + '<input type="range" min="0" max="100" step="10" data-strength="1" aria-label="压缩强度" style="flex:1 1 auto;min-width:0">'
+      + '<span data-strength-value style="flex:0 0 28px;text-align:right;font-size:12px;color:rgba(255,255,255,.72)"></span></div>'
       + '<div class="nf-atlas-row" data-nf-skeleton-row="jpg" style="display:flex;align-items:center;justify-content:flex-start;gap:6px;flex-wrap:wrap;margin-top:8px">'
       + '<label class="nf-atlas-check" style="margin:0 6px 0 0"><input type="checkbox" data-jpg="1">叠加图黑底 JPG</label>'
       + '<button type="button" class="nf-atlas-button" data-jpg-pick="1">添加指定图…</button></div>'
@@ -928,6 +933,8 @@
     row.querySelectorAll('[data-version]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setExportVersion(b.getAttribute('data-version')); syncPackRow(row) }))
     row.querySelectorAll('[data-format]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setPackSkel(b.getAttribute('data-format') === 'skel'); syncPackRow(row) }))
     row.querySelectorAll('[data-pages]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setPackPages(b.getAttribute('data-pages')); syncPackRow(row) }))
+    const strengthInput = row.querySelector('[data-strength]')
+    strengthInput.addEventListener('input', () => { setPackOption('strength', Math.max(0, Math.min(100, Math.round(Number(strengthInput.value) / 10) * 10))); syncPackRow(row) })
     row.querySelector('[data-jpg]').addEventListener('change', (e) => { setPackOption('jpg', !!e.target.checked); countPacks(row); syncPackRow(row) })
     row.querySelector('[data-jpg-pick]').addEventListener('click', (e) => { e.preventDefault(); openJpgPick(row) })
     row.querySelector('[data-raw]').addEventListener('change', (e) => { setPackOption('raw', !!e.target.checked); countPacks(row); syncPackRow(row) })
@@ -969,6 +976,13 @@
     }
     const pages = packPages()
     row.querySelectorAll('[data-pages]').forEach((b) => b.classList.toggle('primary', b.getAttribute('data-pages') === pages))
+    const strength = packStrength(), strengthBox = row.querySelector('[data-strength]'), strengthValue = row.querySelector('[data-strength-value]')
+    if (strengthBox) {
+      if (Number(strengthBox.value) !== strength && document.activeElement !== strengthBox) strengthBox.value = String(strength)
+      strengthBox.style.setProperty('--nf-range-pct', strength + '%')
+      strengthBox.title = pages === 'webp' ? '同 SPINE 图集转换：只减少 WEBP 透明度的层次，颜色保持原档' : '同 PNG 压缩 → Spine 图集：50 以下无损，60 起转调色板 PNG'
+    }
+    if (strengthValue && strengthValue.textContent !== String(strength)) strengthValue.textContent = String(strength)
     const jpgOn = packJpg(), jpgBox = row.querySelector('[data-jpg]'), pickBtn = row.querySelector('[data-jpg-pick]')
     if (jpgBox && jpgBox.checked !== jpgOn) jpgBox.checked = jpgOn
     if (pickBtn) {
@@ -994,7 +1008,7 @@
     const t = `分别导出勾选的 ${count} 个工程，文件名和图集名使用工程名；` + (chosenVersion ? `目标版本 ${target}` : '各工程保留原版本') + `，${fmt}＋atlas＋图集，只打包附件用到的图片。`
       + (rawN ? `指定的 ${rawN} 张图放进单独图集，原尺寸不压缩，存${pages === 'webp' ? '无损 WEBP' : ' PNG'}；` : '')
       + (!jpgOn ? `${packCounts ? Math.max(0, packCounts.atts - rawN) + ' 张图' : '图片'}全部` : packCounts && packCounts.jpg ? `${Object.keys(jpgPick()).length ? '叠加插槽和指定的' : '叠加插槽的'} ${packCounts.jpg} 张图单独成页存黑底 JPG，其余 ${Math.max(0, packCounts.atts - packCounts.jpg - rawN)} 张` : packCounts ? `没有叠加插槽，${Math.max(0, packCounts.atts - rawN)} 张图` : '叠加插槽的图单独成页存黑底 JPG，其余')
-      + (pages === 'webp' ? '存 WEBP（同 SPINE 图集转换，预乘、无白边）。' : '存 PNG。')
+      + (pages === 'webp' ? `存 WEBP（同 SPINE 图集转换，压缩强度 ${strength}，预乘、无白边）。` : strength >= 60 ? `存 PNG（同 PNG 压缩，压缩强度 ${strength}，调色板）。` : '存 PNG（无损）。')
     if (hint.textContent !== t) hint.textContent = t
   }
 

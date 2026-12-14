@@ -11,7 +11,7 @@ function fixture() {
   const c=vm.createContext({AudioAssets,Attach,performance,setTimeout,state,projects,activeProject:0,Ops,window:{NovaFlowSequenceAtlas:A},status(){},renderTree(){},renderProps(){},
     projectName:i=>i===0?state.name:projects[i].snap.name,atlasSettings:()=>A.defaults,
     imageRgba:async(_name,_file,src)=>({width:2,height:2,rgba:Uint8Array.from(Array.from({length:4},()=>[src.color,0,0,255]).flat())}) })
-  vm.runInContext(['createExportImageCache','setProjectExport','exportProjectName','selectedProjectEntries','mediaExportPlans','exportSelectedProjects','exportProject','exportImageNames','meshImageNames','additiveOnlyImages','sequenceFrameNames','writeWebpPages'].map(fn).join('\n'),c)
+  vm.runInContext(['createExportImageCache','setProjectExport','exportProjectName','selectedProjectEntries','mediaExportPlans','exportSelectedProjects','exportProject','exportImageNames','meshImageNames','additiveOnlyImages','sequenceFrameNames','writeWebpPages','pngPalettePlan','writePalettePngPages'].map(fn).join('\n'),c)
   return {c,state,other,projects,files,export:()=>c.exportSelectedProjects({directory:directory(),mode:'atts',version:'3.8'})}
 }
 function firstRed(png) { const b=Buffer.from(png),parts=[];for(let i=8;i<b.length;){const n=b.readUInt32BE(i);if(b.subarray(i+4,i+8).toString()==='IDAT')parts.push(b.subarray(i+8,i+8+n));i+=n+12}const rows=zlib.inflateSync(Buffer.concat(parts)),w=b.readUInt32BE(16);for(let y=0;y<b.readUInt32BE(20);y++)for(let x=0;x<w;x++){const i=y*(w*4+1)+1+x*4;if(rows[i+3])return rows[i]} }
@@ -99,6 +99,21 @@ test('WEBP: the PNG pages and atlas go through SPINE 图集转换 (premultiplied
   await f.c.exportSelectedProjects({directory:{getDirectoryHandle:async()=>{throw new Error('no sub')},getFileHandle:async n=>({createWritable:async()=>({write:async d=>f.files.set(n,d),close:async()=>{}})})},version:'4.2',pageFormat:'webp'})
   assert.equal(calls.length,1);assert.deepEqual(JSON.parse(JSON.stringify(calls[0].images.map(i=>[i.fileName,i.outputFormat,i.alphaMode]))),[['one.v1.png','webp','pma']]);assert.equal(calls[0].options.preset,'compact')
   assert.deepEqual([...f.files.keys()].sort(),['one.v1.atlas','one.v1.json','one.v1.webp']);assert.match(f.files.get('one.v1.atlas'),/^one\.v1\.webp/)
+})
+
+test('压缩强度: WEBP passes it to 图集转换 (default 0); PNG stays lossless to 50 and goes through PNG 压缩 from 60',async()=>{
+  const dir=(f)=>({getDirectoryHandle:async()=>{throw new Error('no sub')},getFileHandle:async n=>({createWritable:async()=>({write:async d=>f.files.set(n,d),close:async()=>{}})})})
+  const webpRun=async(extra)=>{const f=fixture(),calls=[];f.projects[1].exported=false
+    f.c.window.electronAPI={convertSpineAtlasWebp:async(p)=>{calls.push(p);return{ok:true,atlas:{text:p.atlases[0].text},images:p.images.map(i=>({fileName:i.fileName.replace('.png','.webp'),bytes:new Uint8Array([1])}))}}};f.c.window.parent=f.c.window
+    await f.c.exportSelectedProjects({directory:dir(f),version:'4.2',pageFormat:'webp',...extra});return calls[0].options}
+  assert.deepEqual(JSON.parse(JSON.stringify(await webpRun({}))),{preset:'compact',strength:0})
+  assert.equal((await webpRun({strength:30})).strength,30)
+  const pngRun=async(strength)=>{const f=fixture(),calls=[];f.projects[1].exported=false
+    f.c.window.electronAPI={compressPngStrong:async(p)=>{calls.push(p);return{ok:true,bytes:[1,2,3]}}};f.c.window.parent=f.c.window
+    await f.c.exportSelectedProjects({directory:dir(f),version:'4.2',strength});return{calls,f}}
+  const low=await pngRun(50);assert.equal(low.calls.length,0);assert.equal(firstRed(low.f.files.get('one.v1.png')),200)
+  const high=await pngRun(80);assert.equal(high.calls.length,1);assert.equal(high.calls[0].profile,'spine-atlas-pma');assert.equal(high.calls[0].colors,128)
+  assert.deepEqual([...high.f.files.get('one.v1.png')],[1,2,3]);assert(high.f.files.has('one.v1.atlas'))
 })
 
 test('叠加图黑底 JPG off: every page in one format; a picture the user added goes on the JPG pages when on',async()=>{

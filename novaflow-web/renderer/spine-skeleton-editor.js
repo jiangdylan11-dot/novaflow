@@ -4683,8 +4683,12 @@
     // WEBP (user 2026-11-30): the non-叠加 pages go through SPINE 图集转换's encoder - premultiplied, lossy with
     // the transparent margin checked, so no white specks in the project. The writer packs PNG pages first.
     const webp = !!opts.packed && opts.pageFormat === 'webp'
+    // 压缩强度 (user 2026-12-14, default 0 = best): WEBP = 图集转换's slider (alpha levels only); PNG = PNG 压缩 → Spine 图集's
+    // mapping, lossless up to 50, palette from 60. JPG and 单独图集 pages never follow it.
+    const strength = Math.max(0, Math.min(100, Math.round((Number(opts.strength) || 0) / 10) * 10))
+    const pngPalette = !!opts.packed && !webp && !!pngPalettePlan(strength, true)
     const held = new Map()
-    const pageWrite = webp ? async (name, bytes) => { if (/\.(png|atlas)$/i.test(name) && !name.includes('/')) held.set(name, bytes); else await write(name, bytes) } : write
+    const pageWrite = webp || pngPalette ? async (name, bytes) => { if (/\.(png|atlas)$/i.test(name) && !name.includes('/')) held.set(name, bytes); else await write(name, bytes) } : write
     const settings = { ...opts.settings, dedupe: false, ...(webp ? { premultiplyAlpha: true } : {}) }
     // keepAttachmentSize: the attachments go out at the size the editor shows them, whatever size the picture is stored at
     const writer = A.createWriter({ baseName: opts.name, exactBaseName: !!opts.exactBaseName, packed: !!opts.packed, skel, settings, version, write: pageWrite, signal: opts.signal, keepAttachmentSize: true })
@@ -4714,13 +4718,14 @@
       for (const [name, dataUrl] of source.audio) await write(`${audioRoot}/${name}`, new Uint8Array(await (await fetch(dataUrl)).arrayBuffer()))
     }
     const out = await writer.finish(json)
-    if (webp) await writeWebpPages(held, write, opts.signal, new Set(out.rawPages || []))
+    if (webp) await writeWebpPages(held, write, opts.signal, new Set(out.rawPages || []), strength)
+    else if (pngPalette) await writePalettePngPages(held, write, opts.signal, new Set(out.rawPages || []), strength, A.normalizeSettings ? A.normalizeSettings(settings).premultiplyAlpha !== false : true)
     return { ...out, skel, images: items.length - missing.length, jpgImages: items.filter((i) => i.format === 'jpg' && !missing.includes(i.name)).length, rawImages: items.filter((i) => i.format === 'raw' && !missing.includes(i.name)).length, missing }
     } finally { imageCache.dispose(); writer.dispose() }
   }
 
   /** The held PNG pages + atlas, converted the way SPINE 图集转换 does it (PMA lossy WebP, margin read back), then written. */
-  async function writeWebpPages(held, write, signal, rawPages = new Set()) {
+  async function writeWebpPages(held, write, signal, rawPages = new Set(), strength = 0) {
     const host = [window.parent, window].find((w) => { try { return w && w.electronAPI && typeof w.electronAPI.convertSpineAtlasWebp === 'function' } catch { return false } })
     if (!host) throw new Error('WEBP 图集转换没有加载，请改用 PNG 或刷新页面')
     const text = async (d) => (typeof d === 'string' ? d : new TextDecoder().decode(d))
@@ -4740,11 +4745,34 @@
       atlas = { fileName: atlasName, text: r.atlas.text }
       for (const im of r.images) images.push([im.fileName, im.bytes instanceof Uint8Array ? im.bytes : new Uint8Array(im.bytes)])
     }
-    // the same preset and default 压缩强度 (80) as 工具 → SPINE 图集转换
-    await convert(pngs.filter((n) => !rawPages.has(n)), { preset: 'compact', strength: 80 })
+    // the same preset and 压缩强度 as 工具 → SPINE 图集转换 (0 there = 0 here, byte for byte)
+    await convert(pngs.filter((n) => !rawPages.has(n)), { preset: 'compact', strength })
     await convert(pngs.filter((n) => rawPages.has(n)), { lossless: true })
     for (const [name, bytes] of images) await write(name, bytes)
     await write(atlas.fileName, atlas.text)
+  }
+  /** 工具 → PNG 压缩 → Spine 图集's 压缩强度 table: up to 50 the page stays lossless (null), from 60 a palette PNG. */
+  function pngPalettePlan(strength, pma) {
+    const t = Math.max(0, Math.min(100, Math.round(strength)))
+    if (pma) return t <= 54 ? null : { level: t >= 76 ? 9 : 8, effort: t >= 76 ? 10 : 9, quality: t >= 92 ? 58 : t >= 84 ? 64 : t >= 76 ? 70 : t >= 68 ? 78 : 86, colors: t >= 92 ? 64 : t >= 84 ? 96 : t >= 76 ? 128 : t >= 66 ? 160 : 192, dither: t >= 92 ? 12 : t >= 84 ? 18 : t >= 76 ? 24 : t >= 68 ? 32 : 40 }
+    if (t <= 54) return null
+    return { level: t >= 68 ? 9 : 8, effort: t >= 68 ? 10 : 9, quality: t >= 92 ? 56 : t >= 84 ? 62 : t >= 76 ? 68 : t >= 68 ? 74 : t >= 58 ? 82 : 90, colors: t >= 92 ? 64 : t >= 84 ? 96 : t >= 72 ? 128 : t >= 60 ? 160 : t >= 52 ? 192 : 256, dither: t >= 92 ? 14 : t >= 84 ? 18 : t >= 76 ? 24 : t >= 68 ? 32 : t >= 58 ? 44 : 56 }
+  }
+  /** PNG pages through PNG 压缩's palette quantiser (premultiplied pages keep their transparent palette entries black). */
+  async function writePalettePngPages(held, write, signal, rawPages, strength, pma) {
+    const host = [window.parent, window].find((w) => { try { return w && w.electronAPI && typeof w.electronAPI.compressPngStrong === 'function' } catch { return false } })
+    if (!host) throw new Error('PNG 压缩没有加载，请把压缩强度调到 50 以下或刷新页面')
+    const plan = pngPalettePlan(strength, pma)
+    for (const [name, data] of held) {
+      if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError')
+      if (!/\.png$/i.test(name) || rawPages.has(name)) { await write(name, data); continue }
+      const bytes = data instanceof Uint8Array ? data : typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)
+      const r = await host.electronAPI.compressPngStrong({ bytes, compressionLevel: plan.level, effort: plan.effort, quality: plan.quality, colors: plan.colors, dither: plan.dither / 100, profile: pma ? 'spine-atlas-pma' : undefined })
+      if (!r || !r.ok) throw new Error('PNG 压缩失败：' + (r && r.error || '没有结果'))
+      const out = r.bytes instanceof Uint8Array ? r.bytes : new Uint8Array(r.bytes)
+      // the palette page only when it is smaller (PNG 压缩 keeps the original the same way)
+      await write(name, out.length < bytes.length ? out : bytes)
+    }
   }
 
   function setProjectExport(index, value) { if (projects[index]) { projects[index].exported = !!value; renderTree(); renderProps() } }
