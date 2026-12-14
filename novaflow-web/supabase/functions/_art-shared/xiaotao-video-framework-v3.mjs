@@ -144,7 +144,7 @@ export function holdFraming(intent,model,display) {
   const hex=/((?:[a-z-]+ ){0,2})(#[0-9a-f]{6})\b/i.exec(model);
   const frame=['image_video','first_last'].includes(intent.h3Mode)&&Array.isArray(intent.images);
   if(!hex&&!frame)return {model,display};
-  const en=['The camera holds a static shot'+(frame?', and the subject keeps the size and place it has in <Picture 1>':'')+'.',hex?'The whole backdrop is one flat, evenly lit '+(hex[1].trim()||'colour')+' ('+hex[2]+', the exact colour of <Picture 1>) from the first frame to the last.':''].filter(Boolean).join(' ');
+  const en=['The camera holds a static shot'+(frame?', and the subject keeps the size and place it has in <Picture 1>':'')+'.',hex?'The whole backdrop is one flat, evenly lit '+(hex[1].replace(/\b(?:hex|of|an?|the|colou?r|backdrop|background)\b/gi,' ').trim().replace(/\s+/g,' ')||'colour')+' ('+hex[2]+', the exact colour of <Picture 1>) from the first frame to the last.':''].filter(Boolean).join(' ');
   const zh=['镜头固定'+(frame?'，主体保持参考图中的大小和位置':'')+'。',hex?'整个背景从第一帧到最后一帧都保持同一种均匀的 '+hex[2]+'。':''].filter(Boolean).join('');
   const putEn=text=>/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i.test(text)?text.replace(/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i,en)
     :text.replace(/(integrated_multimodal_description:[^\n]*?)(\s*\n|$)/,(m,body,end)=>body.replace(/\s*$/,'')+' '+en+end);
