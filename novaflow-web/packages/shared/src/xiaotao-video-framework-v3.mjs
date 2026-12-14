@@ -135,9 +135,12 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
   // Live 2.0.605: these two checks sent back all four drafts and the raw brief went out (camera moved, brows drawn). They ask
   // once: a retry, which carries 上一稿被退回的原因, is not held to them, so a written draft always comes back.
   const asked=/上一稿被退回的原因/.test(intent.prompt||'')?'':(/【画面与动作】|integrated_multimodal_description/.test(intent.prompt||'')?'':intent.prompt||'')+'\n'+(intent.requirements||'');
-  const lost=(asked.match(/划船|划桨|划水|跳舞|跳跃|挥手|鼓掌|点头|摇头|鞠躬|转身|转圈|眨眼|拍手|踢腿|游泳|奔跑|喝水|吃东西|弹琴|唱歌|飞起|飞翔/g)||[])
+  const lost=(asked.match(/划船|划桨|划水|吹着|吹气|吹泡泡|一直吹|跳舞|跳跃|挥手|鼓掌|点头|摇头|鞠躬|转身|转圈|眨眼|拍手|踢腿|游泳|奔跑|喝水|吃东西|弹琴|唱歌|飞起|飞翔/g)||[])
     .filter((word,i,all)=>all.indexOf(word)===i&&!display.includes(word.slice(0,1)));
   if(DIRECTED_MOTION.test(asked)&&!/[向往朝从]\S{0,3}[左右上下]|[左右]侧?(?:前进|流|划|飘|飞|跑|冲|吹)/.test(display.split('【环境声音】')[0]))invalidBecause('动作没有写方向：按画面写清朝哪边前进或用力（向左、向右、向上、向下），水、尘土、头发、衣服、烟或泡泡的反应和动作方向一致');
+  // Live 2.0.606: a raft on a purple sea, and the water was never given any motion of its own: it stood still.
+  if(asked&&/\b(?:water|sea|ocean|river|lake|pond|smoke|fire|flames?|clouds?|steam|mist)\b/i.test(model)&&!/\b(?:water|sea|ocean|river|lake|pond|surface|smoke|fire|flames?|clouds?|steam|mist)\b[^.]{0,50}\b(?:ripple|wave|flow|swirl|drift|flicker|roll|rise|rising|swell|lap|churn|billow|curl|sway|undulat|surg|heav|bob)\w*|\b(?:ripple|wave|flow|swirl|drift|flicker|roll|swell|lap|churn|billow|curl|sway|undulat|surg|heav|bob)\w*[^.]{0,30}\b(?:water|sea|ocean|river|lake|pond|surface|smoke|fire|flames?|clouds?|steam|mist)\b/i.test(model))
+    invalidBecause('画面里的水、烟、火或云没有写怎么动：按图写出它们自己持续的动作，从开头到结尾一直在动');
   if(lost.length)invalidBecause('用户点名的动作没有写进去：'+lost.join('、')+'，每个点名的动作都要在画面里做出来');
   const held=holdFraming(intent,model,display);
   return {displayPrompt:held.display,modelPrompt:restoreChineseTerms(held.model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
@@ -156,8 +159,8 @@ export function holdFraming(intent,model,display) {
   const hex=/((?:[a-z-]+ ){0,2})(#[0-9a-f]{6})\b/i.exec(model);
   const frame=['image_video','first_last'].includes(intent.h3Mode)&&Array.isArray(intent.images);
   if(!hex&&!frame)return {model,display};
-  const en=['The camera holds a static shot'+(frame?', and the subject keeps the size and place it has in <Picture 1>':'')+'.',hex?'The whole backdrop is one flat, evenly lit '+(hex[1].replace(/\b(?:hex|of|an?|the|colou?r|backdrop|background)\b/gi,' ').trim().replace(/\s+/g,' ')||'colour')+' ('+hex[2]+', the exact colour of <Picture 1>) from the first frame to the last.':''].filter(Boolean).join(' ');
-  const zh=['镜头固定'+(frame?'，主体保持参考图中的大小和位置':'')+'。',hex?'整个背景从第一帧到最后一帧都保持同一种均匀的 '+hex[2]+'。':''].filter(Boolean).join('');
+  const en=['The camera holds a static shot'+(frame?', and the subject keeps the size and place it has in <Picture 1>, while the scene around it keeps its own motion':'')+'.',hex?'The whole backdrop is one flat, evenly lit '+(hex[1].replace(/\b(?:hex|of|an?|the|colou?r|backdrop|background)\b/gi,' ').trim().replace(/\s+/g,' ')||'colour')+' ('+hex[2]+', the exact colour of <Picture 1>) from the first frame to the last.':''].filter(Boolean).join(' ');
+  const zh=['镜头固定'+(frame?'，主体保持参考图中的大小和位置，周围环境照常运动':'')+'。',hex?'整个背景从第一帧到最后一帧都保持同一种均匀的 '+hex[2]+'。':''].filter(Boolean).join('');
   const putEn=text=>/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i.test(text)?text.replace(/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i,en)
     :text.replace(/(integrated_multimodal_description:[^\n]*?)(\s*\n|$)/,(m,body,end)=>body.replace(/\s*$/,'')+' '+en+end);
   const putZh=text=>/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/.test(text)?text.replace(/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/,zh)

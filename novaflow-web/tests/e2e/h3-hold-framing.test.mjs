@@ -19,8 +19,8 @@ const intent=(extra={})=>({h3Mode:'image_video',prompt:'用这张图做施法动
 
 test('a locked image clip states the kept size and place and the backdrop colour to the last frame, in positive words',()=>{
   const held=holdFraming(intent(),model,display);
-  assert.match(held.model,/The camera holds a static shot, and the subject keeps the size and place it has in <Picture 1>\. The whole backdrop is one flat, evenly lit electric blue \(#0041FF, the exact colour of <Picture 1>\) from the first frame to the last\./);
-  assert.match(held.display,/镜头固定，主体保持参考图中的大小和位置。整个背景从第一帧到最后一帧都保持同一种均匀的 #0041FF。0\.30 秒/);
+  assert.match(held.model,/The camera holds a static shot, and the subject keeps the size and place it has in <Picture 1>, while the scene around it keeps its own motion\. The whole backdrop is one flat, evenly lit electric blue \(#0041FF, the exact colour of <Picture 1>\) from the first frame to the last\./);
+  assert.match(held.display,/镜头固定，主体保持参考图中的大小和位置，周围环境照常运动。整个背景从第一帧到最后一帧都保持同一种均匀的 #0041FF。0\.30 秒/);
   assert.doesNotMatch(held.model,/\bno (?:zoom|push|vignette)|never darker/i);
 });
 
@@ -32,7 +32,7 @@ test('a camera request keeps the writer text unchanged',()=>{
 test('without a camera sentence the hold is added to the end of the description and the action section',()=>{
   const held=holdFraming(intent(),model.replace(' The camera holds a static shot.',''),display.replace('镜头保持固定。',''));
   assert.match(held.model,/he lifts the idol\. The camera holds a static shot, and the subject keeps/);
-  assert.match(held.display,/他举起金像。镜头固定，主体保持参考图中的大小和位置。/);
+  assert.match(held.display,/他举起金像。镜头固定，主体保持参考图中的大小和位置，周围环境照常运动。/);
 });
 
 test('a revision of a finished prompt keeps the camera locked: its 【镜头 1】 marker and 全景镜头框住 ask no move',()=>{
