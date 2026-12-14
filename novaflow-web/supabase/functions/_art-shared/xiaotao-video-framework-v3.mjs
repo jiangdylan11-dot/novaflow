@@ -129,6 +129,11 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
   if(hadMusic&&!/安静|静音|无声|没声音|不要声音|无音乐|没有音乐|不要音乐|去掉音乐|无配乐|不要配乐|去掉配乐|不要背景音乐|去掉背景音乐|\bsilen|no music/i.test(intent.prompt+'\n'+(intent.requirements||''))&&
     /^\s*non_diegetic_music\s*:\s*(?:N\/A|none|无)?\s*$/im.test(model))
     invalidBecause('背景音乐被写成了无：用户没有要求安静，要按画面写合适的背景音乐（乐器、速度、节奏随动作起伏）');
+  // Live 2.0.602: 「右边的划船」 came back as hugging the candy cane and rocking; an action the user names is in the draft.
+  const asked=(/【画面与动作】|integrated_multimodal_description/.test(intent.prompt||'')?'':intent.prompt||'')+'\n'+(intent.requirements||'');
+  const lost=(asked.match(/划船|划桨|划水|吹泡泡|吹气|跳舞|跳跃|挥手|鼓掌|点头|摇头|鞠躬|转身|转圈|眨眼|拍手|踢腿|游泳|奔跑|喝水|吃东西|弹琴|唱歌|飞起|飞翔/g)||[])
+    .filter((word,i,all)=>all.indexOf(word)===i&&!display.includes(word.slice(0,1)));
+  if(lost.length)invalidBecause('用户点名的动作没有写进去：'+lost.join('、')+'，每个点名的动作都要在画面里做出来');
   const held=holdFraming(intent,model,display);
   return {displayPrompt:held.display,modelPrompt:restoreChineseTerms(held.model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
 }
