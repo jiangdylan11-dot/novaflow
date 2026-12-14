@@ -107,3 +107,26 @@ test('one new picture for a 首尾帧 video fills both ends unless the other end
   assert.equal(placed({surface:'video',mode:'first_last',first:'new1',last:'none'}),'first_frame:a1.png,last_frame:a1.png');
   assert.equal(placed({surface:'video',mode:'first_last',first:'new1',last:'keep'}),'first_frame:a1.png');
 });
+
+// Dylan 2026-12-14: feedback on a result gets a concrete change first; the video is made only after he agrees,
+// from his feedback plus that change, and the finished reply offers three next changes.
+test('a change to a result is proposed first and made only after the person agrees',async()=>{
+  const made={surface:'video',mode:'first_last',loop:true,baseRequest:'做1秒循环动画，左边吹吸管，右边划桨',outputs:[{id:'r0',name:'a.mp4'}]};
+  const generate={action:'media',operation:{action:'generate_video',target:'video',prompt:'按意见改'}};
+  const base={kind:'make',surface:'video',mode:'first_last',first:'keep',last:'keep',loop:true,seconds:null,width:null,height:null,pictures:[],brief:'更生动'};
+  const answers=[{...base,plan:'左边先鼓起腮帮猛吹两口，水纹一圈圈弹开；右边每次压桨上身一拧，饼干筏一歪。镜头和构图照旧',next:[]},
+    {...base,plan:'左边轻轻吹两口，腮帮只微微鼓起；右边每次压桨上身一拧，饼干筏一歪。镜头和构图照旧',next:[]},
+    {...base,plan:'',next:['水花再大一点','划桨节奏放慢','左边吹出更多泡泡']}];
+  const p=await probe({page:'video',genType:'first_last',frame:{width:480,height:640},prompt:P,task:made,plans:[generate],reading:()=>answers.shift()});
+  p.video.referenceSlots.push({...p.video.referenceSlots[0],key:'last_frame'});
+  const first=await p.say('不够生动');
+  assert.equal(p.starts.length,0);assert.deepEqual(first.ops,[]);
+  assert.match(first.reply,/猛吹两口[\s\S]*要按这个方向改吗？$/);
+  const other=await p.say('腮帮别那么夸张');
+  assert.equal(p.starts.length,0);assert.match(other.reply,/微微鼓起[\s\S]*要按这个方向改吗？$/);
+  const yes=await p.say('可以');
+  assert.deepEqual(yes.ops,['generate_video']);
+  assert.match(yes.sent,/不够生动；腮帮别那么夸张[\s\S]*用户已同意的修改意见[\s\S]*微微鼓起/);
+  assert.equal(p.c.state.messages.filter(m=>m.role==='user').at(-1).content,'可以');
+  assert.equal(JSON.stringify(p.c.state.messages.at(-1).suggestions),JSON.stringify(['水花再大一点','划桨节奏放慢','左边吹出更多泡泡']));
+});

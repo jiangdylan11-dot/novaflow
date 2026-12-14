@@ -184,3 +184,6 @@
 /* 小桃 asks for a folder: the one click the browser needs before the page may read it. */
 #nf-xiaotao-art-root .nf-xiaotao-folder-open { display:block; margin-top:8px; height:28px; padding:0 14px; border:0; border-radius:6px; font-size:12px; font-weight:500; color:#ffffff; background:#1EA672; cursor:pointer; outline:none; }
 #nf-xiaotao-art-root .nf-xiaotao-folder-open:hover { background:#23b97f; }
+#nf-xiaotao-art-root .nf-xiaotao-suggestions { display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin-top:10px; }
+#nf-xiaotao-art-root .nf-xiaotao-suggestion { max-width:100%; min-height:26px; padding:3px 10px; border:1px solid #3a3a3a; border-radius:13px; font-size:12px; line-height:18px; text-align:left; color:#d6d6d6; background:#262626; cursor:pointer; outline:none; }
+#nf-xiaotao-art-root .nf-xiaotao-suggestion:hover { border-color:#1EA672; color:#ffffff; background:#2c2c2c; }

@@ -22,7 +22,7 @@
         + (page.mode === 'first_last' ? '；首帧位置：' + (frames[0] || '空') + '，尾帧位置：' + (frames[1] || '空')
           : page.mode === 'image_video' ? '；参考图位置：' + (frames[0] || '空') : '')
         + (page.seconds ? '；时长 ' + page.seconds + ' 秒' : '') + (page.width && page.height ? '；尺寸 ' + page.width + '×' + page.height : '')
-        + (page.prompt ? '；输入框里的提示词：' + clip(page.prompt, 300) : '；输入框里没有提示词') + '。';
+        + (page.prompt ? '；输入框里的提示词：' + clip(page.prompt, 900) : '；输入框里没有提示词') + '。';
     }
     if (page.surface === 'image') {
       const refs = (page.refs || []).filter(Boolean);
@@ -68,6 +68,9 @@
       '- 视频模式：没有图用 text_video；一张图让它动起来用 image_video；只要说了“循环”或“待机”，或者有首有尾，就用 first_last（循环待机时首帧尾帧是同一张图）。',
       '- 绘图：这一句带了图并要改图，改的就是带来的这张新图（first 写 new1），用 img2img；没带图而是改上一张成品，first 写 keep；全新画面用 txt2img。绘图没有别的模式。',
       '- 用户明说了时长、尺寸才填 seconds / width / height，没说就填 null。',
+      // Dylan 2026-12-14: feedback on a result is answered with a concrete change first; it is made only once he agrees.
+      '- 用户是在修改上一个做好的视频或图片（嫌它不够好、要动作更大、说哪里不对、要改成什么样）时，kind 是 make，并且要写 plan：一段具体的修改意见（中文，60 到 160 字）。对照页面上的提示词和图片，说清这次每个角色、物体和环境分别怎么改、动作怎么做得更具体，不改的部分（镜头、构图、背景）用一句话说照旧。只写你打算怎么改，不要提问。桃子会先把它给用户看，用户同意后才生成。用户这一句是在回应桃子上一条修改意见、提出不同看法时，把他的看法合进上一版意见，重新写一版完整的 plan。不是在修改上一个成品，plan 就留空。',
+      '- kind 是 make 且做的是视频或图片时，写 next：三条用户看完这次成品后可能想接着提的修改，每条不超过十二个字，要贴着这个画面的内容，像用户自己会说的话；其他情况写 []。',
       asked ? '- 你已经问过一次，用户也回答了：把原来的要求和这次的回答合起来理解，sure 必须写 true，不要再问。'
         : '- 意思清楚，或者有合理的默认做法（尺寸、时长、线路、沿用页面上的图），就直接理解并执行，sure 写 true。画面怎么动、什么风格、什么构图这类创作细节由你自己发挥，不要问；图片内容和话里的称呼对不上也不要问，按图来做。只有不问就没法动手、猜错会白做一遍的事才把 sure 写 false，并在 ask 里用一句简短的中文问清楚：带来的图不知道该放首帧还是尾帧（页面上两处都已有图，话里又没说换哪一处）、带了两张或更多图却既没说每张图做什么用、也没说要做成什么（例如“用这两张图做个东西”；说了“图1变成图2/从…到…/第二张开头”就是清楚的，不要问）、只说“处理一下/弄一下/做个东西”却没说要做成什么、分不清要图片还是视频、话里说的“这个/那张/上次那个”找不到对应的东西。已经说清楚的事不要再确认，一次只问一个问题。用户在提问、抱怨、催进度（“怎么还没出来”“你自己不会上传吗”）时是 talk，用话回答，不是要你反问。',
       '',
@@ -76,7 +79,7 @@
       'JSON 字段（按这个顺序写：先定 sure，再写理解）：',
       '{"sure":true|false,"ask":"sure 为 false 时要问用户的那一句话，否则留空","kind":"make|prompt|operate|talk","surface":"video|image|audio|other","mode":"text_video|image_video|first_last|multi_reference|txt2img|img2img|music|sfx|",',
       '"first":"new1|new2|new3|keep|none","last":"new1|new2|new3|keep|first|none","loop":true|false,"seconds":数字或null,"width":数字或null,"height":数字或null,',
-      (pictureCount ? '"pictures":["图1里实际有什么（不超过三十字）", …],' : '') + '"brief":"不超过三十字，只写成品画面和动作；不是 make 就留空",',
+      (pictureCount ? '"pictures":["图1里实际有什么（不超过三十字）", …],' : '') + '"brief":"不超过三十字，只写成品画面和动作；不是 make 就留空","plan":"修改上一个成品时给用户看的修改意见，否则留空","next":["…","…","…"],',
       '"reply":"只有 kind 是 talk 时才写：你作为桃子直接回答用户这句话（中文，简洁，像同事说话，只说 Foart 和他的制作；不知道的数字不要编）；其他情况留空"}',
     ].join('\n');
   }
@@ -147,6 +150,8 @@
     if (reading.width === null || reading.height === null) {reading.width = null; reading.height = null;}
     reading.pictures = Array.isArray(data.pictures) ? data.pictures.slice(0, pictureCount).map(item => clip(item, 120)) : [];
     reading.brief = clip(data.brief, 600);
+    reading.plan = clip(data.plan, 400);
+    reading.next = Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : [];
     return reading;
   }
   return Object.freeze({buildQuestion, parseReading, describePage, describeLast});

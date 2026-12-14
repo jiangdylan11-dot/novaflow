@@ -509,7 +509,7 @@
     } catch {/* Keep the failure message even if selection is unavailable. */}
     button.textContent='请选中文字按 Ctrl+C';return false;
   }
-  function renderConversationRow(doc, message, {copyText = () => {}, chooseUploadDestination = () => {}, undoMemory = null, openFolder = null} = {}) {
+  function renderConversationRow(doc, message, {copyText = () => {}, chooseUploadDestination = () => {}, undoMemory = null, openFolder = null, suggest = null} = {}) {
     const el = (tag, className = '', text) => {const node = doc.createElement(tag); node.className = className; if (text !== undefined) node.textContent = text; return node;};
     if (message.role === 'status') {
       const failed = !message.receiptOnly && (message.level === 'error' || /失败|未成功|无法|不能|不支持|未放入|不可用|已失效|未完成/.test(message.content));
@@ -558,6 +558,12 @@
       const link=el('a','nf-xiaotao-download','下载 '+file.name);link.href=file.url;link.download=file.name;link.setAttribute('aria-label','下载实际文件：'+file.name);bubble.append(link);
     }
     for (const receipt of message.receipts || []) {const note = el('small', 'nf-xiaotao-receipt', receipt); note.setAttribute('role', 'note'); bubble.append(note);}
+    // Next changes, one click each: the click sends that sentence as the person's own (only under the latest reply).
+    if (message.suggestions?.length && typeof suggest === 'function') {
+      const row = el('div', 'nf-xiaotao-suggestions');
+      for (const text of message.suggestions) {const chip = el('button', 'nf-xiaotao-suggestion', text); chip.type = 'button'; chip.onclick = () => suggest(text); row.append(chip);}
+      bubble.append(row);
+    }
     return bubble;
   }
   function bindPanelDrag(panel, handle, {document = root.document, window = root, threshold = 0, ignoreInteractive = true, onStart = () => {}, onEnd = () => {}} = {}) {
@@ -1089,6 +1095,8 @@
     // (not online, a kind of attachment it cannot see, no answer in time, an answer the app cannot carry out);
     // the keyword rules then stand in, as before.
     let turnReading=null;
+    // A change to a result is first answered with what will change; it is made once the person agrees (Dylan 2026-12-14).
+    let pendingProposal=null;
     // Measured on the live models with the 49 understanding cases (2026-11-17): rules 40, DeepSeek 49, 豆包 49.
     // localStorage foart.xiaotao.brain-reads = 0 switches it off for a comparison run.
     // Off (2026-11-19, Dylan): a separate model call before every sentence doubled the wait and is no answer for a free
@@ -2206,7 +2214,9 @@
             const content=((receipts.length?(replyMatches&&said&&said!==receiptText?said+'\n\n':'')+receiptText:plan.reply).trim()||actual)+(stuck?'\n\n后面的步骤这次没做完，已做的都保留着。把要改的再说一遍，我接着做。':'');
             const quota=billingReceipt(billing);
             const downloads=receipts.flatMap(r=>(r.outputs||[]).map(output=>output.downloadId).filter(Boolean));
-            state.messages.push({role:'assistant',content,...(downloads.length?{downloads}:{}),...(quota?{receipt:creditReceipt(quota)}:{})});
+            // What the person may want to change next, offered under a finished picture or video (Dylan 2026-12-14).
+            const suggestions=hasOutput&&!stuck&&['video','image'].includes(reading?.surface)?(reading.next||[]):[];
+            state.messages.push({role:'assistant',content,...(downloads.length?{downloads}:{}),...(quota?{receipt:creditReceipt(quota)}:{}),...(suggestions.length?{suggestions}:{})});
             // The turn's charge line is the only place the amount shows; the reply's receipt field is not drawn (live 2.0.342 R9: 0.389846 shown nowhere).
             state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:content+'\n实际工具回执：'+JSON.stringify(receipts.map(compactFoartReceipt)).slice(-8000)}].slice(-12);state.conversationId='';
             const mediaFacts=receipts.flatMap(r=>r.results||[]),lastMedia=mediaFacts.at(-1),generatedMedia=mediaFacts.findLast(r=>r.action?.startsWith('generate_'));
@@ -2723,13 +2733,20 @@
         return say('「'+project.name+'」没改成：'+String(error?.message||error).replace(/^AI 特效：/,''));
       }finally{projectAbort=null;state.pending=false;if(state.status&&/正在/.test(state.status))state.status='';notify();}
     }
-    async function send(message, {includeResult = false, recordMessage = true, folderItem = false} = {}) {
+    async function send(message, {includeResult = false, recordMessage = true, folderItem = false, acceptedPlan = false} = {}) {
       if (retired) return false;
       if (CHAT_MODELS[state.modelId]?.retired) {state.error=CHAT_MODELS[state.modelId]?.detail||'该线路已移除';state.status='未提交，不扣积分';notify();return false;}
       if(state.uploading || state.staging)return false;
       // While the tool loop runs, a new message must not bump `serial` under it; 停止 is the way out.
       if (state.pending || state.generating || state.applying || loopRunning()) return false;
       message = String(message || '').trim();
+      // The change 桃子 proposed is made when the person agrees, from their feedback plus that proposal, never from the bare "可以".
+      // Anything else (another view, a new request) is a new turn: a different view is read with the proposal in the history.
+      let proposalFeedback='';
+      if(pendingProposal&&!folderItem&&recordMessage){const proposal=pendingProposal;pendingProposal=null;
+        if(!state.staged.length&&uploadApi()?.goAhead?.(message)){pushUser(message);notify();
+          return send(proposal.feedback+'\n按桃子给出、用户已同意的修改意见来改，照此执行，不要另作发挥：'+proposal.plan,{recordMessage:false,acceptedPlan:true});}
+        proposalFeedback=proposal.feedback;}
       // The pictures of a turn that ended in 小桃's question or in a failure were never used: they stay for the next
       // sentence (live 2.0.407: after "本地", "用本地模型分别做出来" was answered with "请把5张图上传给我").
       const priorOpen=!folderItem&&(!!pendingIntent||!!state.error);
@@ -2881,6 +2898,12 @@
           pendingIntent={surface:'foart',mode:'',foart:true,asked:true,question:reading.ask,message};state.error='';state.status='等待补充需求';notify();return true;
         }
         if(reading&&reading.kind!=='prompt'){turnReading=reading;task=taskFromReading(reading,task);}
+        if(reading?.kind==='make'&&reading.plan&&!acceptedPlan&&recordMessage&&!folderItem&&task?.revision&&['video','image'].includes(reading.surface)&&!state.staged.some(item=>item.status==='ready')){
+          const feedback=(proposalFeedback?proposalFeedback+'；':'')+message,reply=reading.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
+          turnReading=null;if(recordMessage)pushUser(message);state.messages.push({role:'assistant',content:reply});
+          state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
+          pendingProposal={feedback,plan:reading.plan};state.error='';state.status='等待确认修改意见';notify();return true;
+        }
         // A turn answered in words is answered by the reading itself: the second request it used to wait for doubled the
         // time of every question (live 2.0.407: 14–16 s for "这个要多少积分").
         if(reading?.kind==='talk'&&reading.reply&&!pendingIntent){
@@ -3705,7 +3728,7 @@
       stopStatusPolling(); releaseStagedMedia();
       return true;
     }
-    function reset() {if(folderJob){folderJob.stop=true;folderJob=null;}if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
+    function reset() {if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
     function setProvider(provider) {
       if (!['local','api'].includes(provider) || provider === state.provider || state.pending || state.generating || state.applying || state.uploading) return false;
       return setModel(provider === 'local' ? 'qwen3.5-9b-heretic' : DEFAULT_XIAOTAO_MODEL_ID);
@@ -4092,7 +4115,7 @@
         const lastOfTurn = new Map(); rows.forEach((row, index) => {if (row.chargeTurn && (row.role !== 'user' || !lastOfTurn.has(row.chargeTurn))) lastOfTurn.set(row.chargeTurn, index);});
         if (!rows.length) messages.append(intro);
         rows.forEach((row, index) => {
-          const node = renderConversationRow(doc, {...row,receipts:[]}, {copyText, chooseUploadDestination:controller.chooseUploadDestination, undoMemory:controller.undoMemory, openFolder:controller.openFolder}); messages.append(node);
+          const node = renderConversationRow(doc, {...row,receipts:[]}, {copyText, chooseUploadDestination:controller.chooseUploadDestination, undoMemory:controller.undoMemory, openFolder:controller.openFolder, suggest:index===rows.length-1?text=>{if(input.disabled)return;input.value=text;syncMentions();footer.requestSubmit();}:null}); messages.append(node);
           const amount = lastOfTurn.get(row.chargeTurn) === index ? charges.get(row.chargeTurn) : undefined;
           if (amount !== undefined && Number(amount) > 0) {const charge = el('div', 'nf-xiaotao-charge nf-xiaotao-charge-' + (row.role === 'user' ? 'user' : 'reply'), billingNoticeText({confirmed:amount})); charge.setAttribute('role','note'); messages.append(charge);}
         });
