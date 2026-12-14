@@ -70,7 +70,9 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // 动作再大一点 came back as the same motions with 猛/深/大幅 added: say next to the words what a resize is.
     const resize=/(?:动作|幅度|动静)?(?:再|更|要)?(?:大|夸张|激烈)(?:一点|一些|点|些)|幅度(?:再|更)?大|更夸张|bigger|larger/i.test(additional)?'\nBigger means each action becomes a larger movement of the body: the arms reach overhead or fully out, a dip becomes a deep squat, a heel lift becomes a hop or jump, the lean and twist go further and the face is bigger. A stronger adverb on the same motion (猛, 深, 大幅) is not bigger.'
       :/(?:动作|幅度)?(?:再|更|要)?(?:小|收敛|轻)(?:一点|一些|点|些)|幅度(?:再|更)?小|smaller|subtler/i.test(additional)?'\nSmaller means each action becomes a smaller movement of the body: the arms stay near the body, a squat becomes a dip, a jump becomes a heel lift, the face is quieter.':'';
-    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+'\n\n'+LANGUAGE_CONTRACT;
+    // Live 602: the paddle and the water went opposite ways because nothing said which way the boat heads. Said next to the words, in frame terms.
+    const row=/划船|划桨|划水|\brow(?:s|ing)?\b|paddl/i.test(prepared.prompt+'\n'+additional)?'\n\nRowing: look at the picture and write in both prompts which side of the frame the boat heads to (to the left / to the right, 向左 / 向右), that each stroke sweeps the paddle blade through the water toward the opposite side, and that the water, foam and bubbles stream past the hull toward that same opposite side.':'';
+    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
@@ -131,8 +133,9 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
     invalidBecause('背景音乐被写成了无：用户没有要求安静，要按画面写合适的背景音乐（乐器、速度、节奏随动作起伏）');
   // Live 2.0.602: 「右边的划船」 came back as hugging the candy cane and rocking; an action the user names is in the draft.
   const asked=(/【画面与动作】|integrated_multimodal_description/.test(intent.prompt||'')?'':intent.prompt||'')+'\n'+(intent.requirements||'');
-  const lost=(asked.match(/划船|划桨|划水|吹泡泡|吹气|跳舞|跳跃|挥手|鼓掌|点头|摇头|鞠躬|转身|转圈|眨眼|拍手|踢腿|游泳|奔跑|喝水|吃东西|弹琴|唱歌|飞起|飞翔/g)||[])
+  const lost=(asked.match(/划船|划桨|划水|跳舞|跳跃|挥手|鼓掌|点头|摇头|鞠躬|转身|转圈|眨眼|拍手|踢腿|游泳|奔跑|喝水|吃东西|弹琴|唱歌|飞起|飞翔/g)||[])
     .filter((word,i,all)=>all.indexOf(word)===i&&!display.includes(word.slice(0,1)));
+  if(/划船|划桨|划水/.test(asked)&&!(display.split('【环境声音】')[0].match(/[^。]*划[^。]*。/g)||[]).some(line=>/[向往朝从]\S{0,3}[左右]/.test(line)))invalidBecause('划船没有写方向：按画面写清船朝左还是朝右前进，桨从船头往船尾划，水和泡沫从船头往船尾流过');
   if(lost.length)invalidBecause('用户点名的动作没有写进去：'+lost.join('、')+'，每个点名的动作都要在画面里做出来');
   const held=holdFraming(intent,model,display);
   return {displayPrompt:held.display,modelPrompt:restoreChineseTerms(held.model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
