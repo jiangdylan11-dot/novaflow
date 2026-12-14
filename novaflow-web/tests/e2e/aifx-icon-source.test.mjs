@@ -712,6 +712,8 @@ test('by default a picture effect is made WITHOUT the picture: one whole layer, 
     const keep = new Function('state', runtime.slice(rf, rt) + '; return restyleKeepPrompt')({ lifecycle: 'once' })('golden-red flames, the ice crystals become burning flames and sparks')
     assert.ok(keep.includes('Every shape, outline, position, size and movement of <Subject 1> is kept exactly') && keep.includes('golden-red flames, the ice crystals become burning flames and sparks'))
   }
+  // 2026-12-14 用户：拖进资源列表的提示和其他版块一样是绿色虚线
+  assert.ok(runtime.includes('.aifx-resources.is-dragover::after { display: block; }') && runtime.includes('border: 1px dashed #1ea672') && !runtime.includes('.aifx-resources.is-dragover { box-shadow'))
   // 2026-12-14 用户：资源列表里的素材在画板上不显示 —— the board redraws when its box changes, not only on a window resize
   assert.ok(runtime.includes('}).observe(refs.preview)'))
   // 2026-12-14 用户：存入模板库要能存自己上传的视频和序列帧，三个模式都有

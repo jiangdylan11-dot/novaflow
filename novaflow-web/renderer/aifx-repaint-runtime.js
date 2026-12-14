@@ -1535,7 +1535,9 @@
         background: #161616; border-radius: 10px; overflow: hidden;
         box-shadow: inset 0 0 0 1px transparent;
       }
-      .aifx-resources.is-dragover { box-shadow: inset 0 0 0 1px ${AIFX_ACCENT}; }
+      /* 2026-12-14 用户：拖进资源列表的提示要和其他版块一样，是绿色虚线（站内统一的 1px dashed #1ea672） */
+      .aifx-resources::after { content: ''; position: absolute; inset: 0; z-index: 3; display: none; box-sizing: border-box; border: 1px dashed #1ea672; border-radius: inherit; pointer-events: none; }
+      .aifx-resources.is-dragover::after { display: block; }
       .aifx-resources-head { flex: none; height: 57px; display: flex; align-items: center; gap: 6px; padding: 0 12px; }
       .aifx-resources-title { font-size: 11px; color: #c5c5c5; }
       .aifx-resources-count { font-size: 11px; color: #8d8d8d; margin-right: auto; }
