@@ -75,6 +75,18 @@ export const CLOUD_IMAGE_MODELS = Object.freeze({
     feature: 'nano_banana_21', shape: 'banana',
     aspectRatios: Object.freeze(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9', '1:4', '4:1', '1:8', '8:1'])
   }),
+  // Nano Banana 3 (Google, 2026-12-08; Dylan, 2026-12-14). RunningHub serves it only on a
+  // stable-token line, billed by usage at Google's price (image output $30 / M tokens, about
+  // $0.034 1K, $0.05 2K, $0.113 4K), with the same body fields as 2.1. Foart charges it as a
+  // fixed per-image price set from the 2K cost plus thinking and reference tokens ($0.06), so a
+  // 4K picture is about cost and 1K/2K keep the usual margin.
+  'nano-banana-3': Object.freeze({
+    id: 'nano-banana-3', label: 'Nano Banana 3', referenceLimit: 14,
+    txt2img: '/openapi/v2/google/nano-banana-3/text-to-image',
+    img2img: '/openapi/v2/google/nano-banana-3/edit',
+    feature: 'nano_banana_3', shape: 'banana',
+    aspectRatios: Object.freeze(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9', '1:4', '4:1', '1:8', '8:1'])
+  }),
   'gpt-image-2': Object.freeze({
     id: 'gpt-image-2', label: 'GPT Image 2', referenceLimit: 10,
     txt2img: '/openapi/v2/rhart-image-g-2-official/text-to-image',

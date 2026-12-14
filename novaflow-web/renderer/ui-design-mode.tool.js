@@ -10,6 +10,7 @@
     Object.freeze({ value: 'local', label: 'Qwen（本地）' }),
     Object.freeze({ value: 'gpt', label: 'GPT Image 2.5' }),
     Object.freeze({ value: 'gpt:nano-banana-2.1', label: 'Nano Banana 2.1' }),
+    Object.freeze({ value: 'gpt:nano-banana-3', label: 'Nano Banana 3' }),
     Object.freeze({ value: 'gpt:gpt-image-2', label: 'GPT Image 2' }),
     Object.freeze({ value: 'gpt:grok-imagine', label: 'Grok 图像' }),
     Object.freeze({ value: 'gpt:gpt-image-2.6', label: 'GPT Image 2.6' }),

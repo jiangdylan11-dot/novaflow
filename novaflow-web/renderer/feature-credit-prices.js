@@ -18,6 +18,7 @@
     gpt_image_2_official: 4,
     gpt_image_2_edit: 11,
     nano_banana_21: 13,
+    nano_banana_3: 26,
     grok_image_official: 8,
     grok_image_g42: 6,
     local: 0
@@ -27,6 +28,7 @@
     gpt_image_2_official: 1,
     gpt_image_2_edit: 1,
     nano_banana_21: 1,
+    nano_banana_3: 1,
     grok_image_official: 1,
     grok_image_g42: 1,
     gpt_image_2_5_token: 1
@@ -34,6 +36,7 @@
   // The fixed-price cloud lines beside GPT Image 2.5: model id -> feature per mode.
   var CLOUD_IMAGE_FEATURES = {
     'nano-banana-2.1': { txt2img: 'nano_banana_21', img2img: 'nano_banana_21' },
+    'nano-banana-3': { txt2img: 'nano_banana_3', img2img: 'nano_banana_3' },
     'gpt-image-2': { txt2img: 'gpt_image_2_official', img2img: 'gpt_image_2_edit' },
     'grok-imagine': { txt2img: 'grok_image_official', img2img: 'grok_image_official' }
   };
@@ -58,6 +61,7 @@
     'gpt-image-2-edit': 'gpt_image_2_edit',
     'nano-banana-2.1': 'nano_banana_21',
     'nano-banana-21': 'nano_banana_21',
+    'nano-banana-3': 'nano_banana_3',
     'grok-imagine': 'grok_image_official',
     'grok-image-official': 'grok_image_official',
     'g-4.2': 'grok_image_g42',

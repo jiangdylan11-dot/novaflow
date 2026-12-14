@@ -191,3 +191,19 @@ test('GPT Image 2.6 sends size + quality, holds the token estimate and settles a
   assert.equal(done.charged, 9);
   assert.deepEqual(events, [['reserve', 'gpt_image_2_5_token', 20], ['settle', 'gpt_image_2_5_token', 9, 'rh_consume_money']]);
 });
+
+test('Nano Banana 3 runs on its own RunningHub line at its own fixed price', () => {
+  assert.equal(quoteFeature({ feature: 'nano-banana-3' }).credits, 26);
+  assert.equal(DEFAULT_RH_COST_USD.nano_banana_3, 0.06);
+  const edit = quoteGptImage({ mode: 'img2img', model: 'nano-banana-3', count: 2, settings: { size: '1152x2048' } });
+  assert.equal(edit.endpoint, '/openapi/v2/google/nano-banana-3/edit');
+  assert.equal(edit.feature, 'nano_banana_3');
+  assert.equal(edit.billingMode, 'fixed');
+  assert.equal(edit.credits, 52);
+  assert.equal(featureForEndpoint('/openapi/v2/google/nano-banana-3/text-to-image'), 'nano_banana_3');
+  const text = mapGptImageParams({ mode: 'txt2img', model: 'nano-banana-3', prompt: '一张海报', settings: { size: '1536x1024' } });
+  assert.equal(text.endpoint, '/openapi/v2/google/nano-banana-3/text-to-image');
+  assert.deepEqual(Object.keys(text.body).sort(), ['aspectRatio', 'prompt', 'resolution', 'thinkingLevel']);
+  const many = mapGptImageParams({ mode: 'img2img', model: 'nano-banana-3', prompt: '换主题', images: Array.from({ length: 14 }, (_, i) => `https://cdn.example/${i}.png`), settings: { size: '1024x1024' } });
+  assert.equal(many.body.imageUrls.length, 14);
+});

@@ -25,6 +25,7 @@ const imageLabels = [
   { value: 'local', label: 'Qwen（本地）' },
   { value: 'gpt', label: 'GPT Image 2.5' },
   { value: 'gpt:nano-banana-2.1', label: 'Nano Banana 2.1' },
+  { value: 'gpt:nano-banana-3', label: 'Nano Banana 3' },
   { value: 'gpt:gpt-image-2', label: 'GPT Image 2' },
   { value: 'gpt:grok-imagine', label: 'Grok 图像' },
   { value: 'gpt:gpt-image-2.6', label: 'GPT Image 2.6' },

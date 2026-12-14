@@ -47,6 +47,7 @@
   const CLOUD_IMAGE_MODELS = Object.freeze([
     Object.freeze({ id: 'gpt-image-2.5', label: 'GPT Image 2.5', referenceLimit: 16, credits: { img2img: 20, txt2img: null } }),
     Object.freeze({ id: 'nano-banana-2.1', label: 'Nano Banana 2.1', referenceLimit: 14, credits: { img2img: 13, txt2img: 13 } }),
+    Object.freeze({ id: 'nano-banana-3', label: 'Nano Banana 3', referenceLimit: 14, credits: { img2img: 26, txt2img: 26 } }),
     Object.freeze({ id: 'gpt-image-2', label: 'GPT Image 2', referenceLimit: 10, credits: { img2img: 11, txt2img: 4 } }),
     Object.freeze({ id: 'grok-imagine', label: 'Grok 图像', referenceLimit: 1, credits: { img2img: 8, txt2img: 8 } }),
     Object.freeze({ id: 'gpt-image-2.6', label: 'GPT Image 2.6', referenceLimit: 16, credits: { img2img: null, txt2img: null } }),
@@ -84,6 +85,7 @@
     local: '不扣积分，约半分钟，适合换皮和格子少的界面',
     'gpt-image-2.5': '画质最高，等待一到两分钟',
     'nano-banana-2.1': '结构和文字最稳，性价比高，约一分钟',
+    'nano-banana-3': 'Google 最新生图，画质和指令理解比 2.1 更好，价格约 2.1 的两倍',
     'gpt-image-2': '画质好，文生图最便宜，图生图较慢',
     'grok-imagine': '最便宜最快，忠实度一般',
     'gpt-image-2.6': 'GPT 最新版，按实际用量扣分（质量越高越贵），等待一到两分钟',

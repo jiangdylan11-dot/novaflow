@@ -303,6 +303,29 @@ test('the cloud image line prices migration teaches the quote defaults and fills
   await db.close();
 });
 
+test('the Nano Banana 3 price migration prices the line per image and keeps an admin number', async () => {
+  const db = await database();
+  const quote = async (feature, units = 1) => (await db.query('select public.feature_credit_quote($1, $2) as q', [feature, units])).rows[0].q;
+  await db.exec(await readFile(join(repoRoot, 'supabase/migrations/20261110090000_cloud_image_line_prices.sql'), 'utf8'));
+  assert.equal((await quote('nano_banana_3')).unpriced, true);
+  const migration = await readFile(join(repoRoot, 'supabase/migrations/20261214040000_nano_banana_3_price.sql'), 'utf8');
+  await db.exec(migration);
+  await db.exec(migration);
+  assert.equal((await quote('nano_banana_3', 2)).credits, 52);
+  assert.equal((await quote('nano_banana_3')).per_image, true);
+  assert.equal((await quote('nano_banana_21')).credits, 13);
+  const stored = (await db.query(`select value from public.system_settings where key = 'feature_credit_config'`)).rows[0].value;
+  assert.equal(stored.prices.nano_banana_3, 26);
+  assert.equal(stored.rh_cost_usd.nano_banana_3, 0.06);
+  await db.query(`update public.system_settings set value = jsonb_set(value, '{prices,nano_banana_3}', '30'::jsonb) where key = 'feature_credit_config'`);
+  await db.exec(migration);
+  assert.equal((await quote('nano_banana_3')).credits, 30);
+  const user = await addUser(db, 'banana3@example.com', 50);
+  const held = (await db.query('select public.reserve_feature_credits($1, $2, $3, 1, null, $4::jsonb) as row', [user.id, 'use-banana-3', 'nano_banana_3', '{}'])).rows[0].row;
+  assert.equal(num(held.estimated_credits), 30);
+  await db.close();
+});
+
 test('quota migration rounds remaining counts up, is idempotent, and rolls the batch back', async () => {
   const db = await database();
   const whole = await addUser(db, 'whole@novaflow.local', 10);
