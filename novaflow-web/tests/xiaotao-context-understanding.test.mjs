@@ -12,11 +12,14 @@ const generateVideo=prompt=>({action:'media',operation:{action:'generate_video',
 
 test('a change asked after a finished video is made, not written into the prompt box',async()=>{
   for(const words of ['改成夜晚','加入下雨的效果','猫跑得再快一点','让它跳起来','太暗了','优化一下','不够可爱，再可爱一点']){
-    const p=await probe({page:'video',prompt:P,task:videoTask,plans:[optimizeVideo('夜晚的小猫')]});
-    const r=await p.say(words);
+    // Dylan 2026-12-14: the change is proposed first and made once the person agrees.
+    const p=await probe({page:'video',prompt:P,task:videoTask,plans:[optimizeVideo('夜晚的小猫')],reading:()=>({plan:'按“'+words+'”改，镜头照旧',next:[]}),readingOff:true});
+    const proposed=await p.say(words);
+    assert.match(proposed.reply,/要按这个方向改吗？$/,words);assert.deepEqual(proposed.ops,[],words);
+    const r=await p.say('好的');
     assert.equal(r.route,'planner',words);
     assert.deepEqual(r.ops,['generate_video'],words);
-    assert.match(r.sent,/继续修改同一个视频任务[\s\S]*直接用生成操作出结果/,words);
+    assert.match(r.sent,/继续修改同一个视频任务[\s\S]*用户已同意的修改意见[\s\S]*直接用生成操作出结果/,words);
   }
 });
 test('the same words with a prompt on the page and no task yet are still a request for the video',async()=>{

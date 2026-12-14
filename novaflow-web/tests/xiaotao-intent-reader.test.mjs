@@ -62,7 +62,7 @@ test('the turn follows the reading: a follow-up keeps its frames, talk is answer
     reading:{kind:'make',surface:'video',mode:'first_last',first:'keep',last:'keep',loop:true,seconds:1,width:null,height:null,pictures:[],brief:'猴子向下坠落一下马上恢复原位，框子不动'}});
   p.video.referenceSlots.push({...p.video.referenceSlots[0],key:'last_frame'});
   const r=await p.say('再做一个1秒的循环动画。猴子向下坠落一下马上恢复原位，框子不动');
-  assert.equal(p.questions.length,1);assert.deepEqual(r.ops,['generate_video']);
+  assert.equal(p.questions.filter(q=>q.includes('请像人一样理解')).length,1);assert.deepEqual(r.ops,['generate_video']);
   assert.match(r.sent,/继续修改同一个视频任务[\s\S]*这句话的意思（已结合对话、页面和图片读过）：猴子向下坠落/);
   const talk=await probe({page:'video',prompt:P,task:made,reading:{kind:'talk'}});
   await talk.say('为什么变成了文生视频');
@@ -113,20 +113,30 @@ test('one new picture for a 首尾帧 video fills both ends unless the other end
 test('a change to a result is proposed first and made only after the person agrees',async()=>{
   const made={surface:'video',mode:'first_last',loop:true,baseRequest:'做1秒循环动画，左边吹吸管，右边划桨',outputs:[{id:'r0',name:'a.mp4'}]};
   const generate={action:'media',operation:{action:'generate_video',target:'video',prompt:'按意见改'}};
-  const base={kind:'make',surface:'video',mode:'first_last',first:'keep',last:'keep',loop:true,seconds:null,width:null,height:null,pictures:[],brief:'更生动'};
-  const answers=[{...base,plan:'左边先鼓起腮帮猛吹两口，水纹一圈圈弹开；右边每次压桨上身一拧，饼干筏一歪。镜头和构图照旧',next:[]},
-    {...base,plan:'左边轻轻吹两口，腮帮只微微鼓起；右边每次压桨上身一拧，饼干筏一歪。镜头和构图照旧',next:[]},
-    {...base,plan:'',next:['水花再大一点','划桨节奏放慢','左边吹出更多泡泡']}];
-  const p=await probe({page:'video',genType:'first_last',frame:{width:480,height:640},prompt:P,task:made,plans:[generate],reading:()=>answers.shift()});
+  const answers=[{plan:'左边先鼓起腮帮猛吹两口，水纹一圈圈弹开；右边每次压桨上身一拧，饼干筏一歪。镜头和构图照旧',next:['a','b','c']},
+    {plan:'左边轻轻吹两口，腮帮只微微鼓起；右边每次压桨上身一拧，饼干筏一歪。镜头和构图照旧',next:['水花再大一点','划桨节奏放慢','左边吹出更多泡泡']}];
+  const p=await probe({page:'video',genType:'first_last',frame:{width:480,height:640},prompt:P,task:made,plans:[generate],reading:()=>answers.shift(),readingOff:true});
   p.video.referenceSlots.push({...p.video.referenceSlots[0],key:'last_frame'});
   const first=await p.say('不够生动');
   assert.equal(p.starts.length,0);assert.deepEqual(first.ops,[]);
   assert.match(first.reply,/猛吹两口[\s\S]*要按这个方向改吗？$/);
+  assert.match(p.questions[0],/【用户对刚做好的成品说】不够生动/);
   const other=await p.say('腮帮别那么夸张');
   assert.equal(p.starts.length,0);assert.match(other.reply,/微微鼓起[\s\S]*要按这个方向改吗？$/);
+  assert.match(p.questions[1],/不够生动；腮帮别那么夸张/);
   const yes=await p.say('可以');
   assert.deepEqual(yes.ops,['generate_video']);
   assert.match(yes.sent,/不够生动；腮帮别那么夸张[\s\S]*用户已同意的修改意见[\s\S]*微微鼓起/);
   assert.equal(p.c.state.messages.filter(m=>m.role==='user').at(-1).content,'可以');
   assert.equal(JSON.stringify(p.c.state.messages.at(-1).suggestions),JSON.stringify(['水花再大一点','划桨节奏放慢','左边吹出更多泡泡']));
+  assert.equal(p.questions.length,2);
+});
+
+test('a first video gets three next changes after it is made, with no proposal',async()=>{
+  const generate={action:'media',operation:{action:'generate_video',target:'video',prompt:'小狗奔跑'}};
+  const p=await probe({page:'video',plans:[generate],reading:()=>({next:['跑得再快一点','加点尘土','尾巴摇起来']}),readingOff:true});
+  const r=await p.say('做一个小狗在草地上奔跑的视频');
+  assert.deepEqual(r.ops,['generate_video']);
+  assert.equal(p.questions.length,1);assert.doesNotMatch(p.questions[0],/plan/);
+  assert.equal(JSON.stringify(p.c.state.messages.at(-1).suggestions),JSON.stringify(['跑得再快一点','加点尘土','尾巴摇起来']));
 });

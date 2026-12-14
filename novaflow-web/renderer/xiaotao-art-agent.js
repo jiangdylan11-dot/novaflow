@@ -1096,7 +1096,7 @@
     // the keyword rules then stand in, as before.
     let turnReading=null;
     // A change to a result is first answered with what will change; it is made once the person agrees (Dylan 2026-12-14).
-    let pendingProposal=null;
+    let pendingProposal=null,plannedNext=[];
     // Measured on the live models with the 49 understanding cases (2026-11-17): rules 40, DeepSeek 49, 豆包 49.
     // localStorage foart.xiaotao.brain-reads = 0 switches it off for a comparison run.
     // Off (2026-11-19, Dylan): a separate model call before every sentence doubled the wait and is no answer for a free
@@ -1115,6 +1115,24 @@
         const g=canvas.getContext('2d');g.fillStyle='#ffffff';g.fillRect(0,0,canvas.width,canvas.height);g.drawImage(image,0,0,canvas.width,canvas.height);
         return canvas.toDataURL('image/jpeg',0.82);
       }catch{return dataUrl;}
+    }
+    // The change 桃子 would make to the last result (wantPlan) and three next changes, from one short text request.
+    async function askChange(message,{wantPlan=true}={}){
+      const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat;
+      if(!reader?.buildChangeQuestion||typeof chat!=='function'||state.provider!=='api')return null;
+      const pricing=selectedPricingPayload(),guard=api()?.captureFoartSessionGuard?.();
+      if(pricing.operationBillingV3!==true||typeof guard!=='function'||guard()!==true)return null;
+      const info=activePromptSource(),video=videoPage(),rt=root.__NovaFlowArtGenerate,task=state.activeTask;
+      const page=!info?{surface:'other'}:info.surface==='video'?{surface:'video',mode:video?.genType,frames:(video?.referenceSlots||[]).map(slot=>slot.occupied?slot.name||'已有图片':''),
+          seconds:video?.h3?.seconds,prompt:info.pagePrompt}:info.surface==='audio'?{surface:'audio'}:{surface:'image',mode:rt?.state?.mode,refs:Array.from(rt?.references?.()||[]).filter(Boolean).map(ref=>ref.name||'已有图片'),prompt:info.pagePrompt};
+      const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.baseRequest,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
+      const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
+      const requestId=root.crypto.randomUUID(),call=Promise.resolve(chat({requestId,provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'en',
+        message:reader.buildChangeQuestion({message,history:state.history||[],page,last,wantPlan}),history:[],artContext:{},readingOnly:true,images:[],uploads:[]})).catch(()=>null);
+      let timer=null;const answer=await Promise.race([call,new Promise(resolve=>{timer=root.setTimeout(()=>resolve(null),20000);})]);root.clearTimeout(timer);
+      if(!answer){await api()?.artAgentStop?.({requestId,provider:'api'});const late=await Promise.race([call,new Promise(resolve=>root.setTimeout(()=>resolve(null),30000))]);if(late)collectBilling(billing,late);return null;}
+      collectBilling(billing,answer);
+      return answer.ok===true?reader.parseChange(answer.data?.reply):null;
     }
     async function readTurn(message,uploads,asked=null){
       const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat,pictures=uploads.filter(item=>item.kind==='image'&&(item.previewUrl||item.dataUrl));
@@ -2215,8 +2233,13 @@
             const quota=billingReceipt(billing);
             const downloads=receipts.flatMap(r=>(r.outputs||[]).map(output=>output.downloadId).filter(Boolean));
             // What the person may want to change next, offered under a finished picture or video (Dylan 2026-12-14).
-            const suggestions=hasOutput&&!stuck&&['video','image'].includes(reading?.surface)?(reading.next||[]):[];
-            state.messages.push({role:'assistant',content,...(downloads.length?{downloads}:{}),...(quota?{receipt:creditReceipt(quota)}:{}),...(suggestions.length?{suggestions}:{})});
+            const offerNext=hasOutput&&!stuck&&['video','image'].includes(resultSurface),suggestions=offerNext?plannedNext:[];plannedNext=[];
+            const reply={role:'assistant',content,...(downloads.length?{downloads}:{}),...(quota?{receipt:creditReceipt(quota)}:{}),...(suggestions.length?{suggestions}:{})};
+            state.messages.push(reply);
+            // No proposal came before this result: the next changes are asked for once it is shown. The page runs one online
+            // request at a time, so the turn waits for it (a few seconds) instead of leaving it to block the next sentence.
+            if(offerNext&&!suggestions.length){notify();state.status='桃子正在想接下来可以怎么改…';const change=await askChange('',{wantPlan:false}).catch(()=>null);const at=state.messages.indexOf(reply);
+              if(!retired&&at>=0&&change?.next?.length)state.messages[at]={...reply,suggestions:change.next};}
             // The turn's charge line is the only place the amount shows; the reply's receipt field is not drawn (live 2.0.342 R9: 0.389846 shown nowhere).
             state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:content+'\n实际工具回执：'+JSON.stringify(receipts.map(compactFoartReceipt)).slice(-8000)}].slice(-12);state.conversationId='';
             const mediaFacts=receipts.flatMap(r=>r.results||[]),lastMedia=mediaFacts.at(-1),generatedMedia=mediaFacts.findLast(r=>r.action?.startsWith('generate_'));
@@ -2744,7 +2767,7 @@
       // Anything else (another view, a new request) is a new turn: a different view is read with the proposal in the history.
       let proposalFeedback='';
       if(pendingProposal&&!folderItem&&recordMessage){const proposal=pendingProposal;pendingProposal=null;
-        if(!state.staged.length&&uploadApi()?.goAhead?.(message)){pushUser(message);notify();
+        if(!state.staged.length&&uploadApi()?.goAhead?.(message)){pushUser(message);notify();plannedNext=proposal.next||[];
           return send(proposal.feedback+'\n按桃子给出、用户已同意的修改意见来改，照此执行，不要另作发挥：'+proposal.plan,{recordMessage:false,acceptedPlan:true});}
         proposalFeedback=proposal.feedback;}
       // The pictures of a turn that ended in 小桃's question or in a failure were never used: they stay for the next
@@ -2898,12 +2921,6 @@
           pendingIntent={surface:'foart',mode:'',foart:true,asked:true,question:reading.ask,message};state.error='';state.status='等待补充需求';notify();return true;
         }
         if(reading&&reading.kind!=='prompt'){turnReading=reading;task=taskFromReading(reading,task);}
-        if(reading?.kind==='make'&&reading.plan&&!acceptedPlan&&recordMessage&&!folderItem&&task?.revision&&['video','image'].includes(reading.surface)&&!state.staged.some(item=>item.status==='ready')){
-          const feedback=(proposalFeedback?proposalFeedback+'；':'')+message,reply=reading.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
-          turnReading=null;if(recordMessage)pushUser(message);state.messages.push({role:'assistant',content:reply});
-          state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
-          pendingProposal={feedback,plan:reading.plan};state.error='';state.status='等待确认修改意见';notify();return true;
-        }
         // A turn answered in words is answered by the reading itself: the second request it used to wait for doubled the
         // time of every question (live 2.0.407: 14–16 s for "这个要多少积分").
         if(reading?.kind==='talk'&&reading.reply&&!pendingIntent){
@@ -2974,6 +2991,20 @@
         pushUser(message);
         state.messages.push({role:'assistant',content:'上一条已经做好了：'+made+'，就在'+({video:'视频',audio:'音频',image:'美工',animation:'动画',effects:'特效'}[state.activeTask.surface]||'当前')+'页面的结果里。没看到或者想重做，告诉我一声。'});
         state.error='';state.status='已回复';notify();return true;
+      }
+      // Feedback on a finished picture or video: 桃子 says what it will change and waits for the person's go-ahead.
+      if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&!talkOnly&&!reverseImage&&!capabilityOnly&&task?.revision&&!task.discussion
+        &&['video','image'].includes(task.surface)&&state.activeTask?.status==='completed'&&state.activeTask.surface===task.surface&&!invocationUploads.length&&!state.staged.length
+        &&!uploadApi()?.goAhead?.(message)&&!/提示词|提示语|prompt|先不要生成|只优化/i.test(message)){
+        state.pending=true;state.error='';state.status='桃子正在想怎么改…';notify();
+        let change=null;try{change=await askChange((proposalFeedback?proposalFeedback+'；':'')+message);}finally{state.pending=false;}
+        if(retired)return false;
+        if(change?.plan){
+          const reply=change.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
+          pushUser(message);state.messages.push({role:'assistant',content:reply});
+          state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
+          pendingProposal={feedback:(proposalFeedback?proposalFeedback+'；':'')+message,plan:change.plan,next:change.next};state.error='';state.status='等待确认修改意见';notify();return true;
+        }
       }
       const operationTextOnly=state.provider==='api' && selectedPricingPayload().operationBillingV3===true;
       const operationVision=operationTextOnly && selectedPricingPayload().operationVisionBillingV3===true;
