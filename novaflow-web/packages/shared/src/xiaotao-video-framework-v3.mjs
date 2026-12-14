@@ -136,11 +136,16 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
   // once: a retry, which carries 上一稿被退回的原因, is not held to them, so a written draft always comes back.
   const asked=/上一稿被退回的原因/.test(intent.prompt||'')?'':(/【画面与动作】|integrated_multimodal_description/.test(intent.prompt||'')?'':intent.prompt||'')+'\n'+(intent.requirements||'');
   const lost=(asked.match(/划船|划桨|划水|吹着|吹气|吹泡泡|一直吹|跳舞|跳跃|挥手|鼓掌|点头|摇头|鞠躬|转身|转圈|眨眼|拍手|踢腿|游泳|奔跑|喝水|吃东西|弹琴|唱歌|飞起|飞翔/g)||[])
-    .filter((word,i,all)=>all.indexOf(word)===i&&!display.includes(word.slice(0,1)));
+    .filter((word,i,all)=>all.indexOf(word)===i&&!display.includes(word.slice(0,1))&&!new RegExp('(?:不要|不需要|不用|不再|别再?|去掉|停止|停下|取消)[^，。；,;\\n]{0,4}'+word).test(asked));
   if(DIRECTED_MOTION.test(asked)&&!/[向往朝从]\S{0,3}[左右上下]|[左右]侧?(?:前进|流|划|飘|飞|跑|冲|吹)/.test(display.split('【环境声音】')[0]))invalidBecause('动作没有写方向：按画面写清朝哪边前进或用力（向左、向右、向上、向下），水、尘土、头发、衣服、烟或泡泡的反应和动作方向一致');
   // Live 2.0.606: a raft on a purple sea, and the water was never given any motion of its own: it stood still.
   if(asked&&/\b(?:water|sea|ocean|river|lake|pond|smoke|fire|flames?|clouds?|steam|mist)\b/i.test(model)&&!/\b(?:water|sea|ocean|river|lake|pond|surface|smoke|fire|flames?|clouds?|steam|mist)\b[^.]{0,50}\b(?:ripple|wave|flow|swirl|drift|flicker|roll|rise|rising|swell|lap|churn|billow|curl|sway|undulat|surg|heav|bob)\w*|\b(?:ripple|wave|flow|swirl|drift|flicker|roll|swell|lap|churn|billow|curl|sway|undulat|surg|heav|bob)\w*[^.]{0,30}\b(?:water|sea|ocean|river|lake|pond|surface|smoke|fire|flames?|clouds?|steam|mist)\b/i.test(model))
     invalidBecause('画面里的水、烟、火或云没有写怎么动：按图写出它们自己持续的动作，从开头到结尾一直在动');
+  // Live 2.0.611: 「不需要气泡」 was written as "不冒出任何气泡" with the blowing kept, and H3 drew bubbles. What the user
+  // removes is not named in the draft at all.
+  const removed=[...String(asked).matchAll(/(?:不要|不需要|不用|去掉|去除|删掉|别再?|取消)(?:再)?([^，。；,;！!？?\n]{1,16})/g)].map(m=>m[1].split('的').at(-1).replace(/^(?:有|出现|吹出|冒出|飘出|显示|让|吹)/,'').replace(/(?:吹|冒|飘|喷|出|来|了|吧|啦|呢|现|起|飞)+$/,'')).filter(word=>word.length>=2&&word.length<=4&&/^[一-鿿]+$/.test(word)&&!/动作|镜头|背景|改变|变化|移动|那么|太|这么/.test(word));
+  const named=removed.filter((word,i,all)=>all.indexOf(word)===i&&display.split('【环境声音】')[0].includes(word));
+  if(named.length)invalidBecause('用户要去掉的东西又写进了提示词：'+named.join('、')+'。一个字都不要提（也不要写“没有/不冒出”），连同产生它的动作一起换成不会产生它的动作');
   if(lost.length)invalidBecause('用户点名的动作没有写进去：'+lost.join('、')+'，每个点名的动作都要在画面里做出来');
   const held=holdFraming(intent,model,display);
   return {displayPrompt:held.display,modelPrompt:restoreChineseTerms(held.model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};

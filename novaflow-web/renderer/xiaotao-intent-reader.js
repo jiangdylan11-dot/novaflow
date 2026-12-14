@@ -155,7 +155,7 @@
   // of saying yes that adds no change is a yes (Dylan 2026-12-14: 确定/好/行/改吧 all mean 可以), a new view gets a new plan.
   function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
-    const plan = '一段给用户确认的修改意见：中文口语，40 到 100 字，像同事当面说的一样。只说这次要变的地方：哪个角色、物体或环境，怎么动、动几下、幅度多大；没变的用一句“镜头和构图照旧”带过。不要复述原来的提示词，不要写颜色代码、十六进制、英文、数字参数或时间点，不要提问，不要客套。';
+    const plan = '一段给用户确认的修改意见：中文口语，40 到 100 字，像同事当面说的一样。只说这次要变的地方：哪个角色、物体或环境，怎么动、动几下、幅度多大；没变的用一句“镜头和构图照旧”带过。用户要去掉什么，就连同产生它的动作一起改掉，换成不会产生它的动作（例如不要气泡，就不再吹气，改成含着吸管轻轻吸），不要保留会把它带回来的动作。不要复述原来的提示词，不要写颜色代码、十六进制、英文、数字参数或时间点，不要提问，不要客套。';
     return [
       '你是 Foart 里的助手桃子，正在帮用户做' + ({video: '视频', image: '图片'}[page && page.surface] || '作品') + '。只输出一个 JSON，不要解释。',
       '',
