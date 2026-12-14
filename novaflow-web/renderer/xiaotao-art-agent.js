@@ -1117,7 +1117,7 @@
       }catch{return dataUrl;}
     }
     // The change 桃子 would make to the last result (wantPlan) and three next changes, from one short text request.
-    async function askChange(message,{wantPlan=true}={}){
+    async function askChange(message,{wantPlan=true,previous=null}={}){
       const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat;
       if(!reader?.buildChangeQuestion||typeof chat!=='function'||state.provider!=='api')return null;
       const pricing=selectedPricingPayload(),guard=api()?.captureFoartSessionGuard?.();
@@ -1128,7 +1128,7 @@
       const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.baseRequest,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
       const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
       const requestId=root.crypto.randomUUID(),call=Promise.resolve(chat({requestId,provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'en',
-        message:reader.buildChangeQuestion({message,history:state.history||[],page,last,wantPlan}),history:[],artContext:{},readingOnly:true,images:[],uploads:[]})).catch(()=>null);
+        message:reader.buildChangeQuestion({message,history:state.history||[],page,last,wantPlan,previous}),history:[],artContext:{},readingOnly:true,images:[],uploads:[]})).catch(()=>null);
       let timer=null;const answer=await Promise.race([call,new Promise(resolve=>{timer=root.setTimeout(()=>resolve(null),20000);})]);root.clearTimeout(timer);
       if(!answer){await api()?.artAgentStop?.({requestId,provider:'api'});const late=await Promise.race([call,new Promise(resolve=>root.setTimeout(()=>resolve(null),30000))]);if(late)collectBilling(billing,late);return null;}
       collectBilling(billing,answer);
@@ -2767,9 +2767,24 @@
       // Anything else (another view, a new request) is a new turn: a different view is read with the proposal in the history.
       let proposalFeedback='';
       if(pendingProposal&&!folderItem&&recordMessage){const proposal=pendingProposal;pendingProposal=null;
-        if(!state.staged.length&&uploadApi()?.goAhead?.(message)){pushUser(message);notify();plannedNext=proposal.next||[];
-          return send(proposal.feedback+'\n按桃子给出、用户已同意的修改意见来改，照此执行，不要另作发挥：'+proposal.plan,{recordMessage:false,acceptedPlan:true});}
-        proposalFeedback=proposal.feedback;}
+        const accept=()=>{plannedNext=proposal.next||[];
+          return send(proposal.feedback+'\n按桃子给出、用户已同意的修改意见来改，照此执行，不要另作发挥：'+proposal.plan,{recordMessage:false,acceptedPlan:true});};
+        if(!state.staged.length&&uploadApi()?.goAhead?.(message)){pushUser(message);notify();return accept();}
+        // Any other answer is judged by the brain against the proposal: a yes in other words is a yes, a new view a new plan.
+        if(!state.staged.length&&!state.pending){
+          state.pending=true;state.error='';state.status='桃子正在看你的回复…';notify();
+          let answer=null;try{answer=await askChange(message,{previous:proposal});}finally{state.pending=false;}
+          if(retired)return false;
+          if(answer?.answer==='agree'){pushUser(message);notify();return accept();}
+          if(answer?.answer==='change'&&answer.plan){
+            const reply=answer.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？',feedback=proposal.feedback+'；'+message;
+            pushUser(message);state.messages.push({role:'assistant',content:reply});
+            state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
+            pendingProposal={feedback,plan:answer.plan,next:answer.next};state.error='';state.status='等待确认修改意见';notify();return true;
+          }
+          if(answer?.answer==='other'){state.status='';}
+          else proposalFeedback=proposal.feedback;
+        }else proposalFeedback=proposal.feedback;}
       // The pictures of a turn that ended in 小桃's question or in a failure were never used: they stay for the next
       // sentence (live 2.0.407: after "本地", "用本地模型分别做出来" was answered with "请把5张图上传给我").
       const priorOpen=!folderItem&&(!!pendingIntent||!!state.error);

@@ -151,20 +151,26 @@
   }
   // Dylan 2026-12-14: feedback on a result is answered with a concrete change first, made only once he agrees; a finished
   // picture or video offers three next changes. One short text request: the page, the last task and the feedback.
-  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true} = {}) {
+  // previous: 桃子's last proposal ({feedback, plan}) that `message` answers. The brain judges the answer itself: any way
+  // of saying yes that adds no change is a yes (Dylan 2026-12-14: 确定/好/行/改吧 all mean 可以), a new view gets a new plan.
+  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
+    const plan = '一段给用户确认的修改意见：中文口语，40 到 100 字，像同事当面说的一样。只说这次要变的地方：哪个角色、物体或环境，怎么动、动几下、幅度多大；没变的用一句“镜头和构图照旧”带过。不要复述原来的提示词，不要写颜色代码、十六进制、英文、数字参数或时间点，不要提问，不要客套。';
     return [
       '你是 Foart 里的助手桃子，正在帮用户做' + ({video: '视频', image: '图片'}[page && page.surface] || '作品') + '。只输出一个 JSON，不要解释。',
       '',
       '【页面】' + describePage(page),
       '【上一个任务】' + describeLast(last),
       talk ? '【之前的对话】\n' + talk : '【之前的对话】无',
-      ...(wantPlan ? ['【用户对刚做好的成品说】' + clip(message, 600)] : []),
+      ...(previous ? ['【用户之前的修改要求】' + clip(previous.feedback, 400), '【桃子上一条修改意见，正在等用户确认】' + clip(previous.plan, 400), '【用户的回复】' + clip(message, 600)]
+        : wantPlan ? ['【用户对刚做好的成品说】' + clip(message, 600)] : []),
       '',
-      ...(wantPlan ? ['plan：针对用户这句话写一段具体的修改意见（中文，60 到 160 字），给用户确认后才去生成。对照页面上的提示词，说清这次每个角色、物体和环境分别怎么改，动作写到能看见的程度（做什么、做几次、幅度多大）；不改的部分（镜头、构图、背景）用一句话说照旧。用户这句是在回应桃子上一条修改意见、提出不同看法时，把他的看法合进上一版意见，重新写一版完整的。只写打算怎么改，不要提问，不要客套。'] : []),
+      ...(previous ? ['answer：判断用户的回复。只是表示同意、没有提出任何新的修改（不论用什么说法），写 agree；在意见上加了、减了或改了什么，写 change，并在 plan 里把他的话合进上一条意见，重写一版完整的；说的是和这次修改无关的另一件事，写 other。',
+        'plan：answer 是 change 时写，' + plan + '其他情况留空。']
+        : wantPlan ? ['plan：针对用户这句话写' + plan] : []),
       'next：三条用户看完' + (wantPlan ? '按这个意见改出来的' : '这个') + '成品后可能想接着提的修改，每条不超过十二个字，贴着这个画面里的角色、动作和环境，像用户自己会说的话。',
       '',
-      '{' + (wantPlan ? '"plan":"…",' : '') + '"next":["…","…","…"]}',
+      '{' + (previous ? '"answer":"agree|change|other",' : '') + (wantPlan || previous ? '"plan":"…",' : '') + '"next":["…","…","…"]}',
     ].join('\n');
   }
   function parseChange(text) {
@@ -172,7 +178,8 @@
     if (start < 0 || end <= start) return null;
     let data; try {data = JSON.parse(raw.slice(start, end + 1));} catch {return null;}
     if (!data || typeof data !== 'object') return null;
-    return {plan: clip(data.plan, 400), next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
+    return {answer: ['agree', 'change', 'other'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
+      next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
   return Object.freeze({buildQuestion, parseReading, describePage, describeLast, buildChangeQuestion, parseChange});
 });
