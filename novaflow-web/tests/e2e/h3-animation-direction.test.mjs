@@ -345,6 +345,30 @@ test('a copied accent on a retained row is emitted once in each language',()=>{
   assert.equal(result.modelPrompt.split(first.accent.en).length,2)
 })
 
+test('a rejected dance is recomposed without copying the rejected moves, while scoped edits keep them',()=>{
+  const reply=danceReply()
+  reply.displayPrompt.integrated_multimodal_description='[Shot 1] 3D CG，<Picture 1> 中的舞者表演12拍Breaking。'
+  reply.modelPrompt.integrated_multimodal_description='[Shot 1] 3D CG, the dancer in <Picture 1> performs a 12-count breaking combination.'
+  reply.phrases=Array.from({length:6},()=>structuredClone(reply.phrases[0]))
+  const prior=readDance(animation('12拍Breaking'),reply).displayPrompt
+  const rejected=animation(prior,'反馈修改反而更呆板了吧。都不像跳舞了')
+  assert.match(rejected.compiled.userText,/Restore a continuous rhythmic weight transfer/)
+  assert.match(rejected.compiled.userText,/12拍Breaking/)
+  assert.match(rejected.compiled.userText,/放克节拍/)
+  assert.doesNotMatch(rejected.compiled.userText,/以左脚跟为轴|spend consecutive pairs|phrase ends in order/)
+  assert.throws(()=>readDance(rejected,reply),/原稿的主要动作几乎原样重复/)
+  for (const row of reply.phrases.slice(0,4)) {
+    row.movement={zh:'舞者交叉步落地回弹。',en:'The dancer rebounds from a cross step.'}
+  }
+  assert.match(readDance(rejected,reply).displayPrompt,/交叉步落地回弹/)
+  for (const edit of ['不像跳舞，只改第3拍','有点呆板，保留原动作，只改眼神','只改第二段，没律动']) {
+    const scoped=animation(prior,edit).compiled.userText
+    assert.match(scoped,/以左脚跟为轴/)
+    assert.match(scoped,/phrase ends in order/)
+    assert.doesNotMatch(scoped,/Previous choreography rejected/)
+  }
+})
+
 test('listening idles use visible acting channels and distinguish costume from markings',()=>{
   const {systemText,userText}=animation('听着音乐有点律动，做个2秒待机','',2).compiled
   assert.match(systemText,/apparent mass, resting attitude/)
