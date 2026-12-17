@@ -706,7 +706,7 @@
     }
     const requestedDuration = Math.round(parsed / DURATION_STEP) * DURATION_STEP
     // H3 always generates on a 24 fps timeline, including the audio track.
-    // Match the timestamp count in NovaFlowH3OutputVideoFrames.
+    // Match the timestamp count of the output video.
     const nativeFrames = alignFrameCount(Math.round(requestedDuration * OUTPUT_FPS))
     const frames = Math.floor((nativeFrames - 1) * fps / OUTPUT_FPS) + 1
     return Object.freeze({
