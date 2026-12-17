@@ -68,20 +68,21 @@
   const pick = options => {
     const bag = options && typeof options === 'object' ? { ...options.params, ...options } : {}
     const profile = profileFor(bag.profile)
+    const original = bag.h3Variant === 'original'
     const acceleration = bag.acceleration || 'sage'
     if (!['off', 'sage'].includes(acceleration)) throw new TypeError('Unknown H3 acceleration: ' + acceleration)
-    if (bag.h3Variant != null && !['eros', 's3_raw'].includes(bag.h3Variant)) throw new Error('未知 H3 权重')
+    if (bag.h3Variant != null && !original && !['eros', 's3_raw'].includes(bag.h3Variant)) throw new Error('未知 H3 权重')
     // Legacy s3_raw requests now use the same mode-specific 10Eros weights.
-    if (acceleration === 'off') return instances.get(profile.id)
-    const key = profile.id + ':' + acceleration
-    if (!instances.has(key)) instances.set(key, factory(profile, acceleration))
+    if (acceleration === 'off' && !original) return instances.get(profile.id)
+    const key = profile.id + ':' + acceleration + (original ? ':original' : '')
+    if (!instances.has(key)) instances.set(key, factory(profile, acceleration, original))
     return instances.get(key)
   }
   const prepareOptions = (input, inspection = false) => {
     const bag = typeof input === 'string' ? {mode:input} : {...input?.params, ...input}
     const profile = profileFor(bag.profile || selected)
     bag.profile = profile.id
-    if (bag.steps == null) bag.steps = getProfileSettings(profile.id).steps
+    if (bag.steps == null) bag.steps = bag.h3Variant === 'original' ? 6 : getProfileSettings(profile.id).steps
     if (!profile.referenceOnly) return bag
     const aliases = {text_video:'t2v',image_video:'i2v',first_last:'fl2v',multi_reference:'r2v'}
     const mode = aliases[bag.mode] || bag.mode || 't2v'
@@ -132,7 +133,7 @@
   persist()
   if (typeof module === 'object' && module.exports) module.exports = api
   if (root && typeof root === 'object') root.NovaFlowAiSequenceMiniMaxH3Workflow = api
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (profile, acceleration) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (profile, acceleration, original) {
   'use strict'
 
   const MODEL_ID = 'MiniMax_h3'
@@ -142,6 +143,11 @@
   const FPS_OPTIONS = Object.freeze([16, 24])
   const DEFAULT_STEPS = profile.steps
   const SAGE_ATTENTION = acceleration === 'sage'
+  const TURBO = 'minimax_h3_turbo_4step.safetensors'
+  const SCHEDULER = original ? 'beta' : 'simple'
+  const SAMPLER = original ? 'euler' : 'res_multistep'
+  const SHIFTED = original || profile.referenceOnly
+  const SHIFT = original ? 34 : 10
   const OUTPUT_STEPS = DEFAULT_STEPS
   const STEP_OPTIONS = Object.freeze([4, 20])
   const MIN_STEPS = 1
@@ -211,7 +217,7 @@
   })
 
   const MODELS = Object.freeze({
-    fl2va: profile.checkpoint,
+    fl2va: original ? 'minimax_h3_fl2va_int8_convrot.safetensors' : profile.checkpoint,
     ref2va: profile.referenceCheckpoint,
     clip: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',
     videoVae: 'minimax_h3_video_vae_fp16.safetensors',
@@ -219,6 +225,7 @@
   })
 
   const CORE_NODE_TYPES = new Set([
+    'MiniMaxH3TurboLoRA',
     'NovaFlowH3SageAttention',
     'MiniMaxH3SigmaShift',
     'MiniMaxH3AddGuide',
@@ -475,7 +482,7 @@
       const name = normalizeLoraName(descriptor.name)
       const fingerprint = normalizeLoraFingerprint(descriptor.fingerprint)
       const identity = loraIdentity(name)
-      if (identity === internalTurboIdentity) {
+      if (identity === internalTurboIdentity || identity.split('\\').pop() === TURBO) {
         throw new TypeError('MiniMax H3 internal Turbo LoRA cannot be added as a user LoRA')
       }
       if (seenNames.has(identity)) {
@@ -769,6 +776,7 @@
   }
 
   function createBaseWorkflow(mode, stepsValue) {
+    if (original && mode === 'r2v') throw new Error('原版 FL2VA 不支持多参考模式')
     const steps = normalizeSteps(stepsValue, mode)
     const conditioningClass = mode === 'r2v'
       ? 'MiniMaxH3ReferenceToVideo'
@@ -804,13 +812,13 @@
       }, 'MiniMax H3 audio VAE'),
       '5': node(conditioningClass, conditioningInputs, conditioningClass),
       '6': node('BasicScheduler', {
-        scheduler: 'simple',
+        scheduler: SCHEDULER,
         steps,
         denoise: 1,
         model: ['1', 0],
       }, 'MiniMax H3 scheduler'),
       '7': node('KSamplerSelect', {
-        sampler_name: 'res_multistep',
+        sampler_name: SAMPLER,
       }, 'MiniMax H3 sampler'),
       '8': node('RandomNoise', {
         noise_seed: 0,
@@ -849,13 +857,18 @@
     }
 
 
-    if (profile.referenceOnly) {
-      workflow['17'] = node('MiniMaxH3SigmaShift', {model:['1',0],shift_video:10,shift_audio:3}, 'beta6 video/audio shift 10/3')
+    if (original) {
+      workflow['15'] = node('MiniMaxH3TurboLoRA', {
+        model:['1',0], lora_name:TURBO, strength:2, low_vram:true,
+      }, 'H3 FL2VA Turbo')
+    }
+    if (SHIFTED) {
+      workflow['17'] = node('MiniMaxH3SigmaShift', {model:[original ? '15' : '1',0],shift_video:SHIFT,shift_audio:3}, 'H3 video/audio shift')
       workflow['6'].inputs.model = ['17',0]
       workflow['9'].inputs.model = ['17',0]
     }
     if (SAGE_ATTENTION) {
-      workflow['16'] = node('NovaFlowH3SageAttention', { model: [profile.referenceOnly ? '17' : '1', 0] }, 'H3 SageAttention 加速')
+      workflow['16'] = node('NovaFlowH3SageAttention', { model: [SHIFTED ? '17' : '1', 0] }, 'H3 SageAttention 加速')
       workflow['9'].inputs.model = ['16', 0]
     }
     return workflow
@@ -1175,7 +1188,7 @@
   function applyUserLoras(workflow, loras, steps) {
     const [unetId] = oneByClass(workflow, 'UNETLoader')
     const guider = oneByClass(workflow, 'BasicGuider')[1]
-    let upstreamId = profile.referenceOnly ? oneByClass(workflow, 'MiniMaxH3SigmaShift')[0] : unetId
+    let upstreamId = SHIFTED ? oneByClass(workflow, 'MiniMaxH3SigmaShift')[0] : unetId
 
     for (const descriptor of loras) {
       const id = nextNodeId(workflow, 30)
@@ -1370,7 +1383,7 @@
       }
       for (const key of Object.keys(value.inputs)) {
         const token = normalizedKey(key)
-        const internalTurboInput = value.class_type === 'LoraLoaderModelOnly' && token === 'loraname'
+        const internalTurboInput = ['LoraLoaderModelOnly','MiniMaxH3TurboLoRA'].includes(value.class_type) && token === 'loraname'
         if (FORBIDDEN_KEY_TOKENS.has(token) && !internalTurboInput) {
           throw new TypeError('MiniMax H3 workflow contains a forbidden input: ' + key)
         }
@@ -1384,7 +1397,8 @@
 
     const expectedCounts = {
       NovaFlowH3SageAttention: SAGE_ATTENTION ? 1 : 0,
-      MiniMaxH3SigmaShift: profile.referenceOnly ? 1 : 0,
+      MiniMaxH3TurboLoRA: original ? 1 : 0,
+      MiniMaxH3SigmaShift: SHIFTED ? 1 : 0,
       UNETLoader: 1,
       CLIPLoader: 1,
       VAELoader: 2,
@@ -1419,10 +1433,20 @@
       throw new TypeError('MiniMax H3 workflow uses the wrong UNet')
     }
 
-    if (profile.referenceOnly) {
+    let shiftSource = unetId
+    if (original) {
+      if (mode === 'r2v') throw new TypeError('原版 FL2VA 不支持多参考模式')
+      const [turboId, turbo] = oneByClass(workflow, 'MiniMaxH3TurboLoRA')
+      requireLink(turbo.inputs.model, unetId, 0, 'H3 original Turbo model')
+      if (Object.keys(turbo.inputs).length !== 4 || turbo.inputs.lora_name !== TURBO || turbo.inputs.strength !== 2 || turbo.inputs.low_vram !== true) {
+        throw new TypeError('Invalid H3 Turbo configuration')
+      }
+      shiftSource = turboId
+    }
+    if (SHIFTED) {
       const shift = oneByClass(workflow, 'MiniMaxH3SigmaShift')[1]
-      requireLink(shift.inputs.model, unetId, 0, 'beta6 shift model')
-      if (shift.inputs.shift_video !== 10 || shift.inputs.shift_audio !== 3) throw new Error('beta6 requires shift 10/3')
+      requireLink(shift.inputs.model, shiftSource, 0, 'H3 shift model')
+      if (shift.inputs.shift_video !== SHIFT || shift.inputs.shift_audio !== 3) throw new Error('Invalid H3 sigma shift')
     }
     const clip = oneByClass(workflow, 'CLIPLoader')[1]
     if (
@@ -1450,15 +1474,15 @@
     if (steps !== requestedSteps || scheduler.inputs.steps !== steps) {
       throw new TypeError('MiniMax H3 workflow step count does not match the requested topology')
     }
-    requireLink(scheduler.inputs.model, profile.referenceOnly ? oneByClass(workflow, 'MiniMaxH3SigmaShift')[0] : unetId, 0, 'MiniMax H3 scheduler model')
+    requireLink(scheduler.inputs.model, SHIFTED ? oneByClass(workflow, 'MiniMaxH3SigmaShift')[0] : unetId, 0, 'MiniMax H3 scheduler model')
     if (
-      scheduler.inputs.scheduler !== 'simple' ||
+      scheduler.inputs.scheduler !== SCHEDULER ||
       scheduler.inputs.denoise !== 1
     ) {
-      throw new TypeError('MiniMax H3 workflow must use the simple scheduler at full denoise')
+      throw new TypeError('MiniMax H3 workflow must use the ' + SCHEDULER + ' scheduler at full denoise')
     }
     const sampler = oneByClass(workflow, 'KSamplerSelect')[1]
-    if (sampler.inputs.sampler_name !== 'res_multistep') {
+    if (sampler.inputs.sampler_name !== SAMPLER) {
       throw new TypeError('MiniMax H3 workflow uses the wrong sampler')
     }
     const guider = oneByClass(workflow, 'BasicGuider')[1]
@@ -1505,7 +1529,7 @@
       }
     }
 
-    let guiderModelId = profile.referenceOnly ? oneByClass(workflow, 'MiniMaxH3SigmaShift')[0] : unetId
+    let guiderModelId = SHIFTED ? oneByClass(workflow, 'MiniMaxH3SigmaShift')[0] : unetId
     for (let index = 0; index < expectedUserLoras.length; index += 1) {
       const descriptor = expectedUserLoras[index]
       const [loraId, loraNode] = takeNextLoader(

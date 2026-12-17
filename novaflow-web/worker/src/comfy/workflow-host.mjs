@@ -103,6 +103,31 @@ export async function createWorkflowHost({ rendererDir, logger, comfy, objectInf
     builders: builderCount
   });
 
+  // Keep explicit choices, user LoRAs and Ref2VA on their requested model.
+  // The original checkpoint and its separate Turbo adapter are optional.
+  async function selectH3Options(options) {
+    const bag = { ...options?.params, ...options };
+    if (bag.h3Variant != null || bag.loras?.length || !['t2v','i2v','fl2v'].includes(bag.mode) ||
+        (bag.acceleration && bag.acceleration !== 'sage') ||
+        (bag.steps != null && (Number(bag.steps) < 4 || Number(bag.steps) > 8))) return options;
+    const lookup = async name => {
+      const path = '/object_info/' + name;
+      const info = comfy ? await comfy.requestJson('', path) : sandbox.electronAPI.__objectInfoSync();
+      return info?.[name]?.input?.required;
+    };
+    const lists = (input, file) => Array.isArray(input?.[0]) && input[0].includes(file);
+    try {
+      const turbo = await lookup('MiniMaxH3TurboLoRA');
+      if (!turbo?.low_vram || !lists(turbo.lora_name, 'minimax_h3_turbo_4step.safetensors')) return options;
+      const [loader, shift, sage] = await Promise.all(['UNETLoader','MiniMaxH3SigmaShift','NovaFlowH3SageAttention'].map(lookup));
+      if (!lists(loader?.unet_name, 'minimax_h3_fl2va_int8_convrot.safetensors') ||
+          !shift?.shift_video || !shift?.shift_audio || !sage?.model) return options;
+      return { ...options, h3Variant:'original' };
+    } catch {
+      return options;
+    }
+  }
+
   function resolveBuilder(moduleName, fn) {
     const bucket = registry[String(moduleName || '')];
     if (bucket && typeof bucket[String(fn)] === 'function') return bucket[String(fn)];
@@ -242,6 +267,9 @@ export async function createWorkflowHost({ rendererDir, logger, comfy, objectInf
       // never the browser's: the browser has none, and its empty stand-in failed every NSFW run with
       // "missing required node: CheckpointLoaderSimple".
       let request = options;
+      if (module === 'NovaFlowAiSequenceMiniMaxH3Workflow' && method === 'buildWorkflow') {
+        request = await selectH3Options(request);
+      }
       if (options && typeof options === 'object' && Object.prototype.hasOwnProperty.call(options, 'runtimeInfo')) {
         let catalogue = null;
         try { catalogue = await sandbox.electronAPI.__refreshObjectInfo(); } catch (_) { catalogue = sandbox.electronAPI.__objectInfoSync(); }

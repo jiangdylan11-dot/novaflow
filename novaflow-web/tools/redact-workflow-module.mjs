@@ -36,6 +36,7 @@ export const COMFY_MARKERS = [
   'SaveImage', 'SaveVideo', 'SaveAnimatedWEBP',
   'CreateVideo', 'GetVideoComponents',
   'MiniMaxH3ImageToVideo', 'MiniMaxH3ReferenceToVideo', 'MiniMaxH3SigmaShift',
+  'MiniMaxH3TurboLoRA',
   'NovaFlowH3SageAttention', 'NovaFlowH3PrepareReferenceImage',
   'NovaFlowH3ReferenceVideoFrames', 'NovaFlowH3OutputVideoFrames',
   'NovaFlowH3RestoreReferenceBackground', 'NovaFlowH3PrepareMotionReference',
