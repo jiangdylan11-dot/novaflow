@@ -705,7 +705,10 @@
       )
     }
     const requestedDuration = Math.round(parsed / DURATION_STEP) * DURATION_STEP
-    const frames = alignFrameCount(Math.round(requestedDuration * fps))
+    // H3 always generates on a 24 fps timeline, including the audio track.
+    // Match the timestamp count in NovaFlowH3OutputVideoFrames.
+    const nativeFrames = alignFrameCount(Math.round(requestedDuration * OUTPUT_FPS))
+    const frames = Math.floor((nativeFrames - 1) * fps / OUTPUT_FPS) + 1
     return Object.freeze({
       requestedDuration: Math.round(requestedDuration * 100) / 100,
       frames,
@@ -720,7 +723,7 @@
     }
     return normalizeDuration({
       seconds: firstProvided(options.duration, options.durationSeconds, options.seconds),
-      fps: options.fps,
+      fps: OUTPUT_FPS,
     }).frames
   }
 
@@ -1095,7 +1098,11 @@
       }, 'Preserve the original flat background')
       create.inputs.images = [backgroundId, 0]
     }
-    if (create.inputs.fps !== 24) {
+  }
+
+  function patchOutputFrameRate(workflow) {
+    const create = oneByClass(workflow, 'CreateVideo')[1]
+    if (create.inputs.fps !== OUTPUT_FPS) {
       const outputFramesId = nextNodeId(workflow)
       workflow[outputFramesId] = node('NovaFlowH3OutputVideoFrames', {
         images: create.inputs.images.slice(), fps: create.inputs.fps,
@@ -1219,9 +1226,7 @@
     conditioning.inputs.prompt = requiredText(normalized.prompt, 'MiniMax H3 prompt')
     conditioning.inputs.width = plan.width
     conditioning.inputs.height = plan.height
-    // Ref2VA timestamps and generated audio always use a 24 fps timeline.
-    // A 16 fps export must resample that timeline, not slow it down by 1.5x.
-    conditioning.inputs.length = normalizeLength(mode === 'r2v' ? {...normalized, fps:24} : normalized)
+    conditioning.inputs.length = normalizeLength(normalized)
     oneByClass(workflow, 'CreateVideo')[1].inputs.fps = fps
     oneByClass(workflow, 'RandomNoise')[1].inputs.noise_seed = normalizeSeed(normalized.seed)
     oneByClass(workflow, 'SaveVideo')[1].inputs.filename_prefix = String(
@@ -1245,6 +1250,7 @@
       })
       oneByClass(workflow,'BasicGuider')[1].inputs.conditioning = positive
     }
+    patchOutputFrameRate(workflow)
     cropOutputToRequest(workflow, plan)
 
     // A supplied template may not smuggle pre-existing LoRA nodes into the
@@ -1577,7 +1583,7 @@
       throw new TypeError('H3 output crop is outside the canvas')
     }
     outputImageLink = crop.inputs.image
-    if (mode === 'r2v' && createVideo.inputs.fps !== 24) {
+    if (createVideo.inputs.fps !== OUTPUT_FPS) {
       const [framesId, outputFrames] = oneByClass(workflow, 'NovaFlowH3OutputVideoFrames')
       requireLink(outputImageLink, framesId, 0, 'H3 output frame rate')
       if (outputFrames.inputs.fps !== createVideo.inputs.fps) throw new TypeError('H3 output frame rate mismatch')
