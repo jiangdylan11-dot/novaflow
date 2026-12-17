@@ -27,8 +27,41 @@ function fixture({abortAt=Infinity,remote=false,oversize=false,pixels}={}){
       remote?{objectUrl:'https://example.invalid/clip.mp4'}:{blob:new Blob(['source'])})})}
   }
   vm.runInNewContext(media,root)
-  return {times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,run:(id='exact')=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels})}
+  return {video,times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,run:(id='exact')=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels})}
 }
+
+test('review separates key colour drift from changes in foreground at matching times',async()=>{
+  let blue=0,shift=0,complex=false
+  const f=fixture({pixels:t=>{
+    const rgba=new Uint8ClampedArray(48*48*4)
+    const middle=t>.8&&t<1.2
+    for(let y=0;y<48;y++)for(let x=0;x<48;x++){
+      const left=12+(middle?shift:0)
+      rgba.set(y>=8&&y<40&&x>=left&&x<left+12?[200,0,0,255]:[0,255,middle?blue:0,255],4*(y*48+x))
+    }
+    if(complex)rgba[8]=100
+    return rgba
+  }})
+  const initial=await f.run()
+  blue=185
+  const tint=await f.run()
+  assert.match(f.describe(tint.motion,initial.motion),/RGB\(0,255,0\).*RGB\(0,255,185\)/)
+  assert.doesNotMatch(f.describe(tint.motion,initial.motion),/轮廓重合/)
+  shift=10
+  const moved=await f.run()
+  const compared=f.describe(moved.motion,initial.motion)
+  assert.match(compared,/轮廓重合.*#6\(.*秒\)、#7\(/)
+  assert.doesNotMatch(compared,/#5\(|#8\(/)
+  assert.doesNotMatch(JSON.stringify(moved.motion),/mask/)
+  f.video.duration=2.5
+  assert.doesNotMatch(f.describe((await f.run()).motion,initial.motion),/轮廓重合/)
+  f.video.duration=2
+  f.video.videoWidth=800
+  assert.doesNotMatch(f.describe((await f.run()).motion,initial.motion),/轮廓重合/)
+  f.video.videoWidth=1024
+  complex=true
+  assert.doesNotMatch(f.describe((await f.run()).motion,initial.motion),/轮廓重合|RGB/)
+})
 
 test('dense feedback measures intervals without claiming to detect real dance beats from frame differences',async()=>{
   const f=fixture({pixels:t=>new Uint8ClampedArray(48*48*4).fill(t<1?40:Math.round(40+200*(t-1)))})

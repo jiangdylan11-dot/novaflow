@@ -1445,6 +1445,7 @@
                 !await history.sameSource())return {reply:'改前成片未能取样，暂不比较两版。'};
               olderSource=history.sameSource;
               images.push({dataUrl:earlier.dataUrl,role:'attachment',source:2,name:'改前成片的12个时间点'});
+              motion=root.NovaFlowMediaAgent.motionText?.(preview.motion,earlier.motion);
               previousHighlights=earlier.highlights;
               previousMotion=root.NovaFlowMediaAgent.motionText?.(earlier.motion);axisChanges[1]=!!earlier.motion?.axis;
             }

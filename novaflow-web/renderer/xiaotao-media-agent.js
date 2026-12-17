@@ -507,23 +507,51 @@
   }
   // Only use a foreground envelope when the full border is a uniform
   // backdrop. A bounding box cannot identify joints, steps or orientation.
+  // Keep coarse masks local and only for the lifetime of a review.
+  const outlines=new WeakMap();
   function foregroundBox(frame){
+    const mask=new Uint8Array(48*48);
     let left=48,right=-1,top=48,bottom=-1,area=0;
     for(let p=0;p<frame.length;p+=4){
       const x=(p>>2)%48,y=Math.floor(p/192);
       const diff=Math.max(Math.abs(frame[p]-frame[0]),Math.abs(frame[p+1]-frame[1]),Math.abs(frame[p+2]-frame[2]));
       if((!x||!y||x===47||y===47)&&diff>24)return null;
       if(diff<55)continue;
+      mask[p>>2]=1;
       left=Math.min(left,x);right=Math.max(right,x);
       top=Math.min(top,y);bottom=y;area++;
     }
     if(area<80||area>1550||bottom-top<7)return null;
-    return {height:bottom-top+1,width:right-left+1};
+    return {height:bottom-top+1,width:right-left+1,mask,rgb:[frame[0],frame[1],frame[2]]};
+  }
+  function compareOutlines(current,prior){
+    const a=outlines.get(current),b=outlines.get(prior);
+    if(!a||!b||Math.abs(a.ratio-b.ratio)>.001)return '';
+    const changed=[];
+    for(let i=0;i<12;i++){
+      const x=a.samples[i],y=b.samples[i];
+      if(!Number.isFinite(x.time)||!Number.isFinite(y.time)||Math.abs(x.time-y.time)>.025)return '';
+      let shared=0,total=0;
+      for(let j=0;j<x.box.mask.length;j++){
+        shared+=x.box.mask[j]&y.box.mask[j];
+        total+=x.box.mask[j]|y.box.mask[j];
+      }
+      if(shared/total<.70)changed.push('#'+x.label+'('+x.time+'秒)');
+    }
+    if(!changed.length)return '';
+    return '两版相同时点的粗略前景轮廓重合不足七成（交集占并集）的取样有'+changed.join('、')+'。对照修改范围复查原动作、位置和取景，不能据此断定退步或其余帧未变。';
   }
   function silhouetteEvidence(rows){
     const samples=rows.filter(r=>r.label);
     if(samples.length!==12||samples.some(r=>!r.box))return '';
     const changes=[];
+    const start=samples[0].box.rgb;
+    let shift=0,at;
+    for(const row of samples){
+      const delta=Math.max(...row.box.rgb.map((v,i)=>Math.abs(v-start[i])));
+      if(delta>shift){shift=delta;at=row;}
+    }
+    const color=shift>=48?'纯色画面边缘从 #1 的 RGB('+start.join(',')+') 到 #'+at.label+' 的 RGB('+at.box.rgb.join(',')+')，背景变化也计入整图色差。请对照原要求检查背景。':'';
     for(const [key,name] of [['height','高度'],['width','宽度']]){
       const sorted=samples.slice().sort((a,b)=>a.box[key]-b.box[key]);
       const low=sorted[0],high=sorted.at(-1);
@@ -531,7 +559,7 @@
       const mark=r=>'#'+r.label+' 约'+Math.round(r.box[key]*100/48)+'%';
       changes.push(name+'占比最小在'+mark(low)+'，最大在'+mark(high));
     }
-    return changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'';
+    return color+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
   }
   // Describe runs of low change between the numbered samples. The samples
   // cannot recover individual beats, or tell a deliberate hold from a stall.
@@ -598,18 +626,21 @@
         if(rows.length<2)return null;
         const peak=rows.reduce((p,q)=>q.delta>p.delta?q:p);
         const i=Math.max(1,rows.indexOf(peak));
-        return {axis:axisChange(rows),bands:bandEvidence(rows),...(overlay?{overlay}:{}),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
+        const report={axis:axisChange(rows),bands:bandEvidence(rows),...(overlay?{overlay}:{}),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
           cadence:cadenceEvidence(rows),silhouette:silhouetteEvidence(rows),end:difference(first,prev),tail:rows.at(-1).delta};
+        const samples=rows.filter(r=>r.label);
+        if(samples.length===12&&samples.every(r=>r.box))outlines.set(report,{ratio,samples});
+        return report;
       }
     };
   }
-  function motionText(m){
+  function motionText(m,prior){
     if(!m||m.count<2)return '';
     const when=m.from!=null&&m.to!=null?'约 '+m.from+'–'+m.to+' 秒，':'';
     const v=m.overlay;
     const overlap=!v?'':!v.total?'对照同帧原素材，取样中未见达到阈值的像素变化。':
       '同帧合成前后差异面积最大在'+(v.label?' #'+v.label:'两次标记取样之间')+'（时间轴第 '+(v.frame+1)+' 帧，从 1 开始）。中心半宽半高区域有 '+v.middle+'% 的像素明显变化，外围为 '+v.outside+'%（任一色道差值至少 32/255）。变化面积不能当作遮挡率。';
-    return overlap+(m.bands||'')+(m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
+    return (prior?compareOutlines(m,prior):'')+overlap+(m.bands||'')+(m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
       '，末段 '+m.tail+'%，首尾 '+m.end+'%。变化可能来自动作、镜头或闪光，不能单独证明打击点或循环质量。'+(m.cadence||'')+(m.silhouette||'');
   }
   async function sheet(scene,video,wait,valid,{timeline,measureHighlights,dense}){
