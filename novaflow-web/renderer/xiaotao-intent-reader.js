@@ -156,6 +156,7 @@
   function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
+    const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
     const medium = last?.surface || page?.surface;
     const plan = [
       '一段给用户确认的修改意见，用自然简洁的中文。要求明确就说具体改动。感受模糊时，结合用途和作品细节，指出最影响观感的一处及原因，再说怎么改、保留什么。不要堆砌术语或套用固定结尾。',
@@ -171,18 +172,20 @@
       '【页面】' + describePage(page),
       '【上一个任务】' + describeLast(last),
       hasPreview ? '附图是上次成图缩略图，结合可见细节对照用户反馈。' : '本轮没有成品预览，只依据用户描述和记录分析。',
+      ...(kept.length ? ['【已确认保留的要求，最新反馈优先】' + JSON.stringify(kept)] : []),
       ...(revisions.length ? ['【近期修改】' + JSON.stringify(revisions)] : []),
       '先对照原始要求、近期修改、实际回执和最新反馈，找出偏差，保留已认可部分。没有看到成品时不可声称看过，推测要说明依据。相同问题反复未解决时换一种具体做法，可建议用户自行换模型，不能代用户切换。',
       talk ? '【之前的对话】\n' + talk : '【之前的对话】无',
       ...(previous ? ['【用户之前的修改要求】' + clip(previous.feedback, 400), '【桃子上一条修改意见，正在等用户确认】' + clip(previous.plan, 400), '【用户的回复】' + clip(message, 600)]
         : wantPlan ? ['【用户对刚做好的成品说】' + clip(message, 600)] : []),
       '',
+      '用户只要求保留当前成品的某些特征、没有要求改动或同意执行时，answer 写 keep，plan 写一句确认保留内容的话，next 留空。不要把只要求保留当成重新生成授权。',
       ...(previous ? ['answer：判断用户的回复。只是表示同意、没有提出任何新的修改（不论用什么说法），写 agree；在意见上加了、减了或改了什么，写 change，并在 plan 里把他的话合进上一条意见，重写一版完整的；说的是和这次修改无关的另一件事，写 other。',
         'plan：answer 是 change 时写，' + plan + '其他情况留空。']
-        : wantPlan ? ['plan：针对用户这句话写' + plan] : []),
+        : wantPlan ? ['有实际修改时 answer 写 change，plan 针对用户这句话写' + plan] : []),
       'next：三条用户看完' + (wantPlan ? '按这个意见改出来的' : '这个') + '成品后可能想接着提的修改，每条不超过十二个字，贴合当前作品，不得与用户明确要求保留的内容冲突，像用户自己会说的话。',
       '',
-      '{' + (previous ? '"answer":"agree|change|other",' : '') + (wantPlan || previous ? '"plan":"…",' : '') + '"next":["…","…","…"]}',
+      '{' + (previous ? '"answer":"agree|change|other|keep",' : wantPlan ? '"answer":"change|keep",' : '') + (wantPlan || previous ? '"plan":"…",' : '') + '"next":["…","…","…"]}',
     ].join('\n');
   }
   function parseChange(text) {
@@ -190,7 +193,7 @@
     if (start < 0 || end <= start) return null;
     let data; try {data = JSON.parse(raw.slice(start, end + 1));} catch {return null;}
     if (!data || typeof data !== 'object') return null;
-    return {answer: ['agree', 'change', 'other'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
+    return {answer: ['agree', 'change', 'other', 'keep'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
   return Object.freeze({buildQuestion, parseReading, describePage, describeLast, buildChangeQuestion, parseChange});

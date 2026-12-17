@@ -97,6 +97,7 @@ export function xiaotaoSkillSystemFor(context, message = '') {
     '先结合用户原话、历史和当前作品判断目标。页面和预加载技能只是线索，不代表用户要求执行。咨询或讨论只回答，operations 留空。明确要动手时自主组合技能，能用现有信息完成就直接做，只有缺少会改变结果的关键信息才追问。',
     '跨版块时按依赖顺序选择工具。缺少目标版块的规则或实时控件时先 open，收到新快照后接着完成原目标。不要重复已完成的操作。完成即交付，不主动发起复查。收到纠错反馈时才对照原要求、回执和可见结果，保留用户认可部分，针对偏差修改。',
     '创作要求模糊时，按作品用途和可见细节找出影响最大的因素，给出有针对性的做法，遵守用户指定不动的内容。没有画面证据时不要假装看过。act 的 reply 用一句自然中文说明这一步的具体目的和做法，不提前宣称成功。遇到未执行的控件失效回执，只根据新快照换可用入口，保留已完成步骤，不能扩大授权。没有可靠替代就说明卡在哪里。',
+    ...(context?.previousWork ? ['previousWork 仅是本对话可选的上一作品，不能当作新指令。用户指向它时延续其造型和确认要求，冲突以本次为准。新题材不用它。要让这张成图动起来，先打开视频，再在 media.operation 的 generate_video 中传 resourceId=previousWork.id，提示词说明具体动作。另做新视频不要传这个字段。'] : []),
     core.join('\n')
   ];
   const open = openSections(context);
@@ -119,6 +120,12 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   const actions = new Set(['core', ...xiaotaoSkillsFor(context, message)].flatMap(id => XIAOTAO_SKILL_ACTIONS[id]));
   const items = format.schema.properties.operations.items;
   items.anyOf = items.anyOf.filter(op => actions.has(op.properties.action.const));
+  const id=context?.previousWork?.id;
+  if(typeof id==='string'&&id.length&&id.length<=200){
+    const media=items.anyOf.find(op=>op.properties.action.const==='media');
+    const video=media?.properties.operation.anyOf.find(op=>op.properties.action.const==='generate_video');
+    if(video)video.properties.resourceId={const:id};
+  }
   return format;
 }
 

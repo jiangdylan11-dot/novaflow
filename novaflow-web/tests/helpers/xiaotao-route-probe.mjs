@@ -15,7 +15,7 @@ const ROUTES={foartOperationStart:'planner',artAgentChat:'chat',promptAssistantV
 // page: 'drawing' | 'video' | 'audio' | 'other'; prompt: what the page's prompt box holds;
 // task: what 小桃 finished earlier in this conversation; plan: what the planner answers.
 // frame: the first picture in the video page's slot ({width,height}); controls: native fields the planner may set.
-export async function probe({page='drawing',prompt='',task=null,genType='text_video',plans=[],pending=null,frame=null,controls=[],draftFailures=0,reading=null,readingOff=false,chatHandler=null,model=MODEL,onPreview=()=>{},planReply='开始'}={}) {
+export async function probe({page='drawing',prompt='',task=null,genType='text_video',plans=[],pending=null,frame=null,controls=[],draftFailures=0,reading=null,readingOff=false,chatHandler=null,model=MODEL,onPreview=()=>{},uploadHost=null,planReply='开始'}={}) {
   const root={console:{...console,warn(){},debug(){}},crypto:webcrypto,AbortController,setTimeout,clearTimeout,btoa:value=>Buffer.from(value,'binary').toString('base64')};
   root.window=root;if(reading&&!readingOff)root.localStorage={getItem:key=>key==='foart.xiaotao.brain-reads'?'1':null};createContext(root);
   // reading: what the brain answers when it reads the turn (an object, or a function of the question); without it the rules decide.
@@ -56,7 +56,7 @@ export async function probe({page='drawing',prompt='',task=null,genType='text_vi
     onlineTextArtAvailableSync:()=>false,onlineVisionArtAvailableSync:()=>false};
   const api=()=>new Proxy(base,{get(target,key){if(ROUTES[key])touched.push(key);return target[key];}});
   const bridge={clearPrepared(){},hasResult:()=>!!task,async captureChat(){return {artContext:{surface:page},images:[]};}};
-  const c=root.NovaFlowXiaotaoArtAgent.createController({bridge,api,onPreview});
+  const c=root.NovaFlowXiaotaoArtAgent.createController({bridge,api,onPreview,uploadHost});
   c.setModel(model);await c.refreshPricingPolicy();
   if(task)c.state.activeTask={executor:'foart',status:'completed',revisions:[],outputs:[],...task};
   touched.length=0;

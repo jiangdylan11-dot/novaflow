@@ -255,7 +255,7 @@
     const fromPage=unnamed&&!!page?.surface&&(!previous||(previous.surface||previous.kind)===page.surface);
     if(fromPage)surface=page.surface;
     const newTask=/新建|新的任务|另一个任务|另外做|重新开始|不要原来|独立制作/.test(text);
-    const feedback=missedResult||/不符合|不满意|性格|凶悍|凶一点|需要|重新做|重做|换|改|调整|优化|提示词|表情|动作|呲牙|龇牙|刚才|这个|再来|继续|导出|还是|不对|效果|更.{0,8}(?:点|一些|一点)/.test(text);
+    const feedback=missedResult||unnamed&&/保留|保持/.test(text)||/不符合|不满意|性格|凶悍|凶一点|需要|重新做|重做|换|改|调整|优化|提示词|表情|动作|呲牙|龇牙|刚才|这个|再来|继续|导出|还是|不对|效果|更.{0,8}(?:点|一些|一点)/.test(text);
     const explicitImage=artTool||DRAW_PICTURE.test(positive)&&!VIDEO_OUTPUT.test(positive)||/图生图|生图|出图|静态图|(?:画|生成|制作).{0,5}(?:一张|图片|张图)/.test(positive);
     const explicitVideo=!animationAuthoring&&/视频|动画|动效|动态/.test(positive)&&!(previousSurface==='animation'&&!/视频|首尾帧|多参|图生|文生/.test(positiveTaskText(text)));
     // "把音频1换成这个" inside a 多参 task swaps a slot; it is not a new audio job.

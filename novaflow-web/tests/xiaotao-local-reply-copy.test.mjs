@@ -24,3 +24,13 @@ test('clipboard denial uses fallback; complete failure selects answer and report
  f=documentFixture();button={textContent:''};const target={},selection={removeAllRanges(){},addRange(){}};
  assert.equal(await root.copyMessageText('真实回答',button,f.doc,{navigator:{},getSelection:()=>selection},target),false);assert.equal(button.textContent,'请选中文字按 Ctrl+C');assert.equal(f.doc.target,target);
 });
+
+test('the expandable work log is separate from the answer and treats filenames as text',()=>{
+ const a=setup().NovaFlowXiaotaoArtAgent,f=documentFixture();
+ const row=a.conversationRows([{role:'assistant',content:'已交付',workLog:{goal:'金币动效',kept:['保留轮廓'],steps:['已放入 <coin>.png','已生成 coin.mp4']}}])[0];
+ const bubble=a.renderConversationRow(f.doc,row);
+ assert.equal(bubble.children[1].textContent,'已交付');
+ const details=bubble.children.find(node=>node.tagName==='DETAILS');
+ assert.match(details.textContent,/任务记录.*保留轮廓.*<coin>.png.*coin.mp4/);
+ assert.equal(details.children[0].tagName,'SUMMARY');
+});

@@ -187,3 +187,10 @@
 #nf-xiaotao-art-root .nf-xiaotao-suggestions { display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin-top:10px; }
 #nf-xiaotao-art-root .nf-xiaotao-suggestion { max-width:100%; min-height:26px; padding:3px 10px; border:1px solid #3a3a3a; border-radius:13px; font-size:12px; line-height:18px; text-align:left; color:#d6d6d6; background:#262626; cursor:pointer; outline:none; }
 #nf-xiaotao-art-root .nf-xiaotao-suggestion:hover { border-color:#1EA672; color:#ffffff; background:#2c2c2c; }
+
+.nf-xiaotao-work-log { margin-top:10px; border-top:1px solid #ffffff20; padding-top:7px; font-size:12px; line-height:1.6; }
+.nf-xiaotao-work-log summary { cursor:pointer; opacity:.82; }
+.nf-xiaotao-work-log summary:hover, .nf-xiaotao-work-log summary:focus-visible { opacity:1; }
+.nf-xiaotao-message .nf-xiaotao-work-log p { margin:6px 0; }
+.nf-xiaotao-work-log ol { padding-left:20px; margin:6px 0 0; }
+.nf-xiaotao-work-log li + li { margin-top:4px; }
