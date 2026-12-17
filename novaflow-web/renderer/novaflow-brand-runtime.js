@@ -83512,10 +83512,21 @@
     const add = (item,label,after) => {
       const picture = createArtEl('img', {src:item.imageUrl,alt:label,...(after?{'data-after':'1'}:{}),
         style:{maxWidth:'100%',maxHeight:'100%',width:'100%',height:'100%',objectFit:'contain',minHeight:'0'}});
-      body.append(createArtEl('div',{style:{minWidth:'0',flex:'1',display:'flex',flexDirection:'column',gap:'8px'}},[
+      const column=createArtEl('div',{style:{minWidth:'0',flex:'1',display:'flex',flexDirection:'column',gap:'8px'}},[
         createArtEl('strong',{text:label,style:{fontSize:'14px',color:after?'#8de7ce':'#dfdfdf'}}),
         createArtEl('div',{style:{minHeight:'0',flex:'1',background:'#101113',borderRadius:'8px'}},picture)
-      ]));
+      ]);
+      // Always show both details at the same scale and position.
+      const focus=result.editFocus;
+      if(focus&&focus.scale>2){
+        const crop=createArtEl('div',{style:{position:'relative',flex:'.85',minHeight:'0',overflow:'hidden',background:'#101113',borderRadius:'8px'}});
+        const detail=createArtEl('img',{src:item.imageUrl,alt:label+'局部放大',style:{position:'absolute',
+          left:'50%',top:'50%',maxWidth:'none',maxHeight:'none',width:100*focus.scale+'%',height:'auto',
+          transform:'translate('+(-100*focus.x)+'%,'+(-100*focus.y)+'%)'}});
+        crop.append(detail);
+        column.append(crop);
+      }
+      body.append(column);
     };
     if(original)add(original,'改前',false);
     add(result,result.editLabel,true);
@@ -87930,7 +87941,7 @@
       isReferenceSizePending: (index, dataUrl) => ART_GENERATE_REFERENCE_SIZE_PENDING.has(artGenerateReferenceSizeToken(index, dataUrl)),
       setReference: setArtGenerateReference,
       refreshReferences: refreshArtGenerateReferences,
-      publishCornerRepair(id, originalUrl, imageUrl, mode='corners', reference=null) {
+      publishCornerRepair(id, originalUrl, imageUrl, mode='corners', reference=null, focus=null) {
         const editLabel = {corners:'透明切角',center:'还原中心',outline:'透明轮廓',subject:'主体合成',rim:'边缘压暗',contrast:'中心对比',clarity:'材质层次',relight:'局部提亮',tone:'明暗对比'}[mode];
         if(typeof editLabel!=='string')return null;
         const state=ART_GENERATE_STATE;
@@ -87945,6 +87956,7 @@
           nsfw:!!original.nsfw,imageUrl,createdAt:new Date().toISOString()};
         if(reference)state.results.unshift(original);
         if(isDrawing)next.beforeId=original.id;
+        if(mode==='relight'&&focus&&[focus.x,focus.y,focus.scale].every(Number.isFinite))next.editFocus={...focus};
         state.results.unshift(next);
         state.selectedResultId=next.id;
         renderArtGenerateSurfaces({forceBottom:true});

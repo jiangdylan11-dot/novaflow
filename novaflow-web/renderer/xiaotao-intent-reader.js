@@ -546,7 +546,9 @@
       if(tool!=='relight'||!within(radius,3,14)||!within(x*10,20,980)||!within(y*10,20,980))return null;
       if(/左/.test(message)&&x>=48||/右/.test(message)&&x<=52||/上方/.test(message)&&y>=48||
          /下方/.test(message)&&y<=52||/中央|正中/.test(message)&&Math.abs(x-50)>18)return null;
-      return {kind:'image',mode:tool,percent,x,y,radius,round:/圆形|圆灯|圆环中心|圆球/.test(message),label:'只提亮指定区域，保留外围和透明度'};
+      return {kind:'image',mode:tool,percent,x,y,radius,round:/圆形|圆灯|圆环中心|圆球/.test(message),
+        neutral:/银色|银白|白色|灰白/.test(message),
+        isolated:/只把|只给|只让|仅限|只提亮|其他|其它|其余|别动|不改|不动|只动/.test(message),label:'只提亮指定区域，保留外围和透明度'};
     }
     if(!['clarity','tone'].includes(tool)||x!=null||y!=null||radius!=null)return null;
     return {kind:'image',mode:tool,percent,label:(tool==='clarity'?'增强材质层次':'拉开明暗对比')+'，保留原有配色与轮廓'};
@@ -584,7 +586,111 @@
     return fit;
   }
 
-  function editDrawing(pixels,w,h,edit){
+  // A locator bounds the search, not the object. For "only this item",
+  // isolate one connected foreground region against the surrounding ring.
+  // Leave the original alone if the seed, background or boundary is ambiguous.
+  function localSubject(data,w,h,cx,cy,r,neutral){
+    const reach=Math.ceil(1.45*r),size=2*reach+1;
+    const left=Math.floor(cx)-reach,top=Math.floor(cy)-reach;
+    const rgb=[[],[],[]],ring=[],sectors=Array.from({length:8},()=>[]);
+    for(let n=0;n<72;n++){
+      const angle=n*Math.PI/36,x=Math.floor(cx+1.15*r*Math.cos(angle)),y=Math.floor(cy+1.15*r*Math.sin(angle));
+      if(x<0||x>=w||y<0||y>=h)continue;
+      const i=(y*w+x)*4;
+      if(data[i+3]<245)continue;
+      ring.push(i);
+      sectors[Math.floor(((n+4)%72)/9)].push(i);
+      for(let c=0;c<3;c++)rgb[c].push(data[i+c]);
+    }
+    const median=a=>a.sort((a,b)=>a-b)[a.length>>1];
+    const bg=rgb.map(median);
+    const distance=i=>Math.max(Math.abs(data[i]-bg[0]),Math.abs(data[i+1]-bg[1]),Math.abs(data[i+2]-bg[2]));
+    const cut=ring.length<18?0:Math.max(40,median(ring.map(distance))*2.5);
+    if(cut>115)return null;
+    // A sloped or two-tone backdrop may match one side of the ring but
+    // not its overall median. Discard sectors dominated by another item.
+    const backdrop=sectors.filter(group=>group.length>=5)
+      .map(group=>[0,1,2].map(k=>median(group.map(i=>data[i+k]))))
+      .filter(color=>color.every((c,k)=>Math.abs(c-bg[k])<=cut*1.6));
+    const mask=new Uint8Array(size*size),queue=new Uint32Array(size*size);
+    const seeds=[];
+    let tail=0;
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      const px=x+left,py=y+top;
+      if(px<0||px>=w||py<0||py>=h)continue;
+      const i=(py*w+px)*4;
+      if(data[i+3]<245||cut&&distance(i)<cut)continue;
+      if(cut&&backdrop.some(c=>(data[i]-c[0])**2+(data[i+1]-c[1])**2+(data[i+2]-c[2])**2<cut*cut))continue;
+      if(neutral){
+        const high=Math.max(data[i],data[i+1],data[i+2]),low=Math.min(data[i],data[i+1],data[i+2]);
+        if(high-low>high*.3+4)continue;
+      }
+      const p=y*size+x;
+      mask[p]=1;
+      if((px+.5-cx)**2+(py+.5-cy)**2<=(r*.32)**2)seeds.push(p);
+    }
+    // A point between panels can fall on a tiny reflection. Rank nearby
+    // components by supported area, and keep split neutral surfaces only
+    // when the user requested them and their silhouettes overlap.
+    const push=p=>{if(mask[p]===1){mask[p]=3;queue[tail++]=p;}};
+    const regions=[];
+    for(const seed of seeds){
+      if(mask[seed]!==1)continue;
+      const start=tail;
+      let x0=size,x1=0,y0=size,y1=0;
+      push(seed);
+      for(let head=start;head<tail;head++){
+        const p=queue[head],x=p%size,y=Math.floor(p/size);
+        x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+        if(x>0)push(p-1);
+        if(x<size-1)push(p+1);
+        if(y>0)push(p-size);
+        if(y<size-1)push(p+size);
+      }
+      const area=tail-start;
+      if(x0&&y0&&x1<size-1&&y1<size-1&&area>=Math.max(9,r*r*.025))
+        regions.push({area,start,end:tail,x0,x1,y0,y1});
+    }
+    const main=regions.sort((a,b)=>b.area-a.area)[0];
+    if(!main)return null;
+    for(const region of regions){
+      if(region.area<main.area*.22)break;
+      if(region!==main&&(!neutral||region.x0>main.x1||region.x1<main.x0||region.y0>main.y1||region.y1<main.y0)){
+        if(region.area>main.area*.6)return null;
+        continue;
+      }
+      for(let j=region.start;j<region.end;j++)mask[queue[j]]=2;
+    }
+    // A dark facet can have the background's RGB even though it is
+    // enclosed by the object. Fill small enclosed gaps only. Larger cutouts
+    // and every pixel connected to the outside stay protected.
+    const weight=Uint8Array.from(mask,v=>v===2?255:0);
+    const add=p=>{if(!weight[p]){weight[p]=1;queue[tail++]=p;}};
+    for(let i=0;i<weight.length;i++){
+      if(weight[i])continue;
+      tail=0;add(i);
+      let exterior=false;
+      for(let j=0;j<tail;j++){
+        const p=queue[j],x=p%size;
+        if(!x||x===size-1||p<size||p>=size*(size-1))exterior=true;
+        if(x)add(p-1);
+        if(x<size-1)add(p+1);
+        if(p>=size)add(p-size);
+        if(p<size*(size-1))add(p+size);
+      }
+      if(!exterior&&tail<main.area*.025)for(let j=0;j<tail;j++)weight[queue[j]]=255;
+    }
+    // Feather inward only. Keep one unmodified pixel at the boundary.
+    const bands=Math.max(3,Math.min(8,Math.round(r*.075)));
+    for(let layer=2;layer<=bands;layer++){
+      for(let p=size+1;p<weight.length-size-1;p++){
+        if(weight[p]===255&&Math.min(weight[p-1],weight[p+1],weight[p-size],weight[p+size])===layer-1)weight[p]=layer;
+      }
+    }
+    return (x,y)=>Math.max(0,Math.min(1,(weight[(y-top)*size+x-left]-2)/(bands-1)));
+  }
+
+  function editDrawing(pixels,w,h,edit,focus){
     const spot=edit.mode==='relight',detail=edit.mode==='clarity';
     if(!drawingSuggestion({...edit,tool:edit.mode},{local:spot},'')||pixels.length!==w*h*4)return 0;
     const strength=edit.percent/100,short=Math.min(w,h);
@@ -594,6 +700,10 @@
       if(!fit)return 0;
       ({cx,cy,r}=fit);
     }
+    const isolate=spot&&edit.isolated&&!edit.round;
+    const inside=isolate?localSubject(pixels,w,h,cx,cy,r,edit.neutral):null;
+    if(isolate&&!inside)return 0;
+    if(spot&&focus)Object.assign(focus,{x:cx/w,y:cy/h,scale:w/(5.5*r)});
     const stride=w+1;
     // Two summed-area tables allow local contrast without sampling
     // transparent pixels as black. The two scales are in image coordinates.
@@ -616,7 +726,9 @@
     };
     const small=Math.max(1,Math.round(short*.009)),large=Math.max(3,Math.round(short*.055));
     let changed=0;
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const x0=spot?Math.max(0,Math.floor(cx-r)):0,y0=spot?Math.max(0,Math.floor(cy-r)):0;
+    const x1=spot?Math.min(w,Math.ceil(cx+r)):w,y1=spot?Math.min(h,Math.ceil(cy+r)):h;
+    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
       const i=(y*w+x)*4;
       if(pixels[i+3]<245)continue;
       const original=lum(i),v=original/255;
@@ -624,6 +736,17 @@
       if(spot){
         const q=((x+.5-cx)**2+(y+.5-cy)**2)/(r*r);
         if(q>=1)continue;
+        // Open the midtones while retaining saturated dark facets.
+        if(inside){
+          const amount=strength*inside(x,y)*Math.min(1,(1-q)*2.4);
+          if(!amount)continue;
+          for(let k=i;k<i+3;k++){
+            const c=pixels[k];
+            pixels[k]=c+amount*c*(1-c/255)*1.65;
+          }
+          if(lum(i)>original)changed++;
+          continue;
+        }
         delta=(255-original)*strength*(1-q)**2;
       }else{
         delta=(detail?100:310)*strength*(v-.45)*v*(1-v);

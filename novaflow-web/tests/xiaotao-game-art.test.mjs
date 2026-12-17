@@ -693,3 +693,71 @@ test('drawing copy requires an actual boundary for a round detail and tightens a
   assert.ok(data[(60*100+24)*4]>155);
   for(let i=0;i<data.length;i+=4)if(data[i]>=122&&data[i]<155)assert.equal(data[i],122);
 });
+
+test('drawing copy isolates an irregular subject, excludes adjacent labels and skips an ambiguous surface',()=>{
+  const message='这版整体满意，只把右边那颗宝石提亮一点，其他地方别动。';
+  const img={naturalWidth:360,naturalHeight:200},capability=reader.drawingCapability(img,message);
+  const result=reader.readRating(JSON.stringify({works:[{canEdit:true,diagnosis:'右边宝石的内部刻面偏暗',
+    next:'局部提亮宝石内部',check:'旁边的数字与底色保持不变',
+    edit:{tool:'relight',x1000:750,y1000:500,radius:11,percent:60}}]}),
+    {surface:'image',names:['卡片'],message,capability,last:{}});
+  const edit=result.items[0].edit;
+  assert.equal(edit.isolated,true);
+  const data=new Uint8ClampedArray(360*200*4),focus={};
+  for(let i=0;i<data.length;i+=4)data.set([18,22,41,255],i);
+  assert.equal(reader.editDrawing(data,360,200,edit),0);
+  for(let y=0;y<200;y++)for(let x=0;x<360;x++){
+    const i=(y*360+x)*4;
+    if(Math.abs(x-270)+Math.abs(y-100)<14)data.set([30,146,237,255],i);
+    if(x>284&&x<289&&y>=99&&y<=108)data.set([220,224,216,255],i);
+  }
+  const before=data.slice();
+  assert.ok(reader.editDrawing(data,360,200,edit,focus)>0);
+  assert.equal(focus.x,.75);assert.equal(focus.y,.5);
+  for(let i=0;i<data.length;i+=4){
+    if(before[i]===30)continue;
+    for(let k=i;k<i+4;k++)assert.equal(data[k],before[k]);
+  }
+});
+
+test('drawing copy finds two silver plates across a dark seam without selecting an isolated label',()=>{
+  const w=300,h=300,pixels=new Uint8ClampedArray(w*h*4);
+  const set=(x,y,value)=>pixels.set([...value,255],4*(y*w+x));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    set(x,y,[6,16,21]);
+    if((Math.abs(x+y-284)<10||Math.abs(x+y-316)<10)&&Math.abs(x-y)<35)set(x,y,[136,131,127]);
+    if(Math.abs(x-150)<=1&&Math.abs(y-150)<=1)set(x,y,[150,150,150]);
+    if(x>178&&x<184&&y>154&&y<166)set(x,y,[210,210,210]);
+    if(x<141&&x>133&&y>162&&y<167)set(x,y,[20,205,230]);
+  }
+  const prior=pixels.slice();
+  assert.ok(reader.editDrawing(pixels,w,h,{mode:'relight',x:50,y:50,radius:14,percent:35,isolated:true,neutral:true})>0);
+  for(const k of [142,158])assert.ok(pixels[(k*w+k)*4]>136);
+  for(let i=0;i<pixels.length;i+=4)if(prior[i]!==136)assert.equal(pixels[i],prior[i]);
+});
+
+test('drawing copy preserves the background without punching holes in shaded facets',()=>{
+  const a=new Uint8ClampedArray(160*160*4);
+  const point=(x,y)=>4*(y*160+x);
+  for(let y=0;y<160;y++)for(let x=0;x<160;x++){
+    const face=Math.hypot(x-80,y-80)<16&&!(x===84&&y===80);
+    a.set(face?[156,63,190,255]:[22,71,115,255],point(x,y));
+  }
+  reader.editDrawing(a,160,160,{mode:'relight',x:50,y:50,radius:13,percent:55,isolated:true});
+  assert.ok(a[point(84,80)]>22);
+  assert.equal(a[point(83,80)],a[point(82,80)]);
+  assert.equal(a[point(96,80)],22);
+  assert.ok(a[point(94,80)]<a[point(90,80)]);
+});
+
+test('drawing copy excludes a second background colour where it meets the subject',()=>{
+  const data=new Uint8ClampedArray(200*200*4);
+  for(let y=0;y<200;y++)for(let x=0;x<200;x++){
+    const colour=Math.hypot(x-100,y-100)<14?[170,86,180]:
+      (y<101&&x>=100?[31,127,153]:[10,78,107]);
+    data.set([...colour,255],4*(y*200+x));
+  }
+  const original=data.slice();
+  assert.ok(reader.editDrawing(data,200,200,{mode:'relight',isolated:true,x:50,y:50,radius:11,percent:45})>0);
+  for(let i=0;i<data.length;i+=4)if(original[i]!==170)assert.equal(data[i],original[i]);
+});

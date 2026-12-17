@@ -1817,10 +1817,12 @@
         }
         const prior=old&&read(old),pixels=straight||read(now);
         let approved,summary;
+        const focus=drawing&&edit.mode==='relight'?{}:null;
         if(shading){
           const adjust=drawing?root.FoartXiaotaoIntent.editDrawing:contrast?root.FoartXiaotaoIntent.shadeCenter:root.FoartXiaotaoIntent.shadeRim;
-          if(!adjust(pixels.data,width,height,edit)){
+          if(!adjust(pixels.data,width,height,edit,focus)){
             if(drawing&&edit.round)return answer('没能在指定位置确认清晰的圆形边界，未新增图片。请标明要改的部位。');
+            if(focus&&edit.isolated)return answer('目标和周围内容的边界不够清楚，未新增图片。请圈出要提亮的部位。');
             return answer((drawing?'目标区域':contrast?'中心':'外缘')+'没有可调整的颜色，未新增图片。');
           }
           if(!straight)g.putImageData(pixels,0,0);
@@ -1880,7 +1882,7 @@
             reader.readAsDataURL(new root.Blob([bytes],{type:'image/png'}));
           });
         }else output=canvas.toDataURL('image/png');
-        const file=valid()&&rt.publishCornerRepair(id,latest,output,edit.mode,drawing?.reference?drawing:null);
+        const file=valid()&&rt.publishCornerRepair(id,latest,output,edit.mode,drawing?.reference?drawing:null,focus);
         if(!file)throw Error();
         const source={id,name:current.name};
         workImages.set(source,latest);
