@@ -120,3 +120,23 @@ test('only the brief and actual workspace select skills, not internal hints, fil
   assert.ok(xiaotaoSkillsFor({},goal+'\n本次补充要求（优先于旧描述）：加骨骼动画').includes('foart-animation-motion'));
   assert.ok(xiaotaoSkillsFor({},'做一段BGM').includes('foart-audio'));
 });
+
+test('independent drawings omit unrelated skills and reference instructions without changing reference work',()=>{
+  const ctx={art:{surface:'drawing',mode:'txt2img',count:1,references:[]},controls:[],uploads:[],
+    workProgress:{completed:[],remaining:['冰霜箭','火焰箭'].map((label,i)=>({kind:'image_generate',deliveryId:'image_'+(i+1),label}))}};
+  const focused=xiaotaoSkillSystemFor(ctx);
+  const drawing=c=>xiaotaoSkillResponseFormat(c).schema.properties.operations.items.anyOf.find(op=>op.properties.action.const==='image_generate').properties;
+  assert.doesNotMatch(focused.system,/其他技能（本轮没带规则）|@参考图1的风格/);
+  assert.match(focused.system,/先问清来源/);
+  assert.equal(drawing(ctx).references,undefined);
+  assert.equal(drawing(ctx).generationMode.const,'txt2img');
+  for(const variant of [{art:{...ctx.art,references:[{id:'a'}]}},{uploads:[{kind:'image',id:'img'}]},
+      {art:{...ctx.art,result:{id:'img'}}},{artEditor:{layers:[{id:'layer'}]}},{previousWork:{id:'img'}}]){
+    const full={...ctx,...variant};
+    const loaded=xiaotaoSkillSystemFor(full);
+    assert.ok(loaded.rules.includes('C21b'));
+    assert.ok(loaded.rules.includes('C21a'));
+    assert.ok(drawing(full).references);
+    assert.ok(loaded.system.length>focused.system.length+1500);
+  }
+});

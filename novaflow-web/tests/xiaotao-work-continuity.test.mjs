@@ -1046,6 +1046,44 @@ test('live direction strips only verified gallery copies of finished work from t
     assert.deepEqual(Array.from(ctx.workProgress.completed),['image_1']);
   }
 });
+const failedPlan=(credits=0)=>({ok:false,providerSubmitted:true,billingConfirmed:true,errorCode:'provider-failed',error:'上游暂时不可用',
+  data:{quota:{status:'settled',settled_credits:credits,uncollected_credits:0}}});
+test('free planning failure after a file restarts only remaining work on the selected model',async()=>{
+  const {p,output}=await campaignPipeline([poster,async()=>failedPlan(),artPlan([keyArt,flame])]);
+  drawingPage(p);
+  const done=await p.say(campaign);
+  assert.equal(done.error,'');
+  assert.deepEqual(output,['art1.png','art2.png','art3.png']);
+  assert.equal(p.starts.length,2);
+  assert.equal(p.resumes.length,1);
+  assert.equal(p.starts[1].modelId,p.starts[0].modelId);
+  assert.deepEqual(Array.from(p.starts[1].foartContext.workProgress.remaining,r=>r.deliveryId),['image_2','image_3']);
+});
+test('paid, unknown and repeated planning failures cannot trigger another paid attempt after delivery',async()=>{
+  for(const [failure,attempts] of [[failedPlan(1),1],[{...failedPlan(),billingUnknown:true},1],
+    [{...failedPlan(),billingConfirmed:false},1],[{...failedPlan(),session:{opaque:1}},1],[failedPlan(),2]]){
+    const {p,output}=await campaignPipeline([poster,async()=>failure,async()=>failedPlan(),artPlan([keyArt,flame])]);
+    drawingPage(p);
+    const done=await p.say(campaign);
+    assert.ok(done.error);
+    assert.equal(p.starts.length,attempts);
+    assert.deepEqual(output,['art1.png']);
+  }
+});
+test('settled drawing plan runs sequentially and a replan outage preserves steering and skips the finished file',async()=>{
+  const settled=ops=>async req=>({ok:true,data:{toolPlan:(await artPlan(ops)(req)).data.toolPlan,quota:{status:'settled',settled_credits:1}}});
+  const {p,rt,output}=await campaignPipeline([settled([poster,keyArt,flame]),async()=>failedPlan(),settled([blue(keyArt),blue(flame)])]);
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{if(!output.length)await p.say('剩下改成蓝金色');await run();};
+  const done=await p.say(campaign);
+  assert.equal(done.error,'');
+  assert.deepEqual(output,['art1.png','art2.png','art3.png']);
+  assert.equal(p.resumes.length,0);
+  assert.equal(p.starts.length,3);
+  assert.match(p.starts[2].message,/蓝金色/);
+  assert.deepEqual(Array.from(p.starts[2].foartContext.workProgress.completed),['image_1']);
+});
 function traceMedia(p){
   const calls=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
   tools.execute=async(op,opts)=>{

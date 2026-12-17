@@ -617,6 +617,14 @@ function validateFoartPlan(plan,context){
   // One plan can describe separate requested files. Each is still a single
   // native submission and requires its own receipt before starting the next.
   const pending=context?.workProgress?.remaining;
+  // Some models echo the selected drawing model before a list of images. Drop
+  // only an already validated, exact no-op. A real change needs its own turn.
+  const first=plan.operations[0];
+  if(first?.action==='set_control'&&first.controlId===context.art?.modelControlId&&
+    controls.get(first.controlId)?.kind==='select'&&controls.get(first.controlId).value===first.value&&
+    context.art.surface==='drawing'&&Array.isArray(pending)&&pending.length&&
+    plan.operations.length>1&&plan.operations.slice(1).every(op=>op.action==='image_generate'&&op.deliveryId))
+    plan={...plan,operations:plan.operations.slice(1)};
   const independent=Array.isArray(pending)&&pending.length>=2&&pending.length<=4&&
     context.art?.surface==='drawing'&&context.art.mode==='txt2img'&&context.art.count===1&&
     !context.art.references?.length&&!context.uploads?.length&&!context.media?.active&&

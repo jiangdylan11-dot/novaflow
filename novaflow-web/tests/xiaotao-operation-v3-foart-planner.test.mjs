@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import {postRunningHubResponses} from '../packages/shared/src/runninghub-llm.mjs';
 import assert from 'node:assert/strict';
@@ -206,5 +207,65 @@ test('general operation stays closed unless both the server switch and the polic
   for(const options of [{general:false},{provider:{...provider(),operationFoartGeneralV3:false}}]){
     const f=await fixture([write],initial,options),result=await f.service.start({...f.shared,operationToken:f.prepared.token});
     assert.equal(result.ok,false);assert.equal(result.errorCode,'foart-operation-unsupported');assert.equal(result.toolPlan,undefined);
+  }
+});
+
+const files=['冰霜箭技能图标','火焰箭技能图标','闪电箭技能图标'].map((label,i)=>({
+  kind:'image_generate',deliveryId:'image_'+(i+1),label,role:'图标'
+}));
+const imageContext=()=>({schema,controls:[{id:'model',kind:'select',value:'gpt',options:[{value:'gpt'},{value:'local'}]}],
+  art:{surface:'drawing',mode:'txt2img',modelControlId:'model',count:1,references:[]},
+  workProgress:{completed:[],remaining:files}});
+const imageIntent={...intent(),skillRules:true,message:'分开交付三个文件：一张冰霜箭技能图标、一张火焰箭技能图标、一张闪电箭技能图标。'};
+const drawings=()=>({schema,status:'act',reply:'逐张制作。',operations:files.map(({deliveryId,label})=>({
+  action:'image_generate',generationMode:'txt2img',deliveryId,prompt:label+'，石板底切角金边',useResult:false
+}))});
+test('complete image list settles one planning phase with all independent drawings and no open ticket',async()=>{
+  for(const echo of [false,true]){
+    const plan=drawings();
+    if(echo)plan.operations.unshift({action:'set_control',controlId:'model',value:'gpt'});
+    const f=await fixture([plan],imageContext(),{intent:imageIntent});
+    const first=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(first.ok,true,JSON.stringify(first));
+    assert.deepEqual(first.toolPlan.operations,drawings().operations);
+    assert.equal(first.receipt.outcome,'success');
+    assert.equal(first.receipt.status,'settled');
+    assert.equal(first.continuationToken,undefined);
+    assert.equal(f.providerCalls,1);
+    const rows=f.db.calls.filter(row=>row.name==='record_xiaotao_foart_plan_v3');
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].args.p_surface,'drawing');
+    assert.equal(rows[0].args.p_plan_hash,createHash('sha256').update(JSON.stringify(first.toolPlan)).digest('hex'));
+    assert.doesNotMatch(JSON.stringify(rows),/石板底|冰霜箭/);
+    assert.equal(f.db.calls.filter(r=>r.name==='finalize_xiaotao_operation_v3').length,1);
+  }
+});
+test('only a complete independent set may finish planning early, invalid sets do not release any step',async()=>{
+  for(const change of [
+    p=>p.operations.splice(1,1),
+    p=>p.operations[1]=p.operations[0],
+    p=>p.operations[2].count=2,
+    p=>p.operations[0].prompt='无法识别的作品',
+    p=>p.operations.unshift({action:'set_control',controlId:'model',value:'local'}),
+    p=>p.operations.unshift({action:'set_control',controlId:'model',value:'gpt',extra:'invalid'}),
+  ]){
+    const plan=drawings();change(plan);
+    const f=await fixture([plan],imageContext(),{intent:imageIntent});
+    const response=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(response.errorCode,'operation-planner-incomplete',JSON.stringify(response));
+    assert.equal(response.toolPlan,undefined);
+    assert.equal(response.receipt.charged,0);
+    assert.equal(f.db.calls.some(r=>r.name==='record_xiaotao_foart_plan_v3'),false);
+  }
+});
+test('drawing lists preserve the normal single step path without Skills or with dependent tools',async()=>{
+  for(const options of [{intent:intent()},{intent:imageIntent,single:true}]){
+    const plan=drawings();
+    if(options.single)plan.operations=plan.operations.slice(0,1);
+    const f=await fixture([plan],imageContext(),options);
+    const first=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(first.toolPlan.operations.length,1);
+    assert.equal(first.billing.status,'pending');
+    assert.ok(first.continuationToken);
   }
 });

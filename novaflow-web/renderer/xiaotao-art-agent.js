@@ -3274,6 +3274,8 @@
           if(standaloneImages){
             wireContext.uploads=[];
             delete wireContext.artEditor;
+            delete wireContext.mediaActions;
+            delete wireContext.shortcuts;
             wireContext.art.prompt='';
             wireContext.art.result=null;
             wireContext.controls=wireContext.controls.filter(control=>control.id===wireContext.art.modelControlId||
@@ -3338,7 +3340,7 @@
           const lastStep=receipts.at(-1);
           const needsFollowUp=lastStep&&!lastStep.plannerPrompt&&(['image_generate','effect_generate'].includes(lastStep.action)||
             lastStep.results?.some(r=>r.action?.startsWith('generate_')));
-          if(response&&response.ok!==true&&response.errorCode!=='operation-planner-incomplete'&&lastStep?.phase==='completed'&&!needsFollowUp){if(response.errorCode==='invalid-operation-ticket')foartOperationSession=null;response={ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:summarize(receipts.slice(-1)),operations:[]},...(response.data?.quota?{quota:response.data.quota}:{})}};billing.inFlight=false;billing.unknown=false;}
+          if(response&&response.ok!==true&&response.errorCode!=='operation-planner-incomplete'&&lastStep?.phase==='completed'&&!needsFollowUp&&!remaining.length){if(response.errorCode==='invalid-operation-ticket')foartOperationSession=null;response={ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:summarize(receipts.slice(-1)),operations:[]},...(response.data?.quota?{quota:response.data.quota}:{})}};billing.inFlight=false;billing.unknown=false;}
           if(response?.data?.foartOperationSession||response?.session){foartOperationSession=response.data?.foartOperationSession||response.session;foartPreviousContext=wireContext;billing.inFlight=false;billing.unknown=true;publishBilling(billing);}
           else if(awaitingPlan){if(response?.data?.quota?.status==='settled'){billing.unknown=false;foartOperationSession=null;}collectBilling(billing,response);}
           if(signal.aborted||operation!==serial)return false;
@@ -3347,9 +3349,15 @@
           if(response?.providerSubmitted===false&&['operation-billing-disabled','companion-pricing-changed'].includes(response?.errorCode)&&!pricingRetried){pricingRetried=true;await refreshPricingPolicy();if(signal.aborted||operation!==serial)return false;continue;}
           // The server settles a rejected plan; a fresh operation gets one more chance with the rules spelled out.
           if(response?.errorCode==='operation-planner-incomplete'&&mayRepeatRequest(response)&&invalidPlanRetries<2){showProgress('刚才的方案没通过工具检查，还没执行这一步。正在根据检查结果调整。');invalidPlanRetries++;invalidPlanIssue=response.planIssue||'';foartOperationSession=null;foartPreviousContext=null;continue;}
-          // The online model answered nothing (2.0.591, first message of a session). Before any tool ran, a fresh operation is
-          // sent once more; the person hears about it only if that fails too.
-          if(response?.errorCode==='provider-failed'&&mayRepeatRequest(response)&&!providerRetried&&!receipts.length&&!finishNow&&!signal.aborted){showProgress('模型暂时没有返回结果，正在用原模型重试一次。');providerRetried=true;foartOperationSession=null;foartPreviousContext=null;round--;continue;}
+          // A failed planning request can be retried once after a verified file.
+          // Never restart an open session or repeat a native generation.
+          const resumePlanning=remaining.length&&!inFlightKey&&!foartOperationSession&&
+            deliveries.some(row=>generatedKinds.has(deliveryKey(row)));
+          if(response?.errorCode==='provider-failed'&&mayRepeatRequest(response)&&!providerRetried&&
+             (!receipts.length||resumePlanning)&&!finishNow&&!signal.aborted){
+            showProgress(resumePlanning?'进度已保留，正在用原模型重新安排剩余作品。':'模型暂时没有返回结果，正在用原模型重试一次。');
+            providerRetried=true;foartOperationSession=null;foartPreviousContext=null;round--;continue;
+          }
           if(!response?.ok){handlePricingFailure(response);fail(response?.errorCode==='operation-planner-incomplete'?'桃子这一步没有给出可执行的方案，已完成的操作已保留，请换个说法再试。':response?.error||'Foart 工具规划未完成');}
           const data=response.data;if(!data?.toolPlan)fail('工具规划服务尚未更新，未提交操作');
           let plan=contract.validateFoartPlan(data.toolPlan,pictures.length?{

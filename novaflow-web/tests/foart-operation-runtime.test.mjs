@@ -5,7 +5,7 @@ import {createContext,runInContext} from 'node:vm';
 
 const source=await readFile(new URL('../renderer/novaflow-web-runtime.js',import.meta.url),'utf8');
 const creditHelpers=source.slice(source.indexOf('  // Operation-v3 can use'),source.indexOf('  const XIAOTAO_ONLINE_ART_RELEASE_ENABLED'));
-const statusHelpers=source.slice(source.indexOf('  // Said when a request may have reached'),source.indexOf('  // Standalone text rewrite only.'));
+const statusHelpers=source.slice(source.indexOf('  // Said when a request may have reached'),source.indexOf('  async function aifxLocalRead('));
 const begin=source.indexOf('  // Foart operation-level billing is default closed'),end=source.indexOf('  // ------------------------------------------------------- workflow intents',begin);
 assert.ok(begin>0&&end>begin);
 const plain=value=>JSON.parse(JSON.stringify(value));
@@ -147,4 +147,28 @@ test('general tools need the advertised policy, strip media and carry earlier st
  assert.equal(second.ok,true);assert.deepEqual(f.calls.at(-1).body.receipt,{action:'set_control',phase:'applied',message:'done',earlierSteps:[]});
  const final=await f.scope.resume({requestId:'request_789',session:second.data.foartOperationSession,previousContext:context(),context:context(),receipt:{action:'set_control',phase:'applied'}});
  assert.equal(final.ok,true);assert.deepEqual(f.calls.at(-1).body.receipt.earlierSteps,[{action:'set_control',phase:'applied',message:'done'}]);
+});
+
+test('settled drawing lists arrive intact without a continuation handle and unpaid plans are withheld',async()=>{
+  const ops=['冰霜箭技能图标','火焰箭技能图标'].map((prompt,i)=>({action:'image_generate',deliveryId:'image_'+(i+1),
+    prompt,generationMode:'txt2img',useResult:false}));
+  const plan={schema:context().schema,status:'act',reply:'分别制作两个图标。',operations:ops};
+  const foartContext={...context(),art:{surface:'drawing',mode:'txt2img',count:1,references:[]},
+    workProgress:{completed:[],remaining:ops.map(row=>({kind:row.action,label:row.prompt,deliveryId:row.deliveryId}))}};
+  for(const uncollected of [0,1]){
+    const f=fixture({'/api/web/companion/operation/foart/start':()=>({ok:true,toolPlan:plan,
+      receipt:{status:'settled',outcome:'success',charged:1,uncollected}})});
+    const reply=await f.scope.start({...f.startPayload(),foartContext});
+    assert.equal(reply.ok,!uncollected);
+    assert.equal(reply.data?.foartOperationSession,undefined);
+    if(uncollected){
+      assert.equal(reply.data?.toolPlan,undefined);
+      assert.equal(reply.data.quota.uncollected_credits,1);
+    }
+    else {
+      assert.equal(reply.data.quota.settled_credits,1);
+      assert.deepEqual(plain(reply.data.toolPlan.operations),ops);
+    }
+    assert.equal(f.calls.length,3);
+  }
 });
