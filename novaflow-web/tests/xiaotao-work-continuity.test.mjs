@@ -145,6 +145,33 @@ test('requests to mix, export or add effects keep planning beyond music generati
     assert.match(result.status,/等待继续/);
   }
 });
+test('a question about missing music keeps the video and accepts a new direction',async()=>{
+  const question=()=>({ok:true,data:{toolPlan:{schema:'nf.foart.tool-plan.v1',status:'clarify',reply:'你想要哪种配乐？',operations:[]}}});
+  const p=await probe({page:'video',plans:[videoJob,question,soundtrack]});
+  const first=await p.say('生成夜空烟花视频，然后配乐');
+  assert.match(first.reply,/你想要哪种配乐/);
+  assert.match(first.status,/等待继续/);
+  const next=await p.say('继续，用轻柔钢琴');
+  assert.deepEqual(next.ops,['generate_music']);
+  assert.match(next.sent,/轻柔钢琴/);
+  assert.deepEqual(Array.from(p.starts[1].foartContext.workProgress.completed),['generate_video']);
+});
+test('optional progress never pushes a Chinese timeline past the continuation byte limit',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,soundtrack]});
+  p.root.TextEncoder=TextEncoder;
+  const tools=p.root.NovaFlowFoartTools,capture=tools.capture;
+  tools.capture=()=>{
+    const view=capture();
+    view.media.audio={description:''};
+    view.media.audio.description='琴'.repeat(Math.floor((59990-Buffer.byteLength(JSON.stringify(view)))/3));
+    return view;
+  };
+  await p.say('生成夜空烟花视频，然后生成配乐并导入时间轴');
+  const context=p.resumes[0].context;
+  assert.ok(context.media.audio.description.length>19000);
+  assert.ok(Buffer.byteLength(JSON.stringify(context))<=60000);
+  assert.equal(context.workProgress,undefined);
+});
 test('planner outage after a video preserves the goal and allows just the remaining music',async()=>{
   const goal='帮我生成夜空烟花视频，然后生成轻柔钢琴配乐';
   const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true},soundtrack]});
@@ -303,6 +330,71 @@ async function imagePipeline({pause=true,review,outputs=1,resourceId='fresh',job
 }
 const reviewAnswer={ok:true,data:{reply:JSON.stringify({answer:'change',plan:'缩小高光，保留轮廓。',next:[]})}};
 const artUrl='data:image/png;base64,YQ==';
+const iconStep={action:'image_generate',generationMode:'txt2img',useResult:false,prompt:'绿色技能图标'};
+const spinStep={action:'media',operation:{action:'generate_video',target:'video',prompt:'光弧缓慢转动',resourceId:'fresh',seconds:3}};
+const bundleGoal='先画一个绿色技能图标，然后用这张图生成3秒旋转视频，最后生成一段轻柔钢琴配乐';
+test('three deliveries take three planning rounds and later video feedback uses only the video',async()=>{
+  const calls=[],captured=[];
+  const {p,placed}=await imagePipeline({jobs:[iconStep,spinStep,soundtrack],chatHandler:async payload=>{
+    calls.push(payload);return reviewAnswer;
+  }});
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async(id,current)=>{
+    captured.push([id,current()]);return {count:12,times:[1,2,3],dataUrl:'data:image/jpeg;base64,AAAA'};
+  };
+  const tools=p.root.NovaFlowFoartTools,execute=tools.execute;
+  tools.execute=async(op,opts)=>{
+    const receipt=await execute(op,opts);
+    if(receipt.results?.[0]?.action==='generate_music')receipt.results[0].resources=[{id:'a1',name:'theme.wav',seconds:30}];
+    return receipt;
+  };
+  const result=await p.say(bundleGoal);
+  assert.equal(result.error,'');
+  assert.deepEqual(placed,['coin.png']);
+  assert.equal(p.starts.length+p.resumes.length,3);
+  assert.deepEqual(Array.from(p.c.state.activeTask.outputs,o=>o.name),['theme.wav']);
+  assert.equal(p.c.state.activeTask.seconds,30);
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(captured,[]);
+  const progress=p.resumes.at(-1).context.workProgress;
+  assert.deepEqual(Array.from(progress.completed),['image_generate','generate_video']);
+  assert.equal(progress.outstanding,'generate_music');
+  const feedback=await p.say('刚才的视频动作还是不自然，你看看怎么改？');
+  assert.deepEqual(feedback.ops,[]);
+  assert.deepEqual(captured,[['r1',true]]);
+  assert.equal(calls.length,1);
+  assert.deepEqual(Array.from(p.c.state.activeTask.outputs,o=>o.name),['out.mp4']);
+  const image=await p.say('原图的高光有点强，你看看怎么改？');
+  assert.deepEqual(image.ops,[]);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].images[0].dataUrl,p.root.__NovaFlowArtGenerate.state.results[0].imageUrl);
+  assert.deepEqual(captured,[['r1',true]]);
+  assert.equal(p.c.state.activeTask.surface,'image');
+});
+test('a repeated video plan is corrected once without abandoning the soundtrack',async()=>{
+  const {p,placed}=await imagePipeline({jobs:[iconStep,spinStep,spinStep,soundtrack]});
+  const result=await p.say(bundleGoal);
+  assert.deepEqual(placed,['coin.png']);
+  assert.deepEqual(result.ops.filter(op=>op.startsWith('generate_')),['generate_video','generate_music']);
+  assert.equal(p.starts.length+p.resumes.length,4);
+  assert.equal(p.c.state.activeTask.status,'completed');
+});
+test('premature completion keeps the unfinished soundtrack and approved constraints across reload',async()=>{
+  const {p}=await sequence({omitReference:true}),store=taskStorage();
+  const keep=['右侧三分之一保持深色留白，人物造型和构图不变'];
+  p.c.state.activeTask.constraints=keep;
+  p.root.localStorage=store;
+  const result=await p.say('用这张图做一个旋转视频，然后生成弦乐配乐');
+  assert.match(result.reply,/配乐还没有生成结果/);
+  assert.equal(p.c.state.activeTask.status,'applied');
+  assert.match((await p.say('保存任务 1')).reply,/已将任务/);
+  const next=await probe({page:'audio',plans:[soundtrack]});
+  next.root.localStorage=store;
+  const done=await next.say('继续上次的任务');
+  assert.deepEqual(done.ops,['generate_music']);
+  assert.deepEqual(Array.from(next.starts[0].foartContext.workProgress.keep),keep);
+  assert.deepEqual(Array.from(next.c.state.activeTask.constraints),keep);
+  assert.equal(Object.keys(store).length,0);
+});
 test('a natural comparison request takes one visual turn with the ordinary settings, no speculative tool call',async()=>{
   for(const text of ['你自己看看，跟我说的对得上吗？','你能找出偏差在哪儿吗？','先不要生成，你对照一下我的要求']){
     const calls=[];
@@ -883,6 +975,14 @@ test('a numbered image can be used across tools without relying on the editor se
   p.root.__NovaFlowArtGenerate.state.results.push({id:'silver',name:'silver.png',imageUrl:artUrl});
   const result=await p.say('用第二张做一个旋转视频');
   assert.equal(p.starts[0]?.foartContext.previousWork?.id,'silver',JSON.stringify(result));
+  const view=p.starts[0].foartContext;
+  assert.equal(view.resumeAfter,'image_generate');
+  assert.deepEqual(xiaotaoSkillsFor(view,result.sent),['foart-video']);
+  const items=xiaotaoSkillResponseFormat(view,result.sent).schema.properties.operations.items.anyOf;
+  const actions=items.find(op=>op.properties.action.const==='media').properties.operation.anyOf;
+  assert.deepEqual(actions.map(op=>op.properties.action.const),['generate_video']);
+  assert.equal(actions[0].properties.resourceId.const,'silver');
+  assert.equal(actions[0].required.filter(key=>key==='resourceId').length,1);
   assert.deepEqual(placed,['silver.png']);
   assert.deepEqual(result.ops,['generate_video']);
 });
