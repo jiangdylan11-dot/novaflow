@@ -121,3 +121,67 @@ test('malformed feedback cannot be interpreted as authorization to generate',asy
   assert.match(result.error,/分析未完成/);
   assert.equal(p.starts.length,0);
 });
+
+const videoJob={action:'media',operation:{action:'generate_video',target:'video',prompt:'夜空烟花'}};
+const soundtrack={action:'media',operation:{action:'generate_music',target:'audio',prompt:'轻柔钢琴'}};
+test('planner outage after a video preserves the goal and allows just the remaining music',async()=>{
+  const goal='帮我生成夜空烟花视频，然后生成轻柔钢琴配乐';
+  const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true},soundtrack]});
+  const first=await p.say(goal);
+  assert.deepEqual(first.ops,['generate_video']);
+  assert.equal(first.ok,false);
+  assert.match(first.reply,/out.mp4.*规划中断/s);
+  assert.equal(p.c.state.messages.at(-1).workLog.paused,true);
+  const status=await p.say('现在做到哪一步了？');
+  assert.match(status.reply,/暂停中.*out.mp4/s);
+  assert.deepEqual(status.ops,[]);
+  assert.equal(p.starts.length,1);
+  assert.equal(status.route,'reply');
+  const second=await p.say('继续');
+  assert.match(second.sent,/接续未完成的任务：帮我生成夜空烟花视频/);
+  assert.match(second.sent,/out.mp4/);
+  assert.deepEqual(second.ops,['generate_music'],JSON.stringify(second));
+  assert.equal(p.c.state.activeTask.baseRequest,goal);
+});
+test('continue cannot repeat a paid result after losing the planner',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true},videoJob,soundtrack]});
+  await p.say('生成烟花视频，然后配乐');
+  const next=await p.say('继续');
+  assert.match(next.sent,/out.mp4/);
+  assert.deepEqual(next.ops,['generate_music']);
+  assert.equal(p.starts.length,2);
+  assert.match(p.resumes.find(r=>r.receipt.phase==='not_executed').receipt.message,/generate_video/);
+});
+test('a planner that insists on repeating pauses without losing the checkpoint',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true},videoJob,videoJob,soundtrack]});
+  await p.say('生成烟花视频，然后配乐');
+  const next=await p.say('继续');
+  assert.deepEqual(next.ops,[]);
+  assert.match(next.reply,/没有重复提交/);
+  assert.deepEqual((await p.say('接着做')).ops,['generate_music']);
+});
+test('a preparation-only checkpoint cannot be upgraded into permission to generate',async()=>{
+  const width={id:'w',kind:'input',label:'宽度',value:'960'};
+  const set={action:'set_control',controlId:'w',value:960};
+  const p=await probe({page:'other',controls:[width],plans:[set,set,videoJob]});
+  const paused=await p.say('宽度设成九百六，再调整布局，别生成');
+  assert.match(paused.status,/等待继续/);
+  const next=await p.say('继续');
+  assert.match(next.sent,/别生成/);
+  assert.deepEqual(next.ops,[]);
+  assert.match(next.error,/未授权生成/);
+});
+
+test('uncertain tool dispatch is never described as a resumable planning failure',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,soundtrack]});
+  const run=p.root.NovaFlowFoartTools.execute;
+  p.root.NovaFlowFoartTools.execute=async(op,options)=>{
+    if(op.operation?.action==='generate_music')throw Error('提交状态未知');
+    return run(op,options);
+  };
+  const result=await p.say('生成烟花视频，然后配乐');
+  assert.equal(result.ok,false);
+  assert.match(result.reply,/out.mp4/);
+  assert.doesNotMatch(result.reply,/说“继续”/);
+  assert.doesNotMatch(result.status,/等待继续/);
+});

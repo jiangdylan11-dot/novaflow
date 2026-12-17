@@ -225,6 +225,10 @@
     const imageCount=kinds.filter(kind=>kind==='image').length;
     let discussion = question(text) || /怎么|如何|为什么|是什么|能不能|可不可以|能否|是否|多少(?:积分|钱|分|秒|时间)|要多久|哪(?:个|些|种|条)(?:模型|模式|线路)|什么(?:模式|模型|意思|情况|原因|时候)|(?:只|仅).{0,8}(?:分析|看看|提示词|方案|讨论|解释)|(?:不要|不用|别|先不|暂不).{0,8}(?:生成|执行|制作|修改)/.test(text);
     const promptEdit=/(?:提示词.{0,6}(?:优化|修改|调整|改|写入|填入)|(?:优化|修改|调整|写入|填入).{0,6}提示词)/.test(text);
+    // A ban on rendering leaves explicitly requested editor settings in scope.
+    const settings=/(?:设置|调节|调整|修改|改成|设成|设为).{0,8}(?:宽度|高度|分辨率|时长|帧率|尺寸)|(?:宽度|高度|分辨率|时长|帧率|尺寸).{0,5}(?:设成|设为|改为|调到|改成)/.test(positive);
+    if(settings&&/(?:不要|不用|别|先不|暂不)(?:再|直接|自动)?生成/.test(text)&&!question(text)&&
+        !/怎么|如何|为什么|能不能|可不可以|能否|是否|(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|别|先不|暂不).{0,6}(?:执行|修改|操作|调整|设置)/.test(text))discussion=false;
     const editing=new RegExp(VIDEO_EDIT_WORDS+'|音量|淡入|淡出|循环\\s*\\d+\\s*次|导出|时间轴|帧编辑','i').test(positiveTaskText(text));
     if(editing&&!question(text)&&!/(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|别|先不|暂不).{0,6}(?:执行|制作|修改|处理)/.test(text))discussion=false;
     if(promptEdit && !question(text) && !/怎么|如何|为什么|能不能|可不可以|能否|是否|(?:不要|不用|别|先不|暂不).{0,6}(?:优化|修改|写入|填入)|(?:只|仅).{0,6}(?:分析|讨论|解释)/.test(text))discussion=false;
