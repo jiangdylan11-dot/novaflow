@@ -41,3 +41,18 @@ test('changing duration retimes the draft without altering dialogue, counts or t
   assert.equal(out.text,'0.00–2.00 秒，8拍。说“等4秒”。')
   assert.equal((await workflow.compileForGeneration({mode,prompt,durationSeconds:4})).modelText,modelText)
 })
+
+test('a dance revision uses the new total, preserves ordinal edits and directs overlapping motion',()=>{
+  const source='【画面与动作】白鸡跳八拍街舞，循环回位'
+  const {userText}=plan(source,'感觉8拍太少得12拍。，动画感觉有点生硬。不管是动作。细节。表情')
+  assert.match(userText,/Fit 12 counts into 4 seconds. Each count spans 0.3333 seconds/)
+  assert.match(userText,/exactly 12 numbered dance accents/)
+  assert.match(userText,/Redistribute the existing moves/)
+  assert.match(userText,/gaze anticipate/)
+  assert.match(userText,/overshoot and settle/)
+  assert.doesNotMatch(userText,/Fit 8 counts|Preserve other beats and timings verbatim/)
+  assert.match(plan(source,'改成十二拍，不要8拍').userText,/Fit 12 counts/)
+  assert.match(plan(source,'只改第三至五拍').userText,/Fit 8 counts/)
+  assert.match(plan(source,'第十二拍的表情').userText,/Fit 8 counts/)
+  assert.doesNotMatch(plan('一只猫眨眼').userText,/dance accents|gaze anticipate/)
+})

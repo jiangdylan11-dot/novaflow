@@ -158,17 +158,43 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
 // keeps the subject's size and place, in positive words only (no vignette / never darker made the video model do exactly that).
 // The writer is asked for it; here it is made sure of, so it does not depend on the model remembering it.
 // Something that travels, pushes, throws or flows: its directions are written in frame terms and agree (live 602 rowing).
+function requestedBeats(text) {
+  // An ordinal targets an edit. In "8拍太少，得12拍" the last requested total wins.
+  const digits='零一二三四五六七八九';
+  const counts=/(\d{1,2}|[一二三]?十[一二三四五六七八九]?|[一二三四五六七八九])\s*个?\s*(?:拍(?!摄)|节拍|[- ]?beats?\b|[- ]?counts?\b)/gi;
+  let total;
+  for(const match of text.matchAll(counts)) {
+    const before=text.slice(0,match.index).trimEnd();
+    if(/(?:第|第[一二三四五六七八九十\d]+\s*[-–到至、]|不要|不用|别用|取消|去掉|[\d一二三四五六七八九十])$/.test(before))continue;
+    const after=text.slice(match.index+match[0].length);
+    if(/^\s*(?:太少|太多|不够|过多|过少)/.test(after))continue;
+    const token=match[1];
+    if(token.includes('十')) {
+      const [tens,ones]=token.split('十');
+      total=(tens?digits.indexOf(tens):1)*10+(ones?digits.indexOf(ones):0);
+    } else total=Number(token)||digits.indexOf(token);
+  }
+  return total;
+}
+
 function performanceDirection(source,feedback,seconds) {
-  // A request for the third beat is not a three-beat routine.
-  const count=text=>/(?:^|[^第\d\s一二三四五六七八九十])\s*(\d{1,2}|[一二三四五六七八九十])\s*个?\s*(?:拍(?!摄)|节拍|[- ]?beats?\b|[- ]?counts?\b)/i.exec(text)?.[1];
-  const token=count(feedback)||count(source);
-  const beats=Number(token)||'零一二三四五六七八九十'.indexOf(token);
+  const previous=requestedBeats(source);
+  const beats=requestedBeats(feedback)??previous;
   const notes=[];
   if(beats>0 && beats<=32) {
     notes.push('Fit '+beats+' counts into '+seconds+' seconds. Each count spans '+Number((seconds/beats).toFixed(4))+' seconds. Preserve explicit cues. Land contacts or changes of direction on the pulse. Group quick counts into one gesture and its rebound.');
+    if(/街舞|斗舞|舞蹈|跳舞|舞步|\bdanc\w*|breaking|hip[- ]?hop/i.test(source+' '+feedback)) {
+      notes.push('Write exactly '+beats+' numbered dance accents in both prompts. Connect them with changes in support and flowing arcs. Vary the speed within beats. Show a short compression before a hit and let the rebound power the next count. Keep any requested holds.');
+    }
   }
   if(feedback && /【画面与动作】|integrated_multimodal_description|【镜头\s*\d+】/.test(source)) {
-    notes.push('Revise the existing choreography in place. Locate the subject, action and beat first. Preserve other beats and timings verbatim where possible. For stiffness change anticipation, weight transfer and overlap. For a missed accent sharpen arrival and release. For sliding anchor the support until weight transfers. Apply only the relevant fix and reconnect the edited motion at both ends.');
+    const timing=beats && previous && beats!==previous
+      ? 'Replace the old count with the new total. Redistribute the existing moves across the same duration, using transitions as accents. Preserve the requested order, identity, camera and endpoints.'
+      : 'Preserve other beats and timings verbatim where possible.';
+    notes.push('Revise the existing choreography in place. Locate the subject, action and beat first. '+timing+' For a missed accent sharpen arrival and release. For sliding anchor the support until weight transfers. Apply only the relevant fix and reconnect the edited motion at both ends.');
+  }
+  if(/生硬|僵硬|机械感|不够自然|不够生动|\bstiff\b/i.test(feedback || source)) {
+    notes.push('For stiffness, stagger the initiation, impact and recovery instead of moving every part in unison. In the requested scope only, let visible flexible details trail a reversal, overshoot and settle. For facial acting, let the gaze anticipate a change, a visible expression react to the effort, and the face relax on recovery. Respect any fixed expression or still detail, and use only features present in the reference.');
   }
   return notes.length?'\n\n'+notes.join(' '):'';
 }
