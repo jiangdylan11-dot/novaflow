@@ -1703,15 +1703,22 @@
           reply='当前视频的特效整体'+(edit.step>0?'延后':'提前')+Math.abs(edit.step)+' 帧。相对原视频偏移从 '+result.from+' 帧调到 '+result.to+' 帧。原视频未改。';
         }else{
           const api=tool.api?.();
-          if(!api?.agentRetimeCopy)throw Error('动画编辑器尚未就绪');
-          const result=api.agentRetimeCopy(edit.timing);
-          const change=edit.timing.anchor!=null?
-            '以第 '+Math.round(edit.timing.anchor*30)+' 帧为分界调到第 '+Math.round(edit.timing.at*30)+' 帧，首尾和总时长不变':
-            '时长从 '+Number(result.from.toFixed(3))+' 秒调到 '+Number(result.seconds.toFixed(3))+' 秒';
-          reply='保留了原动作「'+result.original+'」，新建并选中「'+result.name+'」。'+change+'，共调整 '+result.keys+' 个关键帧的时间。可在动画编辑器里撤销。';
+          if(edit.mode==='bounce'||edit.mode==='backlight'){
+            if(!api?.agentPoseCopy)throw Error('动画编辑器尚未就绪');
+            const made=api.agentPoseCopy({mode:edit.mode,percent:edit.percent});
+            reply='保留了原动作「'+made.original+'」，已选中「'+made.name+'」。'+edit.label+'。'+
+              (edit.mode==='bounce'?'需要沿用时可说“记住这版动画的弹跳力度”。':'');
+          }else{
+            if(!api?.agentRetimeCopy)throw Error('动画编辑器尚未就绪');
+            const result=api.agentRetimeCopy(edit.timing);
+            const change=edit.timing.anchor!=null?
+              '以第 '+Math.round(edit.timing.anchor*30)+' 帧为分界调到第 '+Math.round(edit.timing.at*30)+' 帧，首尾和总时长不变':
+              '时长从 '+Number(result.from.toFixed(3))+' 秒调到 '+Number(result.seconds.toFixed(3))+' 秒';
+            reply='保留了原动作「'+result.original+'」，新建并选中「'+result.name+'」。'+change+'，共调整 '+result.keys+' 个关键帧的时间。可在动画编辑器里撤销。';
+          }
         }
       }catch(error){
-        return replyToFeedback(message,{reply:'未调时。'+String(error?.message||'请检查当前素材。').slice(0,120)});
+        return replyToFeedback(message,{reply:(edit.mode?'未创建动画副本。':'未调时。')+String(error?.message||'请检查当前素材。').slice(0,120)});
       }
       lastRating=null;pendingProposal=null;pendingComparison=null;pendingResultChoice=null;plannedNext=[];
       const result=replyToFeedback(message,{reply:lead+reply+rememberLocalCheck(rating)});
@@ -5460,6 +5467,15 @@
         !state.staged.length&&root.NovaFlowFoartTools&&root.NovaFlowFoartToolContract&&exactNavigation(message);
       if(canNavigate()){pendingProposal=null;pendingResultChoice=null;}
       if(recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length){
+        const posePreference=!pendingIntent&&message.match(/^(?:请|帮我)?(记住|查看|忘记|清除|按(?:本|当前)?工程标准(?:复用|应用|沿用))(?:这版动画的|当前动画的|本工程的|工程的)?弹跳力度[。！!]*$/);
+        if(posePreference){
+          const host=root.NovaFlowSkeletonEditor;
+          const action=posePreference[1].startsWith('按')?'apply':({记住:'remember',查看:'show',忘记:'forget',清除:'forget'})[posePreference[1]];
+          const api=host?.active?.()&&host.api?.();
+          let reply;
+          try{reply=api?.agentBouncePreference?.(action);}catch(e){reply=String(e?.message||'当前动画无法应用该标准。').slice(0,120);}
+          return replyToFeedback(message,{reply:reply||'请先打开要使用弹跳标准的骨骼动画工程。'});
+        }
         const edit=state.provider==='api'&&!pendingIntent&&root.FoartXiaotaoIntent?.timingEdit?.(message);
         if(edit){
           const edited=nativeTimingEdit(message,edit);

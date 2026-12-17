@@ -374,11 +374,17 @@
     ].filter(Boolean).join('\n');
   }
 
-  function nativeSuggestion(edit,cap,plan='',particle='',message=''){
+  function nativeSuggestion(edit,cap,plan='',particle='',message='',pose=null){
     if(!edit||typeof edit!=='object'||!cap)return null;
     const {tool,from,to,frames,width,percent}=edit;
     const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
     if(cap.kind==='animation'&&cap.fps===30){
+      if(pose){
+        if(/[0-9一二三四五六七八九十]+\s*(?:帧|秒|倍|成|[%％])/.test(message))return null;
+        if(!Object.hasOwn(pose,tool)||!integer(percent,pose[tool].min,pose[tool].max)||Object.keys(edit).some(k=>!['tool','percent'].includes(k)))return null;
+        const label=tool==='bounce'?'主体弹跳峰值从 '+pose.bounce.base+'% 提到 '+percent+'%':'背光减弱 '+percent+'%，保留整段主体动作';
+        return {kind:'animation',mode:tool,percent,label:'新建动画副本，'+label+'，所有关键帧时间不变'};
+      }
       if(tool==='key'&&integer(from,1,cap.frames-1)&&cap.keys.includes(from)&&integer(to,1,cap.frames-1)&&from!==to&&
         Math.max(from/to,to/from,(cap.frames-from)/(cap.frames-to),(cap.frames-to)/(cap.frames-from))<=2)
         return {kind:'animation',timing:{anchor:from/30,at:to/30},label:'新建动作副本，将第 '+from+' 帧的关键姿势移至第 '+to+' 帧，两段分别缩放，首尾不动'};
@@ -464,6 +470,11 @@
     if(edit.kind==='effect')return (edit.step>0?/延后|后移|推迟|往后/.test(plan)&&!/提前|前移/.test(plan):
       /提前|前移|往前/.test(plan)&&!/延后|后移/.test(plan))&&
       !/速度|缩短|延长|调亮|压暗|淡出|减弱|加强/.test(plan)&&frames.every(n=>n===Math.abs(edit.step));
+    if(edit.mode==='bounce'||edit.mode==='backlight'){
+      if(frames.length||percent.some(n=>n!==edit.percent)||/改色|移动|旋转|调速|放慢|加速|提前|延后|新增|重绘|同时|只改|不调|不改/.test(plan))return false;
+      if(edit.mode==='bounce')return /弹跳|弹起|弹性|回弹/.test(plan)&&/增强|加大|提高|放大|加强/.test(plan)&&!/减弱|缩小|降低|背光/.test(plan);
+      return /背光|底光/.test(plan)&&/减弱|压暗|降低|收敛|削弱/.test(plan)&&!/增强|提高|加亮|提亮|放大|缩小/.test(plan);
+    }
     if(edit.timing.anchor!=null){
       const from=Math.round(edit.timing.anchor*30),to=Math.round(edit.timing.at*30);
       return /关键|节点|姿势|发力|落点|触地|重心/.test(plan)&&!(/提前|前移/.test(plan)&&from<to||/后移|延后/.test(plan)&&from>to)&&
@@ -759,6 +770,12 @@
   }
 
   function effectObservation(report){
+    const pose=poseOptions(report);
+    if(pose){
+      const cap=report.capability;
+      const detail=pose.bounce?'主体弹跳峰值为 '+pose.bounce.base+'%，出现在第 '+cap.bounce.frame+' 帧':'有 '+cap.backlights+' 条独立背光轨道';
+      return '当前动画有 '+cap.frames+' 帧，'+detail+'。正在对照取样，保留原动作。';
+    }
     if(!directEffect(report))return '';
     const map=report.last?.lightMap;
     if(map?.length!==12)return '';
@@ -772,11 +789,48 @@
     return '取样 #'+(first+1)+' 至 #'+(first+3)+' 的亮部均值为 '+values.map(([n])=>n).join('、')+position+'。'+action;
   }
 
+  // Scope the available tools to authored channels. The model still has
+  // to identify a visible issue, choose a magnitude and name a check.
+  function poseOptions(r){
+    const cap=r.capability;
+    if(cap?.kind!=='animation'||!r.editor||!r.diagnostic||r.videoSamples!==12||r.versions||r.names?.length!==1||!delegatesCopy(r.message))return null;
+    const commands=r.message.split(/[，,。；;！!]/).filter(s=>!/保留|保持|维持|认可|不变/.test(s)).join('。');
+    const held=[r.message,...(r.last?.constraints||[])].join('。').split(/[，,。；;！!]/).filter(s=>/保留|维持|锁定|认可|保持|不变|不动|不改/.test(s)).join('。');
+    const controls={};
+    if(cap.bounce&&/弹起|回弹|弹跳|弹性|弹得|蹦起|弹出/.test(commands)&&
+      /有劲|力度不够|软|弱|增强|更大|更强|更明显|加大|提高|太小|没劲|加强|不够|缺乏|欠缺/.test(commands)&&
+      !/不想|减弱|收敛|小一点|太大|太强|太猛|降[低下]|压低|放轻|调小|缩小|过头|太夸张|过猛|过大|缩放不变/.test(commands)&&
+      !/动作|弹起|弹跳|幅度|大小|缩放|尺寸/.test(held)){
+      const base=Math.round(cap.bounce.peak*100),min=Math.max(105,base+5),max=Math.min(160,Math.floor(cap.bounce.peak*100+.0001)+30);
+      if(min<=max)controls.bounce={min,max,base};
+    }
+    if(cap.backlights&&/背光|背后.{0,6}光|底光|后面的光/.test(commands)&&
+      /太抢|太亮|抢眼|减弱|压[暗低]|弱一|收敛|淡一|柔和|刺眼/.test(commands)&&
+      !/不想|不减|不压|不弱|加强|增强|调亮/.test(commands)&&
+      !/背光|光效|发光|亮度|颜色|明暗|光芒/.test(held))controls.backlight={min:15,max:75};
+    return Object.keys(controls).length?controls:null;
+  }
+
+  function poseBrief(r,controls){
+    const {bounce,backlight}=controls,cap=r.capability;
+    return [
+      '桃子评估当前骨骼动画。只输出一个 JSON。看图和反馈选一项可执行改动，不能动时间点、造型、配色或未点名的内容。附图 #1 至 #12 是等距取样，并非帧号。',
+      '用户反馈 '+clip(r.message,500),
+      r.last?.style?'项目要求 '+clip(r.last.style,240):'',
+      bounce?'bounce 仅提高现有主体等比缩放峰值。轨道只有一个最高点，在第 '+cap.bounce.frame+' 帧，原值 '+bounce.base+'%，percent 填目标峰值 '+bounce.min+' 至 '+bounce.max+'。next 写“增强主体弹跳幅度”。':'',
+      backlight?'backlight 只减弱主体背后 '+cap.backlights+' 条叠加发光轨道，percent 填削弱比例 15 至 75。next 写“减弱背光，保持主体动作”。':'',
+      'diagnosis 指出取样编号 # 和可见的现象，不猜位移数字。check 写肉眼验收标准。若不适合则 canEdit 为 false，edit 为 null。不要打分。',
+      '{"works":[{"canEdit":true,"diagnosis":"依据","next":"改法","check":"验收","edit":{"tool":"工具名","percent":整数}}]}'
+    ].filter(Boolean).join('\n');
+  }
+
   function buildRatingQuestion(report){
     const {message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights,previousHighlights,capability}=report;
     const dual=compareMethods(message)&&names.length===1;
     const holds=reviewHolds(message,last.constraints);
     if(directEffect(report))return effectBrief(report,holds);
+    const pose=poseOptions(report);
+    if(pose)return poseBrief(report,pose);
     const tool=reviewTools(capability);
     const video=last.surface==='video';
     return [
@@ -917,7 +971,8 @@
         try{works=JSON.parse(repaired+']}').works;}catch{return '';}
       }
     }
-    const direct=directEffect(report);
+    const pose=poseOptions(report);
+    const direct=directEffect(report)||!!pose;
     const axes=ratingAxes[surface];
     if(direct&&Array.isArray(works)&&works.length===1&&works[0]&&typeof works[0]==='object'&&works[0].ratings==null)
       works[0].ratings=[];
@@ -951,9 +1006,16 @@
       const canEdit=w.canEdit===true&&w.next.length<=130&&(observed||w.ratings.some(row=>row[0]!==null))&&
         !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(w.next);
       const particle=direct?particleChoice(report.message,report.capability,report.last?.constraints):'';
-      const candidate=canEdit&&i===0&&!repeated&&check&&issue?nativeSuggestion(w.edit,report.capability,w.next,particle,report.message):null;
+      const candidate=canEdit&&i===0&&!repeated&&check&&issue?nativeSuggestion(w.edit,report.capability,w.next,particle,report.message,pose):null;
       const edit=supportsSuggestion(w.next,candidate)?candidate:null;
-      return {issue,check:retry?backupCheck:blocked?'':check,
+      // An image grid cannot establish exact key times or the number of
+      // peaks. Use the authored channel for facts about a validated edit.
+      const measuredIssue=pose&&edit?.mode==='bounce'?'主体的等比缩放只有一个峰值，在第 '+report.capability.bounce.frame+' 帧。':
+        pose&&edit?.mode==='backlight'?'背光可单独调节，共 '+report.capability.backlights+' 条叠加轨道。':'';
+      const verifiedCheck=measuredIssue&&/(?:#|第)\s*[\d一二三四五六七八九十]|\d+\s*(?:帧|秒|[%％])/.test(check)?
+        edit.mode==='bounce'?'对照第 '+report.capability.bounce.frame+' 帧，弹起更明显，动作节奏和原有背光不变。':
+          '核对背光是否减弱，主体动作与节奏是否保持。':check;
+      return {issue:measuredIssue||issue,check:retry?backupCheck:blocked?'':verifiedCheck,
         criterion:!retry&&!blocked&&report.last?.style&&check?note(w.criterion,80):'',edit,canEdit,holds:holds.text,invalidEdit:!!w.edit&&!edit&&!!report.capability,retry,
         ...(!retry&&!w.edit&&canEdit&&backup&&i===0?{backup,backupCheck}:{})};
     });

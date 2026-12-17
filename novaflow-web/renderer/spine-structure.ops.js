@@ -3418,6 +3418,58 @@
 
   // Scale timestamps in a duplicate, never splice the track. In particular,
   // simultaneous events must survive and curves stay in segment-local space.
+  // Offer a single unambiguous body pulse, never an arbitrary limb. A rig
+  // with several plausible controllers needs a more specific user selection.
+  function poseControls(json, name) {
+    const anim = json.animations?.[name], roots = new Set((json.bones || []).filter(b => !b.parent).map(b => b.name))
+    const slots = json.slots || [], lights = []
+    const body = new Set(slots.filter(s => !s.blend || s.blend === 'normal').map(s => s.bone))
+    const peaks = []
+    for (const b of json.bones || []) {
+      if (b.parent && !roots.has(b.parent)) continue
+      const keys = anim?.bones?.[b.name]?.scale
+      if (!body.has(b.name) || !Array.isArray(keys) || keys.length < 3) continue
+      if (!keys.every(k => Number.isFinite(k.x) && k.x === k.y && k.x > 0 && k.x <= 1.6)) continue
+      if ((keys[0].time || 0) !== 0 || keys[0].x !== 1 || keys.at(-1).x !== 1) continue
+      const peak = Math.max(...keys.map(k => k.x)), index = keys.findIndex(k => k.x === peak)
+      if (peak <= 1 || peak >= 1.6 || keys.filter(k => k.x === peak).length !== 1) continue
+      peaks.push({ bone: b.name, index, peak, frame: Math.round(keys[index].time * 30) })
+    }
+    // Only additive light *behind* the body is eligible. Keep foreground
+    // glints, ordinary slots, colour channels and attachment switches intact.
+    for (const s of slots) {
+      if (s.blend !== 'additive') break
+      if (!/backlight|back_glow|背光|底光/i.test(s.name)) continue
+      const colors = anim?.slots?.[s.name]?.color
+      if (!colors?.length || !colors.every(k => /^[0-9a-f]{8}$/i.test(k.color)) || (colors[0].time || 0) !== 0) return { pulse: peaks.length === 1 ? peaks[0] : null, lights: [] }
+      lights.push(s.name)
+    }
+    return { pulse: peaks.length === 1 ? peaks[0] : null, lights }
+  }
+
+  function poseCopy(input, name, action) {
+    const { pulse, lights } = poseControls(input, name)
+    const out = duplicateAnimation(input, name), anim = out.json.animations[out.animation]
+    const percent = action?.percent
+    if (action?.mode === 'bounce' && pulse && Number.isSafeInteger(percent) && percent >= 105 && percent <= 160) {
+      const k = anim.bones[pulse.bone].scale[pulse.index]
+      if (k.x !== pulse.peak || percent / 100 <= k.x || percent / 100 - k.x > .301) fail('弹起幅度超出当前动作可调范围')
+      k.x = k.y = percent / 100
+      return { ...out, keys: 1, frame: pulse.frame, percent }
+    }
+    if (action?.mode === 'backlight' && lights.length && Number.isSafeInteger(percent) && percent >= 15 && percent <= 75) {
+      let keys = 0
+      for (const slot of lights) for (const k of anim.slots[slot].color) {
+        const value = parseInt(k.color.slice(6), 16), alpha = Math.round(value * (1 - percent / 100))
+        if (value === alpha) continue
+        k.color = k.color.slice(0, 6) + alpha.toString(16).padStart(2, '0')
+        keys++
+      }
+      if (keys) return { ...out, keys, lights: lights.length, percent }
+    }
+    fail('当前动作没有匹配的可调整轨道，未创建副本')
+  }
+
   function retimeCopy(input, name, timing) {
     if (!Object.hasOwn(input?.animations || {}, name)) fail('没有找到要调时的动作')
     const out = duplicateAnimation(input, name)
@@ -3498,7 +3550,7 @@
     // bones
     BONE_ICONS, addBone, setBoneProps, duplicateBone, renameBone, deleteBone, reparentBone, keepWorld, localFromWorld, worldFromLocal, branch, children,
     // animations
-    createAnimation, renameAnimation, deleteAnimation, duplicateAnimation, retimeCopy,
+    createAnimation, renameAnimation, deleteAnimation, duplicateAnimation, retimeCopy, poseControls, poseCopy,
     // slots + attachments
     addSlot, addBoneForSlot, duplicateSlot, renameSlot, compensateImages, deleteSlot, setSlotProps, moveSlot,
     addRegionAttachment, setAttachmentProps, renameAttachment, deleteAttachment, transferAttachment,

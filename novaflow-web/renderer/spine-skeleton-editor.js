@@ -432,6 +432,7 @@
       projects.push({ id: ++projectSerial, snap: null, visible: p.visible !== false, exported: p.exported !== false, open: true })
       activeProject = projects.length - 1
     }
+    if (p.operation !== 'refresh') projects[activeProject].bouncePeak = approvedBounce(p.bouncePeak)
     if (p.replace && p.operation !== 'refresh') { projects[activeProject].exported = p.exported !== false; projects[activeProject].visible = p.visible !== false }
     fit()
     $('#dropHint').hidden = true
@@ -923,6 +924,12 @@
     await folderDbDo('readwrite', (store) => store.put({ handle: folder.handle, projectDirectory: directory || s.projectDirectory || null, projectAccessRoot: s.projectAccessRoot, name: folder.name, imagePath, at: Date.now() }, s.folderKey)).catch(() => {})
     return { images, imagePath, externalFolder, missing }
   }
+  // Store only an explicitly accepted numeric peak in this .foart entry.
+  // Nothing is written to account memory or to the exported Spine JSON.
+  function approvedBounce(value) {
+    return Number.isSafeInteger(value) && value >= 105 && value <= 160 ? value : null
+  }
+
   async function projectFileBytes(directory, sameFile) {
     const list = [], missing = []
     for (let i = 0; i < projects.length; i++) {
@@ -930,7 +937,8 @@
       if (!s || !s.json) continue
       const { images, imagePath, externalFolder, missing: unavailable } = await projectReferences(s, directory, sameFile)
       missing.push(...unavailable)
-      list.push({ name: s.name, fileName: s.fileName, atlasName: s.atlasName, atlasText: s.atlasText, json: s.json, audio: [...(s.audio || [])], audioPath: s.audioFolder?.path || '', images, imagePath, ...(externalFolder ? { externalFolder: true } : {}), pma: !!s.pma, offset: s.offset || { x: 0, y: 0 }, visible: projects[i].visible !== false, exported: projects[i].exported !== false, folderKey: s.folderKey || '' })
+      const bouncePeak = approvedBounce(projects[i].bouncePeak)
+      list.push({ ...(bouncePeak ? { bouncePeak } : {}), name: s.name, fileName: s.fileName, atlasName: s.atlasName, atlasText: s.atlasText, json: s.json, audio: [...(s.audio || [])], audioPath: s.audioFolder?.path || '', images, imagePath, ...(externalFolder ? { externalFolder: true } : {}), pma: !!s.pma, offset: s.offset || { x: 0, y: 0 }, visible: projects[i].visible !== false, exported: projects[i].exported !== false, folderKey: s.folderKey || '' })
     }
     if (!list.length) throw new Error('没有可保存的工程')
     const text = JSON.stringify({ format: PROJECT_FILE_FORMAT, version: 2, active: Math.max(0, activeProject), projects: list, ...(artboard ? { artboard: { ...artboard } } : {}) })
@@ -1508,7 +1516,7 @@
         projectAccessContext: { data, handle },
         pendingFolder: !folder && !ignoreCache && recordAlive && (record.imagePath == null || record.imagePath === imagePath) ? record.handle : null,
         audio: p.audio || [], imageRefs: (p.images || []).map((im) => ({ fileName: im.fileName, path: im.path || im.fileName, pma: im.pma })), imagePath, externalFolder: !!p.externalFolder, pma: p.pma,
-        label: p.name, offset: p.offset, visible: p.visible, exported: p.exported, folderKey, operation: imported.length ? 'append' : operation,
+        label: p.name, offset: p.offset, visible: p.visible, exported: p.exported, bouncePeak: p.bouncePeak, folderKey, operation: imported.length ? 'append' : operation,
         replace: operation === 'replace' && imported.length === 0 && !!state.json })
       if (typeof restoreAudioDirectory === 'function') { try { await restoreAudioDirectory(state, p.audioPath || p.json?.skeleton?.audio, p.folderKey) } catch { /* audio folder moved: the rig still opens */ } }
       imported.push(activeProject)
@@ -4864,6 +4872,41 @@
     status(`已分别导出 ${results.length} 个工程，文件名和图集名使用工程名`, 'ok')
     return { canceled: false, projects: results }
   }
+  function agentBouncePreference(action) {
+    const entry = projects[activeProject]
+    if (!entry || !communitySeekStable()) throw new Error('请在当前动画暂停后再操作')
+    if (action === 'forget') {
+      delete entry.bouncePeak
+      return '已移除本工程的弹跳标准。保存工程后生效。'
+    }
+    if (action === 'remember') {
+      const peak = Ops.poseControls(state.json, state.anim).pulse?.peak
+      const percent = approvedBounce(Math.round(peak * 100))
+      if (!percent) throw new Error('当前动画没有可单独确认的主体弹跳峰值')
+      entry.bouncePeak = percent
+      return '已记住当前动画的主体弹跳峰值 ' + percent + '%。仅随这个工程保存，保存 .foart 后可说“按工程标准复用弹跳力度”。'
+    }
+    const percent = approvedBounce(entry.bouncePeak)
+    if (!percent) return '这个工程还没有记住弹跳力度。没有修改动画。'
+    if (action === 'show') return '本工程认可的弹跳峰值为 ' + percent + '%。'
+    if (action !== 'apply') throw new Error('未知的工程偏好操作')
+    const made = agentPoseCopy({ mode: 'bounce', percent })
+    return '已按本工程认可的弹跳峰值 ' + percent + '% 新建「' + made.name + '」，原动作保留。'
+  }
+  function agentPoseCopy(action) {
+    if (!communitySeekStable()) throw new Error('请暂停播放，结束拖动或编辑，再调整当前动画')
+    const name = state.anim
+    const next = Ops.poseCopy(state.json, name, action)
+    const applied = edit('桃子动画副本 ' + next.animation, () => next, result => {
+      state.anim = result.animation
+      state.sel = { kind: 'anim', name: result.animation }
+      state.dope.keySel = []
+      if (result.frame != null) state.frame = result.frame
+    })
+    if (!applied) throw new Error('创建动画副本失败')
+    return { original: name, name: next.animation, keys: next.keys, lights: next.lights, frame: next.frame }
+  }
+
   function agentRetimeCopy(timing) {
     if (!communitySeekStable()) throw new Error('请暂停播放，结束拖动或编辑，再调整当前动画')
     const name = state.anim
@@ -4886,9 +4929,12 @@
     if (!state.json?.animations?.[state.anim] || !rt.skeleton) return null
     const { json, anim, skin, atlasText, images } = state
     const board = artboard, source = Ops.exportable(json)
+    const offset = { x: state.offset.x, y: state.offset.y }
     const fingerprint = JSON.stringify(source)
     const current = () => state.json === json && state.anim === anim && state.skin === skin &&
-      state.atlasText === atlasText && state.images === images && board === artboard
+      state.atlasText === atlasText && state.images === images && board === artboard &&
+      state.offset.x === offset.x && state.offset.y === offset.y
+    const { pulse, lights } = Ops.poseControls(source, anim)
     const end = duration() * FPS
     const keyFrames = [...new Set(Ops.keyTracks(json, anim).flatMap(track => track.times)
       .map(time => time * FPS).filter(n => n > .5 && n < end - .5 && Math.abs(n - Math.round(n)) < .003)
@@ -4896,11 +4942,12 @@
     return {
       name: anim, current,
       timing: { kind: 'animation', fps: FPS, frames: Math.round(end),
+        ...(pulse ? { bounce: { peak: pulse.peak, frame: pulse.frame } } : {}), ...(lights.length ? { backlights: lights.length } : {}),
         keys: keyFrames.length <= 32 ? keyFrames : Array.from({ length: 32 }, (_, i) => keyFrames[Math.round(i * (keyFrames.length - 1) / 31)]) },
       unchanged: () => current() && JSON.stringify(Ops.exportable(state.json)) === fingerprint,
       open() {
         if (!current()) return null
-        const scene = createMediaRenderer([{ src: { json: source, anim, skin, atlasText, images: new Map(images), projectImageRefs: state.projectImageRefs } }], board, 12)
+        const scene = createMediaRenderer([{ src: { json: source, anim, skin, offset, atlasText, images: new Map(images), projectImageRefs: state.projectImageRefs } }], board, 12)
         return { width: scene.canvas.width, height: scene.canvas.height, count: scene.count,
           frame: i => scene.render(i / FPS), time: i => i / FPS, dispose: scene.dispose }
       },
@@ -16577,7 +16624,7 @@
   }
 
   window.NovaFlowSkeletonEditorAPI = {
-    agentRetimeCopy, agentRatingSource, agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
+    agentRetimeCopy, agentPoseCopy, agentBouncePreference, agentRatingSource, agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
     agentPrepareSingleBoneRotation, agentValidateSingleBoneRotation, agentDiscardSingleBoneRotation, agentDiscardSingleBoneRotationUndo, agentCancelSingleBoneRotation, agentCommitSingleBoneRotation, agentUndoSingleBoneRotation,
     agentPrepareIdleAnimation, agentValidateIdleAnimation, agentDiscardIdleAnimation, agentCancelIdleAnimation, agentCommitIdleAnimation, agentUndoIdleAnimation,
     agentPreview: agentPreviewImage, agentAction,

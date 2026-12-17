@@ -585,3 +585,59 @@ test('visible impact requires requested particles and frame indices, and protect
     assert.equal(read(kept,{...quench,...change},end),null);
   assert.equal(read({...kept,capability:{...kept.capability,protectedThrough:22}},quench,end),null);
 });
+
+test('Spine bounce preserves the clock and subsequent backlight edits leave the approved motion intact',()=>{
+  const editor={};
+  vm.runInNewContext(source('spine-structure.ops'),editor);
+  const ops=editor.NovaFlowSpineStructureOps;
+  const keys=[{x:1,y:1},{time:.1,x:.93,y:.93,curve:'stepped'},{time:.2,x:1.2,y:1.2},{time:1,x:1,y:1}];
+  const subject={scale:keys};
+  const light={color:[{color:'ff281000'},{time:.2,color:'ff2810fa'},{time:1,color:'ff281044'}]};
+  const rig={bones:[{name:'root'},{name:'body',parent:'root'}],
+    slots:[{name:'backlight',bone:'root',blend:'additive'},{name:'purse',bone:'body'},
+      {name:'backlight_front',bone:'body',blend:'additive'}],
+    animations:{reward:{bones:{body:subject},slots:{backlight:light,backlight_front:structuredClone(light)}}}};
+  const sourceRig=JSON.stringify(rig);
+  const first=ops.poseCopy(rig,'reward',{mode:'bounce',percent:140});
+  assert.equal(JSON.stringify(rig),sourceRig);
+  const selected=first.json.animations[first.animation],all=selected.bones.body.scale;
+  assert.equal(all[2].x,1.4);assert.equal(all[2].y,1.4);
+  assert.equal(JSON.stringify(all.map(k=>k.time)),JSON.stringify(keys.map(k=>k.time)));
+  assert.equal(all[1].curve,'stepped');
+  const approved=JSON.stringify(selected);
+  const next=ops.poseCopy(first.json,first.animation,{mode:'backlight',percent:50});
+  assert.equal(JSON.stringify(next.json.animations[first.animation]),approved);
+  const after=next.json.animations[next.animation];
+  assert.equal(JSON.stringify(after.bones),JSON.stringify(selected.bones));
+  assert.equal(after.slots.backlight.color[1].color,'ff28107d');
+  assert.equal(after.slots.backlight_front.color[1].color,'ff2810fa');
+  assert.throws(()=>ops.poseCopy(rig,'reward',{mode:'bounce',percent:151}));
+  assert.throws(()=>ops.poseCopy(rig,'reward',{mode:'backlight',percent:100}));
+  rig.animations.reward.bones.root=structuredClone(subject);
+  rig.slots.push({name:'coin',bone:'root'});
+  assert.equal(ops.poseControls(rig,'reward').pulse,null);
+  assert.throws(()=>ops.poseCopy(rig,'reward',{mode:'bounce',percent:135}));
+});
+
+test('delegated animation review scopes tools to the selected track and grounds peak facts in authored keys',()=>{
+  const capability={kind:'animation',frames:45,fps:30,keys:[3,6,15],bounce:{peak:1.2,frame:6},backlights:4};
+  const base={capability,surface:'video',diagnostic:true,editor:true,names:['中奖'],last:{surface:'video'},videoSamples:12};
+  const message='这段中奖动画里钱袋弹起来有点软，奖励感不够，希望弹得更有劲，保留节奏和造型，你自己想办法优化。',second='这版动画刚才钱袋的弹跳我认可，保持主体动作和节奏不变，背后的光芒太抢了，想让背光弱一点，你自己想办法优化。';
+  const plan='增强主体弹跳幅度',glow='减弱背光，保持主体动作';
+  const read=(message,tool='bounce',percent=140,next=plan)=>{
+    const row={canEdit:true,diagnosis:'#2、#6、#10有峰值。',next,check:'查看 #6 出现的峰值，保持造型和节奏。',edit:{tool,percent}};
+    return reader.readRating(JSON.stringify({works:[row]}),{...base,message})?.items?.[0];
+  };
+  assert.equal(read(message).edit.percent,140);
+  assert.match(read(message).issue,/一个峰值.*第 6 帧/);
+  assert.doesNotMatch(read(message).issue,/#10/);
+  assert.match(read(message).check,/第 6 帧/);
+  assert.doesNotMatch(read(message).check,/#6/);
+  assert.equal(read(second,'backlight',45,glow).edit.mode,'backlight');
+  for(const invalid of [read(message,'speed',15,'整体加速'),read(message,'bounce',159),
+    read(second,'bounce',135),read(second,'backlight',90,glow),
+    read(message,'backlight',35,glow),read(message,'bounce',135,'增强弹跳并延后关键帧'),
+    read('这段动画弹跳太大了，你自己想办法优化。'),read(message.replace('保留节奏','保留弹跳幅度')),
+    read(message.replace('更有劲','更有劲，指定峰值130%')),read('这段动画背光太亮，保持原亮度，你自己想办法优化。','backlight',50,glow)])
+    assert.ok(!invalid?.edit);
+});
