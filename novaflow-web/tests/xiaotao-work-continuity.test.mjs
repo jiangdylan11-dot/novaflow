@@ -550,6 +550,141 @@ function taskStorage(){
     removeItem:{value:key=>{delete store[key];}}
   });
 }
+async function savedVideo(goal='生成光弧视频，然后生成钢琴配乐',store=taskStorage()){
+  const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true}]});
+  p.root.localStorage=store;
+  await p.say(goal);
+  assert.match((await p.say('保存任务 1')).reply,/已将任务/);
+  return store;
+}
+function pendingPlan(){
+  const started=Promise.withResolvers(),reply=Promise.withResolvers();
+  return {started:started.promise,send:payload=>{started.resolve(payload);return reply.promise;},
+    finish:()=>reply.resolve({ok:true,data:{toolPlan:{schema:'nf.foart.tool-plan.v1',status:'act',reply:'配乐',operations:[soundtrack]}}})};
+}
+test('reloading while a saved plan is in flight keeps the latest direction and ignores the lost page',async()=>{
+  const store=await savedVideo(),hold=pendingPlan(),p=await probe({page:'audio',plans:[hold.send]});
+  p.root.localStorage=store;
+  const recall=await p.say('上次做到哪了？');
+  assert.match(recall.reply,/光弧.*钢琴.*out.mp4/s);
+  assert.equal(p.starts.length,0);
+  const running=p.say('继续上次的任务，钢琴换成弦乐，无人声');
+  await hold.started;
+  assert.equal(Object.keys(store).length,1);
+  assert.match(JSON.parse(Object.values(store)[0]).goal,/弦乐，无人声/);
+  p.c.retire();
+  const next=await probe({page:'audio',plans:[soundtrack]});
+  next.root.localStorage=store;
+  const done=await next.say('继续上次未完成的工作');
+  assert.deepEqual(done.ops,['generate_music']);
+  assert.match(done.sent,/弦乐，无人声/);
+  assert.equal(Object.keys(store).length,0);
+  hold.finish();
+  assert.deepEqual((await running).ops,[]);
+  assert.equal(Object.keys(store).length,0);
+});
+test('the saved revision is invalidated before dispatch and a lost tool reply cannot be retried',async()=>{
+  const store=await savedVideo();
+  const p=await probe({page:'audio',plans:[soundtrack]});
+  p.root.localStorage=store;
+  let submitted=false;
+  p.root.NovaFlowFoartTools.execute=async()=>{
+    submitted=Object.values(store).some(raw=>JSON.parse(raw).awaiting==='generate_music');
+    throw Error('工具提交状态不明');
+  };
+  const result=await p.say('继续上次任务');
+  assert.equal(submitted,true);
+  assert.equal(result.ok,false);
+  const next=await probe({page:'audio',plans:[soundtrack]});
+  next.root.localStorage=store;
+  assert.match((await next.say('任务列表')).reply,/查看提交状态/);
+  assert.match((await next.say('继续上次任务')).reply,/避免重复生成/);
+  assert.equal(next.starts.length,0);
+  assert.match((await next.say('放弃任务 1')).reply,/已移除/);
+  assert.equal(Object.keys(store).length,0);
+});
+test('an explicit refusal before native submission leaves a saved step resumable',async()=>{
+  const store=await savedVideo(),p=await probe({page:'audio',plans:[soundtrack]});
+  p.root.localStorage=store;
+  p.root.NovaFlowFoartTools.execute=async()=>{throw Object.assign(Error('未提交'),{dispatched:false});};
+  const failed=await p.say('继续上次的任务，改用弦乐');
+  assert.equal(failed.ok,false);
+  assert.equal(JSON.parse(Object.values(store)[0]).v,1);
+  const next=await probe({page:'audio',plans:[soundtrack]});
+  next.root.localStorage=store;
+  const done=await next.say('继续上次的任务');
+  assert.match(done.sent,/弦乐/);
+  assert.deepEqual(done.ops,['generate_music']);
+  assert.equal(Object.keys(store).length,0);
+});
+test('two open tabs without Web Locks cannot both dispatch the same late plan',async()=>{
+  const store=await savedVideo(),hold=pendingPlan();
+  const p=await probe({page:'audio',plans:[hold.send]});
+  p.root.localStorage=store;
+  const first=p.say('继续上次的工作');
+  await hold.started;
+  const other=await probe({page:'audio',plans:[soundtrack]});
+  other.root.localStorage=store;
+  assert.deepEqual((await other.say('继续上次的工作')).ops,['generate_music']);
+  hold.finish();
+  assert.deepEqual((await first).ops,[]);
+  assert.equal(Object.keys(store).length,0);
+});
+test('only a confirmed next file advances the persisted checkpoint before another planning round',async()=>{
+  const store=await savedVideo('生成光弧视频，然后生成配乐，再混音导出');
+  const hold=pendingPlan(),p=await probe({page:'audio',plans:[soundtrack,hold.send]});
+  p.root.localStorage=store;
+  const running=p.say('继续上次的任务');
+  await hold.started;
+  const rows=Object.values(store).map(raw=>JSON.parse(raw));
+  assert.equal(rows.length,1);
+  assert.deepEqual(rows[0].completed,['generate_video','generate_music']);
+  assert.match(rows[0].facts,/音乐生成/);
+  p.c.retire();hold.finish();await running;
+  assert.equal(Object.keys(store).length,1);
+});
+test('a resumed standalone soundtrack sends only current music parameters, while an edit keeps its timeline',async()=>{
+  const run=async suffix=>{
+    const store=await savedVideo('生成光弧视频，然后生成配乐'+suffix);
+    const p=await probe({page:'audio',plans:[soundtrack]});
+    p.root.localStorage=store;
+    const tools=p.root.NovaFlowFoartTools,capture=tools.capture;
+    tools.capture=()=>{
+      const view=capture();
+      view.media.audioSettings={music:{text:'旧钢琴指令',seconds:30,bpm:110,loop:true}};
+      view.media.audio={clips:[{id:'old-clip'}]};
+      return view;
+    };
+    const turn=await p.say('继续上次的任务，换成轻盈弦乐');
+    assert.equal(turn.ok,true,turn.error);
+    return p.starts[0];
+  };
+  const music=await run('');
+  const view=music.foartContext;
+  assert.deepEqual(xiaotaoSkillsFor(view,music.message),['foart-audio']);
+  assert.equal(view.media.audioSettings.music.bpm,110);
+  assert.doesNotMatch(JSON.stringify(view),/旧钢琴指令|old-clip/);
+  const items=xiaotaoSkillResponseFormat(view,music.message).schema.properties.operations.items.anyOf;
+  const media=items.find(op=>op.properties.action.const==='media');
+  assert.deepEqual(media.properties.operation.anyOf.map(op=>op.properties.action.const),['generate_music']);
+  const edit=await run('，再混音导出');
+  assert.match(JSON.stringify(edit.foartContext),/old-clip/);
+  assert.ok(xiaotaoSkillsFor(edit.foartContext,edit.message).includes('foart-video-edit'));
+  assert.equal(edit.foartContext.resumeAfter,undefined);
+});
+test('a casual resume never guesses between two saved tasks or starts work on a question',async()=>{
+  const store=await savedVideo();
+  await savedVideo('生成雪山视频，然后生成配乐',store);
+  const p=await probe({page:'audio',plans:[soundtrack]});
+  p.root.localStorage=store;
+  const reply=await p.say('继续上次的任务');
+  assert.match(reply.reply,/请选一项/);
+  assert.match(reply.reply,/光弧/);
+  assert.match(reply.reply,/雪山/);
+  assert.deepEqual(reply.ops,[]);
+  assert.equal(p.starts.length,0);
+  assert.equal(Object.keys(store).length,2);
+});
 test('paused tasks remain separately addressable across navigation and a second interruption',async()=>{
   const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true},videoJob,{plannerFailure:true},soundtrack]});
   const first='生成夜空烟花视频，然后配钢琴音乐';

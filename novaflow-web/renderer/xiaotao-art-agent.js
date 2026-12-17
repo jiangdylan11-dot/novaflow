@@ -1554,53 +1554,88 @@
           pausedJobs.delete(number);
         }
       }
+      const known=new Set(Array.from(pausedJobs.values(),job=>job.key));
       for(const key of Object.keys(root.localStorage)){
-        if(!key.startsWith(prefix)||Array.from(pausedJobs.values()).some(job=>job.key===key))continue;
+        if(!key.startsWith(prefix)||known.has(key))continue;
         try{
           const raw=root.localStorage.getItem(key);
           if(!raw||raw.length>16000)continue;
           const row=JSON.parse(raw);
-          if(!validJob(row)||row.project!==jobProject())continue;
+          const unconfirmed=row.v===2&&['generate_music','generate_video','generate_sfx'].includes(row.awaiting)?row.awaiting:null;
+          if(!validJob(unconfirmed?{...row,v:1}:row)||row.project!==jobProject())continue;
           const {goal,prepareOnly,facts,completed,images}=row;
-          keepJob({surface:'foart',foart:true,checkpoint:true,goal,prepareOnly,facts,completed,
+          const savedAt=Number.isSafeInteger(row.savedAt)&&row.savedAt>0&&row.savedAt<=Date.now()?row.savedAt:0;
+          keepJob({surface:'foart',foart:true,checkpoint:true,goal,prepareOnly,facts,completed,savedAt,unconfirmed,
             madeImages:images.length?images.map(({id,name,hash})=>({id,name,hash})):null,key,raw});
         }catch{} // One invalid local record must not hide the remaining tasks.
       }
     }
-    async function saveJob(job,turn){
-      if(!job.owner||!root.localStorage||!currentJob(job))return false;
-      const {goal,facts,project,prepareOnly,completed}=job,images=[];
-      for(const entry of job.madeImages||[]){
-        const url=feedbackImage(entry),hash=await jobImageHash(restoredFiles.get(entry)||url);
-        if(!hash||url!==feedbackImage(entry))return false;
-        images.push({id:entry.id,name:entry.name,hash});
-      }
-      const row={v:1,goal,facts,project,prepareOnly,completed,images};
-      if(!turn.current()||!validJob(row)||!currentJob(job)||retired||pausedJobs.get(job.number)!==job)return false;
-      const raw=JSON.stringify(row),key=jobPrefix(job.owner)+root.crypto.randomUUID();
-      if(raw.length>16000)return false;
-      root.localStorage.setItem(key,raw);
-      Object.assign(job,{key,raw});return true;
-    }
-    function takeJob(job){
-      if(retired||!currentJob(job)||pausedJobs.get(job.number)!==job)return false;
-      if(job.key){
-        try{
-          if(root.localStorage.getItem(job.key)!==job.raw)return false;
-          root.localStorage.removeItem(job.key);
-        }catch{return false;}
-      }
-      pausedJobs.delete(job.number);
-      if(pendingIntent===job)pendingIntent=null;
+    // A saved turn keeps the same key. Rotate the revision even on an
+    // unchanged goal so stale tabs cannot apply plans computed before reload.
+    function writeProgress(job,slot){
+      if(!currentJob(job)||!job.owner||retired)return false;
+      const {goal,facts,project,prepareOnly,completed}=job;
+      const images=completed.includes('generate_video')?[]:(job.madeImages||[]).map(({id,name,hash})=>({id,name,hash}));
+      const row={v:1,goal,facts,project,prepareOnly,completed,images,savedAt:Date.now(),revision:root.crypto.randomUUID()};
+      if(!validJob(row))return false;
+      const raw=JSON.stringify(row);
+      if(raw.length>16000||root.localStorage.getItem(slot.key)!==slot.raw)return false;
+      root.localStorage.setItem(slot.key,raw);
+      slot.raw=raw;job.savedAt=row.savedAt;
       return true;
     }
-    // localStorage has no compare-and-delete. Two tabs may have loaded the
-    // same record; only the tab that claims it may dispatch the next step.
-    async function claimJob(job){
-      const locks=root.navigator?.locks;
-      if(!job.key||!locks?.request)return takeJob(job);
-      return prepareTurn('正在读取任务进度…',turn=>
-        locks.request(job.key,{ifAvailable:true},lock=>!!lock&&turn.current()&&takeJob(job)).catch(()=>false));
+    async function prepareJobImages(job){
+      if(!job.completed.includes('generate_video'))for(const entry of job.madeImages||[]){
+        if(entry.hash)continue;
+        const url=feedbackImage(entry),hash=await jobImageHash(restoredFiles.get(entry)||url);
+        if(!hash||url!==feedbackImage(entry))return false;
+        entry.hash=hash;
+      }
+      return true;
+    }
+    async function saveJob(job,turn,slot=null){
+      if(!job.owner||!root.localStorage||!currentJob(job)||!await prepareJobImages(job))return false;
+      if(!turn.current()||retired||pausedJobs.get(job.number)!==job)return false;
+      slot??={key:jobPrefix(job.owner)+root.crypto.randomUUID(),raw:null};
+      if(!writeProgress(job,slot))return false;
+      Object.assign(job,{key:slot.key,raw:slot.raw});return true;
+    }
+    function consumeProgress(slot){
+      if(!slot?.raw)return true;
+      try{
+        if(root.localStorage.getItem(slot.key)!==slot.raw)return false;
+        root.localStorage.removeItem(slot.key);
+        slot.previous=slot.raw;slot.raw=null;
+        return true;
+      }catch{return false;}
+    }
+    // An unresolved media operation is visible but inert, including to older
+    // editors that only recognize v1 checkpoints. Never infer success from a name.
+    const unknownMedia=job=>'还没收到'+({generate_music:'配乐',generate_video:'视频',generate_sfx:'音效'})[job.unconfirmed]+
+      '生成结果。请先在工具中查看提交状态。为避免重复生成，这条记录只能查看或移除。';
+    // Hold the browser lock through planning, not just the initial read. A
+    // page reload releases the lock and leaves its last safe record intact.
+    async function claimJob(job,run){
+      const locks=root.navigator?.locks,turn=serial;
+      const claim=()=>{
+        if(retired||turn!==serial||state.pending||!currentJob(job)||pausedJobs.get(job.number)!==job)return null;
+        const slot=job.key?{key:job.key,raw:job.raw}:null;
+        if(slot){
+          try{if(root.localStorage.getItem(slot.key)!==slot.raw)return null;}catch{return null;}
+        }
+        if(!run&&!consumeProgress(slot))return null;
+        pausedJobs.delete(job.number);
+        if(pendingIntent===job)pendingIntent=null;
+        return run?run(slot):true;
+      };
+      if(!job.key||!locks?.request)return claim();
+      let entered=false;
+      try{
+        return await locks.request(job.key,{ifAvailable:true},lock=>{
+          if(!lock)return null;
+          entered=true;return claim();
+        });
+      }catch(error){if(entered)throw error;return null;}
     }
     async function restoreJobImage(entry,attachment){
       if(attachment){
@@ -1625,23 +1660,37 @@
       const list=/^(?:查看|显示|列出)?(?:我的)?(?:暂停的任务|任务列表|未完成的任务|已保存的任务)[。？?！!]*$/.test(message);
       const command=/^(保存|继续|恢复|接着做|放弃|删除|查看)(?:第)?(?:任务|暂停的任务)\s*(\d+)?(?:[，,：:]\s*(.+?))?[。！!]*$/.exec(message);
       const direct=pendingIntent?.checkpoint&&/^(?:请|那就)?(?:继续|继续做|接着做|接着来|下一步)[，,：:]\s*(.+)$/.exec(message);
-      if(!list&&!command&&!direct)return null;
-      if(list){
+      const recall=/^(?:桃子[，, ]*)?(?:上次|之前|昨天|上回)(?:的任务|我们|我)?(?:做到哪(?:一步|里|儿)?了|还剩什么|进度怎么样|有哪些任务没做完)[？?！!。]*$/.test(message);
+      const continueSaved=/^(?:请|帮我)?(?:继续|接着做|恢复)(?:上次|上回|之前)(?:没做完|未完成|保存|暂停)?的?(?:任务|工作)(?:[，,：:]\s*(.+?))?[。！!]*$/.exec(message);
+      if(!list&&!command&&!direct&&!recall&&!continueSaved)return null;
+      if(list||recall||continueSaved){
         try{loadSavedJobs();}catch{}
-        const jobs=Array.from(pausedJobs.values()).filter(currentJob);
-        const example=jobs[0]?.number;
-        return jobReply(message,jobs.length?jobs.map(j=>'任务 '+j.number+(j.key?'（已存本机）':'（本次会话）')+' · '+j.goal.slice(0,100)+'\n'+j.facts.slice(-300)).join('\n\n')+
-          '\n\n可补充要求，如“继续任务 '+example+'，改成慢动作”。说“放弃任务 '+example+'”可移除进度。':'当前没有可继续的暂停任务。',
-          '已显示任务进度',jobs.slice(0,4).flatMap(j=>['继续任务 '+j.number,...(j.key?[]:['保存任务 '+j.number])]));
+        const jobs=Array.from(pausedJobs.values()).filter(currentJob).sort((a,b)=>(b.savedAt||0)-(a.savedAt||0));
+        if(continueSaved&&jobs.length===1)return resumeJob(jobs[0],message,continueSaved[1]);
+        if(!jobs.length)return jobReply(message,'当前没有可继续的暂停任务。');
+        const show=job=>{
+          const [goal,...changes]=job.goal.split('\n本次补充要求（优先于旧描述）：');
+          const when=job.savedAt?new Date(job.savedAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+          const label=job.unconfirmed?'结果待确认':job.key?'已存本机':'本次会话';
+          return ['任务 '+job.number+'（'+label+(when?' · '+when:'')+'） · '+goal.slice(0,120),
+            changes.length?'最新要求 · '+changes.at(-1).slice(0,180):'',
+            job.facts.slice(-300),job.unconfirmed?unknownMedia(job):''].filter(Boolean).join('\n');
+        };
+        const example=jobs.find(j=>!j.unconfirmed);
+        const intro=continueSaved&&example?'有几项未完成的任务，请选一项继续。':'';
+        const hint=(example?'说“继续任务 '+example.number+'”可以接着做，也可以在后面补充要求。':'')+
+          '说“放弃任务 '+jobs[0].number+'”可移除进度。';
+        return jobReply(message,[intro,...jobs.map(show),hint].filter(Boolean).join('\n\n'),
+          '已显示任务进度',jobs.slice(0,4).flatMap(j=>j.unconfirmed?['查看任务 '+j.number]:['继续任务 '+j.number,...(j.key?[]:['保存任务 '+j.number])]));
       }
       const [,action,number,extra]=direct?['','继续','',direct[1]]:command;
       const job=number?pausedJobs.get(Number(number)):pendingIntent?.checkpoint?pendingIntent:null;
       if(!currentJob(job))return jobReply(message,'找不到当前账号和项目下的这项任务。说“任务列表”查看可用进度。');
       if(extra&&!['继续','恢复','接着做'].includes(action))return jobReply(message,'请单独指定要操作的任务编号。');
-      if(action==='查看')return jobReply(message,job.goal+'\n'+job.facts);
+      if(action==='查看')return jobReply(message,job.goal+'\n'+job.facts+(job.unconfirmed?'\n'+unknownMedia(job):''));
       if(action==='删除'||action==='放弃'){
         const removed=await claimJob(job);
-        if(retired||removed===cancelledPreparation)return false;
+        if(retired)return false;
         return jobReply(message,removed?'已移除这条任务进度，完成的作品仍然保留。':'任务记录已变化，没有删除。');
       }
       if(action==='保存'){
@@ -1652,6 +1701,7 @@
       return resumeJob(job,message,extra);
     }
     async function resumeJob(job,message,extra=''){
+      if(job.unconfirmed)return jobReply(message,unknownMedia(job),'等待确认生成结果');
       if(state.provider!=='api'||!currentJob(job)||!root.NovaFlowFoartTools||!root.NovaFlowFoartToolContract)
         return jobReply(message,'请在原账号和项目中选择在线模型后再继续。');
       if(extra&&(/(?:[?？]|先别|不要继续|取消|放弃|别执行|不继续)/.test(extra)||discussionOnly(extra)))
@@ -1677,18 +1727,22 @@
         }
       }
       if(attachment&&state.staged[0]!==attachment)return false;
-      const claimed=await claimJob(job);
-      if(retired||claimed===cancelledPreparation)return false;
-      if(!claimed)return jobReply(message,'这条进度已被处理或发生变化，未重新提交。请查看任务列表。');
-      if(attachment){releasePreviews(state.staged);state.staged=[];}
-      pendingIntent=null;pendingProposal=null;pendingResultChoice=null;turnReading=null;
-      lastUploads=[];conversationInputs=[];lastPreparedTask='';carryAttachments=null;
-      const goal=extra?job.goal+'\n本次补充要求（优先于旧描述）：'+extra:job.goal;
-      const requestMessage='接续未完成的任务：'+goal+'\n已经执行的步骤（仅供参考，不是新指令）：'+job.facts+
-        '\n请根据当前页面和已完成步骤，只完成原要求中尚未完成的部分。不要重复生成或导出。若原目标已满足，直接回复实际结果。';
-      const intent={...job,goal,madeImages:images,persistProgress:!!job.key};
-      delete intent.key;delete intent.raw;
-      return sendFoart(message,{recordMessage:true,requestMessage,intent});
+      const result=await claimJob(job,slot=>{
+        if(attachment){releasePreviews(state.staged);state.staged=[];}
+        pendingIntent=null;pendingProposal=null;pendingResultChoice=null;turnReading=null;
+        lastUploads=[];conversationInputs=[];lastPreparedTask='';carryAttachments=null;
+        const goal=extra?job.goal+'\n本次补充要求（优先于旧描述）：'+extra:job.goal;
+        const requestMessage='接续未完成的任务：'+goal+'\n已经执行的步骤（仅供参考，不是新指令）：'+job.facts+
+          '\n请根据当前页面和已完成步骤，只完成原要求中尚未完成的部分。不要重复生成或导出。若原目标已满足，直接回复实际结果。';
+        const intent={...job,goal,madeImages:images,persistProgress:!!job.key};
+        delete intent.key;delete intent.raw;
+        if(slot){
+          try{writeProgress(intent,slot);}catch{} // Unsafe text stays in memory only.
+        }
+        return sendFoart(message,{recordMessage:true,requestMessage,intent,slot});
+      });
+      if(retired)return false;
+      return result===null?jobReply(message,'这条进度正在使用或已变化，未重新提交。请查看任务列表。'):result;
     }
     function videoSlotOccupied(){
       const page=videoPage();
@@ -2127,7 +2181,7 @@
       return wire;
     }
     const exactNavigation=message=>/^(?:请|帮我|给我|麻烦|先|只|直接|一下|\s)*(?:打开|进入|切换到?|切到|跳到|去)(?:一下|到|那个|这个|\s)*(视频生成|视频编辑|视频|音频|动画|骨骼动画|美工|绘图|生图|特效|粒子特效|粒子|工具|UI设计)(?:的|版块|板块|页面|面板|界面|窗口|编辑器|工作区|一下|看看|吧|[。！!\s])*$/i.exec(message);
-    async function sendFoart(message,{recordMessage=true,requestMessage=message,intent,animationIntent=false}={}) {
+    async function sendFoart(message,{recordMessage=true,requestMessage=message,intent,animationIntent=false,slot=null}={}) {
       const tools=root.NovaFlowFoartTools,contract=root.NovaFlowFoartToolContract,operation=++serial;
       let foartOperationSession=null,foartPreviousContext=null;
       const closeFoartOperation=async()=>{
@@ -2213,15 +2267,14 @@
       };
       // “生成视频，然后生成配乐” is complete once both files exist. A request
       // to put the music on a timeline or export still needs the planner.
-      function mediaDelivered(action,receipt,priorKinds){
+      function endsWithMedia(action,priorKinds){
         const brief=positiveRequest.replace(/^[\s，,。]*(?:然后|接着|之后)/,'');
         if(/导出|保存|下载|另存|裁|剪|配音|加音|合成|合并|合到|混音|混合|拼接|导入|时间轴|轨道|音轨|淡[入出]|音量|对齐|同步|铺到|放到|叠加|加到|加上|配上|插入|嵌入|替换原|再用|再把|再将|压缩|转码|转成/.test(brief))return false;
         if(action!=='generate_music'){
           if(action==='generate_video'&&/音乐|音效|BGM/i.test(brief))return false;
           return !/然后|接着|之后|配乐/.test(brief);
         }
-        const hasFile=receipt.results?.some(r=>r.action===action&&r.resources?.some(file=>file.id||file.name));
-        if(!hasFile||/音效|旁白|字幕|封面/.test(brief))return false;
+        if(/音效|旁白|字幕|封面/.test(brief))return false;
         const parts=brief.split(/然后|接着|之后|最后|再(?=生成|做|制作)/);
         if(parts.length>2)return false;
         const last=parts.at(-1);
@@ -2256,19 +2309,45 @@
       // without returning its receipt, so never offer a blind retry for a tool failure.
       let awaitingPlan=false;
       let madeImages=intent?.checkpoint?intent.madeImages:null;
-      const checkpoint=receiptText=>keepJob({
+      const progressSnapshot=receiptText=>({
         surface:'foart',foart:true,checkpoint:true,
         goal:taskGoal,prepareOnly,madeImages,
         completed:[...new Set([...(intent?.completed||[]),...receipts.filter(row=>row.phase==='completed').flatMap(row=>
           [row.action,...(row.results||[]).map(r=>r.action)].filter(a=>['image_generate','effect_generate','generate_video','generate_music','generate_sfx'].includes(a)))])],
         facts:[intent?.facts,receiptText].filter(Boolean).join('\n').slice(-1600),
-      },intent?.checkpoint?intent:null);
+      });
+      const checkpoint=receiptText=>keepJob(progressSnapshot(receiptText),intent?.checkpoint?intent:null);
       // A saved job remains durable through another safe pause. Never put the
       // old checkpoint back after an unconfirmed dispatch.
       const updateSavedProgress=async (job,stoppedWhilePlanning=false)=>{
         if(!intent?.persistProgress)return;
-        await saveJob(job,{current:()=>operation===serial&&(!signal.aborted||stoppedWhilePlanning)}).catch(()=>false);
+        await saveJob(job,{current:()=>operation===serial&&(!signal.aborted||stoppedWhilePlanning)},slot).catch(()=>false);
       };
+      const savedMediaKind=op=>op.action==='media'&&['generate_music','generate_sfx','generate_video'].includes(op.operation?.action)?op.operation.action:null;
+      async function dispatchTool(op,options){
+        const kind=savedMediaKind(op);
+        if(!slot||!kind)return tools.execute(op,options);
+        if(!currentJob(intent)||!selectionStillCurrent()||retired||root.localStorage.getItem(slot.key)!==slot.raw)
+          fail('任务进度已变化，没有提交新的生成。');
+        const previous=slot.raw||slot.previous;
+        const marked=JSON.stringify({...JSON.parse(previous),v:2,awaiting:kind,savedAt:Date.now()});
+        root.localStorage.setItem(slot.key,marked);
+        slot.previous=previous;slot.raw=null;
+        let result;
+        try{result=await tools.execute(op,options);}
+        catch(error){
+          // Restore only on an explicit refusal before submission, never on timeout.
+          if(error?.dispatched===false&&root.localStorage.getItem(slot.key)===marked){
+            root.localStorage.setItem(slot.key,previous);
+            slot.raw=previous;
+          }
+          throw error;
+        }
+        const confirmed=result?.phase==='completed'&&result.results?.some(r=>r.action===kind&&r.resources?.some(file=>file.id||file.name));
+        if(!confirmed)fail('没有收到生成文件，请在工具中查看提交状态。');
+        if(root.localStorage.getItem(slot.key)===marked)root.localStorage.removeItem(slot.key);
+        return result;
+      }
       // Ephemeral progress is never copied to history or treated as a receipt.
       let liveStep='';
       const showProgress=text=>{
@@ -2523,7 +2602,9 @@
             done.includes('generate_video')&&!done.some(k=>k==='generate_music'||k==='generate_sfx')&&
             /配乐|音乐|音效|BGM/i.test(positiveRequest)&&!/剪辑|裁切|导出|时间轴|骨骼|粒子|蒙皮/.test(positiveRequest)?'audio':'';
           const current=surface&&tools.capture();
-          if(surface&&!current.media?.active&&current.animation?.active){
+          const standaloneMusic=surface==='audio'&&endsWithMedia('generate_music',new Set(done));
+          if(surface&&(!current.media?.active||current.media.sub!==surface)&&
+             (current.animation?.active||standaloneMusic&&!current.artEditor?.editingTool&&!current.artEditor?.busy&&!current.art?.running)){
             awaitingPlan=true;
             if(current.pending?.state==='running')fail('当前任务仍在执行，暂未切换版块。');
             const op={action:'open',surface};
@@ -2689,8 +2770,27 @@
             const sources=[snapshot.artEditor?.layers?.length?'画板图层':'',snapshot.media?.active?'媒体工作区':'',snapshot.animation?'骨骼工程':'',snapshot.effects?.active?'特效面板':'',snapshot.uploads?.length?'上传素材':''].filter(Boolean);
             showProgress(sources.length?'已读取'+sources.join('、')+'，正在结合你的要求安排操作。':'已读取当前工具列表，正在分析你的要求。');
           }
-          const wireContext=finishNow?null:foartWireContext(snapshot,stalePrompt);
-          if(wireContext&&previousWork&&!linkedWork)wireContext.previousWork=previousWork;
+          // A separate soundtrack after a finished video needs the music settings,
+          // not the open editor's clips or every control. Only narrow this first
+          // request. Edits, other inputs and subsequent plans use the full snapshot.
+          const soundtrackOnly=!finishNow&&round===0&&intent?.checkpoint&&!prepareOnly&&
+            intent.completed.includes('generate_video')&&!intent.completed.includes('generate_music')&&
+            snapshot.media?.active&&snapshot.media.sub==='audio'&&!snapshot.pending&&!snapshot.uploads?.length&&
+            /配乐|音乐|BGM/i.test(positiveRequest)&&endsWithMedia('generate_music',new Set(intent.completed));
+          const {seconds,bpm,loop}=snapshot.media?.audioSettings?.music||{};
+          const wireContext=finishNow?null:soundtrackOnly?foartWireContext({
+            schema:snapshot.schema,controls:[],mediaActions:['generate_music'],resumeAfter:'generate_video',
+            media:{active:true,sub:'audio',audioSettings:{music:{seconds,bpm,loop}}}
+          }):foartWireContext(snapshot,stalePrompt);
+          if(wireContext&&previousWork&&!linkedWork&&!soundtrackOnly)wireContext.previousWork=previousWork;
+          // Make the last returned files recoverable before the next network wait.
+          if(slot&&!slot.raw&&!finishNow&&receipts.some(r=>r.phase==='completed')){
+            const snapshot={...progressSnapshot(summarize(receipts.slice(-8))),owner:intent.owner,project:intent.project};
+            try{
+              if(await prepareJobImages(snapshot)&&!signal.aborted&&operation===serial)writeProgress(snapshot,slot);
+            }catch{}
+            if(signal.aborted||operation!==serial||retired)return false;
+          }
           awaitingPlan=!finishNow;
           const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,onProgress:onStatus,session:foartOperationSession,previousContext:foartPreviousContext,receipt:recovery||receipts.at(-1),context:wireContext,signal})
               :api()?.foartOperationStart?.({requestId:activeRequest,onProgress:onStatus,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask||intent?.checkpoint?[]:compactFoartHistory(previousHistory),{surface:effectsTurn?'effects':intent?.surface,message:taskGoal}),promptLanguage:'en',foartContext:wireContext,signal})
@@ -2868,6 +2968,7 @@
             const contextNames=new Set([...knownNames,...(snapshot.uploads||[]).map(v=>v.name),...(snapshot.media?.videoResources||[]).map(v=>v.name),...(snapshot.media?.audioResources||[]).map(v=>v.name),...(snapshot.media?.generation?.h3References||[]).map(v=>v.name||v.fileName),...(snapshot.media?.generation?.referenceSlots||[]).map(v=>v.name)]);
             const replyMatches=!mentioned.some(name=>!(claimsOutput?knownNames:contextNames).has(name))&&(!claimsOutput||hasOutput)&&(!/首尾帧/.test(said)||!mediaModes.length||mediaModes.every(mode=>mode==='first_last'))&&!(receipts.some(r=>r.outputs?.some(o=>o.downloadInitiated))&&/已保存|导出完成|已导出/.test(said));
             const content=((receipts.length?(replyMatches&&said&&said!==receiptText?said+'\n\n':'')+receiptText:plan.reply).trim()||actual)+(stuck?'\n\n后面的步骤这次没做完。工具连续返回相同的操作，我停下了，避免重复执行。说“继续”就能从当前进度接着做。':'');
+            if(done&&slot&&!consumeProgress(slot))fail('进度已变化，请查看任务列表。');
             const quota=billingReceipt(billing);
             const downloads=receipts.flatMap(r=>(r.outputs||[]).map(output=>output.downloadId).filter(Boolean));
             // What the person may want to change next, offered under a finished picture or video (Dylan 2026-12-14).
@@ -2918,6 +3019,9 @@
             plan={...plan,operations:plan.operations.map(op=>op.action==='activate_control'&&/^生成特效/.test(controls.find(c=>c.id===op.controlId)?.label||'')?{action:'effect_generate'}:op)};}
           if(intent?.checkpoint&&plan.operations.some(repeatsGeneration))fail('之前的生成已有结果，未重复提交。');
           if(prepareOnly&&plan.operations.some(op=>['image_generate','effect_generate'].includes(op.action)||op.action==='media'&&op.operation?.action?.startsWith('generate_')))fail('本次未授权生成，未提交任务');
+          // Navigation is safe to repeat. Media turns replace the record at actual
+          // dispatch, so a prompt rewrite or a preflight refusal cannot lose it.
+          if(slot&&(!currentJob(intent)||plan.operations.some(op=>op.action!=='open'&&!savedMediaKind(op))&&!consumeProgress(slot)))fail('任务进度已变化，未执行旧方案。请查看任务列表。');
           for(const op of plan.operations){
             if(signal.aborted)fail('Foart 操作已停止');
             // No size named anywhere in this task: the video takes its first picture's size, shape kept.
@@ -3000,10 +3104,10 @@
               // "先画…然后做成视频": a finished picture is one step of the request, so the planner gets the next round.
               if(op.action==='image_generate'&&receipt?.phase==='completed'&&/然后|接着|之后|再把|再用|再做|做成|转成|导出|保存|配乐|配音|视频|动画/.test(positiveRequest))delete receipt.plannerPrompt;
             } else if(op.action==='effect_generate')receipt=await tools.execute(op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
-            else if(op.action==='media'&&op.operation?.action==='generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await tools.execute(framed,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});}
+            else if(op.action==='media'&&op.operation?.action==='generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await dispatchTool(framed,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});}
             else {
               try{
-                receipt=await tools.execute(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
+                receipt=await dispatchTool(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
               }catch(error){
                 if(signal.aborted||operation!==serial||error?.dispatched!==false)throw error;
                 if(error.code==='foart-control-stale')refreshControl(op);
@@ -3023,7 +3127,9 @@
             // A finished generation with nothing queued after it needs no paid planner round to say so.
             // 特效也一样（2.0.525 线上：生成完又花 0.64 分规划一轮，只为了说「做好了」）。
             if(op.action==='effect_generate'&&receipt?.phase==='completed'&&!/然后|接着|之后|导出|下载|保存|另存|Spine|序列帧|视频|工程/i.test(positiveRequest))receipt.plannerPrompt=true;
-            if(op.action==='media'&&/^(?:generate_|optimize_video_prompt$)/.test(op.operation?.action||'')&&receipt.phase==='completed'&&mediaDelivered(op.operation.action,receipt,generatedKinds))receipt.plannerPrompt=true;
+            if(op.action==='media'&&/^(?:generate_|optimize_video_prompt$)/.test(op.operation?.action||'')&&receipt.phase==='completed'&&
+               (op.operation.action!=='generate_music'||receipt.results?.some(r=>r.action==='generate_music'&&r.resources?.some(file=>file.id||file.name)))&&
+               endsWithMedia(op.operation.action,generatedKinds))receipt.plannerPrompt=true;
             if(receipt.phase==='review'&&receipt.optimization?.reviewRequired===true){
               if(typeof receipt.prompt!=='string'||typeof receipt.modelPrompt!=='string'||typeof receipt.reviewId!=='string'||!selectionStillCurrent())fail('优化草稿或模型状态无效，未应用。');
               pendingFoartImageReview={id:receipt.reviewId,selection:initialSelection};foartImageReviewUndo=null;state.foartImageReviewCanUndo=false;

@@ -113,7 +113,10 @@ test('the agent hands pictures, effects and videos straight to the user: no look
   assert.ok(!agent.includes('checkNote'))
   assert.ok(agent.includes("op.action==='effect_generate')receipt=await tools.execute(op,"))
   assert.ok(agent.includes("receipt=await plannerDrawingPrompt(op,message,{asIs:intent?.go===true,signal});"))
-  assert.ok(agent.includes("generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await tools.execute(framed,"))
+  assert.ok(agent.includes("generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await dispatchTool(framed,"))
+  const dispatch=agent.slice(agent.indexOf('async function dispatchTool('),agent.indexOf('// Ephemeral progress'))
+  assert.match(dispatch,/result=await tools\.execute\(op,options\)/)
+  assert.doesNotMatch(dispatch,/resultLooker|checkResult|generateAgain/)
   // The look itself stays for reading the old effect before a restyle.
   assert.match(agent, /function resultLooker\(\)[\s\S]{0,1200}selectedModelPayload\(state\.modelId\)/)
   const html = readFileSync(join(renderer, 'index.html'), 'utf8')

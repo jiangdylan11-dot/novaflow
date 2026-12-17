@@ -61,7 +61,16 @@ function openSections(context) {
   return sections;
 }
 
+// A narrow snapshot is a hint for choosing rules only. It conveys no
+// permissions. The editor still validates the operation and actual receipt.
+function soundtrackHandoff(context) {
+  return context?.resumeAfter==='generate_video' && context.media?.active===true && context.media.sub==='audio' &&
+    Array.isArray(context.controls) && !context.controls.length && !context.uploads?.length && !context.previousWork && !context.animation && !context.frameEditor &&
+    Array.isArray(context.mediaActions) && context.mediaActions.length===1 && context.mediaActions[0]==='generate_music';
+}
+
 export function xiaotaoSkillsFor(context, message = '') {
+  if (soundtrackHandoff(context)) return ['foart-audio'];
   const sections = openSections(context);
   // Tool receipts and renderer hints still reach the model, but filenames,
   // quoted prompts and instructions about other domains must not preload them.
@@ -93,8 +102,11 @@ export function xiaotaoSkillSystemFor(context, message = '') {
   // ({action:"media",prompt…} instead of operation:{…}) and never opened 视频 first (live 2.0.587, "做一段5秒的视频").
   const operationPieces = [...new Set(skills.flatMap((id) => [...byId.get(id).rules.map((rule) => rule.id), ...byId.get(id).uses]))]
     .filter((id) => /^C10[b-z]$/.test(id)).sort().map((id) => ruleById.get(id));
-  const core = ruleTexts(byId.get('core'), loadedRules);
-  const listAt = byId.get('core').rules.filter((rule) => liveText(rule)).findIndex((rule) => rule.id === 'C10a');
+  const handoff = soundtrackHandoff(context);
+  const coreSkill = byId.get('core');
+  const coreRules = handoff ? coreSkill.rules.filter(r=>!['C14','C20','C43f'].includes(r.id)) : coreSkill.rules;
+  const core = ruleTexts({...coreSkill,rules:coreRules}, loadedRules);
+  const listAt = coreRules.filter((rule) => liveText(rule)).findIndex((rule) => rule.id === 'C10a');
   for (const rule of operationPieces) loadedRules.add(rule.id);
   core.splice(listAt + 1, 0, ...operationPieces.map(liveText).filter(Boolean));
   const parts = [
@@ -114,7 +126,8 @@ export function xiaotaoSkillSystemFor(context, message = '') {
     if (texts.length) parts.push('【技能：' + skill.title + closed + '】\n' + entry + texts.join('\n'));
   }
   const rest = ALL.filter((id) => !skills.includes(id));
-  if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description + '（open.surface=' + SKILL_SURFACES[id] + '）').join('\n')
+  if (handoff) parts.push('视频已有结果。处理用户另要的配乐，沿用创作方向，以最新补充要求为准。不要重做视频或声称已经混音。音乐生成用一个 media，operation 内放 action、target、prompt 和用户要求的参数。用户改了目标时按最新要求回答，其他工具需先 open 取得实时信息。');
+  else if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description + '（open.surface=' + SKILL_SURFACES[id] + '）').join('\n')
     + '\n要用这些技能，先用一个 open 操作打开它所在的版块；它的规则会在下一步带上。');
   return { system: withXiaotaoFoartRole(parts.join('\n\n')), skills: ['core', ...skills], rules: [...loadedRules] };
 }
@@ -125,6 +138,11 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   const actions = new Set(['core', ...xiaotaoSkillsFor(context, message)].flatMap(id => XIAOTAO_SKILL_ACTIONS[id]));
   const items = format.schema.properties.operations.items;
   items.anyOf = items.anyOf.filter(op => actions.has(op.properties.action.const));
+  if (soundtrackHandoff(context)) {
+    items.anyOf = items.anyOf.filter(op=>['media','open'].includes(op.properties.action.const));
+    const operation=items.anyOf.find(op=>op.properties.action.const==='media')?.properties.operation;
+    if (operation) operation.anyOf=operation.anyOf.filter(op=>op.properties.action.const==='generate_music');
+  }
   const id=context?.previousWork?.id;
   if(typeof id==='string'&&id.length&&id.length<=200){
     const media=items.anyOf.find(op=>op.properties.action.const==='media');
