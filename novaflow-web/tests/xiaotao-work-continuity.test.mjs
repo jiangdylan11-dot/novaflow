@@ -857,6 +857,195 @@ test('feedback status reports progress without publishing a partial plan or late
   assert.equal(done.status,p.c.state.status);
   assert.match(done.reply,/缩小高光/);
 });
+function delayFirstImage(rt){
+  const started=Promise.withResolvers(),release=Promise.withResolvers(),run=rt.run;
+  let first=true;
+  rt.run=async()=>{
+    if(first){first=false;started.resolve();await release.promise;}
+    await run();
+  };
+  return {started:started.promise,release:release.resolve};
+}
+const blue=op=>({...op,prompt:op.prompt.replace('青绿和金色','蓝金色')});
+test('live direction keeps the running file and discards the old queued prompts', {timeout:8000},async()=>{
+  const briefs=[];
+  const {p,rt,output}=await campaignPipeline([artPlan([poster,keyArt,flame]),artPlan([blue(keyArt),blue(flame)])],{review:opts=>briefs.push(opts.requirements)});
+  drawingPage(p);
+  const gate=delayFirstImage(rt),job=p.say(campaign);
+  await gate.started;
+  try{
+    assert.equal(p.c.state.canSteer,true);
+    assert.match((await p.say('进度')).reply,/0\/3.*海报.*已提交/);
+    assert.match((await p.say('剩下两张改成蓝金色')).reply,/尚未提交/);
+    assert.equal(p.starts.length,1);
+  }finally{gate.release();}
+  const done=await job;
+  assert.equal(done.error,'');
+  assert.equal(p.c.state.canSteer,false);
+  assert.equal(p.starts.length,2);
+  assert.equal(p.resumes.length,0);
+  assert.match(p.starts[0].message,/竖版活动海报：…/);
+  assert.match(p.starts[1].message,/蓝金色/);
+  assert.match(p.starts[1].message,/登录主视觉：…/);
+  assert.doesNotMatch(p.starts[1].message,/竖版活动海报：…/);
+  assert.deepEqual(Array.from(p.starts[1].foartContext.workProgress.remaining,r=>r.deliveryId),['image_2','image_3']);
+  assert.deepEqual(output,['art1.png','art2.png','art3.png']);
+  assert.equal(briefs.length,3);
+  assert.doesNotMatch(briefs[0],/蓝金色/);
+  for(const prompt of briefs.slice(1))assert.match(prompt,/蓝金色/);
+});
+test('live direction pauses after a real receipt and reload continues only unfinished drawings',{timeout:8000},async()=>{
+  const {p,rt,output,store}=await campaignPipeline([artPlan([poster,keyArt,flame])]);
+  drawingPage(p);
+  const gate=delayFirstImage(rt),job=p.say(campaign);
+  await gate.started;
+  await p.say('后面的先别做');
+  gate.release();
+  const paused=await job;
+  assert.equal(paused.error,'');
+  assert.match(paused.reply,/已暂停/);
+  assert.equal(p.c.state.canSteer,false);
+  assert.equal(p.starts.length+p.resumes.length,1);
+  assert.deepEqual(output,['art1.png']);
+  await p.say('保存任务 1');
+  const next=await campaignPipeline([artPlan([keyArt,flame])],{store});
+  drawingPage(next.p);
+  next.rt.state.results=[...rt.state.results];
+  await next.p.say('任务列表');
+  const done=await next.p.say('继续任务 1');
+  assert.equal(done.error,'');
+  assert.deepEqual(next.output,['art2.png','art3.png']);
+});
+test('live direction during optimization invalidates even the first unsubmitted drawing',async()=>{
+  let once=true;
+  const {p,output}=await campaignPipeline([artPlan([poster,keyArt,flame]),artPlan([blue(poster),blue(keyArt),blue(flame)])],{review:async()=>{
+    if(once){once=false;await p.say('剩下的改成蓝金色');}
+  }});
+  drawingPage(p);
+  const done=await p.say(campaign);
+  assert.equal(done.error,'');
+  assert.equal(p.starts.length,2);
+  assert.equal(p.starts[1].foartContext.workProgress.remaining.length,3);
+  assert.deepEqual(output,['art1.png','art2.png','art3.png']);
+});
+test('live direction binds ordinal edits to the correct files, coalesces them and answers progress locally',async()=>{
+  const briefs=[];
+  const {p,rt,output}=await campaignPipeline([artPlan([poster,keyArt,flame]),artPlan([blue(keyArt),{...flame,prompt:'火焰技能图标，紫色'}])],
+    {review:opts=>briefs.push(opts.requirements)});
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{
+    if(!output.length){
+      assert.match((await p.say('现在进度怎么样？')).reply,/0\/3/);
+      assert.match((await p.say('第一张颜色浅一点')).reply,/已提交/);
+      assert.match((await p.say('第二张改成蓝金色')).reply,/尚未提交/);
+      assert.match((await p.say('第三张换成紫色')).reply,/尚未提交/);
+    }
+    await run();
+  };
+  const result=await p.say(campaign);
+  assert.equal(result.error,'');
+  assert.equal(p.starts.length,2);
+  assert.deepEqual(output,['art1.png','art2.png','art3.png']);
+  assert.match(briefs[1],/蓝金色/);
+  assert.doesNotMatch(briefs[1],/紫色|浅一点/);
+  assert.match(briefs[2],/紫色/);
+  assert.doesNotMatch(briefs[2],/蓝金色|浅一点/);
+});
+test('live direction pauses before a late planning result and never submits a stale operation',async()=>{
+  for(const response of [artPlan([poster,keyArt,flame]),async()=>({ok:false,errorCode:'provider-failed',error:'规划失败'})]){
+    const {p,output}=await campaignPipeline([async r=>{await p.say('先停一下');return response(r);}]);
+    drawingPage(p);
+    const result=await p.say(campaign);
+    assert.equal(result.error,'');
+    assert.match(result.reply,/已暂停/);
+    assert.equal(p.starts.length+p.resumes.length,1);
+    assert.deepEqual(output,[]);
+    assert.equal(p.c.state.canSteer,false);
+  }
+});
+test('live direction in a saved job keeps an unknown submission locked even after a pause request',async()=>{
+  const {p,rt,store}=await campaignPipeline([poster,{plannerFailure:true}]);
+  await p.say(campaign);
+  await p.say('保存任务');
+  const next=await campaignPipeline([artPlan([keyArt,flame])],{store});
+  drawingPage(next.p);
+  next.rt.state.results=[...rt.state.results];
+  await next.p.say('任务列表');
+  next.rt.run=async()=>{await next.p.say('后面的先别做');};
+  const result=await next.p.say('继续任务 1');
+  assert.match(result.error,/没有收到新的成图/);
+  assert.equal(next.p.starts.length,1);
+  assert.equal(next.p.c.state.canSteer,false);
+  const saved=JSON.parse(store[Object.keys(store).find(k=>k.includes('saved-task'))]);
+  assert.equal(saved.awaiting,'image_generate');
+  assert.deepEqual(saved.completed,['image_1']);
+});
+test('live direction can pause a mixed delivery after the actual video and before either audio tool',async()=>{
+  const {p,placed}=await imagePipeline({jobs:[iconStep,videoJob,soundtrack]});
+  const calls=traceMedia(p);
+  const tools=p.root.NovaFlowFoartTools,execute=tools.execute;
+  tools.execute=async(op,opts)=>{
+    if(op.operation?.action==='generate_video'){
+      assert.match((await p.say('还有几张')).reply,/1\/4.*视频.*已提交/);
+      await p.say('先别继续');
+    }
+    return execute(op,opts);
+  };
+  const done=await p.say(launchBrief);
+  assert.equal(done.error,'');
+  assert.match(done.reply,/已暂停.*配乐.*音效/);
+  assert.deepEqual(placed,['coin.png']);
+  assert.deepEqual(calls,[['generate_video',3]]);
+  assert.equal(p.starts.length+p.resumes.length,2);
+});
+test('live direction survives a second planner outage after resuming a saved set',async()=>{
+  const {p,store,rt}=await campaignPipeline([poster,{plannerFailure:true}]);
+  await p.say(campaign);
+  await p.say('保存任务');
+  const next=await campaignPipeline([artPlan([keyArt,flame]),{plannerFailure:true}],{store});
+  drawingPage(next.p);
+  next.rt.state.results=[...rt.state.results];
+  await next.p.say('任务列表');
+  const run=next.rt.run;
+  next.rt.run=async()=>{await next.p.say('第三张换成紫色');await run();};
+  const attempt=await next.p.say('继续任务 1');
+  assert.ok(attempt.error);
+  assert.deepEqual(next.output,['art2.png']);
+  const third=await campaignPipeline([artPlan([{...flame,prompt:'火焰技能图标，紫色'}])],{store});
+  drawingPage(third.p);
+  third.rt.state.results=[...next.rt.state.results];
+  await third.p.say('任务列表');
+  const done=await third.p.say('继续任务 1');
+  assert.equal(done.error,'');
+  assert.match(third.p.starts[0].message,/紫色/);
+  assert.deepEqual(Array.from(third.p.starts[0].foartContext.workProgress.completed),['image_1','image_2']);
+  assert.deepEqual(third.output,['art3.png']);
+});
+test('live direction strips only verified gallery copies of finished work from the next drawing context',async()=>{
+  for(const extra of ['','source-unrelated','upload-1','changed']){
+    const remaining=extra?[blue(keyArt),blue(flame)]:[artPlan([blue(keyArt),blue(flame)])];
+    const {p,rt,output}=await campaignPipeline([artPlan([poster,keyArt,flame]),...remaining]);
+    drawingPage(p);
+    const tools=p.root.NovaFlowFoartTools,capture=tools.capture,run=rt.run;
+    tools.isGallerySource=(id,ids)=>id==='source-gallery'&&ids.has('im1');
+    tools.capture=()=>{
+      const snapshot=capture();
+      if(!output.length)return snapshot;
+      if(extra==='changed')rt.state.results.find(r=>r.id==='im1').imageUrl='data:image/png;base64,ZmFrZQ==';
+      const ids=['result-im1','source-gallery'];
+      if(extra&&extra!=='changed')ids.push(extra);
+      return {...snapshot,uploads:ids.map(id=>({id,kind:'image',name:'art1.png'})),artEditor:{busy:false}};
+    };
+    rt.run=async()=>{if(!output.length)await p.say('剩下的换成蓝金色');await run();};
+    const result=await p.say(campaign);
+    assert.equal(result.error,'');
+    const ctx=p.starts[1].foartContext;
+    assert.equal(ctx.uploads.length===0,!extra,extra);
+    assert.equal(!!ctx.artEditor,!!extra,extra);
+    assert.deepEqual(Array.from(ctx.workProgress.completed),['image_1']);
+  }
+});
 function traceMedia(p){
   const calls=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
   tools.execute=async(op,opts)=>{

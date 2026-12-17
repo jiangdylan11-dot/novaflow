@@ -52,10 +52,10 @@
     for(const [name,tool] of Object.entries(root.NovaFlowProductionTools||{}))for(const item of tool.files?.()||[])materials.set('tool-'+name+'-'+item.id,{...item,id:'tool-'+name+'-'+item.id,kind:/\.(atlas|json|skel)$/i.test(item.name)?'tool':/\.(png|jpe?g|webp)$/i.test(item.name)?'image':/\.(wav|mp3|flac|ogg)$/i.test(item.name)?'audio':'video'});
     return [...materials.values()].filter(item=>!item.id.startsWith('conversation-')).sort((a,b)=>Number(b.id===lastToolOutput?.id)-Number(a.id===lastToolOutput?.id)).slice(0,100).map(({id,name,kind,resourceId,summary})=>({id,name,kind,...(resourceId?{resourceId}:{}),...(summary?{summary:String(summary).slice(0,2400)}:{})}));
   }
-  function isGallerySource(id){
+  function isGallerySource(id,resultIds){
     if(!id?.startsWith('source-'))return false;
     const url=materials.get(id)?.dataUrl;
-    return !!url&&root.__NovaFlowArtGenerate?.state.results?.some(row=>row.imageUrl===url)===true;
+    return !!url&&root.__NovaFlowArtGenerate?.state.results?.some(row=>row.imageUrl===url&&(!resultIds||resultIds.has(row.id)))===true;
   }
   async function materialFile(id){
     const item=materials.get(id);if(!item)fail('素材已不存在，请重新提供');
