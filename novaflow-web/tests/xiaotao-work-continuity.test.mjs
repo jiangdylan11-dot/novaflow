@@ -461,6 +461,7 @@ test('campaign resumes after reload with a changed palette, without rerunning th
   const done=await second.p.say('继续任务 1，剩下两张改成蓝金色');
   assert.deepEqual(second.output,['art2.png','art3.png'],done.reply+done.error);
   assert.match(second.p.starts[0].message,/蓝金色/);
+  assert.equal(second.p.starts[0].foartContext.workProgress.seriesExample,undefined);
   assert.deepEqual(Array.from(second.p.starts[0].foartContext.workProgress.completed),['image_1']);
   assert.equal(Object.keys(store).some(k=>k.includes('saved-task')),false);
 });
@@ -621,10 +622,31 @@ test('named revision compares the correct before and after images on a repeat co
 });
 
 const twinGoal='给弓箭手游戏做一套图标，分开交付两个文件：一张冰霜箭技能图标、一张火焰箭技能图标。';
-async function twinGallery(steps=[]){
+test('a saved series carries shared design details into the remaining sibling after reload',async()=>{
+  const ice={...poster,prompt:'冰霜箭技能图标，正视，左上打光，四角等切10%，主体占75%'};
+  const fire={...keyArt,prompt:'火焰箭技能图标，正视，左上打光，四角等切10%，主体占75%'};
+  const {p,store,rt}=await campaignPipeline([ice,{plannerFailure:true}]);
+  await p.say(twinGoal);
+  assert.match((await p.say('保存任务')).reply,/已将任务/);
+  assert.doesNotMatch(JSON.stringify(store),/base64|iVBOR|executed-/);
+  const next=await campaignPipeline([fire],{store});
+  next.rt.state.results=[...rt.state.results];
+  await next.p.say('任务列表');
+  assert.match((await next.p.say('继续任务 1，冰霜箭换成蓝冰')).reply,/已经完成/);
+  assert.match((await next.p.say('继续任务 1，火焰箭换成一张海报')).reply,/改变了清单/);
+  assert.equal(next.p.starts.length,0);
+  const done=await next.p.say('继续任务 1，火焰箭换成紫火');
+  assert.deepEqual(next.output,['art2.png'],done.reply+done.error);
+  assert.match(next.p.starts[0].message,/紫火/);
+  const work=next.p.starts[0].foartContext.workProgress;
+  assert.equal(work.seriesExample?.description,ice.prompt);
+  assert.equal(work.seriesExample.deliveryId,'image_1');
+  assert.deepEqual(Array.from(work.remaining,row=>row.deliveryId),['image_2']);
+});
+async function twinGallery(steps=[],review=()=>reviewAnswer){
   const calls=[];
   const setup=await campaignPipeline([artPlan([{...poster,prompt:'冰霜箭技能图标'},{...keyArt,prompt:'火焰箭技能图标'}]),...steps],
-    {chatHandler:async payload=>{calls.push(payload);return reviewAnswer;}});
+    {visionArt:true,chatHandler:async payload=>{calls.push(payload);return review(calls.length);}});
   const {p,rt}=setup;
   drawingPage(p);
   const run=rt.run;
@@ -634,6 +656,77 @@ async function twinGallery(steps=[]){
   assert.equal(done.error,'');
   return {...setup,calls};
 }
+const pairedFeedback='金框不统一，按冰霜箭的边框，只改火焰箭。你看怎么改？';
+test('named comparison accepts one edit without asking a second planner or losing the reference',async()=>{
+  const {p,rt}=await twinGallery();
+  const refs=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
+  rt.references=()=>refs;
+  tools.captureDrawingReferenceRoles=()=>refs.map((ref,i)=>({index:i+1,identity:ref.dataUrl,role:ref.drawingRole}));
+  tools.execute=async(op,opts)=>{
+    if(op.action!=='use_result')return execute(op,opts);
+    const {id,imageUrl,reference}=opts.reviewed;
+    assert.equal(id,'im2');
+    assert.equal(reference.id,'im1');
+    refs.push({dataUrl:imageUrl,drawingRole:'subject'},{dataUrl:reference.imageUrl,drawingRole:'reference'});
+    rt.state.mode='img2img';
+    return {action:'use_result',phase:'applied',sourceResultId:id};
+  };
+  const capture=tools.capture;
+  tools.capture=()=>({...capture(),uploads:[{id:'result-im1',kind:'image',name:'art1.png'}]});
+  await p.say(pairedFeedback);
+  const accepted=await p.say('可以');
+  assert.equal(accepted.error,'',accepted.reply+accepted.error);
+  assert.equal(p.starts.length,1);
+  assert.equal(p.resumes.length,0);
+  assert.deepEqual(Array.from(p.c.state.activeTask.outputs,o=>o.id),['im1','im3']);
+});
+test('named comparison can be retried explicitly with the same images and feedback, never a generation',async()=>{
+  const {p,calls}=await twinGallery([],n=>n===1?{ok:false,error:'timeout'}:reviewAnswer);
+  assert.match((await p.say(pairedFeedback)).error,/重新分析/);
+  assert.equal(calls.length,1);
+  const retry=await p.say('重新分析');
+  assert.match(retry.reply,/只改「火焰箭技能图标」/);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].message,calls[0].message);
+  assert.deepEqual(calls[1].images,calls[0].images);
+  assert.equal(p.starts.length,1);
+});
+test('named comparison failure cannot turn a general yes into a generation or a second paid analysis',async()=>{
+  const {p,calls}=await twinGallery([],n=>n===1?{ok:true,data:{reply:'{'}}:reviewAnswer);
+  await p.say(pairedFeedback);
+  const answer=await p.say('可以');
+  assert.equal(p.starts.length,1);
+  assert.equal(calls.length,1);
+  assert.match(answer.reply,/重新分析/);
+  assert.match((await p.say('重新分析')).reply,/只改「火焰箭技能图标」/);
+  assert.equal(calls.length,2);
+});
+test('named comparison blocks retries after the source changes',async()=>{
+  const {p,rt,calls}=await twinGallery([],()=>({ok:false,error:'timeout'}));
+  await p.say(pairedFeedback);
+  rt.state.results[1].imageUrl=artUrl;
+  const blocked=await p.say('重新分析');
+  assert.match(blocked.reply,/已变化/);
+  assert.equal(blocked.error,'');
+  assert.equal(calls.length,1);
+  assert.equal(p.starts.length,1);
+});
+test('named correction reads a newly designated artwork even when the prior label is negated',async()=>{
+  const {p,rt,calls}=await twinGallery();
+  await p.say('火焰箭的反光太亮，你看看怎么改？');
+  await p.say('不是火焰箭，改冰霜箭，保留箭头');
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].images[0].dataUrl,rt.state.results[0].imageUrl);
+  assert.equal(calls[1].images.length,1);
+  assert.equal(calls[1].images[0].dataUrl,rt.state.results[1].imageUrl);
+});
+test('named correction resolves an ambiguous pair by its label alone',async()=>{
+  const {p,rt,calls}=await twinGallery();
+  await p.say('冰霜箭和火焰箭都不对，你看看怎么改？');
+  await p.say('火焰箭');
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].images[0].dataUrl,rt.state.results[0].imageUrl);
+});
 test('named comparison reads the target then its sibling, never calls them a revision pair',async()=>{
   const {p,rt,calls}=await twinGallery();
   const response=await p.say('金框不统一，按冰霜箭的边框，只改火焰箭。你看怎么改？');

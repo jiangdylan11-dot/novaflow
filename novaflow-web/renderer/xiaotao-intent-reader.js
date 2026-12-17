@@ -160,6 +160,19 @@
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
     const medium = last?.surface || page?.surface;
+    // In a named comparison the user has already identified both works. Avoid
+    // repeating the entire batch, other outputs and unrelated revision rules.
+    if(medium==='image'&&hasPreview&&referenceName&&!previous)return [
+      '你是 Foart 的桃子。对照两张成图，按用户最新反馈判断，输出一个 JSON。',
+      '图1是唯一要调整的作品「'+clip(targetName,100)+'」，图2是同组参考「'+clip(referenceName,100)+'」。图2不改。它们是不同作品。只比较用户点名的属性，以图像为准，不能根据文字臆测。',
+      ...(last?.request?['原要求（仅作背景）'+clip(last.request,260)]:[]),
+      ...(kept.length?['保留项 '+JSON.stringify(kept)]:[]),
+      ...(revisions.length?['图1近期修改 '+JSON.stringify(revisions)]:[]),
+      ...(executed?['图1执行记录（不能证明画面效果）'+clip(executed,180)]:[]),
+      '用户反馈 '+clip(message,800),
+      '需要改时写 {"answer":"change","observed":"最相关的一处可见差异","plan":"一句可执行的中文修改建议"}。具体说图1怎样对齐图2、哪些不动。不要列无关物件，不得声称已经修改。重复失败应换做法，不自行切换模型。',
+      '仅讨论或暂停写 {"answer":"discuss","reply":"直接答复"}。只要求保留写 {"answer":"keep"}。看不清、方向不明或未发现所说的偏差写 {"answer":"ask","question":"针对疑点问一句"}。',
+    ].join('\n');
     // Editing a pending proposal is a conversation about an unchanged result.
     // Repeating the old brief, transcript and proposal as equal evidence makes the
     // model describe the requested version as if it had already been produced.
