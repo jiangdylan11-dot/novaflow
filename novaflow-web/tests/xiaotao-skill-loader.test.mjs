@@ -5,7 +5,7 @@ import {FOART_TOOL_CHUNKS,foartToolPages,foartPlanResponseFormat} from '../packa
 import {XIAOTAO_SKILLS} from '../packages/shared/src/xiaotao-skills.generated.mjs';
 
 const CASES=[
-  ['空白页面，没说版块',{},'你好'],
+
   ['美工生图',{art:{surface:'drawing'}},'画一只猫'],
   ['美工编辑器',{art:{surface:'drawing'},artEditor:{layers:[]}},'把背景扩大'],
   ['UI',{art:{surface:'ui'}},'换成赛博朋克主题'],
@@ -32,11 +32,11 @@ test('每种情况下，技能方式带的规则不少于旧分页方式', ()=>{
   }
 });
 
-test('判断不出版块时带上全部技能、全部规则、全部操作', ()=>{
-  const all=xiaotaoSkillSystemFor({},'你好');
-  assert.equal(all.skills.length,XIAOTAO_SKILLS.length);
-  assert.equal(new Set(all.rules.map(chunkOf).filter(Boolean)).size,FOART_TOOL_CHUNKS.length);
-  assert.deepEqual(xiaotaoSkillResponseFormat({},'你好'),foartPlanResponseFormat({}));
+test('空白页面只加载常驻规则，目录保留所有入口', ()=>{
+  const {skills,system}=xiaotaoSkillSystemFor({},'你好');
+  assert.deepEqual(skills,['core','foart-project']);
+  for(const skill of XIAOTAO_SKILLS)if(!skills.includes(skill.id))assert.ok(system.includes(skill.title));
+  assert.ok(system.length<10000);
 });
 
 test('打开一个版块时只带这个版块的技能，其余只列目录', ()=>{
@@ -47,12 +47,17 @@ test('打开一个版块时只带这个版块的技能，其余只列目录', ()
   assert.doesNotMatch(system,/create_slot/);
 });
 
-test('预加载只影响说明，跨版块操作仍可选', ()=>{
+test('模型可跨版块自主选择入口，后续快照才加载详细参数', ()=>{
   const format=xiaotaoSkillResponseFormat({productionTools:[{id:'png'}]},'压缩');
   const actions=new Set(format.schema.properties.operations.items.anyOf.map(s=>s.properties.action.const));
   for(const a of XIAOTAO_SKILL_ACTIONS.core)assert.ok(actions.has(a),a);
   assert.ok(actions.has('tool'));
-  assert.ok(actions.has('animation')&&actions.has('media')&&actions.has('image_generate'));
+  assert.ok(!actions.has('animation')&&!actions.has('media')&&!actions.has('image_generate'));
+  const open=ops=>ops.schema.properties.operations.items.anyOf.find(op=>op.properties.action.const==='open');
+  assert.deepEqual(open(format),open(foartPlanResponseFormat({})));
+  assert.ok(JSON.stringify(format).length<JSON.stringify(foartPlanResponseFormat({})).length/2);
+  const next=xiaotaoSkillResponseFormat({media:{active:true}},'就按第二个来');
+  assert.ok(next.schema.properties.operations.items.anyOf.some(op=>op.properties.action.const==='media'));
   const {system}=xiaotaoSkillSystemFor({productionTools:[{id:'png'}]},'让它更有生命力');
   assert.match(system,/骨骼架设：.*open.surface=animation/);
   assert.match(system,/咨询或讨论只回答/);
@@ -76,7 +81,7 @@ test('测试标记随操作意图一路带到每一步，别的值一律拒绝',
 });
 
 test('精简后的规则用现行文字，并入的规则不再重复，原文只留着核对', ()=>{
-  const {system}=xiaotaoSkillSystemFor({},'你好');
+  const {system}=xiaotaoSkillSystemFor({},'图片 视频 特效 动画 工具');
   const rules=XIAOTAO_SKILLS.flatMap(s=>s.rules);
   for(const r of rules.filter(r=>r.current!==undefined)){
     assert.ok(!system.includes(r.text),r.id+' 原文不该再出现');

@@ -162,9 +162,27 @@ test('feedback compares only the matching output, never a different picture',asy
     const task={surface:'image',mode:'txt2img',baseRequest:'画一只猫',revisions:['背景变暗'],outputs:[{id:'cat',name:'cat.png'}]};
     const p=await probe({page:'drawing',task,reading:()=>({plan:'保留背景，把猫的眼睛调整为绿色。',next:[]}),readingOff:true});
     p.root.__NovaFlowArtGenerate.state.results=[{id:matched?'cat':'other',imageUrl:'data:image/png;base64,AAAA'}];
-    await p.say('眼睛改成绿色');
+    await p.say('左边那个颜色还是不对，右边别动。你看看具体错在哪，怎么改？');
     assert.match(p.questions[0],/背景变暗/);
     assert.match(p.questions[0],matched?/附图是上次成图/:/本轮没有成品预览/);
     assert.equal(p.starts.length,0);
+  }
+});
+
+test('a slow feedback response survives the old cutoff and failure never starts a generation',async()=>{
+  const task={surface:'image',mode:'txt2img',baseRequest:'画一只猫',outputs:[{id:'cat',name:'cat.png'}]};
+  for(const success of [true,false]){
+    let calls=0;
+    const p=await probe({page:'drawing',task,chatHandler:async()=>{
+      calls++;
+      await new Promise(resolve=>setTimeout(resolve,25));
+      return success?{ok:true,data:{reply:JSON.stringify({plan:'把猫的眼睛改成绿色，其他不动。',next:[]})}}:{ok:false,error:'HTTP 502'};
+    }});
+    p.root.setTimeout=(fn,ms)=>setTimeout(fn,ms/1000);
+    const result=await p.say('眼睛改成绿色');
+    assert.equal(calls,1);
+    assert.equal(p.starts.length,0);
+    if(success)assert.match(result.reply,/眼睛改成绿色/);
+    else assert.match(result.error,/未完成/);
   }
 });

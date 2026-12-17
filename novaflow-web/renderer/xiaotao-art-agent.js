@@ -1126,6 +1126,8 @@
     }
     // Diagnose feedback in the proposal request itself. Never attach an unrelated selected image.
     async function askChange(message,{wantPlan=true,previous=null}={}){
+      stopped=false;
+      const turn=serial;
       const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat;
       if(!reader?.buildChangeQuestion||typeof chat!=='function'||state.provider!=='api')return null;
       const pricing=selectedPricingPayload(),guard=api()?.captureFoartSessionGuard?.();
@@ -1146,16 +1148,28 @@
           }catch{} // Unavailable local preview: reason from the receipt only.
         }
       }
-      if(retired||!guard()||modelId!==state.modelId||task!==state.activeTask)return null;
+      if(retired||stopped||turn!==serial||!guard()||modelId!==state.modelId||task!==state.activeTask)return {cancelled:true};
       const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.baseRequest,revisions:task.revisions,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
       const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
-      const requestId=root.crypto.randomUUID(),call=Promise.resolve(chat({requestId,provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'en',
-        message:reader.buildChangeQuestion({message,history:state.history||[],page,last,wantPlan,previous,hasPreview:images.length>0}),history:[],artContext:{},readingOnly:true,images,uploads:[],
-        ...(images.length?{imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true}:{})})).catch(()=>null);
-      let timer=null;const answer=await Promise.race([call,new Promise(resolve=>{timer=root.setTimeout(()=>resolve(null),20000);})]);root.clearTimeout(timer);
-      if(!answer){await api()?.artAgentStop?.({requestId,provider:'api'});const late=await Promise.race([call,new Promise(resolve=>root.setTimeout(()=>resolve(null),30000))]);if(late)collectBilling(billing,late);return null;}
-      collectBilling(billing,answer);
-      return answer.ok===true?reader.parseChange(answer.data?.reply):null;
+      // The operation transport already has a 65 s deadline and supports cancellation.
+      // A separate 20 s race discarded valid visual replies and could start another plan.
+      const requestId=activeRequest=root.crypto.randomUUID();
+      const slow=root.setTimeout(()=>{
+        if(activeRequest===requestId&&!stopped&&!retired&&guard()){
+          state.status=images.length?'正在对照上次成图和你的反馈…':'正在查看之前的修改记录…';notify();
+        }
+      },5000);
+      let answer;
+      try{
+        answer=await chat({requestId,provider:'api',...selectedModelPayload(modelId),...pricing,mode:'chat',promptLanguage:'en',
+          message:reader.buildChangeQuestion({message,history:state.history||[],page,last,wantPlan,previous,hasPreview:images.length>0}),history:[],artContext:{},readingOnly:true,images,uploads:[],
+          ...(images.length?{imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true}:{})});
+      }catch{answer=null;}
+      finally{root.clearTimeout(slow);if(activeRequest===requestId)activeRequest='';}
+      if(answer)collectBilling(billing,answer);
+      if(retired||stopped||turn!==serial||!guard()||modelId!==state.modelId||task!==state.activeTask)return {cancelled:true};
+      if(!answer?.ok)return {failed:true};
+      return reader.parseChange(answer.data?.reply);
     }
     async function readTurn(message,uploads,asked=null){
       const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat,pictures=uploads.filter(item=>item.kind==='image'&&(item.previewUrl||item.dataUrl));
@@ -2801,8 +2815,10 @@
         // Any other answer is judged by the brain against the proposal: a yes in other words is a yes, a new view a new plan.
         if(!state.staged.length&&!state.pending){
           state.pending=true;state.error='';state.status='桃子正在看你的回复…';notify();
-          let answer=null;try{answer=await askChange(message,{previous:proposal});}finally{state.pending=false;}
-          if(retired)return false;
+          const turn=serial;
+          let answer=null;try{answer=await askChange(message,{previous:proposal});}finally{if(turn===serial)state.pending=false;}
+          if(retired||answer?.cancelled)return false;
+          if(answer?.failed){pendingProposal=proposal;state.error='未能分析修改意见，已保留原方案，请重试。';state.status='未执行修改';notify();return false;}
           if(answer?.answer==='agree'){pushUser(message);notify();return accept();}
           if(answer?.answer==='change'&&answer.plan){
             const reply=answer.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？',feedback=proposal.feedback+'；'+message;
@@ -2918,7 +2934,13 @@
       const invocationUploads=freshInvocationUploads.length ? freshInvocationUploads : operationUploadScope && !explicitPreviousImage && !reverseImage ? [] : lastUploads;
       const promptConversation=!includeResult&&!invocationUploads.length&&root.NovaFlowXiaotaoPromptSource?.isPromptConversation?.(message)===true;
       // "怎么没有生成视频" asks for the missing result; it is not a question about what 小桃 can do.
-      const capabilityOnly=!reverseImage && !includeResult && !invocationUploads.length && uploadApi()?.missedResultRequest?.(message)!==true && (promptConversation||qwenCapabilityQuestion(message));
+      // A critique phrased as a question needs the same result evidence as a revision.
+      // Limit this to explicit dissatisfaction with a completed work, never authorize edits.
+      const critique=state.provider==='api'&&state.activeTask?.status==='completed'&&
+        ['image','video'].includes(state.activeTask.surface)&&!invocationUploads.length&&!reverseImage&&
+        /不符合|不满意|不对|错在哪|哪里错了/.test(message)&&/怎么改|哪里错了|错在哪|帮我看看|你看看/.test(message)&&
+        !/不要看|别看|不用看|不要分析|不上传|别上传|不要上传|模型|价格|扣费/.test(message);
+      const capabilityOnly=!critique&&!reverseImage && !includeResult && !invocationUploads.length && uploadApi()?.missedResultRequest?.(message)!==true && (promptConversation||qwenCapabilityQuestion(message));
       const capabilityHistory=capabilityOnly?copy(state.history):null;
       const promptDiscussion=communityChatOnly&&(qwenPromptDiscussion(message)||qwenNoToolExplanation(message));
       // A specifically requested text-only drawing draft has its own operation;
@@ -3036,12 +3058,14 @@
         state.error='';state.status='已回复';notify();return true;
       }
       // Feedback on a finished picture or video: 桃子 says what it will change and waits for the person's go-ahead.
-      if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&!talkOnly&&!reverseImage&&!capabilityOnly&&task?.revision&&!task.discussion
-        &&['video','image'].includes(task.surface)&&state.activeTask?.status==='completed'&&state.activeTask.surface===task.surface&&!invocationUploads.length&&!state.staged.length
+      if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&!talkOnly&&!reverseImage&&!capabilityOnly
+        &&(critique||(task?.revision&&!task.discussion&&['video','image'].includes(task.surface)&&state.activeTask?.status==='completed'&&state.activeTask.surface===task.surface))&&!invocationUploads.length&&!state.staged.length
         &&!uploadApi()?.goAhead?.(message)&&!/提示词|提示语|prompt|先不要生成|只优化/i.test(message)){
         state.pending=true;state.error='';state.status='桃子正在想怎么改…';notify();
-        let change=null;try{change=await askChange((proposalFeedback?proposalFeedback+'；':'')+message);}finally{state.pending=false;}
-        if(retired)return false;
+        const turn=serial;
+        let change=null;try{change=await askChange((proposalFeedback?proposalFeedback+'；':'')+message);}finally{if(turn===serial)state.pending=false;}
+        if(retired||change?.cancelled)return false;
+        if(change?.failed){state.error='本次反馈分析未完成，请重试。原作品未修改。';state.status='未执行修改';notify();return false;}
         if(change?.plan){
           const reply=change.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
           pushUser(message);state.messages.push({role:'assistant',content:reply});

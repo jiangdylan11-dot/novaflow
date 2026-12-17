@@ -65,7 +65,7 @@ function openSections(context) {
 export function xiaotaoSkillsFor(context, message = '') {
   const sections = openSections(context);
   for (const [section, words] of Object.entries(SECTION_WORDS)) if (words.test(String(message || ''))) sections.add(section);
-  if (!sections.size) return [...ALL];
+  // No active section: the complete directory and open operation suffice.
   const picked = new Set([...ALWAYS, ...[...sections].flatMap((section) => XIAOTAO_SKILL_SECTIONS[section])]);
   return ALL.filter((id) => picked.has(id));
 }
@@ -108,14 +108,18 @@ export function xiaotaoSkillSystemFor(context, message = '') {
     if (texts.length) parts.push('【技能：' + skill.title + closed + '】\n' + texts.join('\n'));
   }
   const rest = ALL.filter((id) => !skills.includes(id));
-  if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description + '（open.surface=' + SKILL_SURFACES[id] + '，操作：' + XIAOTAO_SKILL_ACTIONS[id].join('/') + '）').join('\n')
+  if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description + '（open.surface=' + SKILL_SURFACES[id] + '）').join('\n')
     + '\n要用这些技能，先用一个 open 操作打开它所在的版块；它的规则会在下一步带上。');
   return { system: withXiaotaoFoartRole(parts.join('\n\n')), skills: ['core', ...skills], rules: [...loadedRules] };
 }
 
-// 预加载没有覆盖的操作仍可被模型选择。原有上下文约束和执行校验继续生效。
-export function xiaotaoSkillResponseFormat(context, _message = '', options = {}) {
-  return foartPlanResponseFormat(context, options);
+// open 始终包含全部入口，模型选择后用新快照加载对应操作。未加载的嵌套参数不占本轮上下文。
+export function xiaotaoSkillResponseFormat(context, message = '', options = {}) {
+  const format = foartPlanResponseFormat(context, options);
+  const actions = new Set(['core', ...xiaotaoSkillsFor(context, message)].flatMap(id => XIAOTAO_SKILL_ACTIONS[id]));
+  const items = format.schema.properties.operations.items;
+  items.anyOf = items.anyOf.filter(op => actions.has(op.properties.action.const));
+  return format;
 }
 
 // 开关：只有请求自己带了 skillRules:true（测试标记）才用技能方式，其余请求和原来完全一样。
