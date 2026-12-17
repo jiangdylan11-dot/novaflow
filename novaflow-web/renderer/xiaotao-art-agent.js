@@ -1342,8 +1342,43 @@
       const output=reference?named:hits.length>1?null:numbers.length?(!named||named===numbered)&&numbered:outputs.length===1?outputs[0]:named||outputs.find(item=>selected&&item.id===selected);
       return {output,reference,ordinal:pair&&byNumber?{from:message,to:resolved}:null,mentioned:hits.length>0,named:!!named,selectedAtReview:selected,ambiguous:!output&&(outputs.length>1||numbers.length>0),multiple:outputs.length>1,bySelection:!named&&!numbers.length&&outputs.length>1};
     }
+    // A reference is not a generated result. Keep it out of the gallery
+    // until the local copy is ready, and bind the edit to this exact input.
+    const drawingInputs=new WeakMap();
+    async function editCurrentDrawing(message,reference){
+      const rt=root.__NovaFlowArtGenerate,ctx=rt.captureContext(),owner=state.activeTask;
+      const answer=reply=>replyToFeedback(message,{reply});
+      if(!ctx.state.active||ctx.state.running||ctx.generationSurface!=='drawing')return answer('请先打开绘图面板，等当前任务结束。');
+      const refs=ctx.references.filter(r=>r?.dataUrl);
+      if(reference&&(ctx.state.mode!=='img2img'||refs.length!==1))return answer('请在图生图里保留一张要修改的参考图。没有提交或修改任何图片。');
+      const selected=rt.selectedResult?.(),url=reference?refs[0].dataUrl:selected?.imageUrl;
+      if(!/^(?:data:image\/(?:png|jpeg|webp);base64,|blob:)/.test(url||''))return answer('请选择绘图结果或一张本地参考图。');
+      let workspace;
+      try{workspace=rt.capturePromptSourceGuard();}catch{return answer('绘图工作区还未就绪，原图未动。');}
+      const current=()=>{
+        const c=rt.captureContext();
+        return workspace.isCurrent()&&c.state.active&&!c.state.running&&c.generationSurface==='drawing'&&
+          rt.selectedResult?.()===selected&&c.referenceRevision===ctx.referenceRevision&&
+          (reference?c.references.some(r=>r===refs[0]&&r.dataUrl===url):selected.imageUrl===url);
+      };
+      const id=reference?'input_'+root.crypto.randomUUID():selected.id;
+      const name=String((reference?refs[0]:selected).name||'绘图').slice(0,120);
+      const input={id,name,url,current,reference};
+      const image={id,name},task={surface:'image',status:'completed',baseRequest:'当前绘图素材',outputs:[{id,name}]};
+      drawingInputs.set(task,input);
+      if(reference)drawingInputs.set(image,input);
+      workImages.set(image,url);
+      reviewEvidence.set(task,{images:[image]});
+      state.activeTask=task;
+      try{return await rateWork(message,task);}
+      finally{
+        if(state.activeTask===task){state.activeTask=owner;lastRating=null;}
+      }
+    }
+
     function feedbackImage(entry){
-      const url=workImages.get(entry);
+      const url=workImages.get(entry),source=drawingInputs.get(entry);
+      if(source)return source.current()?url:'';
       return url&&root.__NovaFlowArtGenerate?.state?.results?.some(item=>item.id===entry.id&&item.imageUrl===url)?url:'';
     }
     async function feedbackThumb(entry,onImage){
@@ -1399,8 +1434,10 @@
       const axisChanges=[];
       const inputKey=rating&&task.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
       const project=jobProject(),style=direction();
+      const drawing=drawingInputs.get(task);
+      let drawingCapability;
       const checked=[target.image,target.referenceImage].filter(Boolean);
-      const stillReviewing=()=>!retired&&!stopped&&turn===serial&&project===jobProject()&&style===direction()&&guard()===true&&modelId===state.modelId&&owner===state.activeTask&&(!task.editorSource||task.editorSource.current())&&
+      const stillReviewing=()=>!retired&&!stopped&&turn===serial&&project===jobProject()&&style===direction()&&guard()===true&&modelId===state.modelId&&owner===state.activeTask&&(!task.editorSource||task.editorSource.current())&&(!drawing||drawing.current())&&
         (!outputId||task.outputs?.some(o=>o.id===outputId))&&checked.every(entry=>feedbackImage(entry))&&
         (!target.bySelection||rt?.selectedResult?.()?.id===outputId);
       const interrupted=()=>!retired&&!stopped&&turn===serial?{changed:true}:{cancelled:true};
@@ -1472,7 +1509,8 @@
           const priorUrl=prior&&feedbackImage(prior);
           const [thumb,old]=await Promise.all([
             feedbackThumb(current,img=>{
-              if(!pair&&!compareVersions)proof=iconProof(img,task,message);
+              if(drawing)drawingCapability=reader.drawingCapability?.(img,message);
+              else if(!pair&&!compareVersions)proof=iconProof(img,task,message);
               if(measure)currentSample=reader.iconSample(img,root.document);
               if(rating||/高级|廉价|质感|层次|抢眼|亮度|不清楚/.test(message))profile=reader.imageProfile?.(img,root.document);
               canShade=!!currentSample&&img.naturalWidth===img.naturalHeight&&img.naturalWidth<=4096&&!!rt?.publishCornerRepair;
@@ -1522,8 +1560,8 @@
       if(last&&previousMotion)last.previousMotion=previousMotion;
       if(last)last.attempts=(target.image?.attempts||videoRevisions.get(task)?.attempts||[]).slice(-3);
       if(versions)last.approved=task.surface==='video'?task.effectChange||videoRevisions.get(task)?.approved:reviewed?.approved||evidence?.approved;
-      const diagnostic=rating&&reader.wantsDiagnosis?.(message)&&!reader.wantsRating(message);
-      let capability=task.editorSource?.timing||(canShade&&task===owner&&!referenceName&&!versions?{kind:'rim'}:null);
+      const diagnostic=!!drawing||rating&&reader.wantsDiagnosis?.(message)&&!reader.wantsRating(message);
+      let capability=drawingCapability||task.editorSource?.timing||(canShade&&task===owner&&!referenceName&&!versions?{kind:'rim'}:null);
       const priorEffect=capability?.dynamics&&lastEffectRevision?.after===task.editorSource?.key&&
         lastEffectRevision?.owner===owner&&lastEffectRevision.project===project&&lastEffectRevision.guard()?lastEffectRevision:null;
       if(priorEffect&&!compareVersions){
@@ -1535,13 +1573,14 @@
       const report=rating?{message,surface:task.surface,editor:!!task.editorSource,dual:reader.compareMethods?.(message),diagnostic,capability,versions,last,comparison,axisChanges,highlights,previousHighlights,proofSize,proofAssumed,videoSamples,names:referenceName?
         [target.output.deliveryLabel||target.output.name||'第一张',referenceName]:images.length===2&&!proofSize?['当前版','改前版']:
         [target.output.deliveryLabel||target.output.name||(task.surface==='image'?'当前成图':'当前成片')]}:null;
+      if(drawing&&!drawingCapability)return {reply:'这张图片或这条要求不适合当前局部调整，未提交改稿。'};
       const billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
       // The operation transport already has a 65 s deadline and supports cancellation.
       // A separate 20 s race discarded valid visual replies and could start another plan.
       const requestId=activeRequest=root.crypto.randomUUID();
       const started=Date.now();
       const subject=referenceName?'两张同组作品':proofSize?'小尺寸预览':images.length===2?'两版成图':images.length?task.surface==='video'?'成片取样':'成图':'修改意见';
-      const observation=report&&reader.effectObservation?.(report);
+      const observation=drawingCapability?'当前图 '+drawingCapability.width+' × '+drawingCapability.height+' 像素，保留透明通道和原文件。正在核对画面。':report&&reader.effectObservation?.(report);
       if(observation&&stillReviewing()){state.status=observation;notify();}
       let slow,receiving=false;
       const onResponseStarted=()=>{
@@ -1737,7 +1776,8 @@
       if(!rating&&message.includes('给')&&!named.length&&!ordinals.length)
         return answer('没有匹配的图标，请明确指定上一轮的图片编号。');
       const contrast=edit.mode==='contrast';
-      const shading=edit.mode==='rim'||contrast;
+      const drawing=drawingInputs.get(task);
+      const shading=edit.mode==='rim'||contrast||!!drawing;
       const id=shading?edit.id:ordinals.length?task.outputs[ordinals[0]-1]?.id:named.length?named[0].output.id:
         task.outputs.length===1?task.outputs[0].id:evidence?.lastEdited;
       const current=evidence?.images.find(item=>item.id===id);
@@ -1751,14 +1791,14 @@
       const token=serial,project=jobProject(),selected=rt.selectedResult?.()?.id,guard=api()?.captureFoartSessionGuard?.();
       const valid=()=>!retired&&!stopped&&serial===token&&state.activeTask===task&&jobProject()===project&&
         guard?.()&&root.__NovaFlowArtGenerate===rt&&selected===rt.selectedResult?.()?.id&&
-        feedbackImage(current)===latest&&feedbackImage(before)===first;
-      stopped=false;state.pending=true;state.status=contrast?'正在调整副本中心明暗…':shading?'正在调整副本边缘亮度…':'正在对齐前后两版图片…';notify();
+        (!drawing||drawing.current())&&feedbackImage(current)===latest&&feedbackImage(before)===first;
+      stopped=false;state.pending=true;state.status=drawing?edit.label+'，正在制作副本…':contrast?'正在调整副本中心明暗…':shading?'正在调整副本边缘亮度…':'正在对齐前后两版图片…';notify();
       try{
         const load=async url=>{const img=new root.Image();img.src=url;await img.decode();return img;};
         const [old,now]=await Promise.all([shading?null:load(first),load(latest)]);
         const width=now.naturalWidth,height=now.naturalHeight;
         if(!valid())throw Error();
-        if(Math.min(width,height)<64||Math.max(width,height)>4096||(shading?width!==height:!old.naturalWidth||!old.naturalHeight||
+        if(Math.min(width,height)<64||Math.max(width,height)>4096||(shading?!drawing&&width!==height:!old.naturalWidth||!old.naturalHeight||
           (edit.mode==='corners'?width!==height||old.naturalWidth!==old.naturalHeight:
             Math.abs(old.naturalWidth*height/(old.naturalHeight*width)-1)>.002)))
           return answer('两版画幅无法安全对齐，未修改原图。');
@@ -1766,13 +1806,24 @@
         canvas.width=width;canvas.height=height;
         const g=canvas.getContext('2d',{willReadFrequently:true});
         const read=img=>{g.clearRect(0,0,width,height);g.drawImage(img,0,0,width,height);return g.getImageData(0,0,width,height);};
-        const prior=old&&read(old),pixels=read(now);
+        let straight;
+        if(drawing){
+          const blob=await (await root.fetch(latest)).blob();
+          if(blob.type==='image/png'){
+            if(!root.NovaFlowDrawingPng)return answer('当前环境无法无损保留 PNG 边缘，原图未动。');
+            straight=await root.NovaFlowDrawingPng.open(new Uint8Array(await blob.arrayBuffer()),width,height);
+          }
+          if(!valid())throw Error();
+        }
+        const prior=old&&read(old),pixels=straight||read(now);
         let approved,summary;
         if(shading){
-          const adjust=contrast?root.FoartXiaotaoIntent.shadeCenter:root.FoartXiaotaoIntent.shadeRim;
-          if(!adjust(pixels.data,width,height,edit))
-            return answer((contrast?'中心':'外缘')+'没有可调整的颜色，未新增图片。');
-          g.putImageData(pixels,0,0);
+          const adjust=drawing?root.FoartXiaotaoIntent.editDrawing:contrast?root.FoartXiaotaoIntent.shadeCenter:root.FoartXiaotaoIntent.shadeRim;
+          if(!adjust(pixels.data,width,height,edit)){
+            if(drawing&&edit.round)return answer('没能在指定位置确认清晰的圆形边界，未新增图片。请标明要改的部位。');
+            return answer((drawing?'目标区域':contrast?'中心':'外缘')+'没有可调整的颜色，未新增图片。');
+          }
+          if(!straight)g.putImageData(pixels,0,0);
           approved=edit.label+'。';summary=approved;
         }else if(edit.mode==='subject'){
           // Use the existing alpha when the earlier asset is already a
@@ -1820,7 +1871,16 @@
             '恢复上一版居中、宽高各占 '+edit.percent+'% 的区域，外围保持当前版。':'沿用上一版的透明轮廓，保留当前版颜色和已有透明区域。';
           summary=corner?'按上一版切角恢复了 '+changed+' 个像素的透明度。':approved;
         }
-        const file=valid()&&rt.publishCornerRepair(id,latest,canvas.toDataURL('image/png'),edit.mode);
+        let output;
+        if(straight){
+          const bytes=await straight.encode();
+          output=await new Promise((resolve,reject)=>{
+            const reader=new root.FileReader();
+            reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);
+            reader.readAsDataURL(new root.Blob([bytes],{type:'image/png'}));
+          });
+        }else output=canvas.toDataURL('image/png');
+        const file=valid()&&rt.publishCornerRepair(id,latest,output,edit.mode,drawing?.reference?drawing:null);
         if(!file)throw Error();
         const source={id,name:current.name};
         workImages.set(source,latest);
@@ -2058,10 +2118,10 @@
         if(!valid()||result?.cancelled)return false;
         if(result?.changed)return replyToFeedback(message,result);
         const local=lastRating?.items?.length===1&&lastRating.items[0];
-        if(local?.edit&&root.FoartXiaotaoIntent?.delegatesCopy?.(message)&&
+        if(local?.edit&&(drawingInputs.has(task)||root.FoartXiaotaoIntent?.delegatesCopy?.(message))&&
           (local.edit.kind==='image'||local.edit.kind==='animation'||local.edit.kind==='effect'&&local.edit.mode))
           return await applyReviewedLocal(message,lastRating,local,true);
-        return answer(result?.reply||result?.question||'本次没有获得完整的视觉评审，暂不打分。');
+        return answer(result?.reply||result?.question||(drawingInputs.has(task)?'这次没拿到可安全执行的修改方案，原图未动。':'本次没有获得完整的视觉评审，暂不打分。'));
       }catch{return valid()?answer('本次评审未能完成，没有修改作品。'):false;}
       finally{if(turn===serial&&!retired){state.pending=false;notify();}}
     }
@@ -5537,6 +5597,16 @@
       const explicitMismatch=/不符合|不满意|不对|错在哪|哪里错了/.test(message)&&/怎么改|哪里错了|错在哪|帮我看看|你看看/.test(message);
       const privateFeedback=/不要看|别看|不用看|不要分析|不上传|别上传|不要上传|模型|价格|扣费|提示词|提示语|prompt/i.test(message);
       const peers=relatedWorks.get(state.activeTask);
+      if(recordMessage&&!pendingIntent&&!pendingProposal&&!folderItem&&!acceptedPlan&&!state.staged.length&&!privateFeedback&&
+        state.provider==='api'&&!textFeedbackOnly(message)&&root.FoartXiaotaoIntent?.drawingIntent?.(message)&&
+        !['running','queued','pending'].includes(state.activeTask?.status)&&
+        root.__NovaFlowArtGenerate?.state?.active&&root.__NovaFlowArtGenerate?.captureContext?.()?.generationSurface==='drawing'&&
+        !/动画|特效|音频|音乐|视频|评分|上一版|撤销|恢复|多张|两张/.test(message)){
+        const reference=/(?:这张|这幅|当前)(?:的)?参考图/.test(message);
+        const selected=root.__NovaFlowArtGenerate.selectedResult?.();
+        if(reference||selected?.beforeId&&/这版|这张|当前|刚才/.test(message))
+          return editCurrentDrawing(message,reference);
+      }
       if(recordMessage&&!pendingIntent&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length&&
         /音画|声音|音效|配乐|音乐/.test(message)&&/同步|卡点|对齐|对上|合拍|对得上|跟不跟得上/.test(message)&&
         /看看|评|检查|对比|分析|是否|吗|[?？]|有没有|对得上|跟不跟得上/.test(message)&&

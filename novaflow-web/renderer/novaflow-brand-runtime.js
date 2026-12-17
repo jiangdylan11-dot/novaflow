@@ -73163,6 +73163,10 @@
     }
     // \u7f8e\u5de5\u751f\u6210\u9762\u677f\u5f00\u7740\u65f6\u753b\u677f\u4ecd\u7136\u662f\u62c6\u56fe\u753b\u677f\uff0c
     // \u6240\u4ee5\u5148\u6309\u753b\u677f\u5bfc\u51fa\uff0c\u751f\u6210\u7ed3\u679c\u53ea\u505a\u5175\u5e95\u3002
+    const copy = document.querySelector('[data-local-drawing-copy]');
+    if (copy && isNovaflowArtGenerateExportSurfaceActive() && copy.dataset.localDrawingCopy === selectedArtGenerateResult()?.id) {
+      return selectedNovaflowArtGenerateImageSource();
+    }
     const splitSource = await novaflowArtSplitExportImageSource(state);
     if (splitSource) return splitSource;
     const selected = selectedNovaflowArtGenerateImageSource();
@@ -73437,7 +73441,9 @@
         result = await saveNovaflowArtPsdFile(baseName, psdDataUrl);
       } else {
         const source = await getNovaflowArtExportImageSource();
-        const blob = await encodeNovaflowArtImageBlob(source.dataUrl, fmt);
+        const edited = fmt === 'png' && selectedArtGenerateResult();
+        const blob = edited?.beforeId && edited.imageUrl === source.dataUrl
+          ? await novaflowArtDataUrlToBlob(source.dataUrl) : await encodeNovaflowArtImageBlob(source.dataUrl, fmt);
         result = await saveNovaflowArtBlobFile(baseName, fmt, blob);
       }
       if (result?.canceled) {
@@ -83485,11 +83491,41 @@
     }, label);
   }
 
+  let hiddenDrawingCopy = '';
   function renderArtGenerateStage() {
-    return createArtEl("div", {
+    const stage = createArtEl("div", {
       className: "novaflow-art-generate-stage",
       "data-novaflow-art-generate-stage": "1"
     });
+    const result = selectedArtGenerateResult();
+    if (!result?.beforeId || result.source !== 'local-edit' || hiddenDrawingCopy === result.id ||
+        ART_GENERATE_STATE.running || window.NovaFlowUiDesignDrawing?.isActive?.()) return stage;
+    const original = ART_GENERATE_STATE.results.find(r => r.id === result.beforeId);
+    const chat = document.querySelector('#nf-xiaotao-art-panel:not([hidden])')?.getBoundingClientRect();
+    const rect = getArtGenerateWorkspaceRect();
+    const right = chat && chat.left > rect.left + 360 ? Math.max(0,rect.left + rect.width - chat.left + 12) : 0;
+    const left = chat && chat.right > rect.left && chat.right < rect.left + rect.width - 360 && !right ? chat.right - rect.left + 12 : 0;
+    const panel = createArtEl('section', { 'data-local-drawing-copy': result.id,
+      style: { width:'calc(96% - '+(right+left)+'px)', marginRight:right+'px',marginLeft:left+'px',flexShrink:'0', height:'92%', color:'#eee', display:'flex', flexDirection:'column', pointerEvents:'auto',
+        background:'#17191c', border:'1px solid #363a40', borderRadius:'12px', padding:'14px', boxSizing:'border-box' } });
+    const body = createArtEl('div', {style:{display:'flex', flex:'1', minHeight:'0', gap:'12px'}});
+    const add = (item,label,after) => {
+      const picture = createArtEl('img', {src:item.imageUrl,alt:label,...(after?{'data-after':'1'}:{}),
+        style:{maxWidth:'100%',maxHeight:'100%',width:'100%',height:'100%',objectFit:'contain',minHeight:'0'}});
+      body.append(createArtEl('div',{style:{minWidth:'0',flex:'1',display:'flex',flexDirection:'column',gap:'8px'}},[
+        createArtEl('strong',{text:label,style:{fontSize:'14px',color:after?'#8de7ce':'#dfdfdf'}}),
+        createArtEl('div',{style:{minHeight:'0',flex:'1',background:'#101113',borderRadius:'8px'}},picture)
+      ]));
+    };
+    if(original)add(original,'改前',false);
+    add(result,result.editLabel,true);
+    const link = createArtEl('a',{text:'下载副本 PNG',download:result.name,href:result.imageUrl,
+      style:{color:'#8de7ce',fontSize:'14px',cursor:'pointer',textDecoration:'underline'}});
+    const close = createArtEl('button',{type:'button',text:'收起对照',style:{background:'transparent',color:'#ddd',border:'0',cursor:'pointer'},
+      onclick:()=>{hiddenDrawingCopy=result.id;panel.remove();}});
+    panel.append(body,createArtEl('div',{style:{display:'flex',justifyContent:'space-between',marginTop:'12px'}},[link,close]));
+    stage.append(panel);
+    return stage;
   }
 
   function renderArtGenerateBottomPanel() {
@@ -85268,6 +85304,7 @@
       "data-selected": ART_GENERATE_STATE.selectedResultId === result.id ? "1" : "0",
       onclick: () => {
         ART_GENERATE_STATE.selectedResultId = result.id;
+        hiddenDrawingCopy = '';
         renderArtGenerateSurfaces({ forceBottom: true });
       }
     }, [
@@ -87893,16 +87930,21 @@
       isReferenceSizePending: (index, dataUrl) => ART_GENERATE_REFERENCE_SIZE_PENDING.has(artGenerateReferenceSizeToken(index, dataUrl)),
       setReference: setArtGenerateReference,
       refreshReferences: refreshArtGenerateReferences,
-      publishCornerRepair(id, originalUrl, imageUrl, mode='corners') {
-        const editLabel = {corners:'透明切角',center:'还原中心',outline:'透明轮廓',subject:'主体合成',rim:'边缘压暗',contrast:'中心对比'}[mode];
+      publishCornerRepair(id, originalUrl, imageUrl, mode='corners', reference=null) {
+        const editLabel = {corners:'透明切角',center:'还原中心',outline:'透明轮廓',subject:'主体合成',rim:'边缘压暗',contrast:'中心对比',clarity:'材质层次',relight:'局部提亮',tone:'明暗对比'}[mode];
         if(typeof editLabel!=='string')return null;
         const state=ART_GENERATE_STATE;
-        const original=state.results.find(row=>row.id===id&&row.imageUrl===originalUrl);
+        const isDrawing=['clarity','relight','tone'].includes(mode);
+        if(reference&&(!isDrawing||!reference.current()||reference.url!==originalUrl||reference.id!==id))return null;
+        const original=reference?{id,name:reference.name,imageUrl:originalUrl,kind:'original',source:'local-edit',mode:'img2img',
+          editLabel:'参考原图',createdAt:new Date().toISOString()}:state.results.find(row=>row.id===id&&row.imageUrl===originalUrl);
         if(!original||!state.active||state.running||!imageUrl?.startsWith('data:image/png;base64,')||
           window.__NovaFlowArtGenerate.captureContext().generationSurface!=='drawing')return null;
         const next={id:'artgen_'+window.crypto.randomUUID(),kind:'original',source:'local-edit',mode:'img2img',
           name:String(original.name||'icon').replace(/\.[^.]+$/,'')+'-'+editLabel+'.png',editLabel,
           nsfw:!!original.nsfw,imageUrl,createdAt:new Date().toISOString()};
+        if(reference)state.results.unshift(original);
+        if(isDrawing)next.beforeId=original.id;
         state.results.unshift(next);
         state.selectedResultId=next.id;
         renderArtGenerateSurfaces({forceBottom:true});

@@ -304,13 +304,15 @@
   const compareMethods=text=>/(?:两|2)(?:个|套|种)(?:不同的?)?(?:处理)?(?:改法|方案|办法|思路)/.test(text);
   // Evaluate an explicit, open-ended request against the current work.
   // This permits only an independently validated, local copy operation.
-  function delegatesCopy(text){
-    const s=String(text||'').trim();
+  function delegatesCopy(text,drawing=false){
+    const raw=String(text||'').trim();
+    const s=drawing===true?raw.replace(/(?:其他|其余)(?:的|部分|地方)?(?:都)?(?:别动|不动|不要动|不改)/g,'保留其他部分'):raw;
     if(!/这张|这幅|这段|这个|这版|当前|刚做|刚才|成图|成片/.test(s)||compareMethods(s))return false;
     if(/上传|别传|不传|隐私|只看文字|不看图|不分析|报错|打开|运行|程序|工具|教程|怎么用|怎么制作|保存失败|一般来说|通常|按建议|提示词/.test(s))return false;
     if(/[?？「」“”]|吗|呢|能否|可以不|能不能|要不要|为什么|是否|费用|收费|报价|价格|成本|多少钱|如果|假设|等我|确认|讲讲|告诉|解释|方案|建议|思路|怎么做|怎么改|如何|点评|评分|打分/.test(s))return false;
     if(/没让|不是让|不是叫|不让|不准|禁止|暂停|先不|不执行|不做|无需|等下|等会|只需|仅需|只想|给我讲|先说|先看|先分析|先给|先评|先想|不想|别|不要|不用|不许|不能|不需要|不改|不动|只看|只评|只说|只分析|只给|只改|仅改|取消/.test(s))return false;
     if(/生成|重做|重画|重绘|画一张|替换|覆盖|导出|批量|全部|分别|每个|每张|每段|对比(?:一下|两|这|前后)|前后对比|音乐|音效|配乐|音频/.test(s))return false;
+    if(drawing===true&&/(?:帮我|请|直接|只把|只给|只让|把).{0,30}(?:提亮|亮一点|亮一些|增强质感|增强层次|加强质感|拉开明暗)/.test(s))return true;
     return /(?:(?:你(?:来)?|你?自己)(?:想个?办法|看着办?|拿主意|决定|做主|判断|酌情)(?:一下)?[，, ]*(?:帮我|直接|在副本上|给我|来|怎么)*|你来|你自己|自行|(?:在|用|做个|新建)(?:一个)?副本(?:上)?(?:直接|自行|帮我)*)(?:优化|调整|修改|修一下|改(?:好|进|一改)?)(?:一下|下|好|到位)?(?:吧|啊|就行)?(?:[，。！!,.\s]|$)/.test(s);
   }
 
@@ -378,6 +380,13 @@
     if(!edit||typeof edit!=='object'||!cap)return null;
     const {tool,from,to,frames,width,percent}=edit;
     const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
+    if(cap.kind==='drawing'){
+      const {x1000,y1000}=edit;
+      if(edit.x!=null||edit.y!=null)return null;
+      if(!cap.local)return x1000==null&&y1000==null?drawingSuggestion(edit,cap,message):null;
+      if(!integer(x1000,20,980)||!integer(y1000,20,980))return null;
+      return drawingSuggestion({...edit,x:x1000/10,y:y1000/10},cap,message);
+    }
     if(cap.kind==='animation'&&cap.fps===30){
       if(pose){
         if(/[0-9一二三四五六七八九十]+\s*(?:帧|秒|倍|成|[%％])/.test(message))return null;
@@ -435,6 +444,11 @@
     if(!edit||/重绘|重新生成|新增|再加|同时改|更换|叠加|不调整|不移动|无需|不建议/.test(plan))return false;
     const values=(unit)=>Array.from(plan.matchAll(new RegExp('(-?\\d+(?:\\.\\d+)?)\\s*'+unit,'g')),m=>Number(m[1]));
     const percent=values('[%％]'),frames=values('帧');
+    if(edit.kind==='image'&&['clarity','tone','relight'].includes(edit.mode)){
+      if(/重做|替换|重画|调整色相|改色|移位|缩放|压暗|减弱|新增|加字|锐化轮廓|不提亮|提高饱和|降低饱和/.test(plan)||percent.length)return false;
+      return edit.mode==='relight'?/局部提亮|提亮局部/.test(plan)&&!/整体|整张/.test(plan):
+        edit.mode==='clarity'?/增强.*(?:材质|层次)/.test(plan):/拉开.*明暗/.test(plan);
+    }
     if(edit.kind==='image'&&edit.mode==='contrast'){
       const change=plan.split(/[，,。；;]/).filter(s=>!/^\s*(?:保留|保持|不动|维持|不改变|不改)/.test(s)).join('，');
       const up=/增强|提高|提升|拉开|加强|加大/.test(change),down=/降低|减弱|减小|收敛|弱化|减轻/.test(change);
@@ -487,6 +501,150 @@
 
   // Adjust the slope of a luminance curve around middle grey. Ease the
   // change away from pure white/black, the border and transparent pixels.
+  // Only delegate bounded corrections on a single, explicitly chosen input.
+  // Spatial edits require an image location, not a guess at an object mask.
+  function drawingIntent(message){
+    if(!delegatesCopy(message,true)||/不(?:要)?(?:提亮|增亮|加强|调亮)|不希望|拒绝|等我|先问/.test(message)||
+       /重构|重画|换色|调色|改色|替换|去掉|擦除|改字|抠图|换背景|裁剪|扩图|加字|增加文字|变形|移[动位]|亮度不变|明暗不变|保留亮度|[0-9]\s*[%％]/.test(message))return null;
+    const parts=message.split(/[，,。；;！!]/);
+    if(parts.some(s=>/保留|保持|维持|锁定|不变/.test(s)&&/亮度|明暗|高光|光照|反光|对比|亮部|反差/.test(s)))return null;
+    const request=parts.filter(s=>!/保留|保持|维持|认可|锁定|不动|不变/.test(s)).join('。');
+    const area=/左|右|上方|下方|正中|中间|中央/.test(request);
+    const brighten=/太暗|有点暗|提亮|亮起来|更亮|偏暗|不够亮|亮一些|亮一点/.test(request);
+    if(area&&brighten&&!/太亮|压暗|变暗|减弱/.test(request))return 'local';
+    if(area||/局部|指定区域|我认可|保留其他|只让|只调/.test(message))return null;
+    return /质感|金属|材质|对比|层次|发灰|有点灰|太灰|软塌|发糊|细节不清|灰蒙/.test(request)&&
+      !/降低对比|减弱对比|柔和|太硬|太锐|太强|过强|不想/.test(request)?'tone':null;
+  }
+
+  function drawingCapability(img,message){
+    const width=img.naturalWidth,height=img.naturalHeight,intent=drawingIntent(message);
+    if(!intent||!Number.isInteger(width)||!Number.isInteger(height)||Math.min(width,height)<64||
+       Math.max(width,height)>4096||width*height>8388608)return null;
+    return {kind:'drawing',width,height,local:intent==='local'};
+  }
+
+  function drawingBrief(report){
+    const cap=report.capability;
+    return [
+      '桃子正在评估绘图面板上的一张游戏素材。用户要求你自己选一个合适的本地改法。只回 JSON。基于可见部位给出判断，保留配色、位置、轮廓和透明度。不能编造结果。',
+      '本次反馈 '+clip(report.message,420),
+      report.last?.style?'项目风格 '+clip(report.last.style,220):'',
+      cap.local?
+        '仅允许 relight。找到用户点名的小部件，在其内部提亮，外部原样保留。中心坐标 x1000 和 y1000 必须在千分制坐标中给出，左上角 (0,0)，右下角 (1000,1000)，正中心 (500,500)。radius 单独按半径占短边的百分比给出，整数 3 至 14。请根据图中部件范围估算，避开其他区域。percent 为力度 20 至 90。next 用“局部提亮”说明部位。':
+        '从两个工具中选一个。clarity 在原有明暗交界增强局部层次，适合材质发平；tone 仅拉开整体明暗，适合整体发灰。percent 为力度 20 至 90。next 分别用“增强材质层次”或“拉开明暗对比”。',
+      'diagnosis 描述可见部位和问题，check 给出能直接看的验收标准。next 不写数字。看不清或不适用时 canEdit 为 false 且 edit 为 null。',
+      '{"works":[{"canEdit":true,"diagnosis":"依据","next":"改法","check":"验收","edit":{"tool":"工具名","percent":整数'+(cap.local?',"x1000":整数,"y1000":整数,"radius":整数':'')+'}}]}'
+    ].filter(Boolean).join('\n');
+  }
+
+  function drawingSuggestion(edit,cap,message){
+    const {tool,percent,x,y,radius}=edit;
+    const within=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
+    if(!within(percent,20,90))return null;
+    if(cap.local){
+      if(tool!=='relight'||!within(radius,3,14)||!within(x*10,20,980)||!within(y*10,20,980))return null;
+      if(/左/.test(message)&&x>=48||/右/.test(message)&&x<=52||/上方/.test(message)&&y>=48||
+         /下方/.test(message)&&y<=52||/中央|正中/.test(message)&&Math.abs(x-50)>18)return null;
+      return {kind:'image',mode:tool,percent,x,y,radius,round:/圆形|圆灯|圆环中心|圆球/.test(message),label:'只提亮指定区域，保留外围和透明度'};
+    }
+    if(!['clarity','tone'].includes(tool)||x!=null||y!=null||radius!=null)return null;
+    return {kind:'image',mode:tool,percent,label:(tool==='clarity'?'增强材质层次':'拉开明暗对比')+'，保留原有配色与轮廓'};
+  }
+
+  // For round details, use the model position only as a search seed. A
+  // single straight highlight must not count as the boundary of a lens.
+  function fitRoundLight(data,w,h,cx,cy,r){
+    const unit=Math.min(w,h)/220;
+    const low=Math.max(3,Math.round(r*.43)),high=Math.ceil(r+unit);
+    const step=Math.max(1,Math.round(unit)),reach=Math.min(9*step,Math.ceil(r*.55));
+    const rays=Array.from({length:24},(_,i)=>[Math.cos(i*Math.PI/12),Math.sin(i*Math.PI/12)]);
+    const sample=(x,y)=>4*(Math.floor(y)*w+Math.floor(x));
+    let best=0,fit;
+    for(let y=Math.round(cy)-reach;y<=cy+reach;y+=step)for(let x=Math.round(cx)-reach;x<=cx+reach;x+=step){
+      const distance=Math.hypot(x-cx,y-cy);
+      if(distance>reach||x<0||y<0||x>=w||y>=h||data[sample(x,y)+3]<245)continue;
+      for(let d=low;d<=high;d+=step){
+        const inner=d-step,outer=d+step;
+        if(Math.min(x,y,w-x,h-y)<=outer)continue;
+        let contrast=0,edges=0;
+        for(const [a,b] of rays){
+          const i=sample(x+a*inner,y+b*inner),j=sample(x+a*outer,y+b*outer);
+          if(data[i+3]<245||data[j+3]<245)continue;
+          const edge=Math.max(Math.abs(data[i]-data[j]),Math.abs(data[i+1]-data[j+1]),Math.abs(data[i+2]-data[j+2]));
+          if(edge>=24)edges++;
+          contrast+=Math.min(90,edge);
+        }
+        const score=contrast/rays.length-12*distance/reach;
+        if(edges>=18&&score>best){
+          best=score;fit={cx:x,cy:y,r:Math.min(r,d*.87)};
+        }
+      }
+    }
+    return fit;
+  }
+
+  function editDrawing(pixels,w,h,edit){
+    const spot=edit.mode==='relight',detail=edit.mode==='clarity';
+    if(!drawingSuggestion({...edit,tool:edit.mode},{local:spot},'')||pixels.length!==w*h*4)return 0;
+    const strength=edit.percent/100,short=Math.min(w,h);
+    let cx=w*edit.x/100,cy=h*edit.y/100,r=short*edit.radius/100;
+    if(spot&&edit.round){
+      const fit=fitRoundLight(pixels,w,h,cx,cy,r);
+      if(!fit)return 0;
+      ({cx,cy,r}=fit);
+    }
+    const stride=w+1;
+    // Two summed-area tables allow local contrast without sampling
+    // transparent pixels as black. The two scales are in image coordinates.
+    const sums=detail?new Float64Array(stride*(h+1)):null;
+    const counts=detail?new Uint32Array(sums.length):null;
+    const lum=i=>(54*pixels[i]+183*pixels[i+1]+19*pixels[i+2])/256;
+    if(detail)for(let y=0;y<h;y++){
+      let sum=0,count=0;
+      for(let x=0;x<w;x++){
+        const i=(y*w+x)*4,p=(y+1)*stride+x+1;
+        if(pixels[i+3]>=245){sum+=lum(i);count++;}
+        sums[p]=sum+sums[p-stride];counts[p]=count+counts[p-stride];
+      }
+    }
+    const mean=(x,y,d,fallback)=>{
+      const l=Math.max(0,x-d),t=Math.max(0,y-d)*stride;
+      const right=Math.min(w,x+d+1),b=Math.min(h,y+d+1)*stride;
+      const count=counts[b+right]-counts[b+l]-counts[t+right]+counts[t+l];
+      return count?(sums[b+right]-sums[b+l]-sums[t+right]+sums[t+l])/count:fallback;
+    };
+    const small=Math.max(1,Math.round(short*.009)),large=Math.max(3,Math.round(short*.055));
+    let changed=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4;
+      if(pixels[i+3]<245)continue;
+      const original=lum(i),v=original/255;
+      let delta;
+      if(spot){
+        const q=((x+.5-cx)**2+(y+.5-cy)**2)/(r*r);
+        if(q>=1)continue;
+        delta=(255-original)*strength*(1-q)**2;
+      }else{
+        delta=(detail?100:310)*strength*(v-.45)*v*(1-v);
+        if(detail)delta+=strength*(.30*(original-mean(x,y,small,original))+.42*(original-mean(x,y,large,original)));
+        // Roll off before clipping the highlights or crushing shadow detail.
+        const room=(delta>0?255-original:original)*.3;
+        delta=Math.sign(delta)*Math.min(room,27*Math.tanh(Math.abs(delta)/27));
+      }
+      if(Math.abs(delta)<.5)continue;
+      // Move towards white/black on the existing hue line. Do not alter alpha.
+      const mix=Math.min(.86,Math.abs(delta)/Math.max(1,delta>0?255-original:original));
+      let touched=false;
+      for(let k=i;k<i+3;k++){
+        const c=pixels[k];pixels[k]=c+((delta>0?255:0)-c)*mix;
+        if(c!==pixels[k])touched=true;
+      }
+      if(touched)changed++;
+    }
+    return changed;
+  }
+
   function shadeCenter(pixels,w,h,edit){
     if(w!==h||pixels.length!==w*h*4||!nativeSuggestion({tool:'contrast',percent:edit.percent},{kind:'rim'}))return 0;
     let changed=0;
@@ -713,6 +871,8 @@
     const timing=kept.some(s=>/时机|时间点|节奏|关键帧|偏移/.test(s));
     const text=[start?'保留起手':null,center?'保留主体':null,light?'保持亮度':null,end?'保留收尾':null,rim?'保留边框':null,colour?'保留原有配色与明暗':null,length?'保持总时长':null,timing?'保持原有时机和节奏':null].filter(Boolean).join('，');
     function conflicts(plan,edit){
+      if(['clarity','tone','relight'].includes(edit?.tool))
+        return light||edit.tool!=='relight'&&(rim||center||end);
       if((light||colour||end)&&['pulse','tail','accent','burst','quench'].includes(edit?.tool))return true;
       if(start&&['accent','burst'].includes(edit?.tool)||edit?.tool==='contrast'&&(light||colour||center))return true;
       if(edit?.tool==='rim'&&(rim||colour||light)||edit?.tool==='speed'&&length||timing&&['key','shift','speed'].includes(edit?.tool))return true;
@@ -828,6 +988,7 @@
     const {message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights,previousHighlights,capability}=report;
     const dual=compareMethods(message)&&names.length===1;
     const holds=reviewHolds(message,last.constraints);
+    if(capability?.kind==='drawing')return drawingBrief(report);
     if(directEffect(report))return effectBrief(report,holds);
     const pose=poseOptions(report);
     if(pose)return poseBrief(report,pose);
@@ -972,7 +1133,8 @@
       }
     }
     const pose=poseOptions(report);
-    const direct=directEffect(report)||!!pose;
+    const drawing=report.capability?.kind==='drawing'&&surface==='image'&&!!drawingIntent(report.message);
+    const direct=directEffect(report)||!!pose||drawing;
     const axes=ratingAxes[surface];
     if(direct&&Array.isArray(works)&&works.length===1&&works[0]&&typeof works[0]==='object'&&works[0].ratings==null)
       works[0].ratings=[];
@@ -1001,7 +1163,7 @@
         w.next='这条改法会触碰保留项，已暂缓。'+holds.text+'。';
         w.canEdit=false;
       }
-      const observed=direct&&!w.ratings.length&&/#(?:1[0-2]|[1-9])(?!\d)/.test(issue)&&!!check&&
+      const observed=drawing&&issue.length>=5&&!!check||direct&&!w.ratings.length&&/#(?:1[0-2]|[1-9])(?!\d)/.test(issue)&&!!check&&
         !/#(?:0|1[3-9]|[2-9]\d|\d{3})/.test(issue);
       const canEdit=w.canEdit===true&&w.next.length<=130&&(observed||w.ratings.some(row=>row[0]!==null))&&
         !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(w.next);
@@ -1040,7 +1202,8 @@
       else if(!issue)lines.push(work.ratings.slice().sort((a,b)=>(a[0]??6)-(b[0]??6)).slice(0,2).map(r=>clip(r[1],70)).join('。'));
       lines.push((retry?'换个方向　':'优化空间　')+clip(work.next,130));
       if(edit)lines.push('可直接调整　'+edit.label+'。回复“按建议改”才执行。');
-      if(suggestions[i].invalidEdit&&report.capability)lines.push('建议与可执行参数未能核对一致，暂不执行。');
+      if(drawing&&!edit)lines.push(report.capability.local?'没有确认要调整的范围，原图未动。':'没有确认安全的改法，原图未动。');
+      else if(suggestions[i].invalidEdit&&report.capability)lines.push('建议与可执行参数未能核对一致，暂不执行。');
       if(check)lines.push('验收时看　'+check);
       if(suggestions[i].holds)lines.push('保留项　'+suggestions[i].holds);
       if(works.length===1&&report.dual&&!retry&&suggestions[i].canEdit){
@@ -1164,5 +1327,5 @@
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, delegatesCopy, compareMethods, imageProfile, shadeRim, shadeCenter, effectObservation, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, delegatesCopy, compareMethods, imageProfile, drawingIntent, drawingCapability, editDrawing, shadeRim, shadeCenter, effectObservation, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });

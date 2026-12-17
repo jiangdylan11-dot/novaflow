@@ -641,3 +641,55 @@ test('delegated animation review scopes tools to the selected track and grounds 
     read(message.replace('更有劲','更有劲，指定峰值130%')),read('这段动画背光太亮，保持原亮度，你自己想办法优化。','backlight',50,glow)])
     assert.ok(!invalid?.edit);
 });
+
+test('drawing copy only accepts bounded delegated corrections and stops on conflicting feedback',()=>{
+  const [first,second]=["这张参考图里的红色蒸汽火车看起来有点灰，车身金属质感不够，保留原有红金配色和轮廓，你自己想办法优化。","这版火车的红金配色和车身质感很好，只把左边车头正面那颗圆形红灯提亮一点，其他地方别动。"];
+  const img={naturalWidth:222,naturalHeight:270};
+  const cap=message=>reader.drawingCapability(img,message);
+  assert.equal(cap(first).local,false);
+  assert.equal(cap(second).local,true);
+  for(const message of [first+'亮度不变。',second+'不要修改。',first+'先给建议。',second+'先别上传。',
+    '这版只要评分，帮我把左边提亮。','这张参考图发灰，帮我换色。',first+'把背景去掉。','这版帮我把左边提亮30%。']){
+    assert.equal(cap(message),null,message);
+  }
+  assert.equal(reader.drawingCapability({naturalHeight:12,naturalWidth:12},first),null);
+  const call=(message,next,edit,constraints=[])=>reader.readRating(JSON.stringify({works:[{
+    canEdit:true,diagnosis:'左边灯面偏灰，反光太暗',check:'灯面更亮，周围轮廓不变',next,edit
+  }]}),{surface:'image',names:['道具'],capability:cap(message),message,last:{constraints}}).items[0].edit;
+  const local={tool:'relight',x1000:230,y1000:520,radius:6,percent:55};
+  const tone={tool:'clarity',percent:54};
+  assert.equal(call(first,'增强材质层次',tone).mode,'clarity');
+  assert.equal(call(second,'局部提亮左侧灯面',local).x,23);
+  for(const invalid of [{x1000:800},{y1000:-12},{x:190,y:540},{percent:101},{radius:30},{radius:0},{tool:'tone'}])
+    assert.ok(!call(second,'局部提亮左侧灯面',{...local,...invalid}));
+  assert.ok(!call(second,'增强材质层次',tone));
+  assert.ok(!call(second,'局部提亮左侧灯面',local,['保持亮度']));
+  assert.ok(!call(first,'直接换色',tone));
+});
+
+test('drawing copy keeps contour, alpha, edge samples and pixels outside the local light',()=>{
+  const w=100,h=128,data=new Uint8ClampedArray(w*h*4);
+  for(let p=0;p<w*h;p++)data.set([p%w+105,80,29,p%7?255:p%5*53],4*p);
+  const original=data.slice();
+  assert.ok(reader.editDrawing(data,w,h,{mode:'clarity',percent:55})>0);
+  const approved=data.slice();
+  assert.ok(reader.editDrawing(data,w,h,{mode:'relight',x:25,y:50,radius:9,percent:60})>0);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=(y*w+x)*4;
+    assert.equal(data[i+3],original[i+3]);
+    if(original[i+3]<245)assert.deepEqual(data.slice(i,i+4),original.slice(i,i+4));
+    if((x+.5-25)**2+(y+.5-64)**2>=81)assert.deepEqual(data.slice(i,i+4),approved.slice(i,i+4));
+  }
+});
+
+test('drawing copy requires an actual boundary for a round detail and tightens a loose estimate',()=>{
+  const data=new Uint8ClampedArray(100*120*4);
+  for(let i=0;i<data.length;i+=4)data.set([122,120,90,255],i);
+  const spot={mode:'relight',round:true,x:21.4,y:50,radius:12,percent:60};
+  assert.equal(reader.editDrawing(data,100,120,spot),0);
+  for(let y=0;y<120;y++)for(let x=0;x<100;x++)
+    if((x+.5-24)**2+(y+.5-60)**2<64)data.set([155,10,10,255],(y*100+x)*4);
+  assert.ok(reader.editDrawing(data,100,120,spot)>0);
+  assert.ok(data[(60*100+24)*4]>155);
+  for(let i=0;i<data.length;i+=4)if(data[i]>=122&&data[i]<155)assert.equal(data[i],122);
+});
