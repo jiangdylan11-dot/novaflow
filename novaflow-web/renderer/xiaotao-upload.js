@@ -181,7 +181,7 @@
   function videoRequestKind(message){
     const raw=latestRequest(message),text=positiveTaskText(raw);
     if(effectsPanelRequest(raw))return '';
-    const forbids=/(?:不要|不用|不需要|不必|无需|别|先不|暂不)(?:再|实际|立即|直接|马上|自动|开始|继续|重新|帮我|给我|\s)*(?:生成|出片|制作)/.test(raw);
+    const forbids=/(?:不要|不用|不需要|不必|无需|(?<!分)别|先不|暂不)(?:再|实际|立即|直接|马上|自动|开始|继续|重新|帮我|给我|\s)*(?:生成|出片|制作)/.test(raw);
     const promptWords=/提示词/.test(text);
     if(forbids)return promptWords||VIDEO_OUTPUT.test(raw)?'prompt':'';
     if(promptWords&&!VIDEO_GO.test(text))return /视频|首尾帧|多参|图生|文生|动画/.test(text)?'prompt':'';
@@ -198,7 +198,7 @@
   // A complaint that the result never came ("怎么没有生成视频") is a request to produce it now.
   function missedResultRequest(message){
     const text=latestRequest(message);
-    return /(?:怎么|为什么|为啥|咋|怎么还|还)(?:还)?(?:是)?(?:没|没有|不)(?:有)?(?:开始|帮我|给我|直接)?(?:生成|出片|出图|出来|出结果|结果|动静|反应|制作|提交|做)/.test(text)&&!/(?:不要|不用|别|先不|暂不)(?:再)?(?:生成|制作|提交)/.test(text);
+    return /(?:怎么|为什么|为啥|咋|怎么还|还)(?:还)?(?:是)?(?:没|没有|不)(?:有)?(?:开始|帮我|给我|直接)?(?:生成|出片|出图|出来|出结果|结果|动静|反应|制作|提交|做)/.test(text)&&!/(?:不要|不用|(?<!分)别|先不|暂不)(?:再)?(?:生成|制作|提交)/.test(text);
   }
   // Words that carry no request of their own: a greeting, thanks, a bare "好的".
   function smallTalk(message){
@@ -223,15 +223,15 @@
     const kinds = Array.from(files || []).map(file => file.kind),positive=positiveTaskText(text),previousSurface=previous?.surface || previous?.kind;
     // 图生视频 holds one picture: two pictures ending on the second are 首尾帧, more go to 多参.
     const imageCount=kinds.filter(kind=>kind==='image').length;
-    let discussion = question(text) || /怎么|如何|为什么|是什么|能不能|可不可以|能否|是否|多少(?:积分|钱|分|秒|时间)|要多久|哪(?:个|些|种|条)(?:模型|模式|线路)|什么(?:模式|模型|意思|情况|原因|时候)|(?:只|仅).{0,8}(?:分析|看看|提示词|方案|讨论|解释)|(?:不要|不用|别|先不|暂不).{0,8}(?:生成|执行|制作|修改)/.test(text);
+    let discussion = question(text) || /怎么|如何|为什么|是什么|能不能|可不可以|能否|是否|多少(?:积分|钱|分|秒|时间)|要多久|哪(?:个|些|种|条)(?:模型|模式|线路)|什么(?:模式|模型|意思|情况|原因|时候)|(?:只|仅).{0,8}(?:分析|看看|提示词|方案|讨论|解释)|(?:不要|不用|(?<!分)别|先不|暂不).{0,8}(?:生成|执行|制作|修改)/.test(text);
     const promptEdit=/(?:提示词.{0,6}(?:优化|修改|调整|改|写入|填入)|(?:优化|修改|调整|写入|填入).{0,6}提示词)/.test(text);
     // A ban on rendering leaves explicitly requested editor settings in scope.
     const settings=/(?:设置|调节|调整|修改|改成|设成|设为).{0,8}(?:宽度|高度|分辨率|时长|帧率|尺寸)|(?:宽度|高度|分辨率|时长|帧率|尺寸).{0,5}(?:设成|设为|改为|调到|改成)/.test(positive);
-    if(settings&&/(?:不要|不用|别|先不|暂不)(?:再|直接|自动)?生成/.test(text)&&!question(text)&&
-        !/怎么|如何|为什么|能不能|可不可以|能否|是否|(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|别|先不|暂不).{0,6}(?:执行|修改|操作|调整|设置)/.test(text))discussion=false;
+    if(settings&&/(?:不要|不用|(?<!分)别|先不|暂不)(?:再|直接|自动)?生成/.test(text)&&!question(text)&&
+        !/怎么|如何|为什么|能不能|可不可以|能否|是否|(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|(?<!分)别|先不|暂不).{0,6}(?:执行|修改|操作|调整|设置)/.test(text))discussion=false;
     const editing=new RegExp(VIDEO_EDIT_WORDS+'|音量|淡入|淡出|循环\\s*\\d+\\s*次|导出|时间轴|帧编辑','i').test(positiveTaskText(text));
-    if(editing&&!question(text)&&!/(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|别|先不|暂不).{0,6}(?:执行|制作|修改|处理)/.test(text))discussion=false;
-    if(promptEdit && !question(text) && !/怎么|如何|为什么|能不能|可不可以|能否|是否|(?:不要|不用|别|先不|暂不).{0,6}(?:优化|修改|写入|填入)|(?:只|仅).{0,6}(?:分析|讨论|解释)/.test(text))discussion=false;
+    if(editing&&!question(text)&&!/(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|(?<!分)别|先不|暂不).{0,6}(?:执行|制作|修改|处理)/.test(text))discussion=false;
+    if(promptEdit && !question(text) && !/怎么|如何|为什么|能不能|可不可以|能否|是否|(?:不要|不用|(?<!分)别|先不|暂不).{0,6}(?:优化|修改|写入|填入)|(?:只|仅).{0,6}(?:分析|讨论|解释)/.test(text))discussion=false;
     // "怎么没有生成视频" asks for the missing result, not for an explanation.
     const missedResult=missedResultRequest(text);
     if(missedResult)discussion=false;
@@ -250,7 +250,7 @@
     const pictureWork=previousSurface==='video'||!previous&&page?.surface==='video'?'video':'image';
     let surface = imageEdit && !/视频|片段/.test(positive) ? 'image' : DRAW_PICTURE.test(positive)&&!VIDEO_OUTPUT.test(positive)&&!audio ? 'image' : audio&&!/视频|动画|动效|动态|首尾帧|多参/.test(positive)?'audio':video ? 'video' : audio ? 'audio'
       : /生图|出图|做图|画图|绘图|静态图|海报|插画|(?:画|做|生成|制作|设计).{0,8}(?:图片|一张图|张图)/.test(positive) ? 'image' : kinds.includes('image') && /换|改|加|做|生成|制作|设计|变成/.test(positive) ? pictureWork : 'chat';
-    if(imageEdit&&!video&&!audio&&/调用|请|帮我|换|改|抠图|去背|拆图|放大|扩图|裁切|导出/.test(positive)&&!question(text)&&!/怎么|如何|为什么|能否|是否|(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|别|先不|暂不|不)执行/.test(text))discussion=false;
+    if(imageEdit&&!video&&!audio&&/调用|请|帮我|换|改|抠图|去背|拆图|放大|扩图|裁切|导出/.test(positive)&&!question(text)&&!/怎么|如何|为什么|能否|是否|(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|(?<!分)别|先不|暂不|不)执行/.test(text))discussion=false;
     if(animationAuthoring)surface='animation';
     if (discussion) surface = 'chat';
     // Work on another part of the app is never a change to the task that just finished.

@@ -230,7 +230,7 @@
   function forbidsGeneration(message){
     // Reserving submission for oneself still allows preparing the editor.
     if(/(?:我自己|我来|由我|我手动|我最后|我再点|自己点|手动点击)(?:自己|来|手动|再|点|点击|负责|最后|确认后|\s)*(?:生成|出图|出片|提交|渲染)/.test(message))return true;
-    return /(?:不要|不用|不需要|不必|无需|不能|别|先不|暂不|暂时不|还不|先别)(?:再|实际|立即|直接|马上|自动|开始|继续|重新|帮我|给我|为我|\s)*(?:生成|生图|出图|出片|提交|渲染)|\b(?:do not|don't|never)\s+(?:generate|render)\b/i.test(message);}
+    return /(?:不要|不用|不需要|不必|无需|不能|(?<!分)别|先不|暂不|暂时不|还不|先别)(?:再|实际|立即|直接|马上|自动|开始|继续|重新|帮我|给我|为我|\s)*(?:生成|生图|出图|出片|提交|渲染)|\b(?:do not|don't|never)\s+(?:generate|render)\b/i.test(message);}
   function discussionOnly(message){
     const clauses=String(message||'').split(/[，,。；;！？!?\n]+/);
     const restricted=clause=>/(?:只|仅)(?:做|需要|进行|要|给我|提供|\s)*(?:讨论|方案|建议|分析)|(?:不要|不用|别|先不|暂不)(?:再|实际|立即|直接|自动|开始|继续|重新|帮我|\s)*(?:执行|修改|处理)/.test(clause);
@@ -538,10 +538,11 @@
     const body=renderMessageMarkdown(doc, message.content);
     bubble.append(label, body);
     if(message.role==='assistant'&&message.workLog?.steps?.length){
-      const {steps,goal,kept,paused}=message.workLog;
+      const {steps,goal,kept,paused,remaining}=message.workLog;
       const details=el('details','nf-xiaotao-work-log');
       details.append(el('summary','',paused?'任务记录 · 尚未完成':'任务记录 · '+steps.length+' 项'));
       if(goal)details.append(el('p','','目标　'+goal));
+      if(remaining?.length)details.append(el('p','','待交付　'+remaining.join('、')));
       if(kept?.length)details.append(el('p','','保留　'+kept.join('；')));
       const list=el('ol','');
       for(const step of steps)list.append(el('li','',step));
@@ -1688,6 +1689,48 @@
         !/剪辑|导出|混音|合成|轨道|时间轴|导入|保存|下载|提示词|方案|讨论|建议|分析|画一|生成视频|做视频/.test(text);
       return {dropped,target:exclusive?target:null};
     }
+    // A bounded inventory for explicit, separate files. It can block a stale
+    // plan, never create a generation. Leave edits and open-ended briefs to Skills.
+    function deliveryList(goal){
+      const [brief,...updates]=goal.split(jobChange);
+      if(updates.some(t=>/不要|别做|不做|取消|改为|只做|先不|改成|换成|加上|增加|另做|还要|秒/.test(t)))return null;
+      if(/提示词|方案|建议|讨论|如果|能否|是否|[?？]|导出|下载|保存|合成|剪辑|时间轴|混音|拼接|轨道|导入|压缩|转码|参考图|原图|选中|上一张|文生视频/.test(goal))return null;
+      const marker=/(?:分开|分别|独立|单独)(?:制作|交付|生成|做|提供)|交付清单|交付(?:([二两三四234])个)?文件/.exec(brief);
+      if(!marker)return null;
+      const list=brief.slice(marker.index+marker[0].length);
+      const count=marker[1]||/^\s*([二两三四234])(?:个|份|项)/.exec(list)?.[1];
+      const items=[];
+      for(const part of list.replace(/^[^：:\n]*[：:]/,'').split(/[、，,；;。\n]+|以及|和(?=\s*(?:一[个段张条]|\d+\s*秒|音效|配乐|音乐|视频))/)){
+        const clause=part.trim().replace(/^(?:\d+[.、)）]|[-•])\s*/,'');
+        if(!clause)continue;
+        if(/(?:不要|取消|先不|不做|不生成|别做|无需|不用|不需要|不含|不加|去掉|备选|或是|或者)/.test(clause))return null;
+        const video=/视频|短片/.test(clause);
+        const names=soundKinds.filter(item=>item.noun.test(clause));
+        if(names.length>1||video&&names.length||/(?:[两二三四五六七八九十]|[2-9]|\d{2,})(?:张|条|段|份|个|版)/.test(clause))return null;
+        const type=video?{kind:'generate_video',label:'视频'}:names[0]||
+          (/主视觉|海报|图标|插画|立绘|宣传图|封面图|背景图|静帧|主图/.test(clause)?{kind:'image_generate',label:'成图'}:null);
+        if(!type||items.some(row=>row.kind===type.kind))return null;
+        const row={kind:type.kind,label:type.label};
+        if(video&&/(?:用|把|基于|由|让)(?:刚画的|这张|该|上面的|刚生成的|前面这张)?(?:成图|图|主视觉|海报|插画|立绘|主图)|图生视频/.test(clause))row.requires='image_generate';
+        const times=Array.from(clause.matchAll(/(\d+(?:\.\d+)?)\s*(?:秒|s\b)/gi));
+        if(times.length===1&&!/至|到|约|~|～|-|以上|以内/.test(clause)&&row.kind!=='image_generate'){
+          const seconds=Number(times[0][1]),music=row.kind==='generate_music';
+          if(Number.isInteger(seconds)&&seconds>=(music?8:1)&&seconds<=(music?300:30))row.seconds=seconds;
+        }
+        items.push(row);
+      }
+      const declared=({二:2,两:2,三:3,四:4})[count]||Number(count);
+      if(items.length<2||declared&&declared!==items.length||items.some(r=>r.requires&&!items.some(i=>i.kind===r.requires)))return null;
+      return items;
+    }
+    const remainingFiles=(items,done)=>items.filter(row=>!done.has(row.kind));
+    const onlySounds=items=>items?.length>0&&items.every(row=>soundKinds.some(item=>item.kind===row.kind));
+    function pendingFiles(job){
+      const list=!job.prepareOnly&&!job.unconfirmed&&deliveryList(job.goal);
+      if(!list)return '';
+      const left=remainingFiles(list,new Set(job.completed));
+      return left.length?'待交付 · '+left.map(row=>row.label).join('、'):'';
+    }
     async function jobCommand(message){
       const list=/^(?:查看|显示|列出)?(?:我的)?(?:暂停的任务|任务列表|未完成的任务|已保存的任务)[。？?！!]*$/.test(message);
       const command=/^(保存|继续|恢复|接着做|放弃|删除|查看)(?:第)?(?:任务|暂停的任务)\s*(\d+)?(?:[，,：:]\s*(.+?))?[。！!]*$/.exec(message);
@@ -1698,7 +1741,8 @@
         const change=soundChange(message);
         const answer=paused.question&&message.length<=140&&
           !/[?？]|取消|不要|不做|先别|暂停|等等|别做|不了|算了|建议|方向|方案|提示词|推荐|分析|怎么|如何|打开|生成|制作|改图|画个|重新|另外|新建|导出|下载|保存|上传|查看|任务|价格|收费|模型/.test(message)&&
-          (paused.question.kind==='generate_music'&&/钢琴|弦乐|管弦|轻盈|人声|纯音乐|合成器|吉他|爵士|摇滚|古风|节奏|舒缓|轻快|电子乐|鼓点|BPM/i.test(message)||
+          (paused.question.kind==='generate_video'&&paused.madeImages?.length>1&&/^(?:那就|请)?(?:用|选|就用|选用)?第\s*(?:\d+|[一二三四五六七八九十])\s*张[吧。！!\s]*$/.test(message)||
+           paused.question.kind==='generate_music'&&/钢琴|弦乐|管弦|轻盈|人声|纯音乐|合成器|吉他|爵士|摇滚|古风|节奏|舒缓|轻快|电子乐|鼓点|BPM/i.test(message)||
            /^(\d+(\.\d+)?)\s*(秒|s|bpm)[吧。！!\s]*$/i.test(message)&&/时长|多长|几秒|多少秒|BPM|速度/i.test(paused.question.text));
         const switchAudio=change.target&&(paused.question||paused.goal.includes(jobChange));
         const pauseOnly=/^(?:先|暂时)?(?:暂停|等等|先别做|不生成)[吧了。！!]*$/.test(message);
@@ -1720,7 +1764,7 @@
           const label=job.unconfirmed?'结果待确认':job.key?'已存本机':'本次会话';
           return ['任务 '+job.number+'（'+label+(when?' · '+when:'')+'） · '+goal.slice(0,120),
             changes.length?'最新要求 · '+changes.at(-1).slice(0,180):'',
-            job.facts.slice(-300),job.unconfirmed?unknownMedia(job):''].filter(Boolean).join('\n');
+            job.facts.slice(-300),pendingFiles(job),job.unconfirmed?unknownMedia(job):''].filter(Boolean).join('\n');
         };
         const example=jobs.find(j=>!j.unconfirmed);
         const intro=continueSaved&&example?'有几项未完成的任务，请选一项继续。':'';
@@ -1790,7 +1834,7 @@
         return jobReply(message,'已停止安排'+names+'，已完成的文件保留。若要换成其他内容，请说明接下来只做哪一项。','已保留进度，等待继续');
       }
       let images=job.madeImages;
-      const requiresImage=!scope&&images?.length&&!job.completed.includes('generate_video')&&/视频|动效|动画|动起来/.test(job.goal);
+      const requiresImage=!scope&&images?.length&&!job.completed.includes('generate_video')&&/视频|短片|动效|动画|动起来/.test(job.goal);
       const attachment=state.staged[0];
       if(attachment&&(!requiresImage||state.staged.length!==1))return jobReply(message,'这次没有使用附件。恢复原图时请只附上任务中已保存的那一张。');
       if(requiresImage){
@@ -2294,6 +2338,7 @@
       const videoRequest=soundOnly?null:uploadApi()?.videoRequestKind?.(taskGoal);
       const prepareOnly=intent?.prepareOnly===true||forbidsGeneration(taskGoal)||videoRequest==='prompt'||/只优化|只修改提示词/.test(taskGoal)||
           /(?:只|仅)(?:需要|要|帮我|把|将|\s)*(?:设置|设定|调整|修改|改动|调节).{0,20}(?:参数|宽度|高度|时长|尺寸|分辨率|帧率)/.test(taskGoal)&&videoRequest!=='generate';
+      const deliveries=soundOnly||prepareOnly?null:deliveryList(taskGoal);
       const positiveRequest=uploadApi()?.positiveTaskText?.(taskGoal)??taskGoal.replace(/(?:不要|不用|无需|不需要|不生成)[^，。；,;\n]*/g,'');
       const mediaEditIntent=/剪辑|裁切|截取|分割|淡入|淡出|音量|变速|时间轴|帧编辑|倒放|静音|音轨|独奏|片段/.test(positiveRequest)&&!/(?:生成|制作|做)(?:一[段个]|[0-9.]+秒|新的?|这个)?(?:视频|动画)/.test(positiveRequest);
       tools.setUploads?.(lastUploads);
@@ -2352,6 +2397,7 @@
       // to put the music on a timeline or export still needs the planner.
       function endsWithMedia(action,priorKinds){
         if(soundOnly)return soundOnly.kind===action;
+        if(deliveries)return deliveries.every(item=>item.kind===action||priorKinds.has(item.kind));
         const brief=positiveRequest.replace(/^[\s，,。]*(?:然后|接着|之后)/,'');
         if(/导出|保存|下载|另存|裁|剪|配音|加音|合成|合并|合到|混音|混合|拼接|导入|时间轴|轨道|音轨|淡[入出]|音量|对齐|同步|铺到|放到|叠加|加到|加上|配上|插入|嵌入|替换原|再用|再把|再将|压缩|转码|转成/.test(brief))return false;
         if(action!=='generate_music'){
@@ -2384,6 +2430,7 @@
       function missingDelivery(kinds){
         if(prepareOnly)return null;
         if(soundOnly)return kinds.has(soundOnly.kind)?null:soundOnly;
+        if(deliveries)return remainingFiles(deliveries,kinds).find(row=>!row.requires||kinds.has(row.requires));
         if(!kinds.size)return null;
         const clauses=positiveRequest.split(/然后|接着|之后|最后|再(?=生成|做|制作|用|把|画)/);
         if(clauses.length<2)return null;
@@ -2418,13 +2465,15 @@
       // Keep the record local to this conversation. Only application receipts belong here.
       let workConstraints=intent?.checkpoint?intent.constraints||[]:intent?.revision?priorTask?.constraints||[]:[];
       const workLog=(paused,source)=>{
-        const steps=[...new Set(receipts.filter(row=>row.action!=='skipped'&&['completed','applied','opened','activated'].includes(row.phase))
+        const earlier=intent?.checkpoint&&intent.facts?[intent.facts.replace(/\s+/g,' ').slice(-500)]:[];
+        const steps=[...new Set(earlier.concat(receipts.filter(row=>row.action!=='skipped'&&['completed','applied','opened','activated'].includes(row.phase))
           .map(row=>row.action==='set_control'&&row.control?row.control+' · '+row.value:summarizeRow(row))
-          .filter(Boolean).map(text=>String(text).replace(/\s+/g,' ').slice(0,280)))].slice(-12);
+          .filter(Boolean).map(text=>String(text).replace(/\s+/g,' ').slice(0,280))))].slice(-12);
         if(!steps.length||(!paused&&steps.length<2&&!source))return {};
         const goal=String(intent?.goal||message).split('\n按桃子给出')[0].slice(0,200);
         const kept=source?.constraints||workConstraints;
-        return {workLog:{goal,steps,kept:kept.slice(-6),paused}};
+        const remaining=deliveries?remainingFiles(deliveries,completedKinds()).map(r=>r.label):[];
+        return {workLog:{goal,steps,kept:kept.slice(-6),paused,...(remaining.length?{remaining}:{})}};
       };
       // Only a planner interruption is safe to resume here. A tool may have dispatched
       // without returning its receipt, so never offer a blind retry for a tool failure.
@@ -2472,7 +2521,16 @@
       const savedMediaKind=op=>op.action==='media'&&['generate_music','generate_sfx','generate_video'].includes(op.operation?.action)?op.operation.action:null;
       async function dispatchTool(op,options){
         const kind=savedMediaKind(op);
-        if(!slot||!kind)return tools.execute(op,options);
+        if(!kind)return tools.execute(op,options);
+        const checkFile=result=>{
+          if(result?.phase!=='completed'||!result.results?.some(r=>r.action===kind&&r.resources?.some(file=>file?.id||file?.name)))
+            fail('没有收到生成文件，请在工具中查看提交状态。');
+          return result;
+        };
+        if(!slot){
+          const result=await tools.execute(op,options);
+          return deliveries?checkFile(result):result;
+        }
         if(!currentJob(intent)||!selectionStillCurrent()||retired||root.localStorage.getItem(slot.key)!==slot.raw)
           fail('任务进度已变化，没有提交新的生成。');
         const previous=slot.raw||slot.previous;
@@ -2489,8 +2547,7 @@
           }
           throw error;
         }
-        const confirmed=result?.phase==='completed'&&result.results?.some(r=>r.action===kind&&r.resources?.some(file=>file.id||file.name));
-        if(!confirmed)fail('没有收到生成文件，请在工具中查看提交状态。');
+        checkFile(result);
         if(root.localStorage.getItem(slot.key)===marked)root.localStorage.removeItem(slot.key);
         return result;
       }
@@ -2721,7 +2778,7 @@
         // Offer a single local result by reference. Use an explicit user selection or the planner’s resource ID.
         // Original bytes stay local until the existing image-to-video placement step.
         const resumedImage=!soundOnly&&madeImages?.length===1?madeImages[0]:null;
-        const mayUseImage=!intent?.checkpoint&&state.provider==='api'&&priorTask?.surface==='image'&&priorTask.status==='completed'&&
+        const mayUseImage=!intent?.checkpoint&&!deliveries?.some(row=>row.requires==='image_generate')&&state.provider==='api'&&priorTask?.surface==='image'&&priorTask.status==='completed'&&
           !turnBroughtFiles&&!intent?.revision&&!lastUploads.length&&!/文生视频|纯文字|首尾帧|多参|重新开始|新建|不要原来|(?:不要|不用|别)(?:再)?(?:用|参考|沿用)?(?:这张|刚才|原图|上一张|它)/.test(message);
         const explicitSource=mayUseImage&&/视频|动效|动画|动起来/.test(positiveRequest)&&
           /第\s*(?:\d+|[一二三四五六七八九十])\s*张|(?:刚才|刚生成|刚画|上次|选中).{0,6}(?:图|结果|那张)|这张|上一张|(?:让|把|用|给|拿)它(?:做|变|动|加|来|转)/.test(positiveRequest);
@@ -2744,13 +2801,14 @@
         // locally before asking the selected model for the remaining work.
         if(intent?.checkpoint&&!prepareOnly&&tools.navigationSnapshot&&selectionStillCurrent()){
           const done=intent.completed;
-          const surface=soundOnly?'audio':madeImages?.length===1&&!done.includes('generate_video')&&/视频|动效|动画|动起来/.test(positiveRequest)?'video':
+          const audioList=deliveries&&onlySounds(remainingFiles(deliveries,new Set(done)));
+          const surface=soundOnly||audioList?'audio':madeImages?.length===1&&!done.includes('generate_video')&&/视频|动效|动画|动起来/.test(positiveRequest)?'video':
             done.includes('generate_video')&&!done.some(k=>k==='generate_music'||k==='generate_sfx')&&
             /配乐|音乐|音效|BGM/i.test(positiveRequest)&&!/剪辑|裁切|导出|时间轴|骨骼|粒子|蒙皮/.test(positiveRequest)?'audio':'';
           const current=surface&&tools.capture();
-          const standaloneMusic=surface==='audio'&&(soundOnly||endsWithMedia('generate_music',new Set(done)));
+          const standaloneAudio=surface==='audio'&&(soundOnly||audioList||endsWithMedia('generate_music',new Set(done)));
           if(surface&&(!current.media?.active||current.media.sub!==surface)&&
-             (current.animation?.active||standaloneMusic&&!current.artEditor?.editingTool&&!current.artEditor?.busy&&!current.art?.running)){
+             (current.animation?.active||standaloneAudio&&!current.artEditor?.editingTool&&!current.artEditor?.busy&&!current.art?.running)){
             awaitingPlan=true;
             if(current.pending?.state==='running')fail('当前任务仍在执行，暂未切换版块。');
             const op={action:'open',surface};
@@ -2811,10 +2869,11 @@
         if(intent?.surface==='video'&&!intent.discussion&&saidSize&&await setVideoSize(videoSizeFor(saidSize[1],saidSize[2],true))){
           const now=root.NovaFlowAiSequenceGeneration.capture().h3;sizeNote='视频分辨率已按用户说的设为 '+now.width+'×'+now.height+'，不用再设置宽和高，直接做剩下的事。';
         }
-        if(intent?.surface==='video'&&!intent.discussion&&Number.isFinite(intent.seconds)&&(Number.isFinite(reading?.seconds)||/\d\s*(?:秒|s\b)/i.test(positiveRequest))){
-          try{if(videoPage()?.mode==='minimax_h3_local'&&Number(videoPage().h3?.seconds)!==intent.seconds){root.NovaFlowAiSequenceGeneration.setRequest({seconds:intent.seconds});
-            for(let i=0;i<40&&Number(videoPage()?.h3?.seconds)!==intent.seconds;i++)await new Promise(done=>root.setTimeout(done,50));}
-            if(Number(videoPage()?.h3?.seconds)===intent.seconds)sizeNote+=(sizeNote?'\n':'')+'视频时长已按用户说的设为 '+intent.seconds+' 秒，不用再设置时长。';
+        const videoSeconds=deliveries?deliveries.find(row=>row.kind==='generate_video')?.seconds:intent?.seconds;
+        if(intent?.surface==='video'&&!intent.discussion&&Number.isFinite(videoSeconds)&&(Number.isFinite(reading?.seconds)||/\d\s*(?:秒|s\b)/i.test(positiveRequest))){
+          try{if(videoPage()?.mode==='minimax_h3_local'&&Number(videoPage().h3?.seconds)!==videoSeconds){root.NovaFlowAiSequenceGeneration.setRequest({seconds:videoSeconds});
+            for(let i=0;i<40&&Number(videoPage()?.h3?.seconds)!==videoSeconds;i++)await new Promise(done=>root.setTimeout(done,50));}
+            if(Number(videoPage()?.h3?.seconds)===videoSeconds)sizeNote+=(sizeNote?'\n':'')+'视频时长已按用户说的设为 '+videoSeconds+' 秒，不用再设置时长。';
           }catch{}
         }
         // Pictures the app has already put in place this turn are settled: the planner is told where each one went,
@@ -2839,7 +2898,7 @@
         let spoken='',stuck=false,busyWaits=0,pricingRetried=false,planningLimit=10,mixHandoffBudget=false,exportScopeRetries=0,mixRemovalRetries=0,artActionRetries=0,invalidPlanRetries=0,invalidPlanIssue='',providerRetried=false;const finishedOps=new Set(),opKey=(op,ctx)=>op.action==='assign_upload'?'assign_upload|'+(ctx?.controls?.find(c=>c.id===op.controlId)?.label||op.controlId)+'|'+(op.uploadIds||[op.uploadId]).join(','):op.action==='media'&&op.operation?.action==='optimize_video_prompt'?'optimize_video_prompt':JSON.stringify(op);
         const enhancementNames={split:'一键拆图',uiSplitCoarse:'界面拆分',uiSplitFine:'对象拆分',generativeSplit:'智能抠图',imageOutpaint:'无限扩图',imageUpscale:'高清放大',objectTransfer:'万物迁移',imageAngleAdjust:'角度调整',poseReference:'姿势参考'};
         const namedEnhancements=Object.keys(enhancementNames).filter(name=>positiveRequest.includes(enhancementNames[name]));
-        let recovery=null,replanned=false,duplicateCorrection=null;
+        let recovery=null,replanned=false,duplicateCorrection=null,orderCorrection=null;
         const refreshControl=op=>{
           if(!foartOperationSession||replanned||!op.controlId||!['set_control','activate_control','assign_upload'].includes(op.action))
             fail('当前控件已失效，未执行这一步。已完成的操作已保留。');
@@ -2907,7 +2966,12 @@
           // A prompt written through the online optimizer ends the run here; the pending operation settles in finally.
           // stuck: the planner kept repeating a step that changes nothing. The turn closes on what was done, in plain words, never as an error.
           const generatedKinds=completedKinds(),missing=missingDelivery(generatedKinds);
-          const finishNow=stuck||receipts.some(r=>r?.plannerPrompt===true&&(!missing||r.phase!=='completed'));
+          const remaining=deliveries?remainingFiles(deliveries,generatedKinds):[];
+          const allDelivered=deliveries&&!remaining.length&&receipts.some(row=>row.phase==='completed');
+          // Multiple fresh candidates are a user choice, not permission for
+          // the planner to pick a frame. Ask locally, preserving the receipts.
+          const chooseFrame=madeImages?.length>1&&remaining.some(row=>row.requires==='image_generate');
+          const finishNow=chooseFrame||stuck||allDelivered||receipts.some(r=>r?.plannerPrompt===true&&(!missing||r.phase!=='completed'));
           const terminalFacts=receipts.filter(r=>r.phase==='completed'||r.action==='image_optimize'&&r.phase==='applied');
           // Uploads and reading the pictures can outlast a 60 s price: take a fresh one before the turn starts.
           const price=currentPricingPolicy();if(!finishNow&&!foartOperationSession&&state.provider==='api'&&(!price||price.expiresAt-Date.now()<8000))await refreshPricingPolicy();
@@ -2927,13 +2991,17 @@
             (explicitSource||resumedImage)&&!linkedWork&&!sizeNamed&&!mediaEditIntent&&!promptOnly&&
             !videoSlotOccupied()&&!generatedKinds.has('generate_video')&&!discussionOnly(taskGoal)&&
             !/切换|设置|调整参数|帧率|分辨率|宽度|高度|时间轴|多参|首尾帧/.test(positiveRequest);
-          const soundtrackOnly=focusedMedia&&!soundOnly&&
+          const audioList=focusedMedia&&onlySounds(remaining)&&['video','audio'].includes(snapshot.media.sub);
+          const soundtrackOnly=focusedMedia&&!soundOnly&&!audioList&&
             (round===0&&intent?.checkpoint||receipts.at(-1)?.results?.some(v=>v.action==='generate_video'&&v.resources?.length))&&
             generatedKinds.has('generate_video')&&!generatedKinds.has('generate_music')&&
             ['audio','video'].includes(snapshot.media.sub)&&
             /配乐|音乐|BGM/i.test(positiveRequest)&&endsWithMedia('generate_music',generatedKinds);
           const {seconds,bpm,loop}=snapshot.media?.audioSettings?.music||{};
-          const wireContext=finishNow?null:soundOnly&&!prepareOnly&&snapshot.media?.active&&!snapshot.pending?foartWireContext({
+          const wireContext=finishNow?null:audioList?foartWireContext({
+            schema:snapshot.schema,controls:[],mediaActions:remaining.map(row=>row.kind),resumeAfter:'audio_list',
+            media:{active:true,sub:snapshot.media.sub}
+          }):soundOnly&&!prepareOnly&&snapshot.media?.active&&!snapshot.pending?foartWireContext({
             schema:snapshot.schema,controls:[],mediaActions:[soundOnly.kind],resumeAfter:'scope_change',
             media:{active:true,sub:snapshot.media.sub}
           }):animateOnly?foartWireContext({
@@ -2943,13 +3011,14 @@
             schema:snapshot.schema,controls:[],mediaActions:['generate_music'],resumeAfter:'generate_video',
             media:{active:true,sub:snapshot.media.sub,audioSettings:{music:{seconds,bpm,loop}}}
           }):foartWireContext(snapshot,stalePrompt);
-          if(wireContext&&previousWork&&!linkedWork&&!soundtrackOnly)wireContext.previousWork=previousWork;
-          if(wireContext&&(generatedKinds.size||soundOnly)){
+          if(wireContext&&previousWork&&!linkedWork&&!soundtrackOnly&&!audioList)wireContext.previousWork=previousWork;
+          if(wireContext&&(generatedKinds.size||soundOnly||deliveries)){
             const progress={completed:[...generatedKinds]};
             const keep=workConstraints.filter(line=>safeJobText(line,300)).slice(-6);
             if(keep.length)progress.keep=keep;
             if(missing)progress.outstanding=missing.kind;
             if(soundOnly)progress.only=soundOnly.kind;
+            if(deliveries)progress.remaining=remaining;
             // The continuation endpoint limits UTF-8 bytes, not JS string length.
             const fits=()=>{
               const json=JSON.stringify({...wireContext,workProgress:progress});
@@ -2970,13 +3039,13 @@
             if(signal.aborted||operation!==serial||retired)return false;
           }
           awaitingPlan=!finishNow;
-          const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,onProgress:onStatus,session:foartOperationSession,previousContext:foartPreviousContext,receipt:recovery||receipts.at(-1),context:wireContext,signal})
+          const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:chooseFrame?'clarify':'done',reply:chooseFrame?'本次生成了 '+madeImages.length+' 张图。用第几张做视频？':receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,onProgress:onStatus,session:foartOperationSession,previousContext:foartPreviousContext,receipt:recovery||receipts.at(-1),context:wireContext,signal})
               :api()?.foartOperationStart?.({requestId:activeRequest,onProgress:onStatus,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask||intent?.checkpoint?[]:compactFoartHistory(previousHistory),{surface:effectsTurn?'effects':intent?.surface,message:taskGoal}),promptLanguage:'en',foartContext:wireContext,signal})
           const waitingSince=Date.now(),waitingFor=activeRequest;
           let waitTimer,response;
           const reportPlanWait=()=>{
             if(signal.aborted||retired||!selectionStillCurrent()||waitingFor!==activeRequest||!awaitingPlan)return;
-            const progress=receipts.length?summarize(receipts.slice(-1)).split('\n')[0].slice(0,80):
+            const progress=remaining.length?'已交付 '+(deliveries.length-remaining.length)+'/'+deliveries.length+'，还差'+remaining.map(row=>row.label).join('、')+'。':receipts.length?summarize(receipts.slice(-1)).split('\n')[0].slice(0,80):
               intent?.checkpoint?'正在继续任务 '+intent.number+'。':'';
             state.status=progress+'等待所选模型安排下一步 · 已等 '+Math.floor((Date.now()-waitingSince)/1000)+' 秒';
             notify();
@@ -3016,7 +3085,7 @@
           let plan=contract.validateFoartPlan(data.toolPlan,snapshot);
           awaitingPlan=false;
           if(recovery){
-            if(recovery!==duplicateCorrection&&plan.operations.some(op=>recovery.controlId?op.controlId===recovery.controlId:op.action===recovery.action))fail('没有找到可替代的入口，这一步未执行。');
+            if(recovery!==orderCorrection&&recovery!==duplicateCorrection&&plan.operations.some(op=>recovery.controlId?op.controlId===recovery.controlId:op.action===recovery.action))fail('没有找到可替代的入口，这一步未执行。');
             recovery=null;
           }
           // What the brain said when it set to work is kept: a finished generation closes the turn without asking it again,
@@ -3027,7 +3096,7 @@
           // "帮我生成…视频" writes the prompt AND submits; a brain that stops at the prompt step would leave the user waiting.
           // A video asked for by its content ("猴子落下后…，1秒") or by "怎么没有生成视频" is a generation too.
           const videoWanted=!effectsTurn&&!prepareOnly&&(videoRequest==='generate'||uploadApi()?.missedResultRequest?.(message)===true&&(intent?.surface==='video'||priorTask?.surface==='video')
-            ||intent?.surface==='video'&&!intent.discussion&&!promptOnly&&!mediaEditIntent&&(intent.go||intent.revision||intent.fromPage||reading?.kind==='make'));
+            ||intent?.surface==='video'&&!intent.discussion&&!promptOnly&&!mediaEditIntent&&(intent.go||intent.revision||intent.fromPage||reading?.kind==='make'))&&!deliveries;
           // A sentence saying it will submit, with nothing submitted, leaves the user waiting; "如果你…我会…" is an offer and stays.
           const promisesWork=plan.status!=='act'&&String(plan.reply||'').split(/[。！？!?\n]/).some(s=>!/如果|需要的话|要不要|是否|吗/.test(s)&&/(?:我(?:会|将|这就|马上|现在就?)|马上|这就|立即|立刻|现在就)[^，,]{0,8}(?:提交|生成|制作|执行)/.test(s));
           // "怎么没有生成视频" with no video made yet asks for it now.
@@ -3057,6 +3126,35 @@
           if(audioRevision&&!importedMix&&plan.operations.some(op=>op.action==='media'&&op.operation.action==='remove'&&(op.operation.target==='audio'||snapshot.media?.video?.tracks?.some(track=>track.clips?.some(clip=>clip.id===op.operation.clipId&&clip.kind==='audio'))))){
             if(++mixRemovalRetries>2)fail('新混音尚未准备并导入，原有声音片段已保留，未执行提前移除');
             continue;
+          }
+          if(deliveries&&plan.status==='act'){
+            const generation=plan.operations.find(o=>savedMediaKind(o)||o.action==='image_generate'||o.action==='effect_generate');
+            if(generation){
+              const kind=savedMediaKind(generation)||generation.action;
+              const item=deliveries.find(row=>row.kind===kind);
+              const blocked=item?.requires&&!generatedKinds.has(item.requires);
+              if(item?.requires&&!blocked&&!madeImages?.length){
+                awaitingPlan=true;
+                fail('未能核实本次成图，已保留进度，未提交视频。');
+              }
+              if(!item||blocked){
+                if(orderCorrection||!foartOperationSession){
+                  awaitingPlan=true;
+                  fail(blocked?'本次成图还没准备好，未提交视频。':'计划包含清单外的生成任务，未提交。');
+                }
+                orderCorrection={action:generation.action,phase:'not_executed',message:blocked?
+                  '还没有本次成图，未提交视频。先完成清单中的 image_generate，再用实际成图制作视频。':
+                  '没有提交清单外的生成。请按用户列出的文件重新安排。'};
+                recovery=orderCorrection;
+                showProgress(blocked?'视频需要本次成图，正在先安排绘图。':'正在按交付清单调整计划。');
+                continue planning;
+              }
+              // Multiple durations in one message belong to different files.
+              if(item.seconds&&generation.operation.seconds!==item.seconds){
+                const corrected={...generation,operation:{...generation.operation,seconds:item.seconds}};
+                plan={...plan,operations:plan.operations.map(o=>o===generation?corrected:o)};
+              }
+            }
           }
           // Reject a stale plan as a unit, before opening controls, rewriting
           // prompts, claiming a dispatch slot or submitting a paid operation.
@@ -3141,7 +3239,7 @@
               const brief=intent?.revision&&priorTask?.baseRequest?priorTask.baseRequest+'；'+positiveRequest:positiveRequest;
               plan={...plan,status:'act',reply:spoken||'',operations:[{action:'media',operation:{action:'generate_video',target:'video',prompt:brief.slice(0,1500),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{})}}]};}
           }
-          const incomplete=missing&&plan.status!=='act';
+          const incomplete=missing&&plan.status!=='act'&&(!deliveries||generatedKinds.size>0);
           const needsAnswer=incomplete&&(plan.status==='clarify'||endsWithQuestion(plan.reply));
           if(incomplete){
             stuck=true;
@@ -3159,7 +3257,7 @@
             const meaningfulRows=receipts.filter(r=>r.action==='set_control'||r.action==='draw'||r.action==='pose_select'||r.action==='use_result'||r.message&&!/已操作原生控件；/.test(r.message)&&!['open','activate_control','assign_upload'].includes(r.action));
             const auditRows=artifactRows.length?artifactRows:meaningfulRows.length?[...new Map(meaningfulRows.map(row=>[row.action+'|'+row.control+'|'+String(row.value),row])).values()]:receipts;
             const receiptText=summarize(auditRows).split('\n').filter(text=>text&&!/已操作原生控件；/.test(text)).filter((text,index,all)=>all.indexOf(text)===index).slice(-8).join('\n');
-            const said=finishNow?spoken:plan.reply;
+            const said=allDelivered?'':finishNow&&!chooseFrame?spoken:plan.reply;
             const knownNames=new Set(receipts.flatMap(r=>[r.name,r.fileName,...(r.outputs||[]).map(v=>v.name),...(r.resources||[]).map(v=>v.name),...(r.results||[]).flatMap(v=>[v.name,v.fileName,...(v.resources||[]).map(w=>w.name)])]).filter(Boolean));
             const mentioned=said.match(/[^\s，。；：:（）()“”"<>]+\.(?:png|jpe?g|webp|mp4|webm|wav|mp3|psd)/gi)||[];
             const mediaModes=receipts.flatMap(r=>(r.results||[]).map(v=>v.mode).filter(Boolean));
@@ -3167,7 +3265,8 @@
             const claimsOutput=/生成(?:好了|完成|成功)|(?:已经|已)(?:生成|制作完成|完成制作|导出)|制作(?:好了|完成|成功)|导出(?:好了|完成|成功)/.test(said);
             const contextNames=new Set([...knownNames,...(snapshot.uploads||[]).map(v=>v.name),...(snapshot.media?.videoResources||[]).map(v=>v.name),...(snapshot.media?.audioResources||[]).map(v=>v.name),...(snapshot.media?.generation?.h3References||[]).map(v=>v.name||v.fileName),...(snapshot.media?.generation?.referenceSlots||[]).map(v=>v.name)]);
             const replyMatches=!mentioned.some(name=>!(claimsOutput?knownNames:contextNames).has(name))&&(!claimsOutput||hasOutput)&&(!/首尾帧/.test(said)||!mediaModes.length||mediaModes.every(mode=>mode==='first_last'))&&!(receipts.some(r=>r.outputs?.some(o=>o.downloadInitiated))&&/已保存|导出完成|已导出/.test(said));
-            const content=((receipts.length?(replyMatches&&said&&said!==receiptText?said+'\n\n':'')+receiptText:plan.reply).trim()||actual)+(incomplete?'\n\n'+missing.label+'还没有生成结果。进度已保留，'+(needsAnswer?'可以补充要求后继续。':'说“继续”就能接着做。'):stuck?'\n\n后面的步骤这次没做完。工具连续返回相同的操作，我停下了，避免重复执行。说“继续”就能从当前进度接着做。':'');
+            const recap=allDelivered&&intent?.checkpoint&&intent.facts?'此前完成的步骤\n'+intent.facts+'\n\n':'';
+            const content=recap+((receipts.length?(replyMatches&&said&&said!==receiptText?said+'\n\n':'')+receiptText:plan.reply).trim()||actual)+(incomplete?'\n\n'+(remaining.length?remaining.map(row=>row.label).join('、'):missing.label)+'还没有生成结果。进度已保留，'+(needsAnswer?'可以补充要求后继续。':'说“继续”就能接着做。'):stuck?'\n\n后面的步骤这次没做完。工具连续返回相同的操作，我停下了，避免重复执行。说“继续”就能从当前进度接着做。':'');
             if(done&&slot&&!consumeProgress(slot))fail('进度已变化，请查看任务列表。');
             const quota=billingReceipt(billing);
             const downloads=receipts.flatMap(r=>(r.outputs||[]).map(output=>output.downloadId).filter(Boolean));
@@ -3202,7 +3301,7 @@
               adoptionEvidence.set(state.activeTask,{work,turn:state.history.slice(-2)});
             }catch{/* A missing memory source cannot undo a confirmed result. */}
             pendingIntent=stuck?checkpoint(receiptText):!done&&(plan.status==='clarify'||endsWithQuestion(plan.reply))?{...(intent&&intent.surface!=='chat'?intent:{surface:'foart',mode:''}),foart:true,message:requestMessage}:null;
-            if(needsAnswer)pendingIntent.question={kind:missing.kind,text:plan.reply.slice(0,300)};
+            if(needsAnswer)pendingIntent.question={kind:chooseFrame?'generate_video':missing.kind,text:plan.reply.slice(0,300)};
             if(stuck&&intent?.persistProgress){
               await updateSavedProgress(pendingIntent);
               if(operation!==serial||retired)return false;
@@ -4038,7 +4137,7 @@
       if(resume)return resumeJob(pendingIntent,message);
       // A status check consumes neither the saved goal nor another model request.
       if(pausedTask&&recordMessage&&/^(?:桃子[，, ]*)?(?:现在|目前|刚才)?(?:进度(?:怎么样|如何|到哪了)?|做到哪(?:一步|里|儿)?了|完成了哪些(?:步骤)?|做完了吗|还差哪(?:一步|些步骤))[？?！!。\s]*$/.test(message)){
-        const content=['任务暂停中。',pendingIntent.facts,'说“继续”就能从这里接着做。'].filter(Boolean).join('\n');
+        const content=['任务暂停中。',pendingIntent.facts,pendingFiles(pendingIntent),'说“继续”就能从这里接着做。'].filter(Boolean).join('\n');
         pushUser(message);state.messages.push({role:'assistant',content});
         state.history=[...state.history,{role:'user',content:message},{role:'assistant',content}].slice(-12);
         state.error='';state.status='已保留进度，等待继续';notify();return true;
@@ -4686,7 +4785,8 @@
         const earlier=new Set(Array.from(rt.state.results||[],item=>item?.id));
         checkStopped();await rt.run();
         if(rt.state.error)throw Error('UI 提示词已写入，但生成没有完成：'+rt.state.error);
-        const fresh=Array.from(rt.state.results||[]).filter(item=>item&&!earlier.has(item.id)).reverse();
+        const fresh=Array.from(rt.state.results||[]).filter(item=>item?.id&&!earlier.has(item.id)).reverse();
+        if(!fresh.length)throw Error('没有收到新的界面成图，请先查看生成状态。');
         return {action:op.action,phase:'completed',plannerPrompt:true,surface:'ui',provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||(rt.state.provider==='gpt'?'GPT Image 2.5':'Qwen'),outputs:fresh.map((item,index)=>({id:item.id,name:item.name||item.fileName||'UI成图'+(index+1)})),message:'已写入 UI 提示词并完成生成。'};
       }
       if(!info||info.surface!=='drawing')throw Error('请先打开美工页面，再优化提示词');
@@ -4732,8 +4832,9 @@
       checkStopped();await rt.run();
       if(rt.state.error)throw Error('提示词已写入，但生成没有完成：'+rt.state.error);
       // Every picture of this run is reported, with the drawing model that made it, not only the selected one.
-      const fresh=Array.from(rt.state.results||[]).filter(item=>item&&!earlier.has(item.id)),made=rt.selectedResult?.();
-      const outputs=(fresh.length?fresh.reverse():made?[made]:[]).map((item,index)=>({id:item.id,name:item.name||item.fileName||'成图'+(index+1)}));
+      const fresh=Array.from(rt.state.results||[]).filter(item=>item?.id&&!earlier.has(item.id));
+      if(!fresh.length)throw Error('没有收到新的成图，未使用之前的选中结果。请先查看生成状态。');
+      const outputs=fresh.reverse().map((item,index)=>({id:item.id,name:item.name||item.fileName||'成图'+(index+1)}));
       const drawn=Array.from(rt.references?.()||[]).filter(Boolean),subject=drawn.find(ref=>ref.drawingRole==='subject');
       if(subject&&drawn.some(ref=>ref.drawingRole==='style'))currentSubject={...subject};
       return {action:op.action,phase:'completed',plannerPrompt:true,provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||(rt.state.provider==='gpt'?'GPT Image 2.5':'Qwen'),prompt:String(rt.state.prompt||''),outputs,message:'已写入提示词并完成生成，请在美工页面查看结果。'};

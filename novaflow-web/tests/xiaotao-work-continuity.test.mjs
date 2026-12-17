@@ -415,6 +415,124 @@ const artUrl='data:image/png;base64,YQ==';
 const iconStep={action:'image_generate',generationMode:'txt2img',useResult:false,prompt:'绿色技能图标'};
 const spinStep={action:'media',operation:{action:'generate_video',target:'video',prompt:'光弧缓慢转动',resourceId:'fresh',seconds:3}};
 const bundleGoal='先画一个绿色技能图标，然后用这张图生成3秒旋转视频，最后生成一段轻柔钢琴配乐';
+const launchBrief='给春节活动做一套登录素材，分开交付四个文件：一张青绿色技能图标、用这张图做的3秒旋转视频、一段30秒轻盈弦乐配乐、一个2秒光弧掠过音效。';
+function traceMedia(p){
+  const calls=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
+  tools.execute=async(op,opts)=>{
+    const result=await execute(op,opts);
+    const actual=result.results?.[0];
+    if(actual?.action?.startsWith('generate_')){
+      calls.push([actual.action,op.operation.seconds]);
+      const name=({generate_music:'theme.wav',generate_sfx:'arc.wav',generate_video:'clip.mp4'})[actual.action];
+      actual.resources=[{id:actual.action,name,seconds:op.operation.seconds}];
+    }
+    return result;
+  };
+  return calls;
+}
+test('a file list binds each duration separately and can finish independent files in either order',async()=>{
+  const {p,placed}=await imagePipeline({jobs:[iconStep,videoJob,{...arcSound,operation:{...arcSound.operation,seconds:10}},soundtrack]});
+  const calls=traceMedia(p);
+  const done=await p.say(launchBrief);
+  assert.equal(done.error,'');
+  assert.deepEqual(placed,['coin.png']);
+  assert.deepEqual(calls,[['generate_video',3],['generate_sfx',2],['generate_music',30]]);
+  assert.equal(p.starts.length+p.resumes.length,4);
+  const inventory=p.starts[0].foartContext.workProgress.remaining;
+  assert.equal(inventory[1].requires,'image_generate');
+  assert.deepEqual(Array.from(inventory,row=>row.kind),['image_generate','generate_video','generate_music','generate_sfx']);
+  assert.deepEqual(Array.from(p.resumes.at(-1).context.workProgress.remaining,row=>row.kind),['generate_music']);
+  assert.match(done.reply,/coin.png.*clip.mp4.*arc.wav.*theme.wav/s);
+});
+test('a file list catches early completion and reload delivers only outstanding files with a complete record',async()=>{
+  const {p}=await imagePipeline({jobs:[iconStep,spinStep]});
+  const store=taskStorage();p.root.localStorage=store;traceMedia(p);
+  const first=await p.say(launchBrief);
+  assert.match(first.status,/等待继续/);
+  assert.match(first.reply,/配乐、音效还没有生成结果/);
+  assert.deepEqual(Array.from(p.c.state.messages.at(-1).workLog.remaining),['配乐','音效']);
+  assert.match((await p.say('现在做到哪一步了？')).reply,/待交付 · 配乐、音效/);
+  await p.say('保存任务');
+  const next=await probe({page:'audio',plans:[soundtrack,arcSound]});next.root.localStorage=store;
+  assert.match((await next.say('任务列表')).reply,/待交付 · 配乐、音效/);
+  const calls=traceMedia(next);
+  const done=await next.say('继续上次的任务');
+  assert.deepEqual(calls,[['generate_music',30],['generate_sfx',2]]);
+  assert.match(done.reply,/coin.png.*clip.mp4.*theme.wav.*arc.wav/s);
+  assert.equal(next.resumes.length,1);
+  assert.equal(Object.keys(store).filter(key=>key.startsWith('foart.xiaotao.saved-task.')).length,0);
+  for(const [view,actions] of [[next.starts[0].foartContext,['generate_music','generate_sfx']],[next.resumes[0].context,['generate_sfx']]]){
+    assert.deepEqual(xiaotaoSkillsFor(view,launchBrief),['foart-audio']);
+    const items=xiaotaoSkillResponseFormat(view,launchBrief).schema.properties.operations.items.anyOf;
+    const media=items.find(op=>op.properties.action.const==='media');
+    assert.deepEqual(media.properties.operation.anyOf.map(op=>op.properties.action.const),actions);
+  }
+});
+test('a file list rejects a video before its source even if the planner omitted the image ID',async()=>{
+  const {p,placed}=await imagePipeline({jobs:[videoJob,iconStep,videoJob,soundtrack,arcSound]});
+  const calls=traceMedia(p);
+  const done=await p.say(launchBrief);
+  assert.equal(done.error,'');
+  assert.equal(p.resumes[0].receipt.phase,'not_executed');
+  assert.match(p.resumes[0].receipt.message,/image_generate/);
+  assert.deepEqual(placed,['coin.png']);
+  assert.deepEqual(calls,[['generate_video',3],['generate_music',30],['generate_sfx',2]]);
+});
+test('a file list waits for a local frame choice without an extra plan or a new drawing',async()=>{
+  const {p,placed}=await imagePipeline({outputs:2,jobs:[iconStep,videoJob]});
+  const first=await p.say('分开交付两个文件：一张技能图标、用这张图做的3秒旋转视频。');
+  assert.match(first.reply,/用第几张做视频/);
+  assert.equal(p.resumes.length,0);
+  assert.deepEqual(placed,[]);
+  const next=await p.say('用第二张');
+  assert.equal(next.error,'');
+  assert.equal(p.starts[1].foartContext.previousWork.id,'fresh');
+  assert.deepEqual(placed,['coin.png']);
+  assert.deepEqual(next.ops.filter(op=>op!=='open'),['generate_video']);
+  assert.equal(p.starts.length,2);
+  assert.equal(p.resumes.length,0);
+});
+test('no new drawing cannot turn the prior selection into a delivery or a paid video reference',async()=>{
+  const {p,placed,rt}=await imagePipeline({jobs:[iconStep,videoJob]});
+  rt.state.results=[{id:'old',name:'old.png',imageUrl:artUrl}];
+  rt.selectedResult=()=>rt.state.results[0];
+  rt.run=async()=>{};
+  const first=await p.say(launchBrief);
+  assert.equal(first.ok,false);
+  assert.match(first.error,/没有收到新的成图/);
+  assert.deepEqual(placed,[]);
+  assert.equal(p.resumes.length,0);
+  assert.doesNotMatch(first.reply,/old.png/);
+});
+test('an empty media receipt in a file list cannot complete or auto-retry a dispatch',async()=>{
+  const p=await probe({page:'audio',plans:[soundtrack,arcSound]});
+  const tools=p.root.NovaFlowFoartTools,run=tools.execute;
+  tools.execute=async(op,opts)=>{
+    const result=await run(op,opts);
+    if(result.results?.length)result.results[0].resources=[];
+    return result;
+  };
+  const done=await p.say('分别生成30秒弦乐配乐、2秒光弧音效');
+  assert.equal(done.ok,false);
+  assert.match(done.error,/没有收到生成文件/);
+  assert.deepEqual(done.ops,['generate_music']);
+  assert.doesNotMatch(done.status,/等待继续|已完成/);
+});
+test('separate generation is distinct from an explicit instruction to hold submission',async()=>{
+  const p=await probe({page:'audio',plans:[arcSound,soundtrack]});
+  const calls=traceMedia(p);
+  await p.say('分别生成30秒弦乐配乐和2秒光弧音效');
+  assert.deepEqual(calls,[['generate_sfx',2],['generate_music',30]]);
+  const hold=await probe({page:'audio',plans:[soundtrack]});
+  assert.deepEqual((await hold.say('先别生成30秒弦乐配乐和2秒光弧音效')).ops,[]);
+});
+test('a complex edit or embedded music is not reduced to a list of standalone generations',async()=>{
+  await Promise.all(['做一个带轻盈配乐的3秒光弧视频','分别生成30秒配乐、2秒音效，合成后导出','分开交付两个文件：3秒视频、3秒视频'].map(async goal=>{
+    const p=await probe({page:'video',plans:[]});
+    await p.say(goal);
+    assert.equal(p.starts[0]?.foartContext?.workProgress?.remaining,undefined);
+  }));
+});
 test('three deliveries take three planning rounds and later video feedback uses only the video',async()=>{
   const calls=[],captured=[];
   const {p,placed}=await imagePipeline({jobs:[iconStep,spinStep,soundtrack],chatHandler:async payload=>{
