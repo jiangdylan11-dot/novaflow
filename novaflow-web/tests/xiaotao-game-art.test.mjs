@@ -325,3 +325,56 @@ test('the feedback library selects applicable contrasts without leaking the exam
   assert.match(gameArtDirection('两张技能图标的金框风格不统一'),/同组外框对照/);
   assert.doesNotMatch(gameArtDirection('手机桌面图标的金框'),/同组外框对照/);
 });
+
+test('commercial project criteria, proof at intended size and objective alpha loss support feedback',()=>{
+  const last={surface:'image',request:'老虎机高奖图标，切角外透明，实际显示48px',style:'金属亮面'};
+  const text=reader.buildRatingQuestion({message:'评分',names:['钱袋'],last});
+  assert.match(text,/低奖/);
+  assert.match(text,/金属亮面/);
+  const proof=reader.iconProofSettings({baseRequest:last.request},'给这张评分');
+  assert.equal(proof.size,48);
+  assert.equal(proof.grid,true);
+  const data={ratings:Array(4).fill([3,'主体可辨']),next:'恢复切角透明',canEdit:true};
+  const reply=reader.ratingReply(JSON.stringify({works:[data,data]}),{surface:'image',last,names:['当前版','改前版'],versions:true,comparison:{current:{tones:[{clear:0},{clear:100}]}}});
+  assert.match(reply,/100% → 0%/);
+  assert.match(reader.alternativePlan('重做光效。',['压暗边缘','重做光效']),/换模型再试/);
+  assert.equal(reader.alternativePlan('清除亮边',['细化轮廓','压暗边缘']),'');
+});
+test('conflicting claims about motion cannot authorize a revision or invent an overall score',()=>{
+  const ratings=[[4,'首帧已成形，无法确认起手速度'],[3,'轮廓朝向稳定'],[3,'收尾较长'],[4,'橙黄连续']];
+  const parsed=reader.readRating(JSON.stringify({works:[{ratings,next:'重做起手',canEdit:true}]}),
+    {surface:'video',names:['斩击'],axisChanges:[true],videoSamples:12});
+  assert.equal(parsed.items[0].canEdit,false);
+  assert.equal(parsed.items[0].score,null);
+  assert.match(parsed.reply,/亮部主轴有偏转/);
+  assert.match(parsed.reply,/证据有冲突/);
+});
+test('local sound evidence measures periodic accents and tonal contour but does not invent a pulse for a sustained tone',async()=>{
+  const root={setTimeout,clearTimeout};
+  vm.runInNewContext(source('xiaotao-media-agent'),root);
+  const rate=16000,pcm=new Float32Array(rate*5);
+  const buffer={sampleRate:rate,numberOfChannels:1,length:pcm.length,getChannelData:()=>pcm};
+  const resource={buffer,kind:'music',name:'track.wav'};
+  const media=root.NovaFlowMediaAgent;
+  for(let i=0;i<pcm.length;i++)pcm[i]=.4*Math.sin(2*Math.PI*i*(i<rate*2.5?220:440)/rate);
+  const held=await media.audioReport(resource,()=>true,{brief:'120 BPM'});
+  assert.match(held,/偏高约 12 个半音/);
+  assert.match(held,/证据不足/);
+  pcm.fill(0);
+  for(let j=0;j<10;j++)for(let i=0;i<640;i++)pcm[j*rate/2+3200+i]=.7*Math.sin(i/2)*Math.exp(-i/200);
+  let timing;
+  const beats=await media.audioReport(resource,()=>true,{brief:'90 BPM',onTiming:v=>timing=v});
+  assert.match(beats,/120 次\/分/);
+  assert.match(beats,/90 BPM/);
+  assert.equal(timing.first,.2);
+  assert.match(media.syncAdvice(timing,{from:.3,to:.4,peak:4}),/早约 0.10 秒/);
+  assert.match(media.syncAdvice(timing,{from:null,to:null,peak:4}),/未判断同步/);
+});
+test('the local cut tool rejects a missing corner, an open border, and large connected transparent areas without partial writes',()=>{
+  const size=96,full=new Uint8ClampedArray(size*size*4).fill(255);
+  for(const source of [full,full.map(()=>0),full.map((v,i)=>i===3?0:v)]){
+    const next=full.slice();
+    assert.equal(reader.cornerAlpha(source,next,size),null);
+    assert.deepEqual(next,full);
+  }
+});

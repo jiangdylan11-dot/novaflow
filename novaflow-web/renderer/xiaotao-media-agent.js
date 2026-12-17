@@ -392,7 +392,73 @@
     return {name:'当前特效候选 '+(view.selectedCandidate+1)+' 的结果层',current,unchanged:current,
       open:()=>({width,height,count:frames.length,frame:i=>frames[i]})};
   }
-  async function sheet(scene,video,wait,valid,{timeline,measureHighlights}){
+  // Extra local probes between the labelled frames share the same seek.
+  // Measure changes in screen pixels, not joint velocity or hit events.
+  // Principal axis of a distinct bright region, in source-pixel geometry.
+  // An axis has no direction; compare modulo 180 degrees.
+  function lightAxis(pixels,ratio){
+    let n=0,x=0,y=0,xx=0,yy=0,xy=0;
+    for(let i=0;i<pixels.length;i+=4){
+      if(54*pixels[i]+183*pixels[i+1]+19*pixels[i+2]<160*256)continue;
+      const u=((i>>2)%48)*ratio,v=Math.floor(i/192);
+      n++;x+=u;y+=v;xx+=u*u;yy+=v*v;xy+=u*v;
+    }
+    if(n<42||n>1000)return null;
+    xx-=x*x/n;yy-=y*y/n;xy-=x*y/n;
+    if(Math.hypot(xx-yy,2*xy)<.28*(xx+yy))return null;
+    return Math.round(Math.atan2(2*xy,xx-yy)*90/Math.PI+180)%180;
+  }
+  function axisChange(rows){
+    const first=rows[0];
+    if(first.axis==null)return '';
+    let max=0,at=0;
+    for(let i=1;i<rows.length;i++){
+      if(rows[i].axis==null)break;
+      const d=((rows[i].axis-first.axis+270)%180)-90;
+      if(Math.abs(d)>Math.abs(max)){max=d;at=i;}
+    }
+    if(at<2||Math.abs(max)<16)return '';
+    const to=rows[at].time;
+    return '首个取样已有明显亮部，'+(to!=null?'到约 '+to+' 秒':'后续取样')+
+      '亮部主轴相对开头偏转约 '+Math.abs(max)+'°，提示轮廓朝向可能变化，也可能来自局部明暗变化。';
+  }
+  function motionSampler(ratio){
+    const canvas=root.document.createElement('canvas');
+    canvas.width=canvas.height=48;
+    const g=canvas.getContext('2d',{willReadFrequently:true});
+    if(!g?.getImageData)return null;
+    const rows=[];
+    let first,prev;
+    const difference=(a,b)=>{
+      let sum=0;
+      for(let i=0;i<a.length;i+=4)sum+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);
+      return +(sum*100/(255*3*48*48)).toFixed(2);
+    };
+    return {
+      add(image,time){
+        g.fillStyle='#16181c';g.fillRect(0,0,48,48);g.drawImage(image,0,0,48,48);
+        const frame=g.getImageData(0,0,48,48).data;
+        if(frame.length!==48*48*4)throw Error();
+        first??=frame;
+        rows.push({time:time==null?null:+time.toFixed(3),axis:lightAxis(frame,ratio),delta:prev?difference(frame,prev):0});
+        prev=frame;
+      },
+      report(){
+        if(rows.length<2)return null;
+        const peak=rows.reduce((p,q)=>q.delta>p.delta?q:p);
+        const i=Math.max(1,rows.indexOf(peak));
+        return {axis:axisChange(rows),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
+          end:difference(first,prev),tail:rows.at(-1).delta};
+      }
+    };
+  }
+  function motionText(m){
+    if(!m||m.count<2)return '';
+    const when=m.from!=null&&m.to!=null?'约 '+m.from+'–'+m.to+' 秒，':'';
+    return (m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
+      '，末段 '+m.tail+'%，首尾 '+m.end+'%。变化可能来自动作、镜头或闪光，不能单独证明打击点或循环质量。';
+  }
+  async function sheet(scene,video,wait,valid,{timeline,measureHighlights,dense}){
       const duration=video?.duration;
       const width=scene?.width||video?.videoWidth,height=scene?.height||video?.videoHeight;
       if(!width||!height||scene&&scene.count<2)return "";
@@ -406,15 +472,26 @@
       const g=canvas.getContext('2d'),times=[];
       g.fillStyle='#16181c';g.fillRect(0,0,canvas.width,canvas.height);
       g.font='14px monospace';g.fillStyle='#ffffff';
-      for(let index=0;index<count;index++){
+      let motion;
+      if(timeline&&dense)try{motion=motionSampler(width/height);}catch{}
+      const step=motion?(scene?Math.max(1,Math.min(3,Math.floor((scene.count-1)/11))):2):1;
+      let lastFrame=-1;
+      for(let n=0;n<=(count-1)*step;n++){
+        const index=n/step;
         // loadeddata already exposes the opening frame. Avoid a no-op seek
         // and stay just inside the playable range at the other end.
         const frame=scene?Math.round(index*(scene.count-1)/(count-1)):null;
         const time=scene?scene.time?.(frame):timeline?(duration-Math.min(0.001,duration/100))*index/(count-1):duration*[0.1,0.5,0.9][index];
         if(!scene&&time>0)await wait('seeked',()=>{video.currentTime=time;});
         if(!valid()||!scene&&video.readyState<2)return '';
+        const image=scene?scene.frame(frame):video;
+        if(motion&&(!scene||lastFrame!==frame)){
+          try{motion.add(image,time);}catch{motion=null;}
+          lastFrame=frame;
+        }
+        if(n%step)continue;
         const x=index%columns*(w+2),y=Math.floor(index/columns)*(h+label);
-        g.drawImage(scene?scene.frame(frame):video,x,y,w,h);
+        g.drawImage(image,x,y,w,h);
         if(timeline){
           times.push(scene&&!scene.time?null:Number(time.toFixed(2)));
           g.fillText('#'+(index+1)+(time==null?'  frame '+(frame+1):'  ~'+time.toFixed(2)+'s'),x+4,y+h+16,Math.max(1,w-8));
@@ -423,15 +500,15 @@
       const highlights=timeline&&measureHighlights?sampleHighlights(g,w,h,columns,label,count):null;
       for(const quality of [0.82,0.68,0.5]){
         const dataUrl=canvas.toDataURL('image/jpeg',quality);
-        if(dataUrl.length<500000)return timeline?{dataUrl,count,times,...(highlights?{highlights}:{})}:dataUrl;
+        if(dataUrl.length<500000)return timeline?{dataUrl,count,times,...(motion?{motion:motion.report()}:{}),...(highlights?{highlights}:{})}:dataUrl;
       }
       return '';
   }
-  async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false,editorSource}={}){
+  async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false,editorSource,dense=false}={}){
     if(editorSource&&current()){
       const scene=editorSource.open();
       if(!scene)return "";
-      try{return await sheet(scene,null,null,current,{timeline:true,measureHighlights});}
+      try{return await sheet(scene,null,null,current,{timeline:true,measureHighlights,dense});}
       finally{scene.dispose?.();}
     }
     const bridge=root.NovaFlowAiSequenceAssetBridge;
@@ -457,7 +534,7 @@
       });
       await wait('loadeddata',()=>{video.src=url;});
       if(!valid()||!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth||!video.videoHeight)return '';
-      const preview=await sheet(null,video,wait,valid,{timeline,measureHighlights});
+      const preview=await sheet(null,video,wait,valid,{timeline,measureHighlights,dense});
       if(!preview||!timeline)return preview;
       // The asset bridge owns the file. A weak reference lets the gallery
       // release large removed media even if the review stays in the chat.
@@ -490,11 +567,116 @@
   }
   // Local engineering checks only. A decoded sample buffer says nothing
   // about the quality of a composition or its match to a game scene.
-  async function audioReport(resource,current){
+  // 20 ms RMS envelope, kept separate from the technical score. Peaks are
+  // possible accents, not a beat grid or proof of a particular instrument.
+  function envelopeSummary(raw,seconds,loop){
+    let peak=0,max=0;
+    const raises=[];
+    for(let i=0;i<raw.length;i++){
+      const a=raw[i]=Math.sqrt(raw[i]);
+      if(a>max){peak=i;max=a;}
+      raises.push(Math.max(0,a-(raw[i-1]||0)));
+    }
+    const step=seconds/raw.length,accents=[];
+    for(let i=0;i<raises.length;i++){
+      if(raises[i]<.18*max||raises[i]<(raises[i-1]||0)||raises[i]<(raises[i+1]||0))continue;
+      if(accents.length&&(i-accents.at(-1))*step<.15){
+        if(raises[accents.at(-1)]<raises[i])accents[accents.length-1]=i;
+      }else accents.push(i);
+    }
+    const gaps=accents.slice(1).map((n,i)=>(n-accents[i])*step).sort((a,b)=>a-b);
+    const median=gaps[Math.floor(gaps.length/2)];
+    const bpm=step<=.03&&gaps.length>=5&&median>=.3&&median<=1&&gaps.filter(g=>Math.abs(g-median)<median*.09).length>=gaps.length*.75?
+      Math.round(60/median):null;
+    const part=(a,b)=>{
+      let sum=0;
+      for(let i=a;i<b;i++)sum+=raw[i]**2;
+      return Math.round(100*Math.sqrt(sum/Math.max(1,b-a))/max);
+    };
+    const third=Math.floor(raw.length/3);
+    const sections=third>2?[part(0,third),part(third,third*2),part(third*2,raw.length)]:null;
+    const first=raw.findIndex(v=>v>=.08*max);
+    const at=n=>+(n*step).toFixed(2);
+    const strongest=accents.reduce((best,i)=>raises[i]>raises[best]?i:best,accents[0]);
+    const hint=loop&&sections&&Math.abs(sections[0]-sections[2])>32?'首尾段强度落差大，建议试听循环处的力度变化。':'';
+    return {seconds,peak:at(peak),first:at(first),bpm,sections,accent:strongest==null?null:at(strongest),hint};
+  }
+  // A sparse pitch trace for tonal passages. Skip silence, ambiguous
+  // windows and changes shorter than the sampling interval. Unsuitable
+  // for identifying instruments, chords or musical emotion.
+  async function tonalContour(channel,rate,max,current){
+    if(rate<8000||channel.length<rate)return '';
+    const stride=Math.max(1,Math.floor(rate/8000)),hz=rate/stride;
+    const span=Math.round(hz*.065),count=Math.min(80,Math.floor(channel.length/rate*6));
+    const samples=new Float32Array(span),notes=[];
+    for(let n=0;n<count;n++){
+      if(n&&n%14===0)await new Promise(done=>root.setTimeout(done,0));
+      if(!current())return '';
+      const start=Math.floor((channel.length-span*stride)*(n+.5)/count);
+      let mean=0,power=0;
+      for(let i=0;i<span;i++){
+        let sum=0;
+        for(let k=0;k<stride;k++)sum+=channel[start+i*stride+k];
+        samples[i]=sum/stride;
+        mean+=samples[i];
+      }
+      for(let i=0;i<span;i++){samples[i]-=mean/span;power+=samples[i]**2;}
+      if(power/span<(max*.08)**2)continue;
+      let previous=-1,rising=false;
+      for(let lag=Math.floor(hz/1100)-1;lag<hz/75;lag++){
+        let dot=0,norm=0;
+        for(let j=lag;j<span;j++){
+          const a=samples[j],b=samples[j-lag];
+          dot+=a*b;norm+=a*a+b*b;
+        }
+        const value=norm?2*dot/norm:0;
+        if(rising&&value<previous&&previous>=.87){
+          notes.push(12*Math.log2(hz/(lag-1)/440)+69);
+          break;
+        }
+        rising=value>previous;
+        previous=value;
+      }
+    }
+    if(notes.length<Math.max(5,count*.4))return '';
+    const ordered=[...notes].sort((a,b)=>a-b);
+    const index=f=>Math.floor((notes.length-1)*f);
+    const spread=Math.round(ordered[index(.9)]-ordered[index(.1)]);
+    const part=Math.max(2,Math.floor(notes.length/3));
+    const median=values=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)];
+    const shift=median(notes.slice(-part))-median(notes.slice(0,part));
+    return '左或单声道 '+notes.length+' 处稳定周期样本，主要音高跨度约 '+spread+' 个半音，后段相对前段'+
+      (Math.abs(shift)<2?'接近':(shift>0?'偏高':'偏低')+'约 '+Math.abs(Math.round(shift))+' 个半音')+'。可能跟随低音或泛音，不能代替旋律判断。';
+  }
+  function musicTiming(stats,brief){
+    const {seconds,peak,first,sections,bpm,hint}=stats;
+    const target=String(brief||'').match(/(\d{2,3})\s*bpm|bpm\s*(\d{2,3})/i);
+    const desired=target&&Number(target[1]||target[2]);
+    const output=['时长 '+seconds.toFixed(2)+' 秒，明显起声约 '+first+' 秒，短时能量峰值约 '+peak+' 秒。'];
+    if(sections)output.push('前、中、后段相对强度 '+sections.join(' / ')+'（以最高短时强度为 100）。');
+    if(bpm)output.push('规律重音约 '+bpm+' 次/分，可能对应倍拍或半拍。'+
+      (desired&&Math.abs(bpm-desired)>4?'与目标 '+desired+' BPM 数值不同，建议先查分拍再决定是否变速。':''));
+    else if(desired)output.push('重音间隔证据不足，不能判断是否达到 '+desired+' BPM。');
+    if(first>.18&&/即时|点击|命中|打击|起手/.test(brief))output.push('如需即时响应，先试听开头是否有多余等待。');
+    if(sections&&/渐强|逐渐增强|后段爆发/.test(brief)&&sections[2]<sections[0])output.push('后段平均强度低于开头，先检查高潮位置是否符合渐强要求。');
+    if(hint)output.push(hint);
+    return output.join('');
+  }
+  function syncAdvice(sound,motion){
+    if(!sound||!motion||motion.from==null||motion.to==null)return '缺少带时间的音画证据，未判断同步。';
+    if(!motion.peak||sound.accent==null)return '缺少明显画面变化或重音，未判断同步。';
+    const d=sound.accent<motion.from?sound.accent-motion.from:sound.accent>motion.to?sound.accent-motion.to:0;
+    return '按两份素材从零秒同时播放估算，画面变化最大区间 '+motion.from+'–'+motion.to+' 秒，声音最强起音约 '+sound.accent+' 秒。'+
+      (Math.abs(d)<=.02?'两者在取样误差范围内接近。':'声音比该区间'+(d>0?'晚':'早')+'约 '+Math.abs(d).toFixed(2)+' 秒。')+
+      '建议在该处试听并确认实际动作落点。未读取剪辑偏移，不能据此判定成片同步。';
+  }
+  async function audioReport(resource,current,{brief='',onTiming}={}){
     const buffer=resource?.buffer;
     const length=buffer?.length,channels=buffer?.numberOfChannels,rate=buffer?.sampleRate;
     if(!Number.isSafeInteger(length)||!Number.isFinite(rate)||rate<=0||length<rate*.02||![1,2].includes(channels))return '';
     const left=buffer.getChannelData(0),right=channels===2?buffer.getChannelData(1):left;
+    const windowSize=Math.max(1,Math.round(rate*.02),Math.ceil(length/120000));
+    const envelope=new Float64Array(Math.ceil(length/windowSize));
     let max=0,power=0,mono=0,dcL=0,dcR=0,runL=0,runR=0,longest=0;
     for(let start=0;start<length;start+=524288){
       if(start)await new Promise(done=>root.setTimeout(done,0));
@@ -505,7 +687,9 @@
         max=Math.max(max,Math.abs(l),Math.abs(r));
         runL=Math.abs(l)>=.999?runL+1:0;runR=Math.abs(r)>=.999?runR+1:0;
         longest=Math.max(longest,runL,runR);
-        power+=(l*l+r*r)*.5;mono+=(l+r)*(l+r)*.25;dcL+=l;dcR+=r;
+        const energy=(l*l+r*r)*.5;
+        envelope[Math.floor(i/windowSize)]+=energy;
+        power+=energy;mono+=(l+r)*(l+r)*.25;dcL+=l;dcR+=r;
       }
     }
     if(!Number.isFinite(power)||!current())return '';
@@ -521,12 +705,17 @@
       [jump>.2?1:jump>.05?3:5,(loop?'循环接缝幅值差 ':'首尾相对静音的最大跳变 ')+(100*jump).toFixed(1)+'%',loop?'检查循环点，尝试在过零处衔接或短交叉淡化':'检查剪切处，尝试极短淡入淡出以避免爆音']
     ];
     if(channels===2)checks.push([loss>12?1:loss>6?3:5,'合成单声道后能量下降 '+loss.toFixed(1)+' dB','检查左右声道相位，避免单声道播放时主体抵消']);
+    const timing=envelopeSummary(envelope,length/rate,loop);
+    const contour=resource.kind==='music'&&!onTiming?await tonalContour(left,rate,max,current):'';
+    if(!current())return '';
+    onTiming?.(timing);
     const total=Math.round(checks.reduce((n,c)=>n+c[0],0)*20/checks.length);
     const worst=checks.reduce((a,b)=>a[0]<=b[0]?a:b);
     return [title+'波形技术分 '+total+' / 100',...checks.map(([level,detail])=>'· '+level+'/5　'+detail),
       worst[0]<5?'优先建议　'+worst[2]+'。':'这些测项未见明显问题，不建议仅为提分改动。',
+      musicTiming(timing,brief)+contour,
       '仅按本地采样作等权风险估计。未试听，旋律、编配、情绪与实际听感不计分。'].join('\n');
   }
 
-  root.NovaFlowMediaAgent={editorRatingSource,audioReport,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
+  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
 })(typeof window!=='undefined'?window:globalThis);

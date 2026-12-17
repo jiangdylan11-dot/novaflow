@@ -2575,3 +2575,108 @@ test('rating follow-up cannot add another tool or dispatch a video replaced duri
     assert.match(blocked.error+blocked.reply,extra?/只确认了当前成片/:/成片或选择已变化/);
   }
 });
+
+test('art direction stays scoped and a cached explanation keeps the right reviewed file',async()=>{
+  const {p,rt,calls}=await twinGallery([],()=>ratedIcons);
+  const {bindings}=bindRevisionTools({p,rt});
+  assert.match((await p.say('记住《灵猴》项目偏好，金框弱高光')).reply,/本页已使用/);
+  await p.say('记住《冰河》项目风格，冷色无描边');
+  await p.say('使用《灵猴》项目偏好');
+  await p.say('给两张分别打分');
+  assert.match(calls[0].message,/金框弱高光/);
+  assert.doesNotMatch(calls[0].message,/冷色无描边/);
+  assert.match((await p.say('刚才为什么扣分？')).reply,/按上次评审记录/);
+  assert.match((await p.say('建议是什么？')).reply,/恢复切角/);
+  assert.equal(calls.length,1);
+  assert.equal(bindings.length,0);
+  const changed=await p.say('按建议改第二张');
+  assert.equal(bindings[0]?.id,'im2',changed.reply+changed.error);
+  await p.say('切换到《冰河》项目偏好');
+  await p.say('给两张分别打分');
+  assert.match(calls[1].message,/冷色无描边/);
+  assert.doesNotMatch(calls[1].message,/金框弱高光/);
+  await p.say('清除《冰河》项目偏好');
+  assert.match((await p.say('查看《冰河》项目偏好')).reply,/没有/);
+});
+test('art direction does not carry over when the native project changes',async()=>{
+  const {p,rt,calls}=await twinGallery([],()=>ratedIcons);
+  let id='project-1';
+  const capture=rt.captureContext;
+  rt.captureContext=()=>({...capture(),projectId:id});
+  await p.say('记住《灵猴》项目偏好，低饱和紫色');
+  await p.say('给两张分别打分');
+  id='project-2';
+  const rejected=await p.say('按建议改第二张');
+  assert.match(rejected.reply,/变化/);
+  await p.say('给两张分别打分');
+  assert.doesNotMatch(calls[1].message,/低饱和紫色/);
+  assert.match((await p.say('查看《灵猴》项目偏好')).reply,/没有/);
+});
+test('art direction rejects a duplicate plan after reassessment without generating again',async()=>{
+  const {p,rt,calls}=await twinGallery([],n=>n===1?ratedIcons:scoreAnswer(['恢复切角外的透明，保留火焰和箭。',3,3,3,3],['旧版。',4,4,4,4]));
+  const {bindings}=bindRevisionTools({p,rt});
+  await p.say('给两张分别打分');
+  await p.say('按建议改第二张');
+  await p.say('这版有改善吗？');
+  assert.match(calls[1].message,/已经尝试过/);
+  const result=await p.say('按建议改');
+  assert.match(result.reply,/已经试过/);
+  assert.equal(bindings.length,1);
+  assert.equal(calls.length,2);
+});
+test('art direction compares the matching video and sfx locally even after music was delivered last',async()=>{
+  const {p}=await imagePipeline({jobs:[iconStep,videoJob,arcSound,soundtrack]});
+  const actions=traceMedia(p);
+  const done=await p.say(launchBrief);
+  assert.equal(done.error,'');
+  const resources=['music','sfx'].map(kind=>({kind,buffer:{},id:'generate_'+kind,name:kind+'.wav'}));
+  p.root.NovaFlowAudioStudio={resources:()=>resources};
+  const reads=[];
+  Object.assign(p.root.NovaFlowMediaAgent,{
+    captureFeedbackPreview:async id=>{reads.push(id);return {motion:{peak:12},sameSource:async()=>true};},
+    audioReport:async(item,current,{onTiming})=>{assert.ok(current());reads.push(item.id);onTiming({peak:.55});},
+    syncAdvice:(timing,motion)=>timing.peak+' '+motion.peak
+  });
+  const compare=await p.say('帮我检查音效和视频是否同步');
+  assert.match(compare.reply,/0.55 12/);
+  assert.deepEqual(reads,['generate_video','generate_sfx']);
+  assert.equal(actions.length,3);
+  assert.match((await p.say('看看音画同步吗')).reply,/指定其中一种/);
+  assert.equal(reads.length,2);
+});
+
+test('art direction restores exterior corner alpha from the correct prior icon as a new local result',async()=>{
+  const {p,rt,calls}=await twinGallery([],()=>ratedIcons);
+  const {bindings}=bindRevisionTools({p,rt});
+  const old=rt.state.results.find(x=>x.id==='im2').imageUrl;
+  await p.say('两张分别打分');
+  await p.say('按建议改第二张');
+  const current=rt.state.results[0].imageUrl;
+  const size=128,source=new Uint8ClampedArray(size*size*4).fill(255);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    if(Math.min(x,size-x-1)+Math.min(y,size-y-1)<10)source[(y*size+x)*4+3]=0;
+  }
+  source[(64*size+64)*4+3]=0;
+  let data,files=0;
+  p.root.Image=class {naturalWidth=size;naturalHeight=size;async decode(){}};
+  p.root.document={createElement:()=>({getContext:()=>({clearRect(){},drawImage(image){
+    data=image.src===old?source.slice():new Uint8ClampedArray(source.length).fill(255);
+  },getImageData:()=>({data}),putImageData:image=>{data=image.data;}}),toDataURL:()=>artUrl})};
+  rt.publishCornerRepair=(id,originalUrl,imageUrl)=>{
+    assert.equal(id,'im3');assert.equal(originalUrl,current);files++;
+    const fresh={id:'patched',name:'local.png',imageUrl};rt.state.results.unshift(fresh);return fresh;
+  };
+  assert.match((await p.say('给凤凰恢复上一版四角透明')).reply,/没有匹配/);
+  assert.match((await p.say('只恢复上一版四角透明')).reply,/选择和上次改稿不同/);
+  assert.equal(files,0);
+  const repaired=await p.say('给第二张恢复上一版四角透明');
+  assert.match(repaired.reply,/已新增/);
+  assert.equal(files,1);
+  assert.equal(data[3],0);
+  assert.equal(data[(64*size+64)*4+3],255);
+  assert.deepEqual(Array.from(p.c.state.activeTask.outputs,row=>row.id),['im1','patched']);
+  assert.equal(rt.state.results.find(x=>x.id==='im3').imageUrl,current);
+  assert.equal(calls.length,1);
+  assert.equal(bindings.length,1);
+  assert.equal(p.starts.length,1);
+});

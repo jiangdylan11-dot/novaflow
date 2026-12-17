@@ -280,7 +280,8 @@
     const description=[message,...(task.constraints||[]),task.baseRequest].join('\n');
     const asset=/图标|按钮|头像|棋子|消除块|道具图|(?:转轴|盘面|高奖|低奖|特殊|slot|wild|scatter)\s*符号|符号(?:图|设计)|\b(?:icons?|symbols?|tiles?)\b/i;
     const board=/盘面|棋盘|一排|并排|连成|一片|相邻|挤在|排在|铺满|放一起|摆一起|转轴上|格子里/;
-    if(!asset.test(description)||!/缩小|小尺寸|看不清|辨识|易读|不够清楚|分不清|可读性|糊成|糊了|看不出|抢眼|太抢|太花|太挤|认不出|挤成|连成|糊在|挤在|太乱/.test(message))return null;
+    const gameReview=wantsRating(message)&&/老虎机|转轴|三消|棋盘|高奖|低奖|消除块|slot|wild|scatter/i.test(description);
+    if(!asset.test(description)||!gameReview&&!/缩小|小尺寸|看不清|辨识|易读|不够清楚|分不清|可读性|糊成|糊了|看不出|抢眼|太抢|太花|太挤|认不出|挤成|连成|糊在|挤在|太乱/.test(message))return null;
     if(/不要模拟|不用模拟|别模拟|只看原图|整[张个套幅](?:的)?(?:盘面|棋盘|界面)|九宫格|全屏截图|图标合集|图标表/.test(description))return null;
     const pixels=/(?:^|[^\d.])(\d{1,5})(?:\s*[x×*]\s*(\d{1,5}))?\s*(?:px|像素)/i;
     const match=message.match(pixels)||description.match(pixels);
@@ -288,7 +289,7 @@
     if(size<16||size>128||match?.[2]&&Number(match[2])!==size)return null;
     // Don't infer a standard target size for generic portraits or buttons.
     if(!match&&!/图标|棋子|消除块|符号|道具图|\b(?:icons?|symbols?|tiles?)\b/i.test(description))return null;
-    return {size,assumed:!match,grid:board.test(message),dark:/深色|黑色背景|暗色/.test(description)};
+    return {size,assumed:!match,grid:board.test(message)||gameReview,dark:/深色|黑色背景|暗色/.test(description)};
   }
 
   // An explicit rating is read-only. Never treat a score as authorization
@@ -302,19 +303,108 @@
     image:['需求符合度','主体辨识','画面层次','细节完成度'],
     video:['需求符合度','动作可读性','节奏与强弱','画面一致性']
   };
+  // Recover the exterior mask, never RGB or holes within the design.
+  // Reject shapes extending beyond a corner, e.g. a circular avatar.
+  function cornerAlpha(old,current,size){
+    if(!Number.isInteger(size)||size<64||size>4096||old?.length!==size*size*4||current?.length!==old.length)return null;
+    const side=Math.floor(size*.22),pending=[],visited=new Uint8Array(side*side*4);
+    let total=0;
+    for(let c=0;c<4;c++){
+      const offset=(x,y)=>((c&1?size-1-x:x)+(c&2?size-1-y:y)*size)*4+3;
+      if(old[offset(0,0)]>25)return null;
+      const stack=[0];
+      while(stack.length){
+        const p=stack.pop(),x=p%side,y=Math.floor(p/side);
+        const key=c*side*side+p;
+        if(visited[key])continue;
+        visited[key]=1;
+        const a=offset(x,y);
+        // Near-opaque compression noise must not join the cutout to the frame.
+        if(old[a]>=224)continue;
+        // A few transparent padding pixels may run around the entire
+        // sprite. Taper just that fringe before it reaches the side,
+        // rejecting cuts that would extend into the body of the icon.
+        if(x===side-1||y===side-1){
+          if(Math.min(x,y)>size*.025)return null;
+          continue;
+        }
+        if(current[a]>old[a])pending.push(a);
+        total++;
+        if(x)stack.push(p-1);
+        if(y)stack.push(p-side);
+        stack.push(p+1,p+side);
+      }
+    }
+    if(!pending.length||total>size*size*.085)return null;
+    let changed=0;
+    for(const a of pending){
+      const x=(a>>2)%size,y=Math.floor((a>>2)/size);
+      const radius=Math.max(Math.min(x,size-1-x),Math.min(y,size-1-y));
+      const amount=Math.min(1,(side-1-radius)/(side*.36));
+      const value=Math.round(current[a]+(old[a]-current[a])*amount);
+      if(value!==current[a]){current[a]=value;changed++;}
+    }
+    return changed||null;
+  }
+  function alternativePlan(plan,attempts=[]){
+    const normalize=s=>String(s||'').replace(/[\p{P}\s]/gu,'');
+    const repeats=attempts.some(prev=>normalize(prev)===normalize(plan));
+    if(!repeats)return '';
+    const next=/透明|切角/.test(plan)?'如果要找回上一版的透明切角，可以说“只恢复上一版四角透明”。':
+      /光效|白闪|闪光|爆发|拖尾|打击/.test(plan)?'下一步可只调整爆发和消散的间隔，保留发光颜色与轮廓。':
+      /边框|金框|描边/.test(plan)?'下一步可只改外框的一个属性，例如明度，保留内侧图案和边框宽度。':
+      '请指出仍不符合的部位，我会缩小修改范围，保留其他部分。';
+    return '这条改法已经试过，先不重复提交。'+next+
+      (attempts.length>=2?'如果同一问题反复出现，也可以换模型再试。当前模型保持不变。':'');
+  }
+
+  function commercialContext(last,focus,names){
+    const brief=[last.request,focus,...names].join(' ');
+    const cues=[];
+    if(/老虎机|转轴|高奖|低奖|slot|wild|scatter/i.test(brief)){
+      cues.push('先区分高奖、低奖和功能符号。高奖看主轮廓与价值焦点，低奖看简洁与陪衬，功能符号看独立识别。不同奖级不按相同华丽度排名。单件看不到其他奖级时不要声称全盘协调。');
+    }
+    if(/三消|棋盘|消除块|棋子|休闲游戏/.test(brief))
+      cues.push('棋子缩小后要能靠外形而非只靠颜色区别；看相邻边缘是否连成噪点，未见邻居不能断言混淆。');
+    if(/活动页|弹窗|界面|登录页|按钮|游戏UI|结算/i.test(brief))
+      cues.push('按玩家读到奖励、条件、下一步操作的顺序看层级和遮挡，没看到交互或实际屏幕时不要推测点击率。');
+    if(last.surface==='video'){
+      if(/打击|斩击|爆炸|特效|命中|技能|粒子/.test(brief))cues.push('区分预警、爆发和消散，找出符号或身体被盖住的可见时段。特效单层只能评自身，不推断合成后遮挡。');
+      if(/角色|待机|循环|动画|动作|Spine/i.test(brief))cues.push('检查姿态重心、支撑点和动作分段。循环看首尾姿态差别，勿把镜头推移当作角色运动。');
+    }
+    return cues.slice(0,2);
+  }
+  function reviewChecks({versions,comparison,last}){
+    const current=comparison?.current;
+    const tones=current?.tones;
+    const old=tones?.[1]?.clear,now=tones?.[0]?.clear;
+    if(!versions||!Number.isFinite(now)||!Number.isFinite(old))return '';
+    const goal=[last?.request,last?.approved,...(last?.constraints||[])].join(' ');
+    if(!/透明|切角|抠图/.test(goal)||/不要透明|取消透明|不透明|填实/.test(goal))return '';
+    return '四角近透明像素占比 '+old+'% → '+now+'%（只测最外角）。'+
+      (old>=90&&now<=10?'原本透明的角点被填实，先检查是否符合交付要求。':'');
+  }
+
   function buildRatingQuestion({message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights,previousHighlights}){
     const video=last.surface==='video';
     return [
       '你是 Foart 的桃子。用户主动要求美术评审。只评附图，不执行任何操作。只输出一个 JSON。',
       '原要求（仅作背景）'+clip(last.request,360),
       '用户反馈 '+clip(message,500),
+      ...commercialContext(last,message,names),
+      ...(last.motion?['图1 '+last.motion]:[]),
+      ...(last.motion||last.previousMotion?['如果亮部主轴明显偏转，检查两端位置并写出朝向可能变化，不能直接判为不旋转或朝向始终一致。画面一致性评风格和形体连续性。要求未提供或无法判断时给null。']:[]),
+      ...(last.previousMotion?['图2 '+last.previousMotion]:[]),
+      ...(last.style?['项目偏好（仅作风格参考，本轮要求优先）'+clip(last.style,200)]:[]),
+      ...(last.attempts?.length?['同一作品已经尝试过 '+last.attempts.join(' / ')+'。若问题仍在，请区分改错区域、变化不足与破坏保留项，给出不同的可执行改法。']:[]),
+      '先按实际用途判断。透明边界、必留文字和角色身份等交付要求若明确违反，要在需求符合度中说明并优先修复。每条扣分依据说明具体位置和使用影响。',
       ...(last.approved?['上次同意的改法（仅作目标，不能证明已实现）'+clip(last.approved,160)+'。从两版实图判断目标达成情况和应保留部分有无退步，不为新版预设更高分。']:[]),
       ...(last.constraints?.length?['保留项 '+JSON.stringify(last.constraints.slice(-5).map(x=>clip(x,100)))]:[]),
       names.map((name,i)=>'图'+(i+1)+'是「'+clip(name,90)+'」').join('。')+'。按附图顺序给出'+names.length+'份独立评审。',
       ...(names.length===2?[referenceName?'同组两件作品，比较共同目标，不因题材和固有配色不同扣分。':'图1当前版，图2改前版。使用相同标准，允许持平或退步。',...iconEvidence(comparison,referenceName)]:[]),
       ...(proofSize?['图2仅为图1按'+(proofAssumed?'假设的':'')+proofSize+'像素'+(proofGrid?'重复排列':'缩小')+'的模拟，只评图1，不当作实机证据。']:[]),
       ...(comparison?.tone?['最外四角局部实测近透明比例'+comparison.tone.clear+'%，仅代表角点。']:[]),
-      ...(video?['附图为成片按时间排列的'+videoSamples+'个取样。依据具体取样位置描述，区分斩击轮廓旋转与整体位移。不能用取样断言全程没有某种动作。不凭静帧判断逐帧流畅、精确同步或无缝循环。',...(names.length===2?['每版各自按图中秒数定位，取样编号相同不代表时间相同。']:[]),...(highlights?['图1各取样亮部占比（%）'+highlights.join('，')+'，不能当作判定或命中时刻。']:[]),...(previousHighlights?['图2各取样亮部占比（%）'+previousHighlights.join('，')]:[])]:[]),
+      ...(video?['附图为成片按时间排列的'+videoSamples+'个取样。描述运动时必须对照两个具体位置（例如弧线两端、支撑脚）及方向，不用主体中心代替朝向。首帧已呈现完整亮部时，无法观察此前的起手，不能编造蓄力时长、断定起手偏慢或要求重新成型。读亮部比例时不要把取样间的变化当作单调或精确时长。不能用取样断言全程没有某种动作。不凭静帧判断逐帧流畅、精确同步或无缝循环。',...(names.length===2?['每版各自按图中秒数定位，取样编号相同不代表时间相同。']:[]),...(highlights?['图1各取样亮部占比（%）'+highlights.join('，')+'，不能当作判定或命中时刻。']:[]),...(previousHighlights?['图2各取样亮部占比（%）'+previousHighlights.join('，')]:[])]:[]),
       '每件按顺序评四项：'+ratingAxes[last.surface].join('、')+'。每项为[整数等级或null,"具体可见证据及其影响"]。1无法使用，2主要障碍，3基本可用但有明显不足，4达标仅局部可改，5表现突出。证据不足用null并解释原因。不猜原图分辨率、透明通道或未见细节。',
       '从证据出发，不迎合用户预设分数，不凑缺点。next 写成一句可独立执行的局部改法，明确改哪里、预期收益、哪些优点不动。不能用图号代替具体特征，不要给出工具操作。无需改动或看不清时 canEdit=false，next 只写原因。每条证据最多35字，next最多65字。低于4分须有扣分原因。不写总分或排名。',
       'JSON 结构示意，按附图中作品数量在 works 内逐件填写，next 放在 ratings 前。证据可见时把 null 换成等级。\n{"works":[{"canEdit":true,"next":"优先改法和收益","ratings":[[null,"依据一"],[null,"依据二"],[null,"依据三"],[null,"依据四"]]}]}'
@@ -335,7 +425,31 @@
   function ratingReply(raw,report){
     return readRating(raw,report)?.reply||'';
   }
-  function readRating(raw,{surface,names,proofSize,proofAssumed,videoSamples,versions=false}){
+  function checkVideoEvidence(work,axis,coverage){
+    const unobservedStart=Array.isArray(coverage)&&coverage[0]>=5&&coverage[0]>=.85*Math.max(...coverage);
+    let conflict=false;
+    for(const row of work.ratings){
+      if(row[0]===null)continue;
+      if(/(?:无法|不足以|不能)(?:判断|评估|验证|确认|看出)/.test(row[1])){
+        row[0]=null;
+        continue;
+      }
+      if(axis&&/(?:朝向|角度|方向|旋转).{0,12}(?:全程统一|稳定|没变|不变|始终一致|无变化|无明显变化|保持一致|没有变化|固定)|(?:没(?:有)?|无|未见|看不出)(?:明显|任何)?(?:的)?(?:旋转|转动|偏转|朝向变化)/.test(row[1])){
+        row.splice(0,2,null,'亮部主轴有偏转，取样不足以确认轮廓朝向是否不变。');
+        conflict=true;
+      }else if(unobservedStart&&/(起手|蓄力|前摇|成型).{0,12}(偏慢|太慢|过长|太长|耗时|占\d|用了\d)/.test(row[1])){
+        row.splice(0,2,null,'首帧已接近亮部峰值，无法确认此前的起手时长。');
+        conflict=true;
+      }
+    }
+    if(conflict){
+      work.canEdit=false;
+      work.next='部分判断与取样证据有冲突，先确认实际动作落点，暂不按这份建议修改。';
+    }
+  }
+
+  function readRating(raw,report){
+    const {surface,names,proofSize,proofAssumed,videoSamples,versions=false}=report;
     const text=String(raw||'');
     let works;
     const json=text.slice(text.indexOf('{'),text.lastIndexOf('}')+1);
@@ -352,10 +466,15 @@
     const valid=row=>Array.isArray(row)&&row.length===2&&(row[0]===null||Number.isInteger(row[0])&&row[0]>=1&&row[0]<=5)&&
       typeof row[1]==='string'&&row[1].trim();
     if(!axes||!Array.isArray(works)||works.length!==names.length||!works.every(w=>Array.isArray(w?.ratings)&&w.ratings.length===axes.length&&w.ratings.every(valid)&&typeof w.next==='string'&&w.next.trim()))return '';
+    if(surface==='video')works.forEach((work,i)=>checkVideoEvidence(work,report.axisChanges?.[i],i?report.previousHighlights:report.highlights));
     const common=axes.map((_,i)=>i).filter(i=>works.every(w=>w.ratings[i][0]!==null));
     const scores=works.map(w=>common.length<3?null:Math.round(common.reduce((sum,i)=>sum+w.ratings[i][0],0)*20/common.length));
     const lines=[];
-    if(versions&&works.length===2)lines.push(ratingDelta(works,axes,common));
+    if(versions&&works.length===2){
+      const measured=reviewChecks(report);
+      if(measured)lines.push(measured);
+      lines.push(ratingDelta(works,axes,common));
+    }
     else if(works.length===2&&scores[0]!==null){
       const lead=scores[0]>scores[1]?0:1;
       const gap=Math.abs(scores[0]-scores[1]);
@@ -369,7 +488,7 @@
     lines.push((videoSamples?'基于 '+videoSamples+' 个时间点的取样，无法确认逐帧流畅度和音画同步。':proofSize?'含'+(proofAssumed?'假设的 ':' ')+proofSize+' 像素模拟。':'基于成图预览。')+
       (common.length>=3?'总分按'+(works.length===2?'共同':'')+common.length+'项等权折算，仅供选稿参考。':'可比较项少于三项。'));
     return {reply:lines.join('\n'),items:works.map((work,i)=>({
-      name:clip(names[i],70),score:scores[i],plan:clip(work.next,130),canEdit:(work.canEdit===true||work.canEdit===undefined)&&work.ratings.some(row=>row[0]!==null)&&
+      name:clip(names[i],70),score:scores[i],plan:clip(work.next,130),canEdit:work.canEdit===true&&work.next.length<=130&&work.ratings.some(row=>row[0]!==null)&&
         !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(work.next),
       observed:work.ratings.flatMap(([score,reason],index)=>score===null?[]:[axes[index]+' '+clip(reason,44)]).join('。')
     }))};
@@ -379,6 +498,9 @@
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
+    if(last?.style)kept.push('项目偏好，本轮要求优先 '+clip(last.style,160));
+    if(last?.attempts?.length)kept.push('上次已尝试 '+last.attempts.join(' / ')+'。若用户仍不满意，先判断是范围不对、改动不够还是破坏了保留项，提出不同做法，禁止擅自换模型。');
+    if(last?.motion)kept.push('时间取样参考 '+last.motion);
     const medium = last?.surface || page?.surface;
     const timeline=medium==='video'&&videoSamples===12&&hasPreview;
     // In a named comparison the user has already identified both works. Avoid
@@ -473,5 +595,5 @@
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, buildRatingQuestion, ratingReply, readRating, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, buildRatingQuestion, ratingReply, readRating, cornerAlpha, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });

@@ -22,6 +22,7 @@ app.whenReady().then(async()=>{
     const state=()=>JSON.stringify([api.json(),lab.state.history.length,lab.state.frame,lab.state.anim]);
     const before=state(),source=api.agentRatingSource();
     const proof=await media.captureFeedbackPreview('editor',source.current,{editorSource:source,measureHighlights:true});
+    const dense=await media.captureFeedbackPreview('editor',source.current,{editorSource:source,measureHighlights:true,dense:true});
     const stable=before===state()&&source.unchanged();
     const audio=new AudioBuffer({length:48000,sampleRate:48000,numberOfChannels:2});
     const left=audio.getChannelData(0),right=audio.getChannelData(1);
@@ -32,10 +33,12 @@ app.whenReady().then(async()=>{
     const inverted=await report();
     left.fill(1,0,1500);
     const clipped=await report();
-    return {stable,count:proof.count,times:proof.times,highlights:proof.highlights,clean,inverted,clipped};
+    return {stable,dense:dense.motion,count:proof.count,times:proof.times,highlights:proof.highlights,clean,inverted,clipped};
   })()`);
   assert.equal(result.stable,true);
   assert.equal(result.count,12);
+  assert.ok(result.dense.count>12);
+  assert.ok(result.dense.peak>0);
   assert.equal(result.times[0],0);
   assert.ok(result.times.at(-1)>.9);
   assert.ok(result.highlights[0]>0);

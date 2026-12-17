@@ -85252,7 +85252,7 @@
   }
 
   function renderArtGenerateResultSet(result, index) {
-    const title = `${artGenerateModeTitle(result.mode)} ${index}-1\u5c42`;
+    const title = result.source === "local-edit" ? "透明切角修复" : `${artGenerateModeTitle(result.mode)} ${index}-1\u5c42`;
     const set = createArtEl("div", { style: { display: "grid", gap: "8px", padding: "0 0 2px" } });
     set.appendChild(createArtEl("div", { className: "novaflow-art-generate-set-card" }, [
       createArtEl("div", { className: "novaflow-art-generate-set-preview" }, createArtEl("img", { src: result.imageUrl, alt: title })),
@@ -87893,6 +87893,19 @@
       isReferenceSizePending: (index, dataUrl) => ART_GENERATE_REFERENCE_SIZE_PENDING.has(artGenerateReferenceSizeToken(index, dataUrl)),
       setReference: setArtGenerateReference,
       refreshReferences: refreshArtGenerateReferences,
+      publishCornerRepair(id, originalUrl, imageUrl) {
+        const state=ART_GENERATE_STATE;
+        const original=state.results.find(row=>row.id===id&&row.imageUrl===originalUrl);
+        if(!original||!state.active||state.running||!imageUrl?.startsWith('data:image/png;base64,')||
+          window.__NovaFlowArtGenerate.captureContext().generationSurface!=='drawing')return null;
+        const next={id:'artgen_'+window.crypto.randomUUID(),kind:'original',source:'local-edit',mode:'img2img',
+          name:String(original.name||'icon').replace(/\.[^.]+$/,'')+'-透明切角.png',
+          nsfw:!!original.nsfw,imageUrl,createdAt:new Date().toISOString()};
+        state.results.unshift(next);
+        state.selectedResultId=next.id;
+        renderArtGenerateSurfaces({forceBottom:true});
+        return next;
+      },
       capturePrompt: captureArtGeneratePromptSnapshot,
       captureContext: () => ({ state: ART_GENERATE_STATE, references: artGenerateReferences(), referenceLimit: artGenerateReferenceLimit(), routeRevision: PRIMARY_SWITCH_TOKEN, referenceRevision: ART_GENERATE_REFERENCE_REVISION,
         generationSurface: document.body?.classList.contains('novaflow-primary-target-art') ? window.NovaFlowUiDesignDrawing?.isActive?.() ? 'ui' : 'drawing' : 'other' }),
