@@ -561,7 +561,13 @@
     // automatic, so never revive those stale navigation buttons.
     if (message.imageUrl && /^data:image\//.test(message.imageUrl)) {
       const link = el('a'); link.href = message.imageUrl; link.target = '_blank'; link.rel = 'noopener';
-      const image = el('img'); image.src = message.imageUrl; image.alt = '本次实际成图，待评价'; link.append(image); bubble.append(link);
+      const image = el('img');
+      if(message.sceneComparison){
+        // Reserve the space before the thread follows the newest reply.
+        image.width=512; image.height=308;
+        image.alt='同一场景的修改前后对照';
+      }else image.alt='本次实际成图，待评价';
+      image.src=message.imageUrl; link.append(image); bubble.append(link);
     }
     if (message.folderAsk && typeof openFolder === 'function') {
       const open = el('button', 'nf-xiaotao-folder-open', '打开文件夹'); open.type = 'button';
@@ -5533,6 +5539,38 @@
       state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
       pendingProposal=null;plannedNext=[];state.status='已记录本次作品要求';state.error='';notify();return true;
     }
+    async function deliverScene(message,kind){
+      const token=++serial,modelId=state.modelId,guard=api()?.captureFoartSessionGuard?.();
+      const valid=()=>!retired&&!stopped&&serial===token&&state.provider==='api'&&modelId===state.modelId&&guard?.()===true;
+      const status=text=>{if(valid()){state.status=text;notify();}};
+      stopped=false;state.pending=true;state.error='';beginUser(message);
+      try{
+        if(!valid())throw Error('会话已变化，未开始制作。');
+        const ask=async (text,dataUrl,current)=>{
+          const pricing=selectedPricingPayload();
+          if(!pricing.operationVisionBillingV3||!current())throw Error('当前视觉线路尚未就绪。');
+          const requestId=activeRequest=root.crypto.randomUUID();
+          const billing={turn:turnSeq,id:requestId,modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
+          const answer=await api().artAgentChat({requestId,provider:'api',...selectedModelPayload(modelId),...pricing,mode:'chat',promptLanguage:'en',
+            message:text,history:[],artContext:{},readingOnly:true,images:[{dataUrl,role:'attachment',source:1,name:'场景预览'}],uploads:[],
+            imageSessionGuard:current,confirmImageUpload:async()=>current()});
+          if(answer)collectBilling(billing,answer);
+          if(!answer?.ok||!answer.data?.reply||!current())throw Error('没有获得可执行的场景方案。');
+          return answer.data.reply;
+        };
+        const {file,text}=await root.FoartSceneDelivery.execute(kind,message,{valid,status,thumb:readerThumb,ask});
+        if(!valid())return false;
+        pushUser(message);
+        state.messages.push({role:'assistant',content:text,downloads:[file.downloadId],imageUrl:file.comparison,sceneComparison:!!file.comparison});
+        state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:text}].slice(-12);
+        state.status='已打包 '+file.count+' 个文件，已发起下载';return true;
+      }catch(e){
+        if(!valid())return false;
+        replyToFeedback(message,{reply:'本轮未完成交付。'+String(e.message||'请核对当前素材和工程。').slice(0,160)});
+        state.status='未完成交付';return false;
+      }finally{if(token===serial){state.pending=false;activeRequest='';notify();}}
+    }
+
     async function send(message, {includeResult = false, recordMessage = true, folderItem = false, acceptedPlan = false} = {}) {
       if (retired) return false;
       if (CHAT_MODELS[state.modelId]?.retired) {state.error=CHAT_MODELS[state.modelId]?.detail||'该线路已移除';state.status='未提交，不扣积分';notify();return false;}
@@ -5545,6 +5583,10 @@
       earlyUser=null;
       const newConversation=/^(?:请)?(?:开始|开启|新建|重新开始)?(?:一个)?新对话[。.!！]?$|^(?:请)?(?:清空|重置)(?:当前)?对话[。.!！]?$/.test(message);
       // Keep a failed comparison separate from approvals and task continuations.
+      if(recordMessage&&!includeResult&&!folderItem&&!acceptedPlan&&!state.staged.length&&!pendingIntent&&!pendingProposal&&state.provider==='api'){
+        const scene=root.FoartSceneDelivery?.intent(message);
+        if(scene&&!pendingComparison)return deliverScene(message,scene);
+      }
       const retry=recordMessage&&pendingComparison;
       if(recordMessage)pendingComparison=null;
       const retryReview=/^(?:请)?(?:重新分析|重试分析|重新对照|再对比一次|再分析一次)[吧。！!\s]*$/.test(message);

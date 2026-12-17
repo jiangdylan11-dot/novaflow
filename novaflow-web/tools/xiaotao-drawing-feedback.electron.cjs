@@ -2,6 +2,11 @@
 // Default is offline. --live permits at most one RunningHub review per edit.
 // For the full local editor, use --case=reward, --case=shop or --case=sea.
 // Example: electron tools/xiaotao-drawing-feedback.electron.cjs --case=shop --live
+// Cross-tool commission and a separate, offline reopening of its pending project:
+//   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=reward --id=job1 --live
+//   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=reward --id=job2 --resume=job1
+//   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=reward --resume=job2 --inspect-final
+// Only the model transport is live. Account, billing and GPU services stay disconnected.
 // Recheck downloaded copies with the same --case and --verify --id=<prior run id>.
 // The fixtures live under the workspace's untracked work/ directory.
 const {app,BrowserWindow,ipcMain}=require('electron');
@@ -16,7 +21,13 @@ const sample=args.find(s=>s.startsWith('--case='))?.slice(7)||'train';
 assert.ok(['train','reward','shop','sea'].includes(sample));
 const shop=sample==='shop',sea=sample==='sea',fullPage=sample!=='train';
 if(fullPage)assert.ok(!args.includes('--source'),'drawing route needs the built web-dist');
-const dir=path.resolve(fullPage?'.artifacts/peach-ui-20261218':'.artifacts/peach-drawing-20261218',id);
+const delivery=args.includes('--delivery');
+const resume=args.find(s=>s.startsWith('--resume='))?.slice(9);
+const inspectFinal=args.includes('--inspect-final');
+if(inspectFinal)assert.ok(resume&&!live);
+if(resume)assert.ok(delivery&&/^[a-z0-9-]{1,40}$/.test(resume));
+if(delivery)assert.ok(['reward','shop'].includes(sample)&&!verify);
+const dir=path.resolve(delivery?'.artifacts/peach-commission-20261218':fullPage?'.artifacts/peach-ui-20261218':'.artifacts/peach-drawing-20261218',id);
 const asset=path.resolve(sea?'../work/ui-layer-split-lab/inputs/slot_sea.png':shop?'../work/ui-layer-split-lab/inputs/scifi_shop.png':fullPage?'../work/ui-layer-split-lab/inputs/card_reward.png':'../work/xiaotao-motion-lab/cases/UI_train/images/prop_red_steam_train_prop.png');
 const web=path.resolve(args.includes('--source')?'renderer':'web-dist');
 const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'peach-drawing-'));
@@ -65,20 +76,20 @@ async function main(){
   };
   let trace,requests=0,downloaded;
   w.webContents.session.on('will-download',(event,item,contents)=>{
-    if(contents!==w.webContents||!trace||!item.getURL().startsWith('data:image/png;base64,')||downloaded){
+    if(contents!==w.webContents||!trace||!(delivery?item.getFilename().endsWith('.zip'):item.getURL().startsWith('data:image/png;base64,'))||downloaded){
       event.preventDefault();return;
     }
-    item.setSavePath(path.join(dir,trace.order+'.png'));
+    item.setSavePath(path.join(dir,trace.order+(delivery?'.zip':'.png')));
     downloaded=new Promise(resolve=>item.once('done',(_,status)=>resolve({status,time:Date.now()})));
   });
   ipcMain.handle('drawing:policy',()=>companionPricingPolicy({...cfg,configRevision:'1',pricingSnapshotReady:true,operationTextChatV3:true,operationVisionChatV3:true,creditConfig:{xiaotao_online:{enabled_models:[model]}}}));
   ipcMain.handle('drawing:chat',async(e,p)=>{
-    if(!trace||trace.called||e.sender!==w.webContents||p.mode!=='chat'||p.modelId!==model||++requests>2)throw Error('Out of scope');
-    trace.called=true;
+    if(!trace||trace.called||e.sender!==w.webContents||!(p.mode==='chat'||delivery&&p.mode==='foart')||p.modelId!==model||++requests>2)throw Error('Out of scope');
+    trace.called=true;trace.mode=p.mode;
     trace.imageCount=p.images?.length||0;
     trace.prompt=p.message?.slice(0,2600);
-    if(!live||!cfg.apiKey||cfg.baseUrl!=='https://llm.runninghub.ai/v1'||p.images?.length!==1||
-       !/^data:image\/(png|jpeg|webp);base64,/.test(p.images[0].dataUrl))return {ok:false};
+    if(!live||!cfg.apiKey||cfg.baseUrl!=='https://llm.runninghub.ai/v1'||p.mode==='chat'&&
+       (p.images?.length!==1||!/^data:image\/(png|jpeg|webp);base64,/.test(p.images[0].dataUrl)))return {ok:false};
     const {input}=companionInput(p);
     const t=performance.now();
     try{
@@ -87,6 +98,10 @@ async function main(){
       if(result.data.model!==model||result.data.status!=='completed'||result.data.finish_reason==='length')throw Error('Incomplete answer');
       const reply=result.data.output.flatMap(r=>r.content||[]).map(r=>r.text||'').join('');
       trace.reply=reply;
+      if(p.mode==='foart'){
+        const {readFoartPlan}=await src('foart-tool-plan');
+        return {ok:true,data:{toolPlan:readFoartPlan(reply,p.foartContext)}};
+      }
       return {ok:true,data:{reply}};
     }catch(error){trace.failure=error.status||error.name;return {ok:false};}
   });
@@ -104,12 +119,45 @@ async function main(){
       }
     }
     if(verify)return await checkCopies();
-    report.setup=await call(init,image.toString('base64'),path.basename(asset),model,fullPage);
+    if(delivery)await run("window.electronAPI.foartOperationStart=p=>testPort.submit(JSON.parse(JSON.stringify({...p,mode:'foart'})));void 0");
+    report.setup=resume?await call(openDelivery,storedFiles(path.join(dir,'..',resume,inspectFinal?'3.zip':'2.zip')),model):
+      await call(init,image.toString('base64'),path.basename(asset),model,fullPage);
     save();
     console.log('ready',report.setup);
     await new Promise(r=>setTimeout(r,180));
     fs.writeFileSync(path.join(dir,'panel.png'),(await w.webContents.capturePage()).resize({width:920}).toPNG());
-    assert.ok(report.setup.picker&&report.setup.ref&&report.setup.active&&report.setup.ready);
+    if(inspectFinal){
+      assert.equal(report.setup.reopened,'Refined');
+      assert.equal(report.setup.mode,'animate');
+      assert.equal(report.setup.frame,report.setup.meta.hold);
+      assert.equal(report.setup.meta.pending,null);
+      assert.ok(report.setup.hasOriginal);
+      return;
+    }
+    assert.ok(resume?report.setup.reopened==='Accent'&&report.setup.meta?.pending:
+      report.setup.picker&&report.setup.ref&&report.setup.active&&report.setup.ready);
+    if(delivery){
+      const messages=[["这张参考图里蓝宝石是这次的大奖，跟其他奖励差不多，不够抢眼。想让它晶莹些，领到的一下有点惊喜，随后安静下来。页面、数量和其他奖励都别动。你做主，交付能叠回原图的透明动效、可改工程和实景预览。","宝石的质感和开头那一下我认可。后面有点拖，收得干净点。先记到这个工程里，下次打开接着做。","继续上次没做完的，给我新版。"],["这张参考图里的商店要推左上第一件装备，银色外壳现在太闷，想让它有高级金属感，选中的时候灵一下，别一直闪。别动其余商品、价格和人物。你自己决定怎么做，给我原位叠加的透明动效和可编辑工程，放回商店里看效果。","选中那一下和装备的样子都挺好，后面存在感还是太强，淡一点。先存到工程，重开再继续。","接着处理上次说的，交付新版本。"]][shop?1:0];
+      for(const [index,message] of messages.entries()){
+        if(resume?index!==2:index===2)continue;
+        trace={order:index+1,message};
+        downloaded=null;
+        const data=await call(deliver,message);
+        Object.assign(trace,data);report.rows.push(trace);save();
+        console.log('turn',trace.order,trace.answer?.slice(0,240),trace.error,trace.steps.slice(-4));
+        fs.writeFileSync(path.join(dir,'panel-'+trace.order+'.png'),(await w.webContents.capturePage()).resize({width:1120}).toPNG());
+        for(let t=0;t<20&&!downloaded;t++)await new Promise(r=>setTimeout(r,90));
+        if(!downloaded)break;
+        const disk=await downloaded;
+        trace.diskMs=disk.time-data.startTime;
+        trace.status=disk.status;save();
+        assert.equal(disk.status,'completed');
+        assert.equal(trace.downloadLink,'Foart-'+['Accent','Pending','Refined'][index]+'.zip');
+        if(index!==1)assert.ok(trace.comparison,'No comparison visible in the reply');
+      }
+      if(live||resume)assert.ok(report.rows.length===(resume?1:2)&&trace.status==='completed','No complete delivery');
+      return;
+    }
     const requestsText=sea?["这张参考图是海神主题的竖版游戏界面，画面有点灰，宝石和金属的质感不够，保留原来的配色和布局，你自己想办法优化。","这版整体可以了，只把符号区第一排最左边那块紫色宝石提亮一点，其他地方别动。"]:
       shop?["这张参考图是游戏里的机甲商店，画面有点灰，装备的金属质感没出来。保留原来的布局和配色，你自己想办法优化。","这版整体很好，只把左上角第一件装备的银色外壳提亮一点，其他地方别动。"]:
       fullPage?["这张参考图是游戏的胜利结算页，看起来有点灰，奖励没什么质感，保留原来的布局和配色，你自己想办法优化。","这版整体可以了，只把右边那颗蓝宝石提亮一点，其他地方别动。"]:
@@ -263,6 +311,71 @@ async function init(base64,name,model,fullPage){
   window.fixture={rt,panel,agent,form,input,status};
   return {opened,drawing:rt.captureContext().generationSurface,active:rt.state.active,picker:picker?.id,ref:rt.references()[0]?.name,
     model:agent.state.modelId,form:form.offsetWidth,ready:agent.modelAvailable(model),results:rt.state.results.length};
+}
+// Reopen exactly what the editor downloaded. No project data, plan, user
+// history, or scene pixels are injected from the first browser's memory.
+function storedFiles(file){
+  const data=fs.readFileSync(file),files=[];
+  for(let p=0;data.readUInt32LE(p)===0x04034b50;){
+    assert.equal(data.readUInt16LE(p+8),0);
+    const size=data.readUInt32LE(p+18),n=data.readUInt16LE(p+26);
+    const name=data.subarray(p+30,p+30+n).toString('utf8');
+    assert.match(name,/^(?:(?:textures|frames)\/)?[a-zA-Z0-9_.-]+$/);
+    p+=30+n+data.readUInt16LE(p+28);
+    files.push({name,content:data.subarray(p,p+size).toString('base64')});p+=size;
+  }
+  return files;
+}
+async function openDelivery(files,model){
+  const folder=await (await navigator.storage.getDirectory()).getDirectoryHandle('Reopened',{create:true});
+  for(const {name,content} of files){
+    const parts=name.split('/'),file=parts.pop();
+    const d=parts.length?await folder.getDirectoryHandle(parts[0],{create:true}):folder;
+    const stream=await (await d.getFileHandle(file,{create:true})).createWritable();
+    await stream.write(Uint8Array.from(atob(content),ch=>ch.charCodeAt(0)));await stream.close();
+  }
+  await NovaFlowFoartTools.open('animation');
+  const api=await NovaFlowSkeletonEditor.ready();
+  await api.openProjectFolder(folder,{operation:'append'});
+  const panel=NovaFlowXiaotaoArtAgent.panel,agent=panel.controller;
+  if(!document.querySelector('.nf-xiaotao-compose')?.offsetWidth)document.querySelector('.nf-xiaotao-launcher').click();
+  agent.setModel(model);await agent.refreshPricingPolicy();
+  const form=document.querySelector('form.nf-xiaotao-compose'),input=form.querySelector('textarea'),status=document.querySelector('.nf-xiaotao-status');
+  window.fixture={rt:window.__NovaFlowArtGenerate,form,input,status,agent,panel};
+  const {mode,frame}=api.agentContext();
+  return {reopened:api.anim(),mode,frame,hasOriginal:!!api.json()?.animations?.Accent,meta:api.json()?.foartAccent,history:agent.state.history?.length,ready:agent.modelAvailable(model)};
+}
+
+async function deliver(message){
+  const {form,input,status,agent,rt}=fixture;
+  const prior=agent.state.messages.length;
+  input.value=message;input.dispatchEvent(new Event('input',{bubbles:true}));
+  const result={steps:[],startTime:Date.now()},start=performance.now();
+  form.requestSubmit();
+  while(performance.now()-start<90000){
+    await new Promise(ok=>requestAnimationFrame(()=>setTimeout(ok,0)));
+    const t=Math.round(performance.now()-start),s=status.offsetWidth&&status.innerText.trim();
+    if(s&&s!==result.steps.at(-1)?.[1])result.steps.push([t,s]);
+    if(s&&/已读到|已核对工程|已读取.*像素/.test(s))result.firstMs??=t;
+    if(s&&/改法|按工程记录|保留前段/.test(s))result.planMs??=t;
+    const a=agent.state.messages.slice(prior).filter(x=>x.role==='assistant').at(-1);
+    if(a){result.answer=a.content;result.replyMs??=t;}
+    if(rt.state.results.length&&!result.artMs)result.artMs=t;
+    if(!agent.state.pending&&(a||agent.state.error||t>5000&&s&&s.includes('失败')))break;
+  }
+  const last=agent.state.messages.slice(prior).at(-1);
+  const link=Array.from(document.querySelectorAll('.nf-xiaotao-download')).at(-1);
+  result.downloadLink=link?.download;
+  if(link){
+    const rect=link.getBoundingClientRect();
+    result.linkVisible=!!rect.width&&link.contains(document.elementFromPoint(rect.left+4,rect.top+rect.height/2));
+  }
+  if(last?.imageUrl){
+    const img=Array.from(document.querySelectorAll('.nf-xiaotao-message img')).find(x=>x.src===last.imageUrl);
+    if(img){await img.decode();result.comparison=img.naturalWidth;}
+  }
+  result.error=agent.state.error;result.animation=window.NovaFlowSkeletonEditor?.api()?.anim?.()||'';
+  return result;
 }
 async function drawTurn(message){
   const {rt,form,input,status,agent}=fixture;

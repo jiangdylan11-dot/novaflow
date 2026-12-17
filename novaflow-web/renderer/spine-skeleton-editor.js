@@ -423,6 +423,17 @@
     frameRoot = null; frameRootPending = null; frameThumbs.clear()
     state.frameBone = state.json.bones.some((b) => b.name === 'root') ? 'root' : (state.json.bones[0] || {}).name || ''
     state.anim = Object.keys(state.json.animations || {})[0] || ''
+    // A delivered accent keeps the approved take first. Restore the delivered
+    // take and its visible opening pose, including after loading a pending job.
+    const accent = state.json.foartAccent
+    if (accent?.version === 1 && /^[0-9a-f]{64}$/.test(accent.fingerprint) &&
+        ['Accent','Refined'].includes(accent.anim) && state.json.animations?.[accent.anim] &&
+        Number.isInteger(accent.duration) && accent.duration >= 14 && accent.duration <= 45 &&
+        Number.isInteger(accent.hold) && accent.hold >= 2 && accent.hold < accent.duration - 2) {
+      state.anim = accent.anim
+      state.mode = 'animate'
+      state.frame = accent.hold
+    }
     // big rigs open readable: deep bones and every slot start collapsed (Spine opens at the root)
     for (const b of state.json.bones) if (depthOf(b.name) >= 2) state.collapsed.add('b:' + b.name)
     for (const s of state.json.slots) state.collapsed.add('s:' + s.name)
@@ -4921,6 +4932,44 @@
     })
     if (!applied) throw new Error('创建调时副本失败')
     return { original: name, name: next.animation, from: next.from, seconds: next.seconds, keys: next.keys }
+  }
+
+  // Package only the active scene. Never include other open projects, their
+  // folders, or unrelated artwork in a delegated delivery.
+  function agentSceneSource() {
+    const json = state.json, meta = json?.foartAccent, anim = state.anim
+    if (meta?.version !== 1 || !['Accent', 'Refined'].includes(anim) || !json.animations?.[anim]) return null
+    const width = meta.size
+    if (!Number.isInteger(width) || width < 32 || width > 1024 || meta.anim !== anim) return null
+    const source = agentRatingSource()
+    if (!source) return null
+    const pictures = []
+    for (const {fileName, blob} of state.images.values()) {
+      if (!/^(?:accent|context|fx_(?:sparkle|burst|backlight|rays)_[a-zA-Z0-9_-]+)\.png$/.test(fileName) || !blob?.size) return null
+      pictures.push({fileName, blob})
+    }
+    const project = {name:'Accent', fileName:'Accent.json', json, atlasText:state.atlasText, atlasName:'Accent.atlas',
+      images:pictures.map(({fileName})=>({fileName,path:fileName,pma:false})), imagePath:'textures', pma:false,
+      offset:{x:0,y:0}, visible:true, exported:true}
+    const current = () => source.unchanged() && json.foartAccent === meta
+    return {project, pictures, current,
+      open(track=anim) {
+        if (!current() || (track !== anim && track !== 'Accent') || !json.animations[track]) throw Error('工程已切换')
+        return createMediaRenderer([{src:{json:Ops.exportable(json), anim:track, skin:state.skin, offset:{x:0,y:0},
+          atlasText:state.atlasText, images:new Map(state.images), projectImageRefs:state.projectImageRefs}}], {w:width,h:width})
+      },
+      bytes() {
+        if (!current()) throw Error('工程已切换')
+        const data = JSON.stringify({format:PROJECT_FILE_FORMAT, version:2, active:0, projects:[project],artboard:{w:width,h:width}})
+        return new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+      },
+      update(next) {
+        if (!current() || next.foartAccent?.version!==1 || !next.animations[next.foartAccent.anim]) throw Error('改稿已失效')
+        if (!edit('已更新动效工程', () => ({json:next}))) throw Error('动效未写入')
+        state.anim=next.foartAccent.anim
+        setMode('animate'); gotoFrame(next.foartAccent.hold); refresh()
+      }
+    }
   }
 
   // Read-only sampling uses a separate skeleton. Never seek, pause or save
@@ -16627,7 +16676,7 @@
     agentRetimeCopy, agentPoseCopy, agentBouncePreference, agentRatingSource, agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
     agentPrepareSingleBoneRotation, agentValidateSingleBoneRotation, agentDiscardSingleBoneRotation, agentDiscardSingleBoneRotationUndo, agentCancelSingleBoneRotation, agentCommitSingleBoneRotation, agentUndoSingleBoneRotation,
     agentPrepareIdleAnimation, agentValidateIdleAnimation, agentDiscardIdleAnimation, agentCancelIdleAnimation, agentCommitIdleAnimation, agentUndoIdleAnimation,
-    agentPreview: agentPreviewImage, agentAction,
+    agentPreview: agentPreviewImage, agentAction, agentSceneSource,
     on(fn) { hostListeners.add(fn); return () => hostListeners.delete(fn) },
     /**
      * AI 特效送来一组透明序列帧（2026-11-26：特效层要能直接进骨骼动画）：进图片文件夹的 fx/<名字>/，
