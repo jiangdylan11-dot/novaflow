@@ -1121,7 +1121,7 @@
     // the keyword rules then stand in, as before.
     let turnReading=null;
     // A change to a result is first answered with what will change; it is made once the person agrees (Dylan 2026-12-14).
-    let pendingProposal=null,plannedNext=[];
+    let pendingProposal=null,pendingResultChoice=null,plannedNext=[];
     // Measured on the live models with the 49 understanding cases (2026-11-17): rules 40, DeepSeek 49, 豆包 49.
     // localStorage foart.xiaotao.brain-reads = 0 switches it off for a comparison run.
     // Off (2026-11-19, Dylan): a separate model call before every sentence doubled the wait and is no answer for a free
@@ -1141,6 +1141,29 @@
         return canvas.toDataURL('image/jpeg',0.82);
       }catch{return dataUrl;}
     }
+    // No visual work at completion. Keep at most one preceding version of this task.
+    const reviewEvidence=new WeakMap();
+    const resultNumber=/第\s*(\d+|[一二三四五六七八九十])\s*(?:张|个|条)/g;
+    const bareComplaint=text=>/^(?:这次|这张图?|这个|这版|这一版|效果|感觉|看着|还是|仍然|依然|有点)*(?:不满意|不太满意|效果不好|不好看|不行|不太对|不对|不太行|没改好|没变化|差点意思)[啊呀呢吧了]*$/.test(text.replace(resultNumber,'').replace(/[。！!，,\s]/g,''));
+    function feedbackTarget(task,message){
+      const outputs=task?.outputs||[];
+      const numbers=Array.from(message.matchAll(resultNumber),m=>Number(m[1])||'零一二三四五六七八九十'.indexOf(m[1]));
+      const selected=task?.surface==='image'?root.__NovaFlowArtGenerate?.selectedResult?.()?.id:null;
+      const output=numbers.length?numbers.length===1&&outputs[numbers[0]-1]:outputs.length===1?outputs[0]:outputs.find(item=>selected&&item.id===selected);
+      return {output,ambiguous:!output&&(outputs.length>1||numbers.length>0),multiple:outputs.length>1,bySelection:!numbers.length&&outputs.length>1};
+    }
+    function feedbackImage(entry){
+      const url=workImages.get(entry);
+      return url&&root.__NovaFlowArtGenerate?.state?.results?.some(item=>item.id===entry.id&&item.imageUrl===url)?url:'';
+    }
+    async function feedbackThumb(entry){
+      const dataUrl=feedbackImage(entry);
+      if(!dataUrl)return '';
+      try{
+        const thumb=await readerThumb(await resolveReferenceDataUrl({dataUrl}));
+        return /^data:image\/(png|jpeg|webp);base64,/i.test(thumb)&&thumb.length<500000?thumb:'';
+      }catch{return '';}
+    }
     // Diagnose feedback in the proposal request itself. Never attach an unrelated selected image.
     async function askChange(message,{wantPlan=true,previous=null}={}){
       stopped=false;
@@ -1154,10 +1177,18 @@
           seconds:video?.h3?.seconds,prompt:info.pagePrompt}:info.surface==='audio'?{surface:'audio'}:{surface:'image',mode:rt?.state?.mode,refs:Array.from(rt?.references?.()||[]).filter(Boolean).map(ref=>ref.name||'已有图片'),prompt:info.pagePrompt};
       const images=[];
       const modelId=state.modelId;
-      const outputId=task?.outputs?.at(-1)?.id;
-      const stillReviewing=()=>!retired&&!stopped&&turn===serial&&guard()===true&&modelId===state.modelId&&task===state.activeTask&&task?.outputs?.at(-1)?.id===outputId;
-      const compare=outputId&&pricing.operationVisionBillingV3===true&&task.status==='completed'&&!previous&&
-        !/(?:不要|无需|不用|别|禁止).{0,5}(?:看图|看视频|看成品|读图|上传|发图|截帧|抽帧)|仅根据文字|只看文字/.test(message);
+      const target=previous?.target||feedbackTarget(task,message);
+      if(target.ambiguous)return {choose:true,question:'你指的是哪个结果？告诉我“第几张”或“第几条”，我再对照原要求看。'};
+      const outputId=target.output?.id,evidence=reviewEvidence.get(task);
+      const checked=target.image?[target.image]:[];
+      const stillReviewing=()=>!retired&&!stopped&&turn===serial&&guard()===true&&modelId===state.modelId&&task===state.activeTask&&
+        (!outputId||task.outputs?.some(o=>o.id===outputId))&&checked.every(entry=>feedbackImage(entry))&&
+        (!target.bySelection||rt?.selectedResult?.()?.id===outputId);
+      const interrupted=()=>!retired&&!stopped&&turn===serial?{changed:true}:{cancelled:true};
+      if(!stillReviewing())return interrupted();
+      const textOnly=/(?:不要|无需|不用|不必|别|禁止|不).{0,5}(?:看图|看视频|看成品|读图|上传|发图|截帧|抽帧)|仅根据文字|只看文字|只用文字/.test(message);
+      const compare=outputId&&pricing.operationVisionBillingV3===true&&task.status==='completed'&&!textOnly&&
+        (!previous||previous.question&&bareComplaint(message)||/(?:再|重新).{0,3}(?:看图|看看|对比|检查)/.test(message));
       if(compare&&task.surface==='video'&&root.NovaFlowMediaAgent?.captureFeedbackPreview){
         state.status='正在查看上次成片的三个时间点…';notify();
         const thumb=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing).catch(()=>'');
@@ -1165,16 +1196,28 @@
           images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的三个时间点'});
       }
       if(compare&&task.surface==='image'){
-        const result=outputId&&Array.from(rt?.state?.results||[]).find(item=>item?.id===outputId);
-        if(result?.imageUrl&&/^(data:image\/|blob:)/.test(result.imageUrl)){
-          try{
-            const thumb=await readerThumb(await resolveReferenceDataUrl({dataUrl:result.imageUrl}));
-            if(/^data:image\/(png|jpeg|webp);base64,/i.test(thumb)&&thumb.length<500000)
-              images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成图'});
-          }catch{} // Unavailable local preview: reason from the receipt only.
+        const current=evidence?evidence.images.find(entry=>entry.id===outputId):bindWorkImage([target.output])[0];
+        if(feedbackImage(current)){
+          const before=evidence?.before;
+          const pair=feedbackImage(before)&&before.id!==outputId&&feedbackImage(before)!==feedbackImage(current)&&
+            !/只看(?:这|当前|最新)|(?:不要|不用|别).{0,4}(?:对比|比较|上[一版张])/.test(message)&&
+            (bareComplaint(message)||/还是|依然|仍然|没改|没变|对比|比较|改前|上一版/.test(message));
+          checked.push(current);
+          state.status=pair?'正在对照修改前后的两版…':'正在查看成图…';notify();
+          const [thumb,old]=await Promise.all([feedbackThumb(current),pair?feedbackThumb(before):'']);
+          if(thumb){
+            images.push({dataUrl:thumb,role:'attachment',source:1,name:'当前成图'});
+            target.image=current;
+            if(old&&old!==thumb&&feedbackImage(before)){
+              checked.push(before);
+              images.push({dataUrl:old,role:'attachment',source:2,name:'同一作品修改前的版本'});
+            }
+          }
         }
       }
-      if(!stillReviewing())return {cancelled:true};
+      if(!stillReviewing())return interrupted();
+      if((!previous||previous.question)&&!images.length&&bareComplaint(message))return {target,question:task?.surface==='video'?
+        '这次没能看到成片。最明显的问题出在画面本身，还是动作和节奏？':'这次没能看到成图。你最想先调整主体造型，还是画面的颜色和质感？'};
       const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.sourceWork?[task.sourceWork.goal,task.baseRequest].join(' → '):task.baseRequest,constraints:task.constraints,revisions:task.revisions,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
       const billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
       // The operation transport already has a 65 s deadline and supports cancellation.
@@ -1188,18 +1231,39 @@
       let answer;
       try{
         answer=await chat({requestId,provider:'api',...selectedModelPayload(modelId),...pricing,mode:'chat',promptLanguage:'en',
-          message:reader.buildChangeQuestion({message,history:state.history||[],page,last,wantPlan,previous,hasPreview:images.length>0}),history:[],artContext:{},readingOnly:true,images,uploads:[],
+          message:reader.buildChangeQuestion({message,history:state.history||[],page:task&&task.surface!==page.surface?null:page,last,wantPlan,previous,hasPreview:images.length>0,paired:images.length===2,
+            executed:evidence?.prompt,targetName:target.output?.name}),history:[],artContext:{},readingOnly:true,images,uploads:[],
           ...(images.length?{imageSessionGuard:stillReviewing,confirmImageUpload:async()=>stillReviewing()}:{})});
       }catch{answer=null;}
       finally{root.clearTimeout(slow);if(activeRequest===requestId)activeRequest='';}
       if(answer)collectBilling(billing,answer);
-      if(!stillReviewing())return {cancelled:true};
+      if(!stillReviewing())return interrupted();
       if(!answer?.ok)return {failed:true};
       const parsed=reader.parseChange(answer.data?.reply);
-      if(!parsed||(!previous&&parsed.answer!=='keep'&&!parsed.plan)||
+      if(parsed?.answer==='ask')return parsed.question?{target,question:parsed.question}:{failed:true};
+      if(previous?.question&&parsed?.answer==='agree')return {target,question:previous.question};
+      if(bareComplaint(message)&&parsed?.answer!=='change')return {failed:true};
+      if(!parsed||(!previous&&(parsed.answer==='agree'||parsed.answer==='other'||parsed.answer!=='keep'&&!parsed.plan))||
         (previous&&(!parsed.answer||parsed.answer==='change'&&!parsed.plan)))return {failed:true};
+      const normalizePlan=text=>String(text||'').replace(/[\p{P}\s]/gu,'');
+      const lastPlan=previous?.plan||evidence?.approved;
+      if(lastPlan&&parsed.plan&&parsed.answer!=='keep'&&normalizePlan(lastPlan)===normalizePlan(parsed.plan)){
+        return {target,question:previous?'这个建议和刚才一样。你希望保留哪部分，哪部分换个方向？':
+          '上一版已经试过这个改法。是改动不够明显，还是方向本身不对？'};
+      }
       if(task?.surface==='video'&&images.length)parsed.sampledVideo=true;
+      parsed.target=target;
+      parsed.paired=images.length===2;
       return parsed;
+    }
+    function feedbackQuestion(message,change,feedback=message){
+      pushUser(message);
+      const content=change.changed?'作品或当前选择已变化。请重新指定要看的结果。':change.question;
+      if(change.choose)pendingResultChoice={task:state.activeTask,feedback:message.replace(resultNumber,'')};
+      else if(change.target)pendingProposal={target:change.target,feedback:feedback.slice(-800),question:content};
+      state.messages.push({role:'assistant',content});
+      state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content}].slice(-12);
+      state.status='等待补充反馈';notify();return true;
     }
     // Memory and interpretation happen before a tool session exists. They still
     // belong to one cancellable turn; a late reply must never start a tool.
@@ -2509,6 +2573,13 @@
             const actualMode=actualSurface==='animation'?(receipts.findLast(r=>r.context?.animation)?.context.animation||'spine'):generatedMedia?.mode||(generatedMedia?.action==='generate_music'?'music':generatedMedia?.action==='generate_sfx'?'sfx':'')||(actualSurface==='image'?receipts.findLast(r=>r.action==='image_generate')?.mode:priorTask?.surface===actualSurface?priorTask?.mode:actualSurface==='audio'?'audio_edit':(actualSurface||intent?.surface)==='video'?(['text_video','image_video','first_last','multi_reference'].includes(root.NovaFlowAiSequenceGeneration?.capture?.()?.genType)?root.NovaFlowAiSequenceGeneration.capture().genType:'video_edit'):'')||'';
             const navigationOnly=receipts.every(r=>['open','skipped'].includes(r.action));
             if(receipts.length&&!navigationOnly)state.activeTask={...(intent?.revision?priorTask:{}),...(linkedWork?{sourceWork:linkedWork,constraints:linkedWork.constraints}:{}),...(typeof intent?.loop==='boolean'?{loop:intent.loop}:{}),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{}),executor:'foart',surface:actualSurface||intent?.surface||priorTask?.surface||'image',mode:actualMode,baseRequest:intent?.revision?priorTask?.baseRequest||taskGoal:taskGoal,revisions:intent?.revision?[...(priorTask?.revisions||[]),message].slice(-8):[],status:done?'completed':'applied',outputs:receipts.flatMap(r=>r.outputs?.length?r.outputs:r.resources?.length?r.resources:r.result?.resources?.length?r.result.resources:r.id?[{id:r.id,name:r.name}]:r.results?.flatMap(v=>v.resources||[])||[])};
+            if(done&&!navigationOnly&&state.activeTask?.surface==='image'&&madeImages?.length){
+              const prior=reviewEvidence.get(priorTask);
+              const before=intent?.revision&&priorTask?.surface==='image'&&priorTask.status==='completed'?
+                intent.reviewedImage||(prior?.images.length===1?prior.images[0]:null):null;
+              const prompt=receipts.findLast(r=>r.phase==='completed'&&r.action==='image_generate')?.prompt;
+              reviewEvidence.set(state.activeTask,{images:madeImages,before,approved:intent?.approvedChange,prompt:String(prompt||'').slice(0,500)});
+            }
             if(done&&!navigationOnly&&!scopedRules.size&&state.activeTask&&memoryApi()?.ready?.())try{
               const surface=state.activeTask.surface;
               const generated=receipts.findLast(r=>r.phase==='completed'&&['effect_generate','image_generate'].includes(r.action));
@@ -3090,30 +3161,48 @@
       if (state.pending || state.generating || state.applying || loopRunning()) return false;
       message = String(message || '').trim();
       earlyUser=null;
+      const newConversation=/^(?:请)?(?:开始|开启|新建|重新开始)?(?:一个)?新对话[。.!！]?$|^(?:请)?(?:清空|重置)(?:当前)?对话[。.!！]?$/.test(message);
+      if(newConversation){reset();lastUploads=[];currentSubject=null;return true;}
       // The change 桃子 proposed is made when the person agrees, from their feedback plus that proposal, never from the bare "可以".
       // Anything else (another view, a new request) is a new turn: a different view is read with the proposal in the history.
       const canNavigate=()=>state.provider==='api'&&!includeResult&&!folderItem&&!acceptedPlan&&!pendingPromptSource&&
         !state.staged.length&&root.NovaFlowFoartTools&&root.NovaFlowFoartToolContract&&exactNavigation(message);
-      if(canNavigate())pendingProposal=null;
+      if(canNavigate()){pendingProposal=null;pendingResultChoice=null;}
       let proposalFeedback='';
       if(pendingProposal&&!folderItem&&recordMessage){const proposal=pendingProposal;pendingProposal=null;
-        const accept=()=>{plannedNext=proposal.next||[];
-          return send(proposal.feedback+'\n按桃子给出、用户已同意的修改意见来改，照此执行，不要另作发挥：'+proposal.plan,{recordMessage:false,acceptedPlan:true});};
-        if(!state.staged.length&&uploadApi()?.goAhead?.(message)){pushUser(message);notify();return accept();}
+        const accept=()=>{
+          const target=proposal.target;
+          if(target?.image&&!feedbackImage(target.image)||target?.output?.id&&!state.activeTask?.outputs?.some(o=>o.id===target.output.id)){
+            state.error='刚才分析的作品已变化，请重新指定作品。';state.status='未执行修改';notify();return false;
+          }
+          if(target?.multiple&&state.activeTask?.surface==='image'&&root.__NovaFlowArtGenerate?.selectedResult?.()?.id!==target.output?.id){
+            pendingProposal=proposal;state.error='请先选中刚才分析的「'+target.output.name+'」，再确认修改。';state.status='未执行修改';notify();return false;
+          }
+          plannedNext=proposal.next||[];
+          return send(proposal.feedback+'\n按桃子给出、用户已同意的修改意见来改，照此执行，不要另作发挥：'+proposal.plan,{recordMessage:false,acceptedPlan:proposal});};
+        if(proposal.plan&&!state.staged.length&&uploadApi()?.goAhead?.(message)){pushUser(message);notify();return accept();}
         // Any other answer is judged by the brain against the proposal: a yes in other words is a yes, a new view a new plan.
         if(!state.staged.length&&!state.pending){
           beginUser(message);state.pending=true;state.error='';state.status='桃子正在看你的回复…';notify();
           const turn=serial;
-          let answer=null;try{answer=await askChange(message,{previous:proposal});}finally{if(turn===serial)state.pending=false;}
+          // An explicit change of result invalidates the old proposal, even if the new review fails.
+          const retarget=proposal.target?.multiple&&message.match(resultNumber)&&
+            feedbackTarget(state.activeTask,message).output?.id!==proposal.target.output?.id;
+          const feedback=retarget?proposal.feedback.replace(resultNumber,'')+'，'+message:proposal.feedback+'；'+message;
+          let answer=null;try{answer=retarget?await askChange(feedback):await askChange(message,{previous:proposal});}finally{if(turn===serial)state.pending=false;}
           if(retired||answer?.cancelled)return false;
+          if(answer?.question||answer?.changed)return feedbackQuestion(message,answer,feedback);
+          if((retarget||bareComplaint(message))&&(!answer||answer.failed)){
+            state.error='未能分析这次反馈，已取消旧方案。请重新说明想改的地方。';state.status='未执行修改';notify();return false;
+          }
           if(answer?.failed){pendingProposal=proposal;state.error='未能分析修改意见，已保留原方案，请重试。';state.status='未执行修改';notify();return false;}
           if(answer?.answer==='keep')return keepCurrentWork(message);
           if(answer?.answer==='agree'){pushUser(message);notify();return accept();}
-          if(answer?.answer==='change'&&answer.plan){
-            const reply=answer.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？',feedback=proposal.feedback+'；'+message;
+          if((answer?.answer==='change'||retarget)&&answer.plan){
+            const reply=(retarget?'这次讨论「'+(answer.target.output.name||'你指定的结果')+'」。\n\n':'')+answer.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
             pushUser(message);state.messages.push({role:'assistant',content:reply});
             state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
-            pendingProposal={feedback,plan:answer.plan,next:answer.next};state.error='';state.status='等待确认修改意见';notify();return true;
+            pendingProposal={feedback,plan:answer.plan,next:answer.next,target:answer.target};state.error='';state.status='等待确认修改意见';notify();return true;
           }
           if(answer?.answer==='other'){state.status='';}
           else proposalFeedback=proposal.feedback;
@@ -3134,8 +3223,6 @@
       const explicitResultRequested=includeResult;
       const explicitNewQwenImage=state.modelId==='qwen3.5-9b-heretic' && state.staged.some(item=>item.kind==='image');
       
-      const newConversation=/^(?:请)?(?:开始|开启|新建|重新开始)?(?:一个)?新对话[。.!！]?$|^(?:请)?(?:清空|重置)(?:当前)?对话[。.!！]?$/.test(message);
-      if(newConversation){reset();lastUploads=[];currentSubject=null;return true;}
       // Exact navigation needs neither the user's preferences nor an intent model.
       const openSurface=()=>{
         turnReading=null;pendingIntent=null;
@@ -3249,9 +3336,14 @@
       // "怎么没有生成视频" asks for the missing result; it is not a question about what 小桃 can do.
       // A critique phrased as a question needs the same result evidence as a revision.
       // Limit this to explicit dissatisfaction with a completed work, never authorize edits.
+      const choice=pendingResultChoice;
+      pendingResultChoice=null;
+      const choseResult=choice&&choice.task===state.activeTask&&message.match(resultNumber)?.length===1&&!message.replace(resultNumber,'').replace(/[。！!\s]/g,'');
+      if(choseResult)proposalFeedback=choice.feedback;
+      const simpleFeedback=bareComplaint(message)||choseResult;
       const critique=state.provider==='api'&&state.activeTask?.status==='completed'&&
         ['image','video'].includes(state.activeTask.surface)&&!invocationUploads.length&&!reverseImage&&
-        /不符合|不满意|不对|错在哪|哪里错了/.test(message)&&/怎么改|哪里错了|错在哪|帮我看看|你看看/.test(message)&&
+        (simpleFeedback&&state.activeTask.outputs?.some(o=>o.id)||/不符合|不满意|不对|错在哪|哪里错了/.test(message)&&/怎么改|哪里错了|错在哪|帮我看看|你看看/.test(message))&&
         !/不要看|别看|不用看|不要分析|不上传|别上传|不要上传|模型|价格|扣费/.test(message);
       const capabilityOnly=!critique&&!reverseImage && !includeResult && !invocationUploads.length && uploadApi()?.missedResultRequest?.(message)!==true && (promptConversation||qwenCapabilityQuestion(message));
       const capabilityHistory=capabilityOnly?copy(state.history):null;
@@ -3292,7 +3384,7 @@
         state.error='';state.status='已保留进度，等待继续';notify();return true;
       }
       turnReading=null;
-      if(!resume&&brainReadsTurn()&&state.provider==='api'&&!capabilityOnly&&!reverseImage&&!includeResult&&!pendingIntent?.offer&&(pendingIntent?.asked||uploadApi()?.smallTalk?.(message)!==true&&(uploadApi()?.goAhead?.(message)!=='strong'||state.staged.some(item=>item.status==='ready')))){
+      if(!resume&&!critique&&!acceptedPlan&&brainReadsTurn()&&state.provider==='api'&&!capabilityOnly&&!reverseImage&&!includeResult&&!pendingIntent?.offer&&(pendingIntent?.asked||uploadApi()?.smallTalk?.(message)!==true&&(uploadApi()?.goAhead?.(message)!=='strong'||state.staged.some(item=>item.status==='ready')))){
         const asked=pendingIntent?.asked?{original:pendingIntent.message,question:pendingIntent.question}:null;
         if(recordMessage)beginUser(message);
         let reading=await prepareTurn('桃子正在理解这句话…',job=>readTurn(message,state.staged.filter(item=>item.status==='ready'),asked,job).catch(()=>null));
@@ -3333,7 +3425,9 @@
       }
       // A paused job is not a question. A new instruction or a new file starts its own turn.
       if(pendingIntent?.checkpoint&&!resume)pendingIntent=null;
-      const continuation=resume||answersQuestion(message)&&!task?.discussion&&!ownWork ? pendingIntent : null;
+      if(acceptedPlan&&state.activeTask)task={...task,surface:state.activeTask.surface,mode:state.activeTask.mode,revision:true,discussion:false,
+        reviewedImage:acceptedPlan.target?.image,approvedChange:acceptedPlan.plan};
+      const continuation=resume||!acceptedPlan&&answersQuestion(message)&&!task?.discussion&&!ownWork ? pendingIntent : null;
       // An answered question is spent. Left standing by a turn that then failed, it made the next sentences answers to it
       // too: they skipped the reading and a picture brought with them was not placed (live 2.0.393).
       if(continuation)pendingIntent=null;
@@ -3346,6 +3440,7 @@
           +(state.activeTask.constraints?.length?'\n用户已确认保留：'+state.activeTask.constraints.join('；'):'')
           +'\n此前修改要求：'+(state.activeTask.revisions || []).join('；')
           +'\n上次实际执行信息（仅为事实，可根据需求选择合适工具）：'+JSON.stringify({mode:state.activeTask.mode,seconds:state.activeTask.seconds,loop:state.activeTask.loop,status:state.activeTask.status,outputs:state.activeTask.outputs})
+          +(acceptedPlan?.target?.multiple?'\n本次只修改这个结果：'+JSON.stringify(acceptedPlan.target.output):'')
           +'\n本次最新要求优先，替换与它冲突的旧描述：'+message : message;
       if(continuation)task={...continuation,go:continuation.go===true&&affirms};
       // "开始吧 / 继续 / 就按这个来" with a prompt waiting on the page means: run it.
@@ -3365,7 +3460,7 @@
       let deferDrawing=false;
       const positiveEvaluation = /^(?:这次|这张(?:图)?|这个|效果|结果)?(?:的)?(?:效果|画面)?(?:做得|做的|画得|画的)?(?:挺好(?:的)?|很好|很满意|满意|很棒|不错)(?:了)?[，,\s]*$/;
       const purePositive = positiveEvaluation.test(message.replace(/[。！!]+$/,'')) || /^(?:这次|这张|这个)?(?:就用|采用|最终采用|确认采用)(?:这张|这个|这版|这一版|本次)?[。！!]*$/.test(message);
-      const pureNegative = /^(?:这次|这张|这个)?(?:不满意|不太满意|效果不好|不行)[。！!]*$/.test(message);
+      const pureNegative = !critique&&bareComplaint(message);
       if (!communityChatOnly && (purePositive || pureNegative) && (bridge.hasResult?.()||state.activeTask)) {
         if (!(await ensureStaged())) return false;
         pushUser(message);
@@ -3390,20 +3485,23 @@
       const extraVariant=turnReading?.kind==='make'&&/(?:再|另|多)(?:帮我|给我)?(?:做|画|出|生成|来)(?:一|1)?(?:个|版|张|条|段|份)/.test(message)
         &&!/不满意|不对|不符合|不够|有问题|错了|不行/.test(message);
       // Feedback on a finished picture or video: 桃子 says what it will change and waits for the person's go-ahead.
-      if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&!talkOnly&&!reverseImage&&!capabilityOnly
+      if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&(!talkOnly||critique)&&!reverseImage&&!capabilityOnly
         &&(critique||(!extraVariant&&task?.revision&&!task.discussion&&['video','image'].includes(task.surface)&&state.activeTask?.status==='completed'&&state.activeTask.surface===task.surface))&&!invocationUploads.length&&!state.staged.length
         &&!uploadApi()?.goAhead?.(message)&&!/提示词|提示语|prompt|先不要生成|只优化/i.test(message)){
         beginUser(message);state.pending=true;state.error='';state.status='桃子正在想怎么改…';notify();
         const turn=serial;
-        let change=null;try{change=await askChange((proposalFeedback?proposalFeedback+'；':'')+message);}finally{if(turn===serial)state.pending=false;}
+        const feedback=proposalFeedback?proposalFeedback.replace(/[。！!，,\s]+$/,'')+'，'+message:message;
+        let change=null;try{change=await askChange(feedback);}finally{if(turn===serial)state.pending=false;}
         if(retired||change?.cancelled)return false;
+        if(!change&&critique)return feedbackQuestion(message,{question:'暂时无法对照成品。你最希望先改哪一点？'});
+        if(change?.question||change?.changed)return feedbackQuestion(message,change,feedback);
         if(change?.failed){state.error='本次反馈分析未完成，请重试。原作品未修改。';state.status='未执行修改';notify();return false;}
         if(change?.answer==='keep')return keepCurrentWork(message);
         if(change?.plan){
-          const reply=(change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。\n\n':'')+change.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
+          const reply=(change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。\n\n':change.paired?'我对照了修改前后的两版。\n\n':change.target?.multiple?'这次讨论「'+(change.target.output.name||'你指定的结果')+'」。\n\n':'')+change.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
           pushUser(message);state.messages.push({role:'assistant',content:reply});
           state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
-          pendingProposal={feedback:(proposalFeedback?proposalFeedback+'；':'')+message,plan:change.plan,next:change.next};state.error='';state.status='等待确认修改意见';notify();return true;
+          pendingProposal={feedback,plan:change.plan,next:change.next,target:change.target};state.error='';state.status='等待确认修改意见';notify();return true;
         }
       }
       const operationTextOnly=state.provider==='api' && selectedPricingPayload().operationBillingV3===true;
@@ -4191,7 +4289,7 @@
       stopStatusPolling(); releaseStagedMedia();
       return true;
     }
-    function reset() {if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
+    function reset() {pendingResultChoice=null;if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
     function setProvider(provider) {
       if (!['local','api'].includes(provider) || provider === state.provider || state.pending || state.generating || state.applying || state.uploading) return false;
       return setModel(provider === 'local' ? 'qwen3.5-9b-heretic' : DEFAULT_XIAOTAO_MODEL_ID);

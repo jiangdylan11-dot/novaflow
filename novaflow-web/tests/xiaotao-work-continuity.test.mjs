@@ -256,12 +256,12 @@ test('fast navigation still checks native work and respects stop before the next
 });
 
 const coinGoal='先画一个金币图标，然后用这张图生成旋转视频';
-async function imagePipeline({pause=true,review,outputs=1,resourceId='fresh'}={}){
+async function imagePipeline({pause=true,review,outputs=1,resourceId='fresh',jobs,chatHandler,task}={}){
   const placed=[];
-  const plans=[{action:'image_generate',generationMode:'txt2img',useResult:false,prompt:'金币图标'},
+  const plans=jobs||[{action:'image_generate',generationMode:'txt2img',useResult:false,prompt:'金币图标'},
     ...(pause?[{plannerFailure:true}]:[]),
     {action:'media',operation:{action:'generate_video',target:'video',prompt:'旋转',...(resourceId?{resourceId}:{})}}];
-  const p=await probe({page:'drawing',artEnabled:true,plans,uploadHost:{async place(item){
+  const p=await probe({page:'drawing',artEnabled:true,plans,task,chatHandler,uploadHost:{async place(item){
     placed.push(item.name);p.video.genType='image_video';p.video.referenceSlots=[{occupied:true,name:item.name}];
   }}});
   const root=p.root,tools=root.NovaFlowFoartTools,rt=root.__NovaFlowArtGenerate,run=tools.execute;
@@ -279,6 +279,123 @@ async function imagePipeline({pause=true,review,outputs=1,resourceId='fresh'}={}
   tools.confirmImageReview=reviewId=>{rt.state.prompt='coin';return {phase:'applied',reviewId};};
   return {p,placed,rt};
 }
+const reviewAnswer={ok:true,data:{reply:JSON.stringify({answer:'change',plan:'缩小高光，保留轮廓。',next:[]})}};
+const artUrl='data:image/png;base64,YQ==';
+test('a short complaint uses a single visual review, never starts work, and a refusal cannot become approval',async()=>{
+  const calls=[];
+  const p=await probe({task:coin,reading:{},chatHandler:async payload=>{
+    calls.push(payload);
+    return calls.length===1?reviewAnswer:{ok:true,data:{reply:'{"answer":"agree"}'}};
+  }});
+  p.root.__NovaFlowArtGenerate.state.results=[{id:'coin',imageUrl:artUrl}];
+  const first=await p.say('还是不对。');
+  assert.match(first.reply,/缩小高光/);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].images[0].dataUrl,artUrl);
+  assert.equal((await p.say('还是不行')).ok,false);
+  assert.equal(calls[1].images.length,0);
+  assert.equal(p.starts.length,0);
+});
+test('multi-output feedback waits for identification, checks exactly that image and blocks a different selection',async()=>{
+  const calls=[];
+  const p=await probe({task:{...coin,outputs:[...coin.outputs,{id:'second',name:'silver.png'}]},chatHandler:async payload=>{calls.push(payload);return reviewAnswer;}});
+  const rt=p.root.__NovaFlowArtGenerate;
+  rt.state.results=[{id:'coin',imageUrl:artUrl},{id:'second',imageUrl:'data:image/png;base64,Yg=='}];
+  rt.selectedResult=()=>({id:'other-project'});
+  assert.match((await p.say('不满意')).reply,/哪个结果/);
+  assert.equal(calls.length,0);
+  const result=await p.say('第一张');
+  assert.match(result.reply,/coin.png/);
+  assert.equal(calls.length,1);
+  assert.match(calls[0].message,/不满意/);
+  assert.equal(calls[0].images[0].dataUrl,artUrl);
+  rt.selectedResult=()=>rt.state.results[1];
+  assert.match((await p.say('可以')).error,/先选中/);
+  assert.equal(p.starts.length,0);
+});
+test('correcting which result was meant replaces the earlier proposal and cannot approve it',async()=>{
+  const calls=[];
+  const p=await probe({task:{...coin,outputs:[...coin.outputs,{id:'second',name:'silver.png'}]},chatHandler:async payload=>{
+    calls.push(payload);
+    return calls.length===1?reviewAnswer:{ok:true,data:{reply:'{"answer":"change","plan":"压暗银币边缘。"}'}};
+  }});
+  const rt=p.root.__NovaFlowArtGenerate;
+  rt.state.results=[{id:'coin',imageUrl:artUrl},{id:'second',imageUrl:'data:image/png;base64,Yg=='}];
+  rt.selectedResult=()=>rt.state.results[0];
+  assert.match((await p.say('第一张不满意')).reply,/coin.png/);
+  const next=await p.say('不是这张，是第二张');
+  assert.match(next.reply,/silver.png[\s\S]*压暗银币边缘/);
+  assert.equal(calls[1].images[0].dataUrl,rt.state.results[1].imageUrl);
+  assert.doesNotMatch(calls[1].message,/正在等用户确认/);
+  assert.match((await p.say('好')).error,/silver.png/);
+  assert.equal(p.starts.length,0);
+});
+test('an approved revision compares the two verified versions only on renewed feedback',async()=>{
+  const calls=[];
+  const jobs=[{action:'image_generate',generationMode:'txt2img',useResult:false,prompt:'金币图标，缩小高光'}];
+  const {p,rt}=await imagePipeline({task:coin,jobs,chatHandler:async payload=>{
+    calls.push(payload);
+    return calls.length===1?reviewAnswer:{ok:true,data:{reply:'{"answer":"change","plan":"换成窄而断续的反光，保留轮廓。"}'}};
+  }});
+  rt.state.results.push({id:'coin',imageUrl:artUrl});
+  assert.match((await p.say('不满意')).reply,/缩小高光/);
+  const made=await p.say('可以');
+  assert.equal(made.ok,true,made.error);
+  assert.equal(calls.length,1);
+  assert.equal(rt.state.results.length,2);
+  assert.equal(p.c.state.activeTask.baseRequest,'金币图标');
+  const review=await p.say('还是不对');
+  assert.match(review.reply,/修改前后的两版/);
+  assert.match(review.reply,/断续的反光/);
+  assert.equal(calls.length,2);
+  assert.deepEqual(Array.from(calls[1].images,item=>item.dataUrl),[rt.state.results[1].imageUrl,artUrl]);
+  assert.match(calls[1].message,/图1是当前结果，图2是同一作品修改前/);
+  assert.match(calls[1].message,/本次实际生成描述节选/);
+  assert.doesNotMatch(JSON.stringify([p.starts,p.c.state.activeTask,p.c.state.history]),/base64/);
+  assert.equal(p.starts.length,1);
+});
+test('uncertainty or a recycled suggestion leads to one question without generating',async()=>{
+  for(const recycled of [true,false]){
+    let calls=0;
+    const p=await probe({task:coin,chatHandler:async()=>++calls===1||recycled?reviewAnswer:
+      {ok:true,data:{reply:'{"answer":"ask","question":"轮廓要更硬，还是更圆？"}'}}});
+    p.root.__NovaFlowArtGenerate.state.results=[{id:'coin',imageUrl:artUrl}];
+    await p.say('不满意');
+    const result=await p.say('还是不行');
+    assert.match(result.reply,recycled?/换个方向/:/更硬/);
+    assert.doesNotMatch(result.reply,/要按这个方向改吗/);
+    assert.equal(p.starts.length,0);
+    assert.equal(calls,2);
+  }
+});
+test('the answer to a visual clarification is context for a proposal, never permission to execute',async()=>{
+  const calls=[];
+  const replies=[{answer:'ask',question:'轮廓要更硬，还是更圆？'},{answer:'agree'},{answer:'change',plan:'保留金色，改为硬边轮廓。'}];
+  const p=await probe({task:coin,chatHandler:async payload=>{
+    calls.push(payload);return {ok:true,data:{reply:JSON.stringify(replies.shift())}};
+  }});
+  p.root.__NovaFlowArtGenerate.state.results=[{id:'coin',imageUrl:artUrl}];
+  assert.match((await p.say('还是不对')).reply,/更圆/);
+  assert.match((await p.say('可以')).reply,/更圆/);
+  assert.match((await p.say('更硬')).reply,/硬边轮廓.*[\s\S]*要按这个方向改吗/);
+  assert.match(calls[2].message,/桃子上次追问.*更圆/);
+  assert.equal(calls[2].images.length,0);
+  assert.equal(p.starts.length,0);
+});
+test('a changed or missing result cannot be reviewed or silently reused after approval',async()=>{
+  const calls=[];
+  const p=await probe({task:coin,chatHandler:async payload=>{calls.push(payload);return reviewAnswer;}});
+  const rt=p.root.__NovaFlowArtGenerate;
+  rt.state.results=[{id:'unrelated',imageUrl:artUrl}];
+  assert.match((await p.say('不满意')).reply,/没能看到/);
+  assert.equal(calls.length,0);
+  rt.state.results=[{id:'coin',imageUrl:artUrl}];
+  await p.say('还是不对');
+  rt.state.results[0].imageUrl='data:image/png;base64,Yg==';
+  assert.equal(calls[0].imageSessionGuard(),false);
+  assert.match((await p.say('好')).error,/已变化/);
+  assert.equal(p.starts.length,0);
+});
 test('resume an image-to-video job with the original verified result, without rerunning the drawing',async()=>{
   const {p,placed,rt}=await imagePipeline();
   const first=await p.say(coinGoal);

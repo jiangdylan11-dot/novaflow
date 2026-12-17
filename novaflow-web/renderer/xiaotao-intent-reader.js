@@ -153,7 +153,7 @@
   // picture or video offers three next changes. One short text request: the page, the last task and the feedback.
   // previous: 桃子's last proposal ({feedback, plan}) that `message` answers. The brain judges the answer itself: any way
   // of saying yes that adds no change is a yes (Dylan 2026-12-14: 确定/好/行/改吧 all mean 可以), a new view gets a new plan.
-  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false} = {}) {
+  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, executed = '', targetName = ''} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
@@ -173,21 +173,26 @@
       '【上一个任务】' + describeLast(last),
       !hasPreview ? '本轮没有成品预览，只依据用户描述和记录分析。' : medium==='video'
         ? '附图从左到右是上次成片在时长 10%、50%、90% 处的三个画面，比较主体、姿态和构图变化。只看到了三个静帧，未看到中间过程。只描述这三帧可见的变化，不得断言原视频用的是直接切换、渐变或其他转场，也不能声称核实了流畅度、声音或循环接缝。未要求改变的未知项直接省略。'
-        : '附图是上次成图缩略图，结合可见细节对照用户反馈。',
+        : paired ? '图1是当前结果，图2是同一作品修改前的版本。先找与反馈有关的可见差异，分清哪些已改善、哪些没变或变差。只针对图1提出修改。若两版不足以分辨，直接说明。'
+        : '附图是上次成图缩略图，结合可见细节对照用户反馈。没有修改前的图，不能声称比较过两个版本。',
+      ...(targetName ? ['【本次反馈对象】' + clip(targetName, 100)] : []),
+      ...(executed ? ['【本次实际生成描述节选，仅作记录，不能证明画面效果】' + clip(executed, 500)] : []),
+      '结合用途判断最影响成品的一处问题，把可见事实和审美推测分开。反馈很短时先给出有依据的判断，不要让用户重新描述整件作品。若上次改法没解决问题，说明为什么，改变具体做法，不要只加重同一个形容词。用户否定的是待确认建议时，不能把建议当作已执行的改动，也不能当作同意。',
       ...(kept.length ? ['【已确认保留的要求，最新反馈优先】' + JSON.stringify(kept)] : []),
       ...(revisions.length ? ['【近期修改】' + JSON.stringify(revisions)] : []),
       '先对照原始要求、近期修改、实际回执和最新反馈，找出偏差，保留已认可部分。没有看到成品时不可声称看过，推测要说明依据。相同问题反复未解决时换一种具体做法，可建议用户自行换模型，不能代用户切换。',
       talk ? '【之前的对话】\n' + talk : '【之前的对话】无',
-      ...(previous ? ['【用户之前的修改要求】' + clip(previous.feedback, 400), '【桃子上一条修改意见，正在等用户确认】' + clip(previous.plan, 400), '【用户的回复】' + clip(message, 600)]
+      ...(previous ? ['【用户之前的修改要求】' + clip(previous.feedback, 400), previous.question ? '【桃子上次追问，尚无待执行方案】' + clip(previous.question, 160) : '【桃子上一条修改意见，正在等用户确认】' + clip(previous.plan, 400), '【用户的回复】' + clip(message, 600)]
         : wantPlan ? ['【用户对刚做好的成品说】' + clip(message, 600)] : []),
       '',
       '用户只要求保留当前成品的某些特征、没有要求改动或同意执行时，answer 写 keep，plan 写一句确认保留内容的话，next 留空。不要把只要求保留当成重新生成授权。',
-      ...(previous ? ['answer：判断用户的回复。只是表示同意、没有提出任何新的修改（不论用什么说法），写 agree；在意见上加了、减了或改了什么，写 change，并在 plan 里把他的话合进上一条意见，重写一版完整的；说的是和这次修改无关的另一件事，写 other。',
+      ...(previous ? [previous.question ? '用户在补充反馈，结合追问和答复给出具体改法，answer 写 change。没有待执行方案，不可写 agree。说的是另一件事，写 other。' : 'answer：判断用户的回复。只是表示同意、没有提出任何新的修改（不论用什么说法），写 agree；在意见上加了、减了或改了什么，写 change，并在 plan 里把他的话合进上一条意见，重写一版完整的；说的是和这次修改无关的另一件事，写 other。',
         'plan：answer 是 change 时写，' + plan + '其他情况留空。']
         : wantPlan ? ['有实际修改时 answer 写 change，plan 针对用户这句话写' + plan] : []),
       'next：三条用户看完' + (wantPlan ? '按这个意见改出来的' : '这个') + '成品后可能想接着提的修改，每条不超过十二个字，贴合当前作品，不得与用户明确要求保留的内容冲突，像用户自己会说的话。',
       '',
-      '{' + (previous ? '"answer":"agree|change|other|keep",' : wantPlan ? '"answer":"change|keep",' : '') + (wantPlan || previous ? '"plan":"…",' : '') + '"next":["…","…","…"]}',
+      '只有缺少决定方向的关键信息、现有证据不足以提出可行新方案时，answer 写 ask，question 只问一个能区分方向的具体问题，plan 和 next 留空。其余情况省略 question。',
+      '{' + (previous ? '"answer":"agree|change|other|keep|ask",' : wantPlan ? '"answer":"change|keep|ask",' : '') + (wantPlan || previous ? '"plan":"…",' : '') + '"next":["…","…","…"]}',
     ].join('\n');
   }
   function parseChange(text) {
@@ -195,7 +200,8 @@
     if (start < 0 || end <= start) return null;
     let data; try {data = JSON.parse(raw.slice(start, end + 1));} catch {return null;}
     if (!data || typeof data !== 'object') return null;
-    return {answer: ['agree', 'change', 'other', 'keep'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
+    return {answer: ['agree', 'change', 'other', 'keep', 'ask'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
+      ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
   return Object.freeze({buildQuestion, parseReading, describePage, describeLast, buildChangeQuestion, parseChange});
