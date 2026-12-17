@@ -428,6 +428,34 @@ function cleanImageOperation(op,fields){
   if(op.references!==undefined&&!(Array.isArray(op.references)&&op.references.length<=20&&op.references.every(row=>plainRow(row)&&refNumber(row.ref)&&IMAGE_ROLES.has(row.role)&&Object.keys(row).every(k=>['ref','role'].includes(k)))))drop('references');
   if(op.runs!==undefined&&!(Array.isArray(op.runs)&&op.runs.length>=1&&op.runs.length<=10&&op.runs.every(row=>plainRow(row)&&Array.isArray(row.refs)&&row.refs.every(refNumber)&&(row.prompt===undefined||typeof row.prompt==='string'&&row.prompt.length<=4000)&&Object.keys(row).every(k=>['refs','prompt'].includes(k)))))drop('runs');
 }
+// Older editors accept a single generation only. A pair is a planning
+// shortcut for two independent files, never for timeline edits or mixing.
+export function canPlanAudioPair(context){
+  const progress=context?.workProgress,rows=progress?.remaining,actions=context?.mediaActions;
+  return progress?.planAudioPair===true&&context.resumeAfter==='audio_list'&&
+    context.media?.active===true&&['audio','video'].includes(context.media.sub)&&
+    !context.pending&&!context.previousWork&&!context.animation&&!context.frameEditor&&
+    Array.isArray(context.controls)&&!context.controls.length&&!context.uploads?.length&&
+    Array.isArray(progress.completed)&&!progress.only&&Array.isArray(rows)&&rows.length===2&&
+    Array.isArray(actions)&&actions.length===2&&actions[0]!==actions[1]&&
+    rows.every((row,i)=>row&&row.kind===actions[i]&&['generate_music','generate_sfx'].includes(row.kind)&&
+      !row.requires&&!progress.completed.includes(row.kind));
+}
+export function completeAudioPair(plan,context){
+  if(!canPlanAudioPair(context)||plan.status!=='act'||plan.operations.length!==2)return false;
+  const kinds=new Set();
+  for(const op of plan.operations){
+    const audio=op.operation;
+    if(op.action!=='media'||audio?.target!=='audio'||(audio.count??1)!==1||
+       !context.mediaActions.includes(audio.action)||kinds.has(audio.action))return false;
+    const allowed=['action','target','prompt','seconds','count'];
+    if(audio.action==='generate_music')allowed.push('bpm','loop');
+    if(Object.keys(audio).some(key=>!allowed.includes(key)))return false;
+    kinds.add(audio.action);
+  }
+  return true;
+}
+
 export function validateFoartPlan(plan,context){
   validateFoartContext(context);
   need(plain(plan)&&Object.keys(plan).every(k=>['schema','status','reply','operations'].includes(k))&&plan.schema===FOART_TOOL_SCHEMA,'Foart 工具方案格式无效');
@@ -629,7 +657,7 @@ export function validateFoartPlan(plan,context){
     plan.operations.length===pending.length&&new Set(plan.operations.map(op=>op.deliveryId)).size===pending.length&&
     plan.operations.every(op=>op.action==='image_generate'&&op.generationMode==='txt2img'&&!op.useResult&&!op.runs&&
       (op.count??1)===1&&pending.some(row=>row.deliveryId===op.deliveryId&&op.prompt.includes(row.label)));
-  need(independent||plan.operations.filter(op=>['image_generate','art_action','tool','effect_generate','effect_export'].includes(op.action)||op.action==='media'&&op.operation.action.startsWith('generate_')||op.action==='particle'&&['export_config','export_sequence','export_video'].includes(op.operation)||op.action==='animation'&&['export_project','export_media'].includes(op.operation)).length<=1,'一次只提交一个制作任务，完成后再继续');
+  need(independent||completeAudioPair(plan,context)||plan.operations.filter(op=>['image_generate','art_action','tool','effect_generate','effect_export'].includes(op.action)||op.action==='media'&&op.operation.action.startsWith('generate_')||op.action==='particle'&&['export_config','export_sequence','export_video'].includes(op.operation)||op.action==='animation'&&['export_project','export_media'].includes(op.operation)).length<=1,'一次只提交一个制作任务，完成后再继续');
   return plan;
 }
 export function readFoartPlan(text,context){

@@ -1469,6 +1469,98 @@ test('cloud receipt retries transport trouble, delivers the paid file on a full 
   assert.equal(polls,2);
   assert.equal(p.starts.length+output.length,0);
 });
+const pairPlan=(operations=[soundtrack,arcSound])=>async request=>({ok:true,data:{
+  toolPlan:{schema:(request.foartContext||request.context).schema,status:'act',reply:'分别制作配乐和音效。',operations},
+  quota:{status:'settled',settled_credits:0.1}
+}});
+test('open page plans music and sfx together after video, enforcing each duration and waiting for receipts',async()=>{
+  const wrong={...arcSound,operation:{...arcSound.operation,seconds:10}};
+  const {p,placed}=await imagePipeline({jobs:[iconStep,spinStep,pairPlan([wrong,soundtrack])]});
+  const calls=traceMedia(p);
+  // The editor switches surfaces and registers both the delivered video and
+  // the source picture in its gallery after a real video generation.
+  const tools=p.root.NovaFlowFoartTools,capture=tools.capture;
+  const send=tools.execute;
+  let submittedCount;
+  tools.execute=(op,options)=>{
+    if(op.operation?.action==='generate_sfx'){
+      submittedCount=op.operation.count;
+      assert.equal(p.c.state.liveProgress.count,'2/4');
+      assert.match(p.c.state.liveProgress.detail,/正在处理「音效」/);
+    }
+    if(op.operation?.action==='generate_music')assert.equal(p.c.state.liveProgress.count,'3/4');
+    return send(op,options);
+  };
+  tools.isGallerySource=(id,ids)=>id==='source-coin'&&ids.has('fresh');
+  tools.capture=()=>calls.length?{...capture(),media:{active:true,sub:'video'},uploads:[
+    {kind:'image',id:'result-fresh'},{kind:'image',id:'source-coin'},{kind:'video',id:'resource-generate_video'}
+  ]}:capture();
+  const done=await p.say(launchBrief);
+  assert.equal(done.error,'',done.reply);
+  assert.deepEqual(placed,['coin.png']);
+  assert.deepEqual(calls,[['generate_video',3],['generate_sfx',2],['generate_music',30]]);
+  assert.equal(p.starts.length+p.resumes.length,3);
+  assert.equal(p.resumes.at(-1).context.workProgress.planAudioPair,true);
+  assert.equal(submittedCount,1);
+  assert.equal(p.c.state.liveProgress,null);
+  assert.match(done.reply,/coin.png.*clip.mp4.*arc.wav.*theme.wav/s);
+});
+const pairGoal='为春节活动分开交付两个文件：一段30秒轻盈弦乐配乐、一个2秒光弧掠过音效。';
+test('open page drops a queued sound effect on pause and continues it without repeating music',async()=>{
+  const p=await probe({page:'audio',plans:[pairPlan(),arcSound]});
+  const calls=traceMedia(p),tools=p.root.NovaFlowFoartTools,execute=tools.execute;
+  tools.execute=async(op,options)=>{
+    if(op.operation?.action==='generate_music')await p.say('暂停');
+    return execute(op,options);
+  };
+  const first=await p.say(pairGoal);
+  assert.match(first.status,/等待继续/,first.error);
+  assert.deepEqual(calls,[['generate_music',30]]);
+  const done=await p.say('继续');
+  assert.equal(done.error,'',done.reply);
+  assert.deepEqual(calls,[['generate_music',30],['generate_sfx',2]]);
+});
+test('open page rejects incomplete receipts and invalid audio pairs before the next submission',async()=>{
+  for(const operations of [[soundtrack,soundtrack],[soundtrack,{...arcSound,operation:{...arcSound.operation,count:3}}],[soundtrack,videoJob]]){
+    const p=await probe({page:'audio',plans:[pairPlan(operations)]});
+    const calls=traceMedia(p);
+    await p.say(pairGoal);
+    assert.deepEqual(calls,[]);
+  }
+  const p=await probe({page:'audio',plans:[pairPlan()]});
+  const tools=p.root.NovaFlowFoartTools,execute=tools.execute,submitted=[];
+  tools.execute=async(op,options)=>{
+    if(!op.operation?.action)return execute(op,options);
+    submitted.push(op.operation.action);
+    return {action:'media',phase:'completed',results:[{action:op.operation.action,resources:[]}]};
+  };
+  assert.match((await p.say(pairGoal)).error,/没有收到生成文件/);
+  assert.deepEqual(submitted,['generate_music']);
+});
+const premature=(reply,settled=true)=>async request=>({ok:true,data:{
+  toolPlan:{schema:request.context.schema,status:'done',reply,operations:[]},
+  ...(settled?{quota:{status:'settled',settled_credits:0.2}}:{})
+}});
+test('open page corrects a premature completion once while preserving the selected model and all receipts',async()=>{
+  const p=await probe({page:'audio',plans:[soundtrack,premature('配乐已生成，全部完成。'),arcSound]});
+  const calls=traceMedia(p);
+  const done=await p.say(pairGoal);
+  assert.equal(done.error,'',done.reply);
+  assert.deepEqual(calls,[['generate_music',30],['generate_sfx',2]]);
+  assert.equal(p.starts.length,2);
+  assert.equal(p.starts[0].modelId,p.starts[1].modelId);
+  assert.match(p.starts[1].message,/还没有交付：音效/);
+  assert.deepEqual(Array.from(p.starts[1].foartContext.workProgress.completed),['generate_music']);
+});
+test('open page never interprets a blocker, a question or unknown settlement as early completion',async()=>{
+  await Promise.all([premature('配乐已生成，音效无法制作。'),premature('配乐已完成，需要哪种音效？'),premature('已完成。',false)].map(async stop=>{
+    const p=await probe({page:'audio',plans:[soundtrack,stop,arcSound]});
+    const calls=traceMedia(p);
+    await p.say(pairGoal);
+    assert.equal(p.starts.length,1);
+    assert.deepEqual(calls,[['generate_music',30]]);
+  }));
+});
 function traceMedia(p){
   const calls=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
   tools.execute=async(op,opts)=>{

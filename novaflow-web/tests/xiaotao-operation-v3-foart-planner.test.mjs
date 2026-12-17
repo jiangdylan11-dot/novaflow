@@ -269,3 +269,35 @@ test('drawing lists preserve the normal single step path without Skills or with 
     assert.ok(first.continuationToken);
   }
 });
+
+test('a declared audio pair settles one planner phase without a continuation ticket and rejects unrelated steps',async()=>{
+  const ctx={schema,controls:[],media:{active:true,sub:'video'},mediaActions:['generate_music','generate_sfx'],resumeAfter:'audio_list',
+    workProgress:{planAudioPair:true,completed:['generate_video'],remaining:[
+      {kind:'generate_music',label:'配乐',seconds:30},{kind:'generate_sfx',label:'音效',seconds:2}]}};
+  const plan={schema,status:'act',reply:'制作两份独立音频。',operations:ctx.workProgress.remaining.map(row=>({
+    action:'media',operation:{action:row.kind,target:'audio',prompt:row.label,seconds:row.seconds,count:1,...(row.kind==='generate_music'?{bpm:90,loop:false}:{})}
+  }))};
+  const input={...intent(),skillRules:true,message:'分开交付一段30秒配乐和2秒音效。'};
+  for(const change of [null, c=>delete c.workProgress.planAudioPair,c=>c.workProgress.completed.push('generate_music'),
+    c=>c.workProgress.remaining[1].requires='generate_music',(c,p)=>p.operations[1].operation.loop=true,(c,p)=>p.operations.reverse().at(0).operation.count=3,
+    (c,p)=>p.operations[1]=p.operations[0]]){
+    const snap=structuredClone(ctx),answer=structuredClone(plan);
+    change?.(snap,answer);
+    const f=await fixture([answer],snap,{intent:input});
+    const first=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    const records=f.db.calls.filter(row=>row.name==='record_xiaotao_foart_plan_v3');
+    assert.equal(f.providerCalls,1);
+    assert.equal(first.continuationToken,undefined);
+    if(change){
+      assert.equal(first.ok,false);
+      assert.equal(records.length,0);
+    }else{
+      assert.equal(first.ok,true,JSON.stringify(first));
+      assert.equal(first.receipt.outcome,'success');
+      assert.deepEqual(first.toolPlan.operations,plan.operations);
+      assert.equal(records.length,1);
+      assert.equal(records[0].args.p_surface,'audio');
+      assert.equal(records[0].args.p_plan_hash,createHash('sha256').update(JSON.stringify(first.toolPlan)).digest('hex'));
+    }
+  }
+});

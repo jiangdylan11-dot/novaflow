@@ -140,3 +140,22 @@ test('independent drawings omit unrelated skills and reference instructions with
     assert.ok(loaded.system.length>focused.system.length+1500);
   }
 });
+
+test('audio pair skill avoids conflicting single-generation and timeline instructions only on opted-in pages',()=>{
+  const mediaActions=['generate_music','generate_sfx'];
+  const ctx={media:{active:true,sub:'video'},controls:[],resumeAfter:'audio_list',mediaActions,
+    workProgress:{completed:['generate_video'],planAudioPair:true,remaining:mediaActions.map((kind,i)=>({kind,seconds:i?2:30}))}};
+  const system=xiaotaoSkillSystemFor(ctx).system;
+  assert.match(system,/两个对象/);
+  assert.doesNotMatch(system,/Submit one native generation|每次只提交一项|track_gain/);
+  const props=xiaotaoSkillResponseFormat(ctx).schema.properties;
+  assert.equal(props.operations.maxItems,2);
+  assert.equal(props.status.enum.includes('done'),false);
+  const audio=props.operations.items.anyOf[0].properties.operation.anyOf;
+  assert.deepEqual(audio.map(op=>op.properties.seconds.const),[30,2]);
+  assert.ok(audio.every(op=>op.properties.count.const===1));
+  delete ctx.workProgress.planAudioPair;
+  const original=xiaotaoSkillSystemFor(ctx).system;
+  assert.match(original,/Submit one native generation/);
+  assert.doesNotMatch(original,/两个对象/);
+});

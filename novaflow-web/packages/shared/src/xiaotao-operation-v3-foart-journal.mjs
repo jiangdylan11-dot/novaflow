@@ -2,7 +2,7 @@
 // Browser-supplied plans, prices and provider usage must never call this API.
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
-import {readFoartPlan,validateFoartContext} from './foart-tool-plan.mjs';
+import {completeAudioPair,readFoartPlan,validateFoartContext} from './foart-tool-plan.mjs';
 import {xiaotaoCreditAmountPolicy,isXiaotaoCreditAmount} from './xiaotao-decimal-usage.mjs';
 import {XIAOTAO_ONLINE_MODEL_IDS} from './xiaotao-online-models.mjs';
 
@@ -56,7 +56,7 @@ export function createXiaotaoV3FoartJournal({enabled=false,rpc}={}) {
       if(!plan||plan.status!=='act'||!Array.isArray(plan.operations))fail('foart-continuation-unsupported',409);
       const parsed=readFoartPlan(JSON.stringify(plan),context);
       if(parsed.status!=='act'||parsed.operations.length!==plan.operations.length||
-        (parsed.operations.length!==1&&!completeDrawingSet(parsed,context)))fail('foart-continuation-unsupported',409);
+        (parsed.operations.length!==1&&!completeDrawingSet(parsed,context)&&!completeAudioPair(parsed,context)))fail('foart-continuation-unsupported',409);
       const planText=JSON.stringify(parsed);if(Buffer.byteLength(planText,'utf8')>60000)fail('invalid-foart-plan');
       const planHash=hash(planText),contextHash=hash(contextText);
       const common={...id,p_sequence:seq,p_phase_id:phaseId,p_request_hash:requestHash,p_plan_hash:planHash,p_context_hash:contextHash};

@@ -9,7 +9,7 @@ import {companionInput} from './companion-chat.mjs';
 import {companionPricingPolicy,COMPANION_OUTPUT_TOKENS} from './companion-pricing.mjs';
 import {estimateXiaotaoOnlineCredits} from './feature-credits.mjs';
 import {xiaotaoCreditAmountPolicy} from './xiaotao-decimal-usage.mjs';
-import {readFoartPlan} from './foart-tool-plan.mjs';
+import {completeAudioPair,readFoartPlan} from './foart-tool-plan.mjs';
 import {canPlanDrawingSet,imageHandoff,mediaHandoff,xiaotaoPlanResponseFormat} from './xiaotao-skill-loader.mjs';
 import {createXiaotaoOperationV3Tickets} from './xiaotao-operation-v3-ticket.mjs';
 import {createXiaotaoOperationV3Ports,closeProviderFailedStage} from './xiaotao-operation-v3-ports.mjs';
@@ -89,9 +89,10 @@ export function createXiaotaoV3FoartPlanner({enabled=false,secret,loadProvider,r
       if(!current)fail('selection-stale',401);return {ok:false,errorCode:'operation-planner-incomplete',planIssue,receipt};
     }
     if(plan.status==='act') {
-      // Only a complete independent text-to-image list can be planned in one phase.
+      // Only a complete independent image or audio list can be planned in one phase.
       // Dependent operations must still wait for a receipt and a refreshed snapshot.
-      const grouped=request.skillRules===true&&canPlanDrawingSet(request.foartContext)&&completeDrawingSet(plan,request.foartContext);
+      const grouped=request.skillRules===true&&(completeAudioPair(plan,request.foartContext)||
+        canPlanDrawingSet(request.foartContext)&&completeDrawingSet(plan,request.foartContext));
       if(generalEnabled&&!grouped&&plan.operations.length>1)plan={...plan,operations:plan.operations.slice(0,1)};
       if(!generalEnabled||(!grouped&&plan.operations.length!==1)||stage.sequence>=14) {
         const receipt=await ports.finalize({actor:trusted,operationId:trusted.operationId,outcome:'refund'});if(receipt?.status!=='settled')fail('operation-status-unknown',503);
@@ -99,7 +100,7 @@ export function createXiaotaoV3FoartPlanner({enabled=false,secret,loadProvider,r
       }
       await journal.recordPlan({actor:trusted,sequence:stage.sequence,phaseId:stage.phaseId,requestHash:stage.hash,plan,context:request.foartContext});
       // For a complete list settle just the planner here. The browser waits for each
-      // image separately and can discard unsubmitted steps without a live ticket.
+      // file separately and can discard unsubmitted steps without a live ticket.
       if(!grouped){
         const next=await continuation().issue({actor:trusted,operationId:trusted.operationId,model:trusted.model,policyVersion:trusted.policyVersion,
           originalIntent,initialContext,previousContext:request.foartContext,sequence:stage.sequence,isCurrent});
