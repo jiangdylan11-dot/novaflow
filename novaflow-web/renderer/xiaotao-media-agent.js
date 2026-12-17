@@ -370,7 +370,70 @@
       if(Math.max(...coverage)>0)return coverage;
     }catch{ /* An unavailable readback shouldn't prevent visual feedback. */ }
   }
-  async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false}={}){
+  function editorRatingSource(surface){
+    if(surface==='animation'){
+      const host=root.NovaFlowSkeletonEditor;
+      const api=host?.active?.()&&host.api?.();
+      const source=api?.agentRatingSource?.();
+      if(!source)return null;
+      return {...source,current:()=>host.active()&&api===host.api()&&source.current()};
+    }
+    if(surface!=='effects')return null;
+    const tool=root.NovaFlowAifxMvp,view=tool?.isOpen?.()&&tool.getState();
+    if(!view||view.isGenerating||view.finalProduct?.source!=='result')return null;
+    const frames=view.generatedFrames,first=frames?.[0],candidate=view.candidates?.[view.selectedCandidate];
+    const width=first?.naturalWidth||first?.width,height=first?.naturalHeight||first?.height;
+    if(!candidate||!width||!height||frames.length<2)return null;
+    const current=()=>{
+      const data=tool.isOpen()&&tool.getState();
+      return !!data&&!data.isGenerating&&data.candidates?.[data.selectedCandidate]===candidate&&
+        data.finalProduct?.source==='result'&&data.generatedFrames===frames;
+    };
+    return {name:'当前特效候选 '+(view.selectedCandidate+1)+' 的结果层',current,unchanged:current,
+      open:()=>({width,height,count:frames.length,frame:i=>frames[i]})};
+  }
+  async function sheet(scene,video,wait,valid,{timeline,measureHighlights}){
+      const duration=video?.duration;
+      const width=scene?.width||video?.videoWidth,height=scene?.height||video?.videoHeight;
+      if(!width||!height||scene&&scene.count<2)return "";
+      const columns=timeline?(width>height?3:4):3;
+      const count=timeline?12:3;
+      const label=timeline?22:0;
+      const scale=Math.min(1,(timeline?352:320)/Math.max(width,height));
+      const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
+      const canvas=root.document.createElement('canvas');
+      canvas.width=columns*(w+2)-2;canvas.height=(h+label)*(count/columns);
+      const g=canvas.getContext('2d'),times=[];
+      g.fillStyle='#16181c';g.fillRect(0,0,canvas.width,canvas.height);
+      g.font='14px monospace';g.fillStyle='#ffffff';
+      for(let index=0;index<count;index++){
+        // loadeddata already exposes the opening frame. Avoid a no-op seek
+        // and stay just inside the playable range at the other end.
+        const frame=scene?Math.round(index*(scene.count-1)/(count-1)):null;
+        const time=scene?scene.time?.(frame):timeline?(duration-Math.min(0.001,duration/100))*index/(count-1):duration*[0.1,0.5,0.9][index];
+        if(!scene&&time>0)await wait('seeked',()=>{video.currentTime=time;});
+        if(!valid()||!scene&&video.readyState<2)return '';
+        const x=index%columns*(w+2),y=Math.floor(index/columns)*(h+label);
+        g.drawImage(scene?scene.frame(frame):video,x,y,w,h);
+        if(timeline){
+          times.push(scene&&!scene.time?null:Number(time.toFixed(2)));
+          g.fillText('#'+(index+1)+(time==null?'  frame '+(frame+1):'  ~'+time.toFixed(2)+'s'),x+4,y+h+16,Math.max(1,w-8));
+        }
+      }
+      const highlights=timeline&&measureHighlights?sampleHighlights(g,w,h,columns,label,count):null;
+      for(const quality of [0.82,0.68,0.5]){
+        const dataUrl=canvas.toDataURL('image/jpeg',quality);
+        if(dataUrl.length<500000)return timeline?{dataUrl,count,times,...(highlights?{highlights}:{})}:dataUrl;
+      }
+      return '';
+  }
+  async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false,editorSource}={}){
+    if(editorSource&&current()){
+      const scene=editorSource.open();
+      if(!scene)return "";
+      try{return await sheet(scene,null,null,current,{timeline:true,measureHighlights});}
+      finally{scene.dispose?.();}
+    }
     const bridge=root.NovaFlowAiSequenceAssetBridge;
     if(!id||!bridge?.resolveVideoResource||!root.document?.createElement||!current())return '';
     let video,ownedUrl,timer,expired=false;
@@ -390,36 +453,7 @@
       });
       await wait('loadeddata',()=>{video.src=url;});
       if(!valid()||!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth||!video.videoHeight)return '';
-      const duration=video.duration;
-      const columns=timeline?(video.videoWidth>video.videoHeight?3:4):3;
-      const count=timeline?12:3;
-      const label=timeline?22:0;
-      const scale=Math.min(1,(timeline?352:320)/Math.max(video.videoWidth,video.videoHeight));
-      const w=Math.max(1,Math.round(video.videoWidth*scale)),h=Math.max(1,Math.round(video.videoHeight*scale));
-      const canvas=root.document.createElement('canvas');
-      canvas.width=columns*(w+2)-2;canvas.height=(h+label)*(count/columns);
-      const g=canvas.getContext('2d'),times=[];
-      g.fillStyle='#16181c';g.fillRect(0,0,canvas.width,canvas.height);
-      g.font='14px monospace';g.fillStyle='#ffffff';
-      for(let index=0;index<count;index++){
-        // loadeddata already exposes the opening frame. Avoid a no-op seek
-        // and stay just inside the playable range at the other end.
-        const time=timeline?(duration-Math.min(0.001,duration/100))*index/(count-1):duration*[0.1,0.5,0.9][index];
-        if(time>0)await wait('seeked',()=>{video.currentTime=time;});
-        if(!valid()||video.readyState<2)return '';
-        const x=index%columns*(w+2),y=Math.floor(index/columns)*(h+label);
-        g.drawImage(video,x,y,w,h);
-        if(timeline){
-          times.push(Number(time.toFixed(2)));
-          g.fillText('#'+(index+1)+'  ~'+time.toFixed(2)+'s',x+4,y+h+16,Math.max(1,w-8));
-        }
-      }
-      const highlights=timeline&&measureHighlights?sampleHighlights(g,w,h,columns,label,count):null;
-      for(const quality of [0.82,0.68,0.5]){
-        const dataUrl=canvas.toDataURL('image/jpeg',quality);
-        if(dataUrl.length<500000)return timeline?{dataUrl,count,times,...(highlights?{highlights}:{})}:dataUrl;
-      }
-      return '';
+      return sheet(null,video,wait,valid,{timeline,measureHighlights});
     };
     try{
       return await Promise.race([read(),new Promise(resolve=>{timer=root.setTimeout(()=>resolve(''),timeline?5000:2500);})]);
@@ -430,5 +464,45 @@
       if(ownedUrl)root.URL.revokeObjectURL(ownedUrl);
     }
   }
-  root.NovaFlowMediaAgent={captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
+  // Local engineering checks only. A decoded sample buffer says nothing
+  // about the quality of a composition or its match to a game scene.
+  async function audioReport(resource,current){
+    const buffer=resource?.buffer;
+    const length=buffer?.length,channels=buffer?.numberOfChannels,rate=buffer?.sampleRate;
+    if(!Number.isSafeInteger(length)||!Number.isFinite(rate)||rate<=0||length<rate*.02||![1,2].includes(channels))return '';
+    const left=buffer.getChannelData(0),right=channels===2?buffer.getChannelData(1):left;
+    let max=0,power=0,mono=0,dcL=0,dcR=0,runL=0,runR=0,longest=0;
+    for(let start=0;start<length;start+=524288){
+      if(start)await new Promise(done=>root.setTimeout(done,0));
+      if(!current())return '';
+      const stop=Math.min(length,start+524288);
+      for(let i=start;i<stop;i++){
+        const l=left[i],r=right[i];
+        max=Math.max(max,Math.abs(l),Math.abs(r));
+        runL=Math.abs(l)>=.999?runL+1:0;runR=Math.abs(r)>=.999?runR+1:0;
+        longest=Math.max(longest,runL,runR);
+        power+=(l*l+r*r)*.5;mono+=(l+r)*(l+r)*.25;dcL+=l;dcR+=r;
+      }
+    }
+    if(!Number.isFinite(power)||!current())return '';
+    const title='「'+String(resource.name||'音频').slice(0,70)+'」';
+    if(max<.0001)return title+'波形接近静音，无法评价音乐表现。先检查导出范围和静音开关。';
+    const bias=Math.max(Math.abs(dcL),Math.abs(dcR))/length;
+    const loop=resource.loopable===true;
+    const jump=Math.max(...[left,right].map(c=>loop?Math.abs(c[0]-c[length-1]):Math.max(Math.abs(c[0]),Math.abs(c[length-1]))));
+    const loss=-10*Math.log10(Math.max(1e-12,mono/power));
+    const checks=[
+      [max>1||longest>=4?1:longest>=2?3:5,'峰值 '+(20*Math.log10(max)).toFixed(1)+' dBFS，连续接近满幅最长 '+longest+' 个采样点','检查过载和限幅前的增益，保留瞬态'],
+      [bias>.03?1:bias>.01?3:5,'直流偏移 '+(bias*100).toFixed(2)+'%','检查直流偏移，必要时去除偏置后再导出'],
+      [jump>.2?1:jump>.05?3:5,(loop?'循环接缝幅值差 ':'首尾相对静音的最大跳变 ')+(100*jump).toFixed(1)+'%',loop?'检查循环点，尝试在过零处衔接或短交叉淡化':'检查剪切处，尝试极短淡入淡出以避免爆音']
+    ];
+    if(channels===2)checks.push([loss>12?1:loss>6?3:5,'合成单声道后能量下降 '+loss.toFixed(1)+' dB','检查左右声道相位，避免单声道播放时主体抵消']);
+    const total=Math.round(checks.reduce((n,c)=>n+c[0],0)*20/checks.length);
+    const worst=checks.reduce((a,b)=>a[0]<=b[0]?a:b);
+    return [title+'波形技术分 '+total+' / 100',...checks.map(([level,detail])=>'· '+level+'/5　'+detail),
+      worst[0]<5?'优先建议　'+worst[2]+'。':'这些测项未见明显问题，不建议仅为提分改动。',
+      '仅按本地采样作等权风险估计。未试听，旋律、编配、情绪与实际听感不计分。'].join('\n');
+  }
+
+  root.NovaFlowMediaAgent={editorRatingSource,audioReport,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
 })(typeof window!=='undefined'?window:globalThis);

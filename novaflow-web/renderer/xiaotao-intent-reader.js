@@ -155,6 +155,115 @@
   // picture or video offers three next changes. One short text request: the page, the last task and the feedback.
   // previous: 桃子's last proposal ({feedback, plan}) that `message` answers. The brain judges the answer itself: any way
   // of saying yes that adds no change is a yes (Dylan 2026-12-14: 确定/好/行/改吧 all mean 可以), a new view gets a new plan.
+  // Transient 128px readback, shared scale and backdrop. Never persist or
+  // send this raster. The measurement describes regions, not semantic parts.
+  const patchSide=128;
+  // Look for repeating crosswise transitions along the four sides.
+  // Ignore the first/last eighth (the silhouette of cut corners).
+  function repeatedBreaks(pixels){
+    const n=patchSide,peaks=[];
+    const at=(p,d,i)=>4*(i===0?d*n+p:i===1?(n-1-d)*n+p:i===2?p*n+d:p*n+n-1-d);
+    for(let p=n/8;p<n*7/8;p++){
+      let votes=0;
+      for(let side=0;side<4;side++){
+        let contrast=0;
+        for(let d=1;d<=5;d++){
+          const a=at(p-2,d,side),b=at(p+2,d,side);
+          contrast+=Math.abs(pixels[a]-pixels[b])+Math.abs(pixels[a+1]-pixels[b+1])+Math.abs(pixels[a+2]-pixels[b+2]);
+        }
+        if(contrast/15>=38)votes++;
+      }
+      if(votes>=3){
+        const last=peaks.at(-1);
+        if(last&&p<=last.end+2)last.end=p;
+        else peaks.push({start:p,end:p});
+      }
+    }
+    return peaks.filter(row=>row.end-row.start<10).map(row=>Math.round(50*(row.start+row.end)/n));
+  }
+  function iconTone(pixels){
+    const rgb=[0,0,0];
+    let clear=0,light=0,count=0;
+    for(let y=0;y<patchSide;y++)for(let x=0;x<patchSide;x++){
+      const dx=Math.min(x,patchSide-1-x),dy=Math.min(y,patchSide-1-y);
+      const p=(y*patchSide+x)*4,alpha=pixels[p+3]/255;
+      if(dx<4&&dy<4){
+        for(let i=0;i<3;i++)rgb[i]+=pixels[p+i]*alpha+255*(1-alpha);
+        if(alpha<.1)clear++;
+      }
+      if(Math.min(dx,dy)<4&&Math.max(dx,dy)>=32&&alpha>.9){
+        light+=.21*pixels[p]+.72*pixels[p+1]+.07*pixels[p+2];
+        count++;
+      }
+      // Match the white thumbnail the model actually sees, including
+      // transparent cutouts, without mistaking them for painted white.
+      if(alpha<1)for(let i=0;i<3;i++)pixels[p+i]=pixels[p+i]*alpha+255*(1-alpha);
+    }
+    return {breaks:repeatedBreaks(pixels),tips:rgb.map(v=>Math.round(v/64)),clear:Math.round(clear*100/64),sides:count>128?Math.round(light/count):null};
+  }
+  function iconSample(img,document){
+    const w=img?.naturalWidth,h=img?.naturalHeight;
+    if(!(w>=patchSide&&h>=patchSide&&Math.abs(w-h)<=Math.max(w,h)*.02))return null;
+    try{
+      const c=document.createElement('canvas');
+      c.width=c.height=patchSide;
+      const g=c.getContext('2d');
+      g.imageSmoothingQuality='high';
+      g.drawImage(img,0,0,patchSide,patchSide);
+      const pixels=g.getImageData(0,0,patchSide,patchSide).data;
+      return {pixels,tone:iconTone(pixels)};
+    }catch{return null;}
+  }
+  function iconComparison(first,second){
+    const a=first?.pixels,b=second?.pixels;
+    const side=patchSide;
+    if(a?.length!==side*side*4||b?.length!==a.length)return null;
+    const regions=Array.from({length:3},()=>({strength:0,common:0,delta:0,count:0}));
+    const contrast=(pixels,i,j)=>Math.max(0,Math.abs(
+      .21*(pixels[i]-pixels[j])+.72*(pixels[i+1]-pixels[j+1])+.07*(pixels[i+2]-pixels[j+2])
+    )-14);
+    for(let y=1;y<side-1;y++)for(let x=1;x<side-1;x++){
+      const dx=Math.min(x,side-1-x),dy=Math.min(y,side-1-y);
+      const region=Math.min(dx,dy)<7?(Math.max(dx,dy)<32?0:1):Math.min(dx,dy)>=20?2:-1;
+      if(region<0)continue;
+      const r=regions[region],p=(y*side+x)*4;
+      r.count++;
+      r.delta+=(Math.abs(a[p]-b[p])+Math.abs(a[p+1]-b[p+1])+Math.abs(a[p+2]-b[p+2]))/3;
+      if(region===2)continue;
+      // Symmetric overlap of edge strength at matching pixels, keeping
+      // horizontal and vertical gradients separate. Ignore flat regions.
+      for(const offset of [4,side*4]){
+        const u=contrast(a,p-offset,p+offset),v=contrast(b,p-offset,p+offset);
+        r.common+=2*Math.min(u,v);
+        r.strength+=u+v;
+      }
+    }
+    const [corners,sides,center]=regions;
+    const overlap=r=>r.strength>r.count*5?Math.round(100*r.common/r.strength):null;
+    const gap=r=>Math.round(r.delta/r.count);
+    return {tones:[first.tone,second.tone],corners:overlap(corners),sides:overlap(sides),rimDelta:Math.round((gap(corners)+gap(sides))/2),centerDelta:gap(center)};
+  }
+
+  function iconEvidence(comparison,referenceName){
+    if(!comparison)return [];
+    const format=({corners,sides,rimDelta,centerDelta},sameWork)=>{
+      const edge=n=>Number.isFinite(n)?n+'%':'线索不足';
+      return '外缘四角边线重合度'+edge(corners)+'，四边中段'+edge(sides)+'，外缘平均色差'+rimDelta+(sameWork?'，中心平均色差'+centerDelta:'');
+    };
+    const {current,prior,revision}=comparison;
+    if(!current||current.corners==null&&current.sides==null&&current.tones?.[0]?.clear===current.tones?.[1]?.clear)return [];
+    return [
+      '【图标局部对照】以128像素白底缩略图估算。边线按同位置明暗梯度计算，色差为RGB通道绝对差均值（0到255）。重合越高表示边线位置与强弱越接近，不能换算成粗细、角度或质量分。',
+      (referenceName?'图1与同组图2':'图1与改前图2')+'：'+format(current,!referenceName)+'。',
+      ...(current.tones?.every(Boolean)?[current.tones.map((t,i)=>'图'+(i+1)+'四个最外角白底RGB平均('+t.tips.join(',')+')，近透明像素占这些角点的'+t.clear+'%，四边中段外侧实色部分平均明度'+(t.sides??'不详')).join('。')+'。白色显示可能是透明处的垫底。若原本透明的切角被填实，优先指出透明度丢失，只建议恢复外轮廓以外的透明，不把白底画进去。角点样本不能证明整张图透明。平均明度不能证明哑光或镜面。']:[]),
+      ...(current.tones?.some(t=>t?.breaks?.length)?[current.tones.map((t,i)=>'图'+(i+1)+'至少三条外边都可测到的显著颜色转折位置为'+(t?.breaks?.length?t.breaks.map(n=>n+'%').join('、'):'未检出')).join('。')+'（横边从左起，竖边从上起）。这些是近似线索，未检出不代表缺失。对照画面确认，不要猜凹凸方向或新增尖角。']:[]),
+      ...(referenceName&&prior&&revision?[
+        '图1的上一版与同组图2：'+format(prior,false)+'。图1与自身上一版：'+format(revision,true)+'。上一版只做本地测量，没有附图，不能描述它的具体造型，也不能断言主体完全没变。'
+      ]:[]),
+      '先核对结构是否已接近，再看高光、接缝和角外底色。只说能在图上定位的差异。若用户质疑的属性看不出差异就如实说，别换个理由硬改。不要顺着反馈假定宽度或角度有问题，不复述测量分数。'
+    ];
+  }
+
   function artworkCritique(task,message){
     if(!task||/另做|另画|新做|再画|重新生成|另外一|新任务|(?:新建|帮我画|生成|设计|制作)(?:一|两|个|张|条|新)|新项目|一般来说|通常|如果|假如|教程|参数怎么|不需要分析|不要分析|不改了|先别改|取消|暂停/.test(message))return false;
     if(task.surface==='image'){
@@ -182,7 +291,70 @@
     return {size,assumed:!match,grid:board.test(message),dark:/深色|黑色背景|暗色/.test(description)};
   }
 
-  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, referenceName = '', proofSize = '', proofGrid = false, proofAssumed = false, videoSamples = 0, highlights, executed = '', targetName = ''} = {}) {
+  // An explicit rating is read-only. Never treat a score as authorization
+  // to generate an alternative, and never turn missing evidence into a zero.
+  function wantsRating(text){
+    return /打(?:个|一下|几|多少|\d+)?分|评(?:个|一下|几|多少)?分|(?:给|值)(?:几|多少)分|打个评分|百分制|哪(?:一)?(?:张|版)(?:更好|好看|更适合|更有)|选哪(?:一)?(?:张|版)/.test(text)&&
+      !/(?:不要|不用|不必|不需要|无需|(?<!分)别).{0,4}(?:打.{0,2}分|评.{0,2}分|选稿)/.test(text)&&
+      !/有必要|有没有必要|所有作品|怎么打分|适合打分|能打分吗|评分标准|评分系统|评分功能|打分功能|打分机制|积分|模型|帮我画|新建|另做|重新生成|生成一|画一|不上传|只看文字/.test(text);
+  }
+  const ratingAxes={
+    image:['需求符合度','主体辨识','画面层次','细节完成度'],
+    video:['需求符合度','动作可读性','节奏与强弱','画面一致性']
+  };
+  function buildRatingQuestion({message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights}){
+    const video=last.surface==='video';
+    return [
+      '你是 Foart 的桃子。用户主动要求美术评审。只评附图，不执行任何操作。只输出一个 JSON。',
+      '原要求（仅作背景）'+clip(last.request,360),
+      '用户反馈 '+clip(message,500),
+      ...(last.constraints?.length?['保留项 '+JSON.stringify(last.constraints.slice(-5).map(x=>clip(x,100)))]:[]),
+      names.map((name,i)=>'图'+(i+1)+'是「'+clip(name,90)+'」').join('。')+'。按附图顺序给出'+names.length+'份独立评审。',
+      ...(names.length===2?[referenceName?'同组两件作品，比较共同目标，不因题材和固有配色不同扣分。':'图1当前版，图2改前版。使用相同标准，允许持平或退步。',...iconEvidence(comparison,referenceName)]:[]),
+      ...(proofSize?['图2仅为图1按'+(proofAssumed?'假设的':'')+proofSize+'像素'+(proofGrid?'重复排列':'缩小')+'的模拟，只评图1，不当作实机证据。']:[]),
+      ...(comparison?.tone?['最外四角局部实测近透明比例'+comparison.tone.clear+'%，仅代表角点。']:[]),
+      ...(video?['附图为成片按时间排列的'+videoSamples+'个取样。依据具体取样位置描述，区分斩击轮廓旋转与整体位移。不能用取样断言全程没有某种动作。不凭静帧判断逐帧流畅、精确同步或无缝循环。',...(highlights?['各取样亮部占比（%）'+highlights.join('，')+'，不能当作判定或命中时刻。']:[])]:[]),
+      '每件按顺序评四项：'+ratingAxes[last.surface].join('、')+'。每项为[整数等级或null,"具体可见证据及其影响"]。1无法使用，2主要障碍，3基本可用但有明显不足，4达标仅局部可改，5表现突出。证据不足用null并解释原因。不猜原图分辨率、透明通道或未见细节。',
+      '从证据出发，不迎合用户预设分数，不凑缺点。保留优点，next写最值得解决的一个缺点、具体改法和预期收益，没必要改就写明理由。每条证据最多35字，next最多65字。低于4分须有扣分原因。不写总分或排名。',
+      'JSON 结构示意，按附图中作品数量在 works 内逐件填写，next 放在 ratings 前。证据可见时把 null 换成等级。\n{"works":[{"next":"优先改法和收益","ratings":[[null,"依据一"],[null,"依据二"],[null,"依据三"],[null,"依据四"]]}]}'
+    ].join('\n');
+  }
+  function ratingReply(raw,{surface,names,proofSize,proofAssumed,videoSamples}){
+    const text=String(raw||'');
+    let works;
+    const json=text.slice(text.indexOf('{'),text.lastIndexOf('}')+1);
+    try{works=JSON.parse(json).works;}catch{
+      // Known wire errors: misplaced colon in the final key or missing
+      // outer close after a complete work. Never complete a score or row.
+      const repaired=json.replace(/\],\s*"next:\s*""?/g,'],"next":"');
+      try{works=JSON.parse(repaired).works;}catch{
+        if(!/\]\s*\]\s*\}$/.test(repaired))return '';
+        try{works=JSON.parse(repaired+']}').works;}catch{return '';}
+      }
+    }
+    const axes=ratingAxes[surface];
+    const valid=row=>Array.isArray(row)&&row.length===2&&(row[0]===null||Number.isInteger(row[0])&&row[0]>=1&&row[0]<=5)&&
+      typeof row[1]==='string'&&row[1].trim();
+    if(!axes||!Array.isArray(works)||works.length!==names.length||!works.every(w=>Array.isArray(w?.ratings)&&w.ratings.length===axes.length&&w.ratings.every(valid)&&typeof w.next==='string'&&w.next.trim()))return '';
+    const common=axes.map((_,i)=>i).filter(i=>works.every(w=>w.ratings[i][0]!==null));
+    const scores=works.map(w=>common.length<3?null:Math.round(common.reduce((sum,i)=>sum+w.ratings[i][0],0)*20/common.length));
+    const lines=[];
+    if(works.length===2&&scores[0]!==null){
+      const lead=scores[0]>scores[1]?0:1;
+      const gap=Math.abs(scores[0]-scores[1]);
+      lines.push(!gap?'两件作品在可评项上持平。':gap<=5?'两件作品评分接近，优先看哪一件更符合用途。':'按共同可评项，「'+clip(names[lead],70)+'」高 '+gap+' 分。');
+    }
+    for(const [i,work] of works.entries()){
+      lines.push('「'+clip(names[i],70)+'」'+(scores[i]===null?'证据不足，暂不给总分':scores[i]+' / 100'));
+      work.ratings.forEach(([score,reason],j)=>lines.push('· '+axes[j]+' '+(score===null?'无法判断':score+'/5')+'　'+clip(reason,70)));
+      lines.push('优化空间　'+clip(work.next,130),'');
+    }
+    lines.push((videoSamples?'基于 '+videoSamples+' 个时间点的取样，无法确认逐帧流畅度和音画同步。':proofSize?'含'+(proofAssumed?'假设的 ':' ')+proofSize+' 像素模拟。':'基于成图预览。')+
+      (common.length>=3?'总分按'+(works.length===2?'共同':'')+common.length+'项等权折算，仅供选稿参考。':'可比较项少于三项。'));
+    return lines.join('\n');
+  }
+
+  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, comparison, referenceName = '', proofSize = '', proofGrid = false, proofAssumed = false, videoSamples = 0, highlights, executed = '', targetName = ''} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
@@ -197,6 +369,7 @@
       ...(kept.length?['保留项 '+JSON.stringify(kept)]:[]),
       ...(revisions.length?['图1近期修改 '+JSON.stringify(revisions)]:[]),
       ...(executed?['图1执行记录（不能证明画面效果）'+clip(executed,180)]:[]),
+      ...iconEvidence(comparison,referenceName),
       '用户反馈 '+clip(message,800),
       '需要改时写 {"answer":"change","observed":"最相关的一处可见差异","plan":"一句可执行的中文修改建议"}。具体说图1怎样对齐图2、哪些不动。不要列无关物件，不得声称已经修改。重复失败应换做法，不自行切换模型。',
       '仅讨论或暂停写 {"answer":"discuss","reply":"直接答复"}。只要求保留写 {"answer":"keep"}。看不清、方向不明或未发现所说的偏差写 {"answer":"ask","question":"针对疑点问一句"}。',
@@ -239,6 +412,7 @@
         '对照实际身体结构。只动能确认存在且能活动的部位，不能默认角色有人类的嘴唇、眉毛或手指。眼神或配饰看不清时，不编造变化。用最能看出差别的两个样本定位，避免将取样序号当作视频帧号。若用户说缺少某种动作风格，说明怎样在原有动作中具体体现这种风格，仅仅缩小幅度或重复风格名称不够。',
       ] : []),
       ...(medium==='image'&&hasPreview ? ['讨论画面能否容纳新增元素时，先按该区域的可用空间、明暗和已有内容直接回答，再说明具体摆放方式。区分眼前可见的情况与放入后的推测，未知尺寸时说明成立条件。没有明确冲突时，保留区域外的造型、光效和视觉重心。'] : []),
+      ...(hasPreview&&(paired||referenceName)?iconEvidence(comparison,referenceName):[]),
       ...(timeline&&Array.isArray(highlights)&&highlights.length===12&&highlights.every(n=>Number.isFinite(n)&&n>=0&&n<=100)?[
         '按图中编号实测取样画面的亮部占比（近似亮度≥160/255，占全画面的百分比）'+highlights.map((n,i)=>'#'+(i+1)+' '+n+'%').join('、')+'。结合画面挑两个对反馈最有用的取样点，如峰值与衰减。亮部占比不代表火焰总面积、命中或节拍。不能根据亮部减少推断其他内容消失。'
       ]:[]),
@@ -278,5 +452,5 @@
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, buildRatingQuestion, ratingReply, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });

@@ -177,3 +177,139 @@ test('commercial animation feedback binds actual samples and preserves the propo
     assert.equal(reader.artworkCritique(task,message),false);
   }
 });
+
+test('explicit reviews score common visible criteria only and never accept invented totals',()=>{
+  const data=levels=>({ratings:levels.map(n=>[n,n===null?'看不到原件':'主体边缘清楚']),next:'保留外形，降低底纹亮度。'});
+  const report={surface:'image',names:['火焰箭','冰霜箭']};
+  const read=(a,b)=>reader.ratingReply(JSON.stringify({works:[data(a),data(b)],score:100}),report);
+  const comparison=read([5,4,3,null],[5,5,5,1]);
+  assert.match(comparison,/「冰霜箭」高 20 分/);
+  assert.match(comparison,/「火焰箭」80 \/ 100/);
+  assert.match(comparison,/无法判断/);
+  assert.match(comparison,/优化空间/);
+  assert.doesNotMatch(read([null,5,4,null],[4,4,4,5]),/\/ 100/);
+  for(const invalid of [[6,4,3,2],[1,2.5,4,4],[1,1],[2,2,'5',3]])assert.equal(read(invalid,[5,5,5,5]),'');
+  for(const text of ['不要评分','打分标准和评分系统怎么设置','有必要给作品评分吗','帮我画一张图标','我想知道积分还剩多少'])assert.equal(reader.wantsRating(text),false,text);
+  assert.match(chatGameArt('请给这张图打分',true),/共同可评项/);
+  assert.doesNotMatch(chatGameArt('不用打分',true),/共同可评项/);
+});
+
+test('a request for ratings gets one read-only chat with the two actual outputs and no generation',async()=>{
+  const {probe}=await import('./helpers/xiaotao-route-probe.mjs');
+  const outputs=[{id:'1',name:'first.png'},{id:'2',name:'second.png'}];
+  const task={surface:'image',mode:'txt2img',baseRequest:'一套游戏图标',outputs};
+  const calls=[];
+  const p=await probe({page:'drawing',task,chatHandler:async payload=>{
+    calls.push(payload);
+    return {ok:true,data:{reply:JSON.stringify({works:[4,3].map(level=>({ratings:Array.from({length:4},()=>[level,'金框边缘连续']),next:'只调整反光。'}))})}};
+  }});
+  const results=outputs.map(({id},i)=>({id,imageUrl:'data:image/png;base64,'+(i?'AAAA':'BBBB')}));
+  p.root.__NovaFlowArtGenerate.state.results=results;
+  const result=await p.say('这两张图分别打个分，说下缺点和优化空间');
+  assert.equal(calls.length,1,result.reply);
+  assert.deepEqual(Array.from(calls[0].images,x=>x.dataUrl),results.map(r=>r.imageUrl));
+  assert.match(result.reply,/「first.png」80 \/ 100/);
+  assert.match(result.reply,/「second.png」60 \/ 100/);
+  assert.doesNotMatch(result.reply,/要按这个方向改吗/);
+  assert.equal(p.starts.length,0);
+});
+
+test('a score request cannot be converted into a request to modify the work',async()=>{
+  const {probe}=await import('./helpers/xiaotao-route-probe.mjs');
+  const task={surface:'video',baseRequest:'火焰特效',outputs:[{id:'v',name:'f.mp4'}]};
+  const p=await probe({page:'video',task,chatHandler:async()=>({ok:true,data:{reply:'{"answer":"change","plan":"确认后生成"}'}})});
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({count:12,dataUrl:'data:image/jpeg;base64,AAAA'});
+  const result=await p.say('给这段特效打分');
+  assert.match(result.reply,/暂不给总分/);
+  assert.equal(p.starts.length,0);
+});
+
+test('audio ratings use the exact local buffer, guard removal and never send the sound to chat',async()=>{
+  const {probe}=await import('./helpers/xiaotao-route-probe.mjs');
+  const task={surface:'audio',baseRequest:'游戏背景音乐',outputs:[{id:'music1',name:'m.wav'}]};
+  const p=await probe({page:'audio',task,chatHandler:async()=>assert.fail('unexpected audio upload')});
+  const root={setTimeout,clearTimeout};
+  vm.runInNewContext(source('xiaotao-media-agent'),root);
+  p.root.NovaFlowMediaAgent=root.NovaFlowMediaAgent;
+  const pcm=Float32Array.from({length:44100},(_,i)=>.3*Math.sin(2*Math.PI*440*i/44100));
+  const buffer={sampleRate:44100,numberOfChannels:1,length:pcm.length,getChannelData:()=>pcm};
+  const resource={id:'music1',kind:'music',name:'m.wav',buffer,loopable:true};
+  p.root.NovaFlowAudioStudio={resources:()=>[resource]};
+  const rated=await p.say('这段音乐打个分，缺点和优化空间呢？');
+  assert.match(rated.reply,/波形技术分 100/);
+  assert.match(rated.reply,/未试听/);
+  pcm.fill(1,1000,1200);
+  assert.match((await p.say('再给音乐打分')).reply,/检查过载/);
+  pcm.fill(0);
+  assert.match((await p.say('音乐评分')).reply,/静音/);
+  p.root.NovaFlowAudioStudio.resources=()=>[];
+  assert.match((await p.say('音乐评分')).reply,/无法可靠评分/);
+  assert.equal(p.starts.length,0);
+});
+
+test('corner transparency is distinguished from painted white and a blank edge supplies no structure score',()=>{
+  function icon(transparent){
+    const data=new Uint8ClampedArray(128*128*4).fill(255);
+    if(transparent)for(let i=3;i<data.length;i+=4)data[i]=0;
+    const document={createElement:()=>({getContext:()=>({drawImage(){},getImageData:()=>({data})})})};
+    return reader.iconSample({naturalWidth:256,naturalHeight:256},document);
+  }
+  const current=reader.iconComparison(icon(false),icon(true));
+  assert.equal(current.rimDelta,0);
+  assert.equal(current.corners,null);
+  assert.equal(current.tones[0].clear,0);
+  assert.equal(current.tones[1].clear,100);
+  const question=reader.buildChangeQuestion({last:{surface:'image',request:'游戏图标'},message:'对照一下四角',referenceName:'参考图',hasPreview:true,comparison:{current}});
+  assert.match(question,/近透明像素占这些角点的100%/);
+  assert.match(question,/不能.*白底|不把白底/);
+  assert.equal(reader.iconSample({naturalWidth:100,naturalHeight:1000},{}),null);
+});
+
+test('a malformed delimiter can be recovered without inventing missing scores or works',()=>{
+  const report={surface:'video',names:['月牙'],videoSamples:12};
+  const packet=JSON.stringify({works:[{ratings:[[3,'可见月牙'],[3,'方向不清'],[4,'亮部收窄'],[4,'形态统一']],next:'强调发力方向'}]});
+  for(const wire of [packet,packet.replace('"next":"','"next:""'),packet.replace('"next":"','"next:"')]){
+    assert.match(reader.ratingReply(wire,report),/70 \/ 100/);
+  }
+  const alternate=JSON.stringify({works:[{next:'强调发力方向',ratings:JSON.parse(packet).works[0].ratings}]});
+  assert.match(reader.ratingReply(alternate.slice(0,-2),report),/70 \/ 100/);
+  assert.equal(reader.ratingReply(alternate.slice(0,-3),report),'');
+  assert.equal(reader.ratingReply(alternate.slice(0,-2),{...report,names:['甲','乙']}),'');
+});
+
+test('the visible effect result is sampled locally and switching the candidate invalidates an outstanding score',async()=>{
+  const {probe}=await import('./helpers/xiaotao-route-probe.mjs');
+  const candidates=[{},{}];
+  const frames=Array.from({length:24},(_,i)=>({width:120,height:60,i}));
+  const state={candidates,selectedCandidate:0,finalProduct:{source:'result'},generatedFrames:frames};
+  const draws=[];
+  const root={NovaFlowAifxMvp:{isOpen:()=>true,getState:()=>state},document:{createElement:()=>({
+    getContext:()=>({fillRect(){},fillText(){},drawImage(img){draws.push(img.i);}}),toDataURL:()=> 'data:image/jpeg;base64,AAAA'
+  })}};
+  vm.runInNewContext(source('xiaotao-media-agent'),root);
+  const requests=[];
+  const p=await probe({page:'drawing',chatHandler:async payload=>{
+    requests.push(payload);
+    state.selectedCandidate=1;
+    return {ok:true,data:{reply:'{}'}};
+  }});
+  p.root.NovaFlowAifxMvp=root.NovaFlowAifxMvp;
+  p.root.NovaFlowMediaAgent=root.NovaFlowMediaAgent;
+  const result=await p.say('给当前特效打分');
+  assert.equal(requests.length,1,result.reply);
+  assert.match(requests[0].message,/当前特效候选 1 的结果层/);
+  assert.equal(draws.length,12);
+  assert.equal(draws.at(-1),23);
+  assert.match(result.reply,/已变化/);
+  assert.equal(p.starts.length,0);
+  state.finalProduct.source='source';
+  assert.equal(root.NovaFlowMediaAgent.editorRatingSource('effects'),null);
+});
+
+test('the feedback library selects applicable contrasts without leaking the example into unrelated requests',()=>{
+  assert.match(gameArtDirection('三消棋盘，同色的小棋子怎么区分'),/缩略对照/);
+  assert.match(gameArtDirection('角色动画看着脚滑'),/动作对照/);
+  assert.match(gameArtDirection('火焰斩击特效，拖尾太久'),/动效对照/);
+  assert.match(gameArtDirection('两张技能图标的金框风格不统一'),/同组外框对照/);
+  assert.doesNotMatch(gameArtDirection('手机桌面图标的金框'),/同组外框对照/);
+});

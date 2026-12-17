@@ -4864,7 +4864,28 @@
     status(`已分别导出 ${results.length} 个工程，文件名和图集名使用工程名`, 'ok')
     return { canceled: false, projects: results }
   }
-  function createMediaRenderer(entries, board) {
+  // Read-only sampling uses a separate skeleton. Never seek, pause or save
+  // the working project, or include other projects selected for export.
+  function agentRatingSource() {
+    if (!state.json?.animations?.[state.anim] || !rt.skeleton) return null
+    const { json, anim, skin, atlasText, images } = state
+    const board = artboard, source = Ops.exportable(json)
+    const fingerprint = JSON.stringify(source)
+    const current = () => state.json === json && state.anim === anim && state.skin === skin &&
+      state.atlasText === atlasText && state.images === images && board === artboard
+    return {
+      name: anim, current,
+      unchanged: () => current() && JSON.stringify(Ops.exportable(state.json)) === fingerprint,
+      open() {
+        if (!current()) return null
+        const scene = createMediaRenderer([{ src: { json: source, anim, skin, atlasText, images: new Map(images), projectImageRefs: state.projectImageRefs } }], board, 12)
+        return { width: scene.canvas.width, height: scene.canvas.height, count: scene.count,
+          frame: i => scene.render(i / FPS), time: i => i / FPS, dispose: scene.dispose }
+      },
+    }
+  }
+
+  function createMediaRenderer(entries, board, previewSamples = 0) {
     const canvas = document.createElement('canvas')
     const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true })
     if (!gl) throw new Error('无法创建导出画布')
@@ -4902,8 +4923,8 @@
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
       // 画板：输出就是画板的尺寸和位置，画板外的内容不出现
       if (board) { const c = boardCenter(entries); x0 = c.x - board.w / 2; x1 = c.x + board.w / 2; y0 = c.y - board.h / 2; y1 = c.y + board.h / 2 }
-      else for (let f = 0; f <= count; f++) {
-        poseAt(f / FPS)
+      else for (let f = 0; f <= (previewSamples ? previewSamples - 1 : count); f++) {
+        poseAt((previewSamples ? Math.round(f * (count - 1) / (previewSamples - 1)) : f) / FPS)
         for (const a of actors) {
           const p = new spine.Vector2(), size = new spine.Vector2(); a.skeleton.getBounds(p, size, [])
           if (!Number.isFinite(p.x) || !Number.isFinite(size.x) || size.x <= 0 || size.y <= 0) continue
@@ -16534,7 +16555,7 @@
   }
 
   window.NovaFlowSkeletonEditorAPI = {
-    agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
+    agentRatingSource, agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
     agentPrepareSingleBoneRotation, agentValidateSingleBoneRotation, agentDiscardSingleBoneRotation, agentDiscardSingleBoneRotationUndo, agentCancelSingleBoneRotation, agentCommitSingleBoneRotation, agentUndoSingleBoneRotation,
     agentPrepareIdleAnimation, agentValidateIdleAnimation, agentDiscardIdleAnimation, agentCancelIdleAnimation, agentCommitIdleAnimation, agentUndoIdleAnimation,
     agentPreview: agentPreviewImage, agentAction,

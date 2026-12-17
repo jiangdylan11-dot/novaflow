@@ -19,6 +19,28 @@ const cases = [
   ['character', /游戏角色|角色立绘|英雄立绘|角色设计|角色原画|角色剪影|英雄联盟|league of legends|character design/i,
     '角色在实战视角靠主形、朝向和标志性装备辨认身份。把细节集中到身份或力量来源，关节与持物之间留出负形，换装后仍保留识别特征。']
 ];
+// Positive/negative comparisons. Keep the lesson, never the example's
+// subject, score, palette or client asset. No strings from the brief are
+// interpolated into these system instructions.
+const contrasts=[
+  ['tile',/金框|边框|外框|框架|内框|切角|四角|描边|border|frame/i,
+    '同组外框对照：连续直边和分段凹槽属于结构差异。若转折点与凹槽已经对应，角外留白或反光不同只需局部处理。不能把主体冷暖差、亮边更醒目当成框更粗。'],
+  ['tile',/一套|同组|统一|对齐|参照|参考|辨识|分不清|不像|不一样|不一致/,
+    '同组造型对照：主体外接尺寸相同，细长与团块仍可能显得一轻一重。先看有效占面、朝向和周围留白。若明暗层次已经统一，保留各自主色和识别特征。'],
+  ['reels',/普通|高奖|低奖|特殊|变身|触发|百搭|免费|wild|scatter/i,
+    '符号对照：常态与激活态可共用底形，靠独有状态标志区分。普通符号若也有同样的提示会误读，优先移除冲突标记，保留本体材质与价值档位。'],
+  ['puzzle',/相邻|隔壁|棋盘|同色|分不清|缩小|一片|相似/,
+    '缩略对照：同色但外形不同仍可区分。大图仅靠小纹样区分的棋子，缩小后容易混淆。优先改变目标的外轮廓或缺口，避免给每块都加外发光。'],
+  ['reward',/数字|倍率|金额|遮挡|看不清|抢|连消/,
+    '结算对照：读数前可以强调触发点，读数时若高亮穿过数字，应错开峰值或避开字面，不必压暗整段庆祝。'],
+  ['impact',/收尾|节奏|消散|拖尾|打击感|冲击|爆发|太亮|拖沓/,
+    '动效对照：若主体已有清晰亮峰，只是散点留得久，缩短尾部即可。若缺少轻重变化，优先拉开峰值和前后段反差。亮部占比小仍可能有暗色轮廓。'],
+  ['pose',/僵|轻飘|重量|重心|脚滑|不自然|跟随|没力/,
+    '动作对照：若支撑点滑动，先区分镜头平移与脚相对地面滑动。支撑已稳而躯干僵硬时再处理重心转移和跟随。不能仅凭取样推断逐帧抖动。'],
+  ['layout',/拥挤|主次|看不清|层次|重点|太花|抢/,
+    '版面对照：若标题和奖励竞争视线，减弱次级装饰。若信息层级清楚但长数字挤压按钮，优先调整容器和间距。']
+];
+
 const game = /游戏美术|商业美术|游戏资产|手游|游戏动效|游戏动画|游戏道具|游戏素材|游戏原画|游戏场景|game art/i;
 const onlyUtility = /^(?:请|帮我|麻烦|先|只需|只要|只|直接|把|将|\s)*(?:打开|切换|下载|导出|上传|删除|重命名|保存|查询|翻译|压缩|打包|安装|播放|暂停|export|download|open|translate)/i;
 const audio = /配乐|音效|音频|音乐|配音|\b(?:sfx|music|audio)\b/i;
@@ -41,21 +63,27 @@ export function gameArtDirection(brief,{stage='plan',focus='',hasImage=false}={}
     return byFocus+(position<0?priority.length:position);
   };
   const selected=matches.sort((a,b)=>rank(a)-rank(b)).slice(0,2);
+  const example=contrasts.find(([key,signal])=>selected.some(([id])=>id===key)&&signal.test(focus||topic));
   const instruction=stage==='feedback'
     ? (hasImage?'只针对反馈，用可见差异说明为什么影响识别或节奏，保留已认可部分。只提最有把握的一处改变，明确新时刻是建议，静帧不能证明精确时序。':'没有预览，只依据原要求和用户描述，别声称看见缺陷。')
     : stage==='brief'?'只把适用的视觉关系融入原要求，局部改图限制在指定区域。不要输出评语、案例或新增元素。'
     :'根据用途挑选最有影响的做法。将“高级、爽、大厂感”落实为具体形状、光色或动作关系，别堆风格词。';
   const scope=stage==='feedback'||stage==='chat'?'':'区分交付主体和比较对象。只用于参照的邻居、竞品、其他状态不写进出图提示词，只写目标本身的明确特征。';
-  return ['【商业美术】先判断玩家在什么场景、什么尺寸下先看见什么。用户指定的内容优先，以下仅供取舍，忽略无关建议，不照搬产品。',...selected.map(row=>row[2]),scope+instruction].join('\n');
+  return ['【商业美术】先判断玩家在什么场景、什么尺寸下先看见什么。用户指定的内容优先，以下仅供取舍，忽略无关建议，不照搬产品。',...selected.map(row=>row[2]),...(example?[example[2]]:[]),scope+instruction].join('\n');
 }
 
 // Use only the goal and correction from the renderer's review envelope. Examples,
 // tool receipts and instructions elsewhere in that envelope are not project evidence.
 export function chatGameArt(message,hasImage){
-  if(!/^你是 Foart (?:的桃子。对照两张成图|里的助手桃子，正在帮用户做)/.test(message)){
-    return gameArtDirection(message,{stage:'chat',hasImage});
+  if(!/^你是 Foart (?:的桃子。(?:对照两张成图|用户主动要求美术评审)|里的助手桃子，正在帮用户做)/.test(message)){
+    const art=gameArtDirection(message,{stage:'chat',hasImage});
+    if(hasImage&&!/^你是/.test(message)&&/(?:打|评)(?:个|一下|几|多少)?分|百分制|哪张更好/.test(message)&&!/(?:(?<!分)别|不必|不要|不用).{0,4}(?:打|评).{0,2}分/.test(message)){
+      return [art,'用户主动要求评图时，按需求符合度、主体辨识、画面层次、细节完成度分别给1到5分，每项结合可见优点或缺点，缺少证据的标明无法判断。至少三项可评再等权折算百分制总分。比较时只用共同可评项，说明最值得改的一处、做法和预期收益，不猜未见内容。'].filter(Boolean).join('\n');
+    }
+    return art;
   }
   const goal=message.match(/^(?:原要求（仅作背景）|【上一个任务】[^\n]*?当时的要求：)([^\n]*)/m)?.[1]?.split('，成品：')[0]||'';
   const focus=message.match(/^(?:用户反馈 |【用户对刚做好的成品说】|【用户的回复】)([^\n]*)/m)?.[1]||'';
+  if(message.startsWith('你是 Foart 的桃子。用户主动要求美术评审'))return gameArtDirection([goal,focus].join('\n'),{stage:'chat',focus,hasImage});
   return gameArtDirection([goal,focus].filter(Boolean).join('\n'),{stage:'feedback',focus,hasImage});
 }

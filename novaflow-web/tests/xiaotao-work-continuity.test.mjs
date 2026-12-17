@@ -2378,3 +2378,24 @@ test('stopping inside drawing optimization prevents a late prompt from starting 
   assert.equal(rt.state.results.length,0);
   assert.equal(rt.state.prompt,'');
 });
+
+test('numbered comparison binds edit target first even when the user names the reference first',async()=>{
+  for(const [message,subject,peer] of [
+    ['按第一张的边框，只改第二张，别动箭头。',1,0],
+    ['第1张金框对齐第2张，主体保留。',0,1],
+    ['火焰箭的金框跟冰霜箭还是不一样，你对比一下，别碰箭和火。',1,0]
+  ]){
+    const {p,rt,calls}=await twinGallery();
+    const result=await p.say(message);
+    assert.equal(calls.length,1,result.reply+result.error);
+    assert.deepEqual(Array.from(calls[0].images,row=>row.dataUrl),[subject,peer].map(i=>rt.state.results.find(r=>r.id===p.c.state.activeTask.outputs[i].id).imageUrl));
+    assert.doesNotMatch(calls[0].message.split('用户反馈 ').at(-1),/第[一二12]张/);
+    assert.equal(p.starts.length,1);
+  }
+});
+test('two numbered edits cannot authorize a comparison in either direction',async()=>{
+  const {p,calls}=await twinGallery();
+  const result=await p.say('第一张和第二张都要改，你看看怎么改？');
+  assert.equal(calls.length,0);
+  assert.match(result.reply,/哪个结果/);
+});
