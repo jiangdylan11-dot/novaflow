@@ -1,0 +1,43 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {canonicalizeXiaotaoV3VideoIntent,holdFraming} from '../../packages/shared/src/xiaotao-video-framework-v3.mjs'
+import '../../renderer/h3-prompt-format.js'
+import '../../renderer/ai-sequence-minimax-h3-prompt.workflow.js'
+
+const workflow=globalThis.NovaFlowAiSequenceMiniMaxH3PromptWorkflow
+function plan(prompt,requirements='',durationSeconds=4) {
+  const request={mode:'video-rewrite',requestId:'animation-616',h3Mode:'text_video',durationSeconds,prompt,requirements,references:[]}
+  return canonicalizeXiaotaoV3VideoIntent(request).compiled
+}
+test('short briefs receive character acting and an explicit pulse without forcing an action on idle clips',()=>{
+  const dance=plan('白鸡街舞，八拍，循环')
+  assert.match(dance.userText,/8 counts into 4 seconds.*0.5 seconds/)
+  assert.match(dance.systemText,/Each contact launches the next move/)
+  assert.doesNotMatch(dance.systemText,/avoid .*uniform beat spacing/i)
+  assert.match(plan('2秒8个节拍街舞','',2).userText,/8 counts into 2 seconds.*0.25 seconds/)
+  assert.doesNotMatch(plan('安静待机').userText,/Fit \d+ counts/)
+  assert.match(plan('安静待机').systemText,/keep only small timed changes/)
+})
+test('feedback about one beat preserves the rest of the sequence',()=>{
+  const r=plan('【画面与动作】八拍街舞，结尾回到开头站姿','只改第3拍，动作再大一点')
+  assert.match(r.userText,/8 counts into 4 seconds/)
+  assert.match(r.userText,/only the targeted action/)
+  assert.match(r.userText,/Preserve other beats/)
+  assert.doesNotMatch(r.userText,/Fit 3 counts/)
+  assert.doesNotMatch(plan('【画面与动作】角色跃起','只改第12拍').userText,/Fit \d+ counts/)
+})
+test('camera lock leaves room for travel and honours a position lock',()=>{
+  const hold=prompt=>holdFraming({h3Mode:'first_last',images:[{},{}],prompt},'The camera holds a static shot.','镜头固定。')
+  assert.match(hold('街舞，镜头固定').model,/within the frame/)
+  assert.match(hold('街舞，位置固定').model,/size and place/)
+})
+test('changing duration retimes the draft without altering dialogue, counts or the cached original',async()=>{
+  const mode='first_last',prompt='0.00–4.00 秒，8拍。说“等4秒”。'
+  const modelText='At 0.00–4.00 seconds, 8 beats. At 2 seconds say <d>4 seconds</d>.'
+  workflow.rememberDraft({mode,prompt,durationSeconds:4,modelText})
+  assert.equal(workflow.hasDraft(mode,prompt,2),false)
+  const out=await workflow.compileForGeneration({mode,prompt,durationSeconds:2})
+  assert.equal(out.modelText,'At 0.00–2.00 seconds, 8 beats. At 1.00 seconds say <d>4 seconds</d>.')
+  assert.equal(out.text,'0.00–2.00 秒，8拍。说“等4秒”。')
+  assert.equal((await workflow.compileForGeneration({mode,prompt,durationSeconds:4})).modelText,modelText)
+})

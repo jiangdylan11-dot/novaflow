@@ -1223,16 +1223,36 @@
   const draftModelText = new Map()
   // The page shows @参考图1 and Generate passes <Picture 1>: the key ignores how a reference is written.
   const draftKey = (mode, prompt) => normalizeMode(mode || 'multi_reference') + '\n' + stringValue(prompt).replace(/<(?:Picture|Video|Audio) \d+>|@[^\s，。；：、,.;:（）()<>]+/g, '').replace(/\s+/g, '')
-  function rememberDraft({ mode, prompt, modelText } = {}) {
+  function rememberDraft({ mode, prompt, modelText, durationSeconds } = {}) {
     if (!stringValue(prompt).trim() || !stringValue(modelText).trim()) return false
-    draftModelText.set(draftKey(mode, prompt), stringValue(modelText))
+    draftModelText.set(draftKey(mode, prompt), { text: stringValue(modelText), seconds: Number(durationSeconds) || 0 })
     while (draftModelText.size > 20) draftModelText.delete(draftModelText.keys().next().value)
     return true
   }
-  const hasDraft = (mode, prompt) => draftModelText.has(draftKey(mode, prompt))
+  function sameDuration(draft, seconds) {
+    return !draft.seconds || seconds == null || draft.seconds === Number(seconds)
+  }
+  function hasDraft(mode, prompt, seconds) {
+    const draft = draftModelText.get(draftKey(mode, prompt))
+    return !!draft && sameDuration(draft, seconds)
+  }
+  // A direct Generate after a duration change bypasses the chat planner. Scale only
+  // timeline cues, never spoken numbers, shot indices, frame labels or BPM.
+  function retimeCues(text, ratio) {
+    const time = value => (Number(value) * ratio).toFixed(2)
+    return text.replace(/<d>[\s\S]*?<\/d>|"[^"]*"|“[^”]*”|(\d+(?:\.\d+)?)\s*([–—-]|to|至)\s*(\d+(?:\.\d+)?)(?=\s*(?:seconds?\b|s\b|秒))|(\d+(?:\.\d+)?)(?=\s*(?:seconds?\b|s\b|秒))/gi,
+      (all,start,sep,end,single) => start ? time(start) + (sep.toLowerCase() === 'to' ? ' to ' : sep) + time(end) : single ? time(single) : all)
+  }
   async function compileForGeneration(options, optimize) {
     const drafted = draftModelText.get(draftKey(options?.mode, options?.prompt))
-    if (drafted) return deepFreeze({ text: stringValue(options.prompt).trim(), modelText: drafted, referenceEditPolicy: null })
+    if (drafted && sameDuration(drafted, options.durationSeconds)) {
+      assertExplicitReferences(options, drafted.text)
+      return deepFreeze({ text: stringValue(options.prompt).trim(), modelText: drafted.text, referenceEditPolicy: null })
+    }
+    if (drafted && normalizeMode(options.mode || 'multi_reference') !== 'multi_reference') {
+      const ratio = normalizeDurationSeconds(options.durationSeconds) / drafted.seconds
+      return deepFreeze({ text: retimeCues(options.prompt, ratio), modelText: retimeCues(drafted.text, ratio), referenceEditPolicy: null })
+    }
     try {
       const result = await compileOfficialForGeneration(options, optimize)
       assertExplicitReferences(options, result.modelText)

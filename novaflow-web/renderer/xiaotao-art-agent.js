@@ -1891,7 +1891,7 @@
               if(videoDraft)return {...op,operation:{...op.operation,prompt:videoDraft}};
               // "好的，开始生成" changes nothing: the finished draft on the page goes out as it is.
               const h3=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow,page=root.NovaFlowAiSequenceGeneration?.capture?.();
-              if(action==='generate_video'&&h3?.hasDraft?.(page?.genType,page?.prompt)&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
+              if(action==='generate_video'&&h3?.hasDraft?.(page?.genType,page?.prompt,page?.h3?.seconds)&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
               const capture=root.NovaFlowMediaAgent?.captureH3TextDraft,method=api()?.promptAssistantVideoDraft;
               if(terms?.operation_video_rewrite_v3!==true||typeof capture!=='function'||typeof method!=='function')return op;
               onStatus('正在按视频框架整理提示词…');
@@ -1948,7 +1948,7 @@
               }
               // Even with no framework draft, what goes out says what is actually in the pictures.
               if(!text)return pictureFacts&&!brief.includes(pictureFacts.slice(0,20))?{...op,operation:{...op.operation,prompt:(brief+'\n画面实际内容：'+pictureFacts).slice(0,1500)}}:op;
-              h3?.rememberDraft?.({mode:result.draft.h3Mode,prompt:text,modelText:result.draft.modelPrompt});
+              h3?.rememberDraft?.({mode:result.draft.h3Mode,durationSeconds:result.draft.durationSeconds,prompt:text,modelText:result.draft.modelPrompt});
               videoDraft=text;return {...op,operation:{...op.operation,prompt:text}};
             }
             if(['generate_music','generate_sfx'].includes(action)){
@@ -3300,7 +3300,7 @@
         if(result?.ok!==true)throw Error(result?.error||'视频草稿未完成。');
         const draft=result.draft;
         if(draft?.status!=='preview-only'||draft.applyAvailable!==false||draft.textOnly!==!includeReferenceImages||typeof draft.displayPrompt!=='string'||typeof draft.modelPrompt!=='string'||draft.h3Mode!==snapshot.request.h3Mode||draft.durationSeconds!==snapshot.request.durationSeconds)throw Error('视频草稿格式无效，未应用。');
-        root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.rememberDraft?.({mode:draft.h3Mode,prompt:draft.displayPrompt,modelText:draft.modelPrompt});
+        root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.rememberDraft?.({mode:draft.h3Mode,durationSeconds:draft.durationSeconds,prompt:draft.displayPrompt,modelText:draft.modelPrompt});
         await applyOptimizedMediaPrompt({surface:'video',prompt:draft.displayPrompt,snapshot,bindingCurrent});
         state.messages.push({role:'assistant',content:'视频提示词已优化并更新到输入框。要现在直接生成吗？',receipts:[`本次实扣 ${displayCredits(result.quota.settled_credits)} 积分。`]});
         pendingIntent={surface:'video',mode:draft.h3Mode,foart:true,offer:true,go:true,message:'按页面上刚写好的视频提示词直接生成视频，不要再改写。'};

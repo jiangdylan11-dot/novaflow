@@ -67,12 +67,12 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // on one request. The schema's field notes alone did not hold it; the contract is now the last thing the model reads.
     const LANGUAGE_CONTRACT='Output contract: modelPrompt is written entirely in ENGLISH prose, even though the source prompt and requirements are Chinese; only literal dialogue, quoted on-screen text and proper names keep their original wording. displayPrompt is the faithful Simplified Chinese translation of modelPrompt. Use quotation marks only for spoken lines and on-screen text, never for emphasis.';
     // 动作再大一点 came back as the same motions with 猛/深/大幅 added: say next to the words what a resize is.
-    const resize=/(?:动作|幅度|动静)?(?:再|更|要)?(?:大|夸张|激烈)(?:一点|一些|点|些)|幅度(?:再|更)?大|更夸张|bigger|larger/i.test(additional)?'\nBigger means each action becomes a larger movement of the body: the arms reach overhead or fully out, a dip becomes a deep squat, a heel lift becomes a hop or jump, the lean and twist go further and the face is bigger. A stronger adverb on the same motion (猛, 深, 大幅) is not bigger.'
-      :/(?:动作|幅度)?(?:再|更|要)?(?:小|收敛|轻)(?:一点|一些|点|些)|幅度(?:再|更)?小|smaller|subtler/i.test(additional)?'\nSmaller means each action becomes a smaller movement of the body: the arms stay near the body, a squat becomes a dip, a jump becomes a heel lift, the face is quieter.':'';
+    const resize=/(?:动作|幅度|动静)?(?:再|更|要)?(?:大|夸张|激烈)(?:一点|一些|点|些)|幅度(?:再|更)?大|更夸张|bigger|larger/i.test(additional)?'\nBigger means only the targeted action becomes a larger movement of the body: the arms reach overhead or fully out, a dip becomes a deep squat, a heel lift becomes a hop or jump, the lean and twist go further and the face is bigger. A stronger adverb on the same motion (猛, 深, 大幅) is not bigger.'
+      :/(?:动作|幅度)?(?:再|更|要)?(?:小|收敛|轻)(?:一点|一些|点|些)|幅度(?:再|更)?小|smaller|subtler/i.test(additional)?'\nSmaller means only the targeted action becomes a smaller movement of the body: the arms stay near the body, a squat becomes a dip, a jump becomes a heel lift, the face is quieter.':'';
     // Live 602: the paddle and the water went opposite ways because nothing said which way the boat heads. Any travel, push, throw or flow
     // gets its directions said next to the words, in frame terms.
     const row=DIRECTED_MOTION.test(prepared.prompt+'\n'+additional)?'\n\nDirections: look at the picture and write in both prompts, in frame terms (向左 / 向右 / 向上 / 向下), which way each moving thing heads, which way its action pushes (a stroke, kick or step drives the opposite way), and which way the water, dust, hair, cloth, smoke or bubbles react; all of them agree.':'';
-    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+'\n\n'+LANGUAGE_CONTRACT;
+    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds)+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
@@ -157,6 +157,21 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
 // keeps the subject's size and place, in positive words only (no vignette / never darker made the video model do exactly that).
 // The writer is asked for it; here it is made sure of, so it does not depend on the model remembering it.
 // Something that travels, pushes, throws or flows: its directions are written in frame terms and agree (live 602 rowing).
+function performanceDirection(source,feedback,seconds) {
+  // A request for the third beat is not a three-beat routine.
+  const count=text=>/(?:^|[^第\d\s一二三四五六七八九十])\s*(\d{1,2}|[一二三四五六七八九十])\s*个?\s*(?:拍(?!摄)|节拍|[- ]?beats?\b|[- ]?counts?\b)/i.exec(text)?.[1];
+  const token=count(feedback)||count(source);
+  const beats=Number(token)||'零一二三四五六七八九十'.indexOf(token);
+  const notes=[];
+  if(beats>0 && beats<=32) {
+    notes.push('Fit '+beats+' counts into '+seconds+' seconds. Each count spans '+Number((seconds/beats).toFixed(4))+' seconds. Preserve explicit cues. Land contacts or changes of direction on the pulse. Group quick counts into one gesture and its rebound.');
+  }
+  if(feedback && /【画面与动作】|integrated_multimodal_description|【镜头\s*\d+】/.test(source)) {
+    notes.push('Revise the existing choreography in place. Locate the subject, action and beat first. Preserve other beats and timings verbatim where possible. For stiffness change anticipation, weight transfer and overlap. For a missed accent sharpen arrival and release. For sliding anchor the support until weight transfers. Apply only the relevant fix and reconnect the edited motion at both ends.');
+  }
+  return notes.length?'\n\n'+notes.join(' '):'';
+}
+
 const DIRECTED_MOTION=/划船|划桨|划水|奔跑|跑步|跑向|冲刺|骑马|骑车|开车|飞向|飞过|游泳|游向|推车|推开|扔|投掷|抛出|踢球|吹风|风吹|刮风|喷水|喷火|水流|河流|瀑布|\b(?:row|rows|rowing|paddl\w*|runs|running|rides|riding|swims|swimming|throws|throwing|wind|flows|flowing)\b/i;
 export function holdFraming(intent,model,display) {
   const words=intent.prompt+'\n'+(intent.requirements||'');
@@ -164,8 +179,10 @@ export function holdFraming(intent,model,display) {
   const hex=/((?:[a-z-]+ ){0,2})(#[0-9a-f]{6})\b/i.exec(model);
   const frame=['image_video','first_last'].includes(intent.h3Mode)&&Array.isArray(intent.images);
   if(!hex&&!frame)return {model,display};
-  const en=['The camera holds a static shot'+(frame?', and the subject keeps the size and place it has in <Picture 1>, while the scene around it keeps its own motion':'')+'.',hex?'The whole backdrop is one flat, evenly lit '+(hex[1].replace(/\b(?:hex|of|an?|the|colou?r|backdrop|background)\b/gi,' ').trim().replace(/\s+/g,' ')||'colour')+' ('+hex[2]+', the exact colour of <Picture 1>) from the first frame to the last.':''].filter(Boolean).join(' ');
-  const zh=['镜头固定'+(frame?'，主体保持参考图中的大小和位置，周围环境照常运动':'')+'。',hex?'整个背景从第一帧到最后一帧都保持同一种均匀的 '+hex[2]+'。':''].filter(Boolean).join('');
+  const mobile=frame && /街舞|斗舞|舞蹈|跳舞|舞步|跑步|奔跑|冲刺|跳跃|腾空|翻滚|侧踢|跨步|走路|行走|滑步|\b(?:danc\w*|hip[- ]?hop|breaking|footwork|jump\w*|running|walking|leap\w*)\b/i.test(words)
+    && !/位置不动|位置固定|不许移动|固定位置|stay in place|fixed position/i.test(words);
+  const en=['The camera holds a static shot'+(mobile?', keeping the framing of <Picture 1> while the subject performs the requested motion within the frame':frame?', and the subject keeps the size and place it has in <Picture 1>, while the scene around it keeps its own motion':'')+'.',hex?'The whole backdrop is one flat, evenly lit '+(hex[1].replace(/\b(?:hex|of|an?|the|colou?r|backdrop|background)\b/gi,' ').trim().replace(/\s+/g,' ')||'colour')+' ('+hex[2]+', the exact colour of <Picture 1>) from the first frame to the last.':''].filter(Boolean).join(' ');
+  const zh=['镜头固定'+(mobile?'，保持参考图的取景，主体在画面内完成指定动作':frame?'，主体保持参考图中的大小和位置，周围环境照常运动':'')+'。',hex?'整个背景从第一帧到最后一帧都保持同一种均匀的 '+hex[2]+'。':''].filter(Boolean).join('');
   const putEn=text=>/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i.test(text)?text.replace(/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i,en)
     :text.replace(/(integrated_multimodal_description:[^\n]*?)(\s*\n|$)/,(m,body,end)=>body.replace(/\s*$/,'')+' '+en+end);
   const putZh=text=>/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/.test(text)?text.replace(/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/,zh)
