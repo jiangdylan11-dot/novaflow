@@ -1,7 +1,8 @@
 (function (root, factory) {
+  const defaultSteps = 6
   const profiles = Object.freeze([
-    Object.freeze({ id: 'h3_original', label: 'H3 · 原版', steps: 6, referenceSteps: 4, checkpoint: 'minimax_h3_fl2va_int8_convrot.safetensors', referenceCheckpoint: 'minimax_h3_ref2va_int8_convrot.safetensors' }),
-    Object.freeze({ id: 'beta5_int8', label: 'H3 · 10Eros', steps: 8, checkpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors', referenceCheckpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors' }),
+    Object.freeze({ id: 'h3_original', label: 'H3 · 原版', steps: defaultSteps, referenceSteps: defaultSteps, checkpoint: 'minimax_h3_fl2va_int8_convrot.safetensors', referenceCheckpoint: 'minimax_h3_ref2va_int8_convrot.safetensors' }),
+    Object.freeze({ id: 'beta5_int8', label: 'H3 · 10Eros', steps: defaultSteps, checkpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors', referenceCheckpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors' }),
   ])
   const instances = new Map(profiles.map(profile => [profile.id, factory(profile, 'off', false)]))
   const storageKey = 'novaflow-h3-beta5-profiles-v1'
@@ -37,7 +38,13 @@
       }
     }
     if (!(saved.uiVersion >= 5) && settings.beta5_int8) {
-      settings.h3_original = { ...settings.beta5_int8, steps: 6, referenceSteps: 4 }
+      settings.h3_original = { ...settings.beta5_int8, steps: defaultSteps, referenceSteps: defaultSteps }
+    }
+    // Existing panels stored the old defaults as values. Migrate them once,
+    // then respect any subsequent manual choice, including 4 or 8.
+    if (!(saved.defaultsVersion >= 4)) {
+      if (Number(settings.beta5_int8?.steps) === 8) settings.beta5_int8.steps = defaultSteps
+      if (Number(settings.h3_original?.referenceSteps) === 4) settings.h3_original.referenceSteps = defaultSteps
     }
   } catch (_) {}
   const profileFor = id => {
@@ -49,7 +56,7 @@
     return profile
   }
   const persist = () => {
-    try { root.localStorage.setItem(storageKey, JSON.stringify({ selected, settings, defaultsVersion: 3, uiVersion: 5 })) } catch (_) {}
+    try { root.localStorage.setItem(storageKey, JSON.stringify({ selected, settings, defaultsVersion: 4, uiVersion: 5 })) } catch (_) {}
   }
   const getProfileSettings = (id = selected) => {
     // Restore retired selections for display only; generation still rejects them.
@@ -177,7 +184,7 @@
   const SHIFTED = flTurbo || profile.referenceOnly
   const SHIFT = flTurbo ? 34 : 10
   const OUTPUT_STEPS = DEFAULT_STEPS
-  const STEP_OPTIONS = Object.freeze([4, 20])
+  const STEP_OPTIONS = Object.freeze([4, DEFAULT_STEPS, 20])
   const MIN_STEPS = 1
   const MAX_STEPS = 10000
   const R2V_STEPS = profile.referenceSteps || DEFAULT_STEPS

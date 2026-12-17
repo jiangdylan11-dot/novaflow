@@ -16,6 +16,18 @@ const base = { mode:'fl2v', images:['first.png','last.png'], h3Variant:'original
   prompt:'A dancer crosses his feet.', width:1024, height:1024, durationSeconds:4, fps:24, seed:123 }
 const find = (graph, type) => Object.values(graph).find(n => n.class_type === type)
 
+test('all local H3 modes and the worker image-to-video template default to six steps', () => {
+  for (const profile of ['h3_original','beta5_int8']) {
+    for (const mode of ['t2v','i2v','fl2v','r2v']) {
+      assert.equal(api.stepsFor(profile,mode),6)
+      const graph = JSON.parse(api.getWorkflowJson({profile,mode}))
+      assert.equal(find(graph,'BasicScheduler').inputs.steps,6)
+    }
+  }
+  const template = JSON.parse(readFileSync(new URL('../../worker/workflows/h3_i2v.json',import.meta.url),'utf8'))
+  assert.equal(find(template.graph,'BasicScheduler').inputs.steps,6)
+})
+
 test('original H3 keeps the 24 fps timeline and applies the shift to sampling and scheduling', async t => {
   const rendererDir = await mkdtemp(join(tmpdir(),'foart-original-h3-'))
   t.after(() => rm(rendererDir, {recursive:true,force:true}))
@@ -44,7 +56,7 @@ test('original H3 keeps the 24 fps timeline and applies the shift to sampling an
   await assert.rejects(submit(ref),/minimax_h3_ref2va.*LoraLoaderModelOnly/)
   catalogue.UNETLoader.input.required.unet_name[0].push('minimax_h3_ref2va_int8_convrot.safetensors')
   catalogue.LoraLoaderModelOnly={input:{required:{lora_name:[['minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors']]}}}
-  assert.equal(find(await submit(ref),'BasicScheduler').inputs.steps,4)
+  assert.equal(find(await submit(ref),'BasicScheduler').inputs.steps,6)
   assert.equal(find(await submit({...auto,profile:'h3_original'}),'BasicScheduler').inputs.steps,6)
   delete catalogue.MiniMaxH3TurboLoRA
   await assert.rejects(submit({...auto,profile:'h3_original'}),/MiniMaxH3TurboLoRA/)
@@ -98,7 +110,7 @@ test('original profile validates the acceleration chain and keeps 10Eros separat
   const legacy = api.buildWorkflow({...base,h3Variant:'eros'})
   assert.match(find(legacy,'UNETLoader').inputs.unet_name,/10Eros/)
   assert.equal(find(legacy,'MiniMaxH3TurboLoRA'),undefined)
-  assert.equal(find(legacy,'BasicScheduler').inputs.steps,8)
+  assert.equal(find(legacy,'BasicScheduler').inputs.steps,6)
 })
 
 test('reference Turbo is the first adapter, cannot be bypassed or stacked twice', () => {
@@ -109,7 +121,7 @@ test('reference Turbo is the first adapter, cannot be bypassed or stacked twice'
     const request = {...options, acceleration}
     const graph = api.buildWorkflow(request)
     const scheduler = find(graph,'BasicScheduler')
-    assert.equal(scheduler.inputs.steps,4)
+    assert.equal(scheduler.inputs.steps,6)
     assert.equal(scheduler.inputs.scheduler,'simple')
     assert.equal(find(graph,'KSamplerSelect').inputs.sampler_name,'res_multistep')
     assert.equal(find(graph,'MiniMaxH3SigmaShift'),undefined)
@@ -146,20 +158,31 @@ test('web picker migrates the single-option panel once and submits the selected 
   assert.equal(web.getProfileSettings().width,1024)
   assert.equal(web.getProfileSettings().durationSeconds,4)
   assert.equal(web.stepsFor(undefined,'first_last'),6)
-  assert.equal(web.stepsFor(undefined,'multi_reference'),4)
+  assert.equal(web.stepsFor(undefined,'multi_reference'),6)
   web.saveProfileSettings('h3_original',{steps:7,referenceSteps:5})
   web.setSelectedProfile('beta5_int8')
   web=load()
   assert.equal(web.getSelectedProfile(),'beta5_int8')
-  assert.equal(web.stepsFor(undefined,'multi_reference'),8)
+  assert.equal(web.stepsFor(undefined,'multi_reference'),6)
   for (const profile of ['beta5_int8','h3_original']) {
     web.setSelectedProfile(profile)
     const options=web.buildWorkflow({mode:'r2v',referenceImages:['rooster.png'],prompt:'Dance.'})
     assert.equal(options.profile,profile)
-    assert.equal(options.steps,profile==='h3_original'?5:8)
+    assert.equal(options.steps,profile==='h3_original'?5:6)
     const graph=api.buildWorkflow(options)
     assert.equal(find(graph,'BasicScheduler').inputs.steps,options.steps)
     assert.equal(find(graph,'UNETLoader').inputs.unet_name.includes('10Eros'),profile==='beta5_int8')
   }
   assert.equal(load().stepsFor(undefined,'image_video'),7)
+  storage.set(key,JSON.stringify({selected:'beta5_int8',uiVersion:5,defaultsVersion:3,
+    settings:{h3_original:{steps:9,referenceSteps:4},beta5_int8:{steps:8}}}))
+  web=load()
+  assert.equal(web.getSelectedProfile(),'beta5_int8')
+  assert.equal(web.stepsFor(undefined,'image_video'),6)
+  assert.equal(web.stepsFor('h3_original','multi_reference'),6)
+  assert.equal(web.stepsFor('h3_original','image_video'),9)
+  web.saveProfileSettings('beta5_int8',{steps:8})
+  web.saveProfileSettings('h3_original',{referenceSteps:4})
+  assert.equal(load().stepsFor('beta5_int8','image_video'),8)
+  assert.equal(load().stepsFor('h3_original','multi_reference'),4)
 })

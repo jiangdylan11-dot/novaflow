@@ -5,11 +5,11 @@
 | 侧栏选项 | 模式 | 默认步数 | 加速与采样 |
 | --- | --- | --- | --- |
 | H3 · 原版 | 文生、图生、首尾帧 | 6 | FL2VA 全层 INT8，Turbo 强度 2，低显存，Euler / Beta，视频和音频偏移 34 和 3 |
-| H3 · 原版 | 多参 | 4 | Ref2VA 全层 INT8，专用 Turbo 强度 1，res_multistep / simple |
-| H3 · 10Eros | 文生、图生、首尾帧 | 8 | Hybrid HQ 已融合加速，res_multistep / simple |
-| H3 · 10Eros | 多参 | 8 | Ref2VA Orthfix 已融合加速，res_multistep / simple |
+| H3 · 原版 | 多参 | 6 | Ref2VA 全层 INT8，专用 Turbo 强度 1，res_multistep / simple |
+| H3 · 10Eros | 文生、图生、首尾帧 | 6 | Hybrid HQ 已融合加速，res_multistep / simple |
+| H3 · 10Eros | 多参 | 6 | Ref2VA Orthfix 已融合加速，res_multistep / simple |
 
-两种原版分别记录常规和多参步数，10Eros 共用一项步数。内部 Turbo 由工作流加载，不能再从用户 LoRA 列表叠加。以上默认启用 SageAttention。
+原版分别记录常规和多参步数，10Eros 共用一项步数。内部 Turbo 由工作流加载，不能再从用户 LoRA 列表叠加。以上默认启用 SageAttention。
 
 ## 算力节点配置
 

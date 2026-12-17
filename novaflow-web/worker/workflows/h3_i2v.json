@@ -54,7 +54,7 @@
     },
     "6": {
       "class_type": "BasicScheduler",
-      "inputs": { "scheduler": "simple", "steps": 8, "denoise": 1, "model": ["1", 0] },
+      "inputs": { "scheduler": "simple", "steps": 6, "denoise": 1, "model": ["1", 0] },
       "_meta": { "title": "MiniMax H3 scheduler" }
     },
     "7": {

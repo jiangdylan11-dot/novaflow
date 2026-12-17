@@ -28,7 +28,7 @@ export function createWorkerLoraCatalog({ modelsRoot, image, video }) {
   }
   async function report(runtime) {
     const requests = runtime === 'video'
-      ? { h3: () => read('h3', { mode: 't2v', steps: 4 }), h3_ref: () => read('h3', { mode: 'r2v', steps: 4 }) }
+      ? { h3: () => read('h3', { mode: 't2v', steps: 6 }), h3_ref: () => read('h3', { mode: 'r2v', steps: 6 }) }
       : { qwen: () => read('qwen'), qwen_nsfw: () => read('qwen', { nsfw: true }), qwen21: () => read('qwen', { engine: 'qwen-2.1' }) };
     const catalog = {};
     for (const [key, get] of Object.entries(requests)) {
@@ -60,7 +60,7 @@ export function createWorkerLoraCatalog({ modelsRoot, image, video }) {
     }
     for (const item of parameters.loras || []) {
       if (item.enabled === false) continue;
-      const result = await h3.validate({ ...item, profile: parameters.profile, strength: item.strength ?? item.weight, mode: parameters.mode || 'i2v', steps: parameters.steps || 4 });
+      const result = await h3.validate({ ...item, profile: parameters.profile, strength: item.strength ?? item.weight, mode: parameters.mode || 'i2v', steps: parameters.steps || 6 });
       if (!result.ok) throw new Error('H3 LoRA 已变化或不兼容：' + result.error);
     }
   }
