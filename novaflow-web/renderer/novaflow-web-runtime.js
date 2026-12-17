@@ -836,6 +836,13 @@
         return no('video-draft-incomplete',message,{quota,draftIssue:String(result?.draftIssue||'').slice(0,200)});
       }
       const accepted=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.reconcilePerformance?.(intent,draft,owner.owner)||draft;
+      if (root.NovaFlowWebRuntime?.armH3Retake && retakeDevelopment) {
+        const plan=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.retakePlan?.(accepted);
+        if(plan) {
+          retakeDrafts.set(accepted.displayPrompt,plan);
+          if(retakeDrafts.size>8)retakeDrafts.delete(retakeDrafts.keys().next().value);
+        }
+      }
       return {ok:true,draft:{displayPrompt:accepted.displayPrompt,modelPrompt:accepted.modelPrompt,h3Mode:draft.h3Mode,durationSeconds:draft.durationSeconds,textOnly:!hasImages,status:'preview-only',applyAvailable:false},modelIdentity:{id:selected.modelId},quota};
     }catch{return no('operation-unknown',submitted?ONLINE_RESULT_UNCONFIRMED:'请求未执行，请稍后重试。');}
     finally {clearTimeout(timer);clearTimeout(expiry);unsubscribe();foartSessionObservers.delete(onChange);payload.signal?.removeEventListener?.('abort',onChange);companionCloudRequests.delete(id);}
@@ -2291,6 +2298,56 @@
   const grants = new Map();     // taskId -> download grant
   const uploads = new Map();    // filename -> { taskId, name }
   const pendingUploads = [];
+  // Exercise retakes from the development website using the real task path.
+  // Do not change the released H3 task contract or the idempotent submission.
+  const retakeDevelopment=!H3_IDEMPOTENT_TASK_RELEASE_ENABLED &&
+    ['localhost','127.0.0.1','[::1]'].includes(root.location?.hostname);
+  const retakeDrafts=new Map(),takeSettings=new Map();
+  let armedRetake=null;
+  foartSessionObservers.add(()=>{armedRetake=null;retakeDrafts.clear();takeSettings.clear();});
+  function armH3Retake({before,after,id,current}) {
+    const plan=retakeDrafts.get(after);
+    const bridge=root.NovaFlowAiSequenceAssetBridge;
+    const identity=bridge?.videoResourceIdentity?.(id);
+    const resource=root.NovaFlowAiSequenceGeneration?.resources?.().find(r=>r.id===id);
+    const settings=takeSettings.get(resource?.promptId);
+    if(armedRetake||!settings||settings.epoch!==computeNodeEpoch||!identity||!before||plan?.previous.displayPrompt!==before||
+      plan.previous.modelPrompt!==settings.prompt||!current())
+      throw new Error('局部重拍无法绑定原片和对应动作稿，未生成。');
+    const entry={plan,id,settings,bridge,used:false,current:()=>armedRetake===entry&&current()&&
+      settings.epoch===computeNodeEpoch&&bridge===root.NovaFlowAiSequenceAssetBridge&&bridge.videoResourceIdentity(id)===identity};
+    armedRetake=entry;
+    return ()=>{
+      if(armedRetake===entry)armedRetake=null;
+      if(entry.upload)uploads.delete(entry.upload);
+    };
+  }
+  async function stageRetake(intent,entry) {
+    const {settings,plan}=entry, o=intent.options;
+    if(entry.used||!entry.current()||o?.prompt!==plan.revision.modelPrompt||o.mode!=='fl2v'||
+      o.loras?.length||settings.loras?.length||o.profile!=='h3_original'||o.fps!==24||o.steps!==6||
+      !Number.isInteger(o.width)||!Number.isInteger(o.height)||
+      ['profile','width','height','durationSeconds','fps','steps'].some(k=>o[k]!==settings[k]))
+      throw new Error('重拍需要与原片一致的首尾帧、原版 H3、24 FPS、6 步和自定义尺寸，未生成。');
+    entry.used=true;
+    const asset=await entry.bridge.resolveVideoResource(entry.id);
+    const blob=asset?.blob||asset?.file||root.NovaFlowWebRuntime.fileForToken?.(asset?.localPath);
+    if(asset?.resourceId!==entry.id||!(blob instanceof Blob)||blob.size>64*1024*1024)
+      throw new Error('找不到原片或文件过大，未重拍。');
+    const bytes=await blob.arrayBuffer();
+    const sha256=Array.from(new Uint8Array(await root.crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+    if(!entry.current())throw new Error('原片已变化，未提交重拍。');
+    const source='retake-'+root.crypto.randomUUID()+'.mp4';
+    for(const name of o.images||[]){
+      const pos=pendingUploads.findIndex(r=>r.name===name&&r.kind==='image');
+      if(pos!==-1&&!uploads.get(name)?.artBinding){pendingUploads.splice(pos,1);uploads.delete(name);}
+    }
+    entry.upload=source;
+    uploads.set(source,{bytes,kind:'video',mimeType:'video/mp4',slot:'video',retake:entry});
+    pendingUploads.push({name:source,kind:'video',bytes:bytes.byteLength});
+    intent.options={mode:'phrase_retake',profile:o.profile,fps:o.fps,steps:o.steps,width:o.width,height:o.height,
+      durationSeconds:o.durationSeconds,seed:settings.seed,acceleration:settings.acceleration||'sage',source,sha256,...plan};
+  }
   // Contains only this page session's unfinished guarded H3 submission. In
   // particular, raw reference bytes are never persisted across login/reload.
   let pendingH3Submission = null;
@@ -2640,6 +2697,7 @@
     for (const ref of refs) {
       if (artBinding) artBinding.check();
       const held = uploads.get(ref.name);
+      if (held?.retake && !held.retake.current()) throw new Error('原片或节点已变化，停止上传。');
       if (artBinding && held?.artBinding !== artBinding) throw new Error('参考图会话已变化，未继续上传');
       if (!held) throw new Error('找不到 ' + ref.name + ' 的图像数据');
       const res = await fetch(
@@ -2652,7 +2710,8 @@
             ...(held.slot ? { 'x-novaflow-upload-slot': held.slot } : {})
           },
           body: held.bytes,
-          ...(artBinding ? {signal:artBinding.signal,redirect:'error',credentials:'omit'} : {})
+          ...(artBinding ? {signal:artBinding.signal,redirect:'error',credentials:'omit'} :
+            held.retake ? {redirect:'error',credentials:'omit'} : {})
         }
       );
       if (artBinding) artBinding.check();
@@ -2911,6 +2970,9 @@
       );
     }
 
+    const h3=intent.module==='NovaFlowAiSequenceMiniMaxH3Workflow'&&intent.method==='buildWorkflow';
+    const captureTake=retakeDevelopment&&h3&&intent.options?.mode==='fl2v'?intent.options:null;
+    if (h3&&armedRetake) await stageRetake(intent,armedRetake);
     if (H3_IDEMPOTENT_TASK_RELEASE_ENABLED && intent.module === 'NovaFlowAiSequenceMiniMaxH3Workflow' &&
         intent.method === 'buildWorkflow' && intent.options?.mode === 'fl2v') return submitIdempotentH3(intent, baseUrl);
 
@@ -2988,6 +3050,10 @@
 
     if (artBinding && task?.task?.id !== artBinding.taskId) { discardArtImageBinding(artBinding.ticket); throw new Error('任务创建还没有确认，请稍后查看任务列表。'); }
     const promptId = task.task.id;
+    if(captureTake){
+      takeSettings.set(promptId,{...captureTake,seed:intent.options.seed,epoch:computeNodeEpoch});
+      if(takeSettings.size>24)takeSettings.delete(takeSettings.keys().next().value);
+    }
     tasks.set(promptId, task.task);
     taskOrigins.set(promptId, originOf(baseUrl));
     if (intent.method === 'buildSeeThroughSplitWorkflow' || intent.module === 'NovaFlowAifxRestyleWorkflow') splitTasks.add(promptId);
@@ -3872,6 +3938,7 @@
 
   root.NovaFlowWebRuntime = {
     config: CONFIG,
+    ...(retakeDevelopment?{armH3Retake}:{}),
     version: '0.2.0',
     // Aliases to the same guarded helpers already exposed on electronAPI.
     artImageBindingAvailable,

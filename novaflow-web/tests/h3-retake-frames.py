@@ -1,0 +1,85 @@
+"""Local worker regression. Requires the same Python runtime as H3."""
+import json
+import runpy
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import imageio_ffmpeg
+import numpy as np
+
+
+api = runpy.run_path(str(Path(__file__).resolve().parents[1]/'worker/src/h3/phrase.py'))
+
+
+def clip(path, frames):
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', '-f', 'rawvideo',
+                    '-s', '96x96', '-pix_fmt', 'bgr24', '-r', '24', '-i', 'pipe:0',
+                    '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-qp', '0', '-x264-params',
+                    'colorprim=bt709:transfer=iec61966-2-1:colormatrix=bt709:range=tv',
+                    str(path)], input=frames.tobytes(), check=True)
+
+
+class TestRetake(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.source, self.render, self.directory = root/'base.mp4', root/'render.mp4', root/'shot'
+        frames = np.zeros((107,96,96,3), dtype=np.uint8)
+        frames[:,:,:,1] = 255
+        frames[:,24:72,34:62] = [0,0,220]
+        clip(self.source,frames)
+        self.frames = frames[:22].copy()
+        self.frames[2:20,38:52,21:75] = [32,10,180]
+        state = dict(h3Mode='first_last', durationSeconds=4,
+                     actingCues=[dict(range=t) for t in ['0–1.333','1.333–2','2–4']])
+        for name,zh,en in [('a','收起','tuck'),('b','伸展','reach')]:
+            data = dict(state, displayPrompt=f'0–1.333秒：落地。1.333–2秒：转身。{zh}。2–4秒：回身。',
+                        modelPrompt=f'0–1.333s: Plant. 1.333–2s: Turn. Arms {en}. 2–4s: Return.')
+            (root/name).write_text(json.dumps(data),encoding='utf8')
+        api['prepare'](self.source,root/'a',root/'b',2,self.directory)
+        prompt = json.loads((self.directory/'shot.json').read_text(encoding='utf8'))['prompt']
+        self.assertIn('Arms reach.',prompt)
+        self.assertNotIn('Turn.',prompt)
+
+    def test_carry_only_a_non_conflicting_expression(self):
+        a,b = [api['read_json'](self.source.parent/name) for name in ['a','b']]
+        def preceding(text):
+            for item in (a,b):
+                item['actingCues'][0]['en'] = text
+            return api['local_action'](a,b,2)[-1]
+        self.assertIn('Eyes stay focused.',preceding('Eyes stay focused.'))
+        self.assertNotIn('Eyes',preceding('Eyes narrow before the kick.'))
+        b['displayPrompt'] = b['displayPrompt'].replace('伸展。','伸展，闭眼。')
+        b['modelPrompt'] = b['modelPrompt'].replace('Arms reach.', 'Arms reach, eyes close.')
+        self.assertEqual(preceding('Eyes stay focused.'),'Arms reach, eyes close.')
+
+    def merge(self):
+        clip(self.render,self.frames)
+        return api['join'](self.source,self.directory,self.render,True)
+
+    def test_copy(self):
+        result = self.merge()
+        self.assertEqual(result['anchors'],[35,53])
+        self.assertEqual(result['retained'],90)
+        self.assertEqual(len(result['seams']),2)
+        self.assertTrue((self.directory/'review.mp4').is_file())
+
+    def test_rejection(self):
+        digest = api['digest'](self.source)
+        for i in [1,-2,8]:
+            with self.subTest(i=i):
+                saved = self.frames[i].copy()
+                self.frames[i] = [255,0,0] if i==8 else np.roll(saved,23,axis=1)
+                with self.assertRaisesRegex(ValueError,'背景色差|动作跳变'):
+                    self.merge()
+                self.assertFalse((self.directory/'review.mp4').exists())
+                self.assertEqual(digest,api['digest'](self.source))
+                self.render.unlink()
+                self.frames[i] = saved
+
+
+if __name__ == '__main__':
+    unittest.main()

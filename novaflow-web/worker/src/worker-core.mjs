@@ -9,6 +9,7 @@
 // no admin token; its only credential is its own worker secret.
 
 import {assertSupportedDrawingGraph} from './retired-rapid-guard.mjs';
+import {prepareRetake} from './h3-retake.mjs';
 import { mkdir, readFile, writeFile, readdir, stat, lstat, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -1201,10 +1202,19 @@ export function createWorker(options) {
       ? task.references
       : (Array.isArray(parameters.references) ? parameters.references : []);
     const referenceFilenames = [];
+    let retake;
+    const localPhrase=intent?.module==='NovaFlowAiSequenceMiniMaxH3Workflow' &&
+      intent.method==='buildWorkflow' && parameters.mode==='phrase_retake';
+    if (localPhrase && expectedRefs.length!==1) throw new Error('局部重拍缺少唯一原片，未执行。');
     if (expectedRefs.length) {
       await reportProgress(task.id, TASK_STATE.UPLOADING, 2, 'waiting for reference upload');
       const names = await waitForInputs(task.id, expectedRefs);
-      for (let i = 0; i < expectedRefs.length; i += 1) {
+      if (localPhrase) {
+        checkCancelled(task.id);
+        retake=await prepareRetake({parameters,refs:expectedRefs,taskDir:workerTaskDirectory(dataDir,task.id),
+          comfy,signal:activeTask.controller.signal});
+        referenceFilenames.push(...retake.images);
+      } else for (let i = 0; i < expectedRefs.length; i += 1) {
         checkCancelled(task.id);
         const name = names.find((n) => n === expectedRefs[i].name) || names[i];
         if (!name) continue;
@@ -1244,7 +1254,7 @@ export function createWorker(options) {
       graph = await host.buildGraph({
         module: intent.module,
         method: intent.method,
-        options: withReferences(parameters, referenceFilenames, expectedRefs, intent.method)
+        options: retake ? retake.options : withReferences(parameters, referenceFilenames, expectedRefs, intent.method)
       });
       assertGraphLoadsTaskInputs(graph, referenceFilenames);
     } else {
@@ -1293,12 +1303,20 @@ export function createWorker(options) {
     checkCancelled(task.id);
     const produced = collectOutputs(history);
     if (!produced.length) throw new Error('ComfyUI finished without producing a file');
+    if (retake && (produced.length!==1 || !/\.mp4$/i.test(produced[0].filename))) throw new Error('重拍结果格式异常，已保留原片。');
 
     const outputs = [];
     for (let i = 0; i < produced.length; i += 1) {
       checkCancelled(task.id);
       const item = produced[i];
-      const bytes = await comfy.viewFile(item);
+      let bytes = await comfy.viewFile(item);
+      if (retake) {
+        checkCancelled(task.id);
+        const verified=await retake.finish(bytes);
+        checkCancelled(task.id);
+        bytes=verified.bytes;
+        log('H3 retake verified',{taskId:task.id,...verified.metrics});
+      }
       const ext = (item.filename.match(/\.[A-Za-z0-9]+$/) || ['.png'])[0];
       // The art editor matches history outputs by its request prefix. Renaming
       // every result to out_0001 makes a completed task look empty forever.
@@ -1313,7 +1331,8 @@ export function createWorker(options) {
         bytes: info.size,
         width: Number(parameters.width) || 0,
         height: Number(parameters.height) || 0,
-        duration_seconds: req?.kind === 'video' || req?.kind === 'audio' ? Number(parameters.duration_seconds) || 0 : 0,
+        duration_seconds: retake ? Number(parameters.durationSeconds) :
+          req?.kind === 'video' || req?.kind === 'audio' ? Number(parameters.duration_seconds) || 0 : 0,
         ...(item.caption ? { caption: item.caption } : {})
       });
     }

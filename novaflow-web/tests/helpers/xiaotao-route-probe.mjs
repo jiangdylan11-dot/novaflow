@@ -66,7 +66,7 @@ export async function probe({page='drawing',prompt='',task=null,genType='text_vi
   c.setModel(model);await c.refreshPricingPolicy();
   if(task)c.state.activeTask={executor:'foart',status:'completed',revisions:[],outputs:[],...task};
   touched.length=0;
-  return {c,root,starts,resumes,executed,video,questions,
+  return {c,root,starts,resumes,executed,video,questions,api,
     async say(message){
       touched.length=0;const before=c.state.messages.length;
       const ok=await c.send(message);

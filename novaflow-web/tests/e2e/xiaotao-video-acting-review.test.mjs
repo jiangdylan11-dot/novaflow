@@ -109,7 +109,7 @@ test('a cancelled, different or remote result cannot supply evidence',async()=>{
   assert.equal(await fixture({remote:true}).run(),'')
 })
 test('an approved review uses the submitted shot even if the page prompt has since been edited',async()=>{
-  const prompt='【画面与动作】\n【镜头 1】从 @首帧 开始跳舞。0–2秒：交叉步。2–4秒：撑地扫腿回到 @尾帧。'
+  const prompt='【画面与动作】\n【镜头 1】从 @首帧 开始跳舞。0–1秒：交叉步。1–3秒：撑地扫腿。3–4秒：回到 @尾帧。'
   const next='只改第二段，扫腿后立即弹起。'
   const job={action:'media',operation:{action:'generate_video',target:'video',prompt:'规划转述',seconds:4}}
   const p=await probe({page:'video',genType:'first_last',frame:{width:384,height:384},visionVideo:true,prompt,plans:[job,job],
@@ -123,11 +123,21 @@ test('an approved review uses the submitted shot even if the page prompt has sin
   assert.ok(generated.ops.includes('generate_video'),JSON.stringify(generated))
   assert.ok(generated.prompts.includes(prompt),JSON.stringify(generated.prompts))
   p.video.prompt='后来编辑的无关草稿'
+  p.api().promptAssistantVideoDraft=async()=>({ok:true,draft:{displayPrompt:prompt.replace('撑地扫腿。','扫腿后立即弹起。'),
+    modelPrompt:'updated shot',h3Mode:'first_last',durationSeconds:4,textOnly:false,status:'preview-only',applyAvailable:false}})
+  let armed,released=false
+  p.root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow.phraseRevision=message=>message===next?1:-1
+  p.root.NovaFlowWebRuntime={...p.root.NovaFlowWebRuntime,armH3Retake:req=>{
+    armed={id:req.id,before:req.before,current:req.current()}
+    return ()=>{released=true}
+  }}
   const rated=await p.say('给刚才的舞蹈视频打分')
   assert.match(rated.reply,/扫腿后立即弹起/)
   const revised=await p.say('按建议改一下')
   assert.equal(requests.at(-1)?.sourcePrompt,prompt,revised.error+revised.reply)
   assert.match(requests.at(-1)?.requirements,/扫腿后立即弹起/)
+  assert.deepEqual(armed,{id:'r1',before:prompt,current:true},JSON.stringify(revised))
+  assert.equal(released,true)
 })
 test('a video feedback turn uses one identified timeline and keeps generation behind confirmation',async()=>{
   let submitted,options

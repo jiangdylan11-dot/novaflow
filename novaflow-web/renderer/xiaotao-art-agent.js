@@ -3711,7 +3711,7 @@
         releaseDrawingLock=active?.release;
         return active?.submission;
       }
-      let submittedVideoInputs,submittedDirection;
+      let submittedVideoInputs,submittedDirection,retakeRequest;
       async function dispatchTool(op,options){
         if(redirect)return null;
         const kind=savedMediaKind(op);
@@ -3735,13 +3735,22 @@
             fail('没有收到生成文件，请在工具中查看提交状态。');
           return result;
         };
+        const executeMedia=async()=>{
+          if(kind!=='generate_video'||!retakeRequest)return tools.execute(op,options);
+          const request=retakeRequest;
+          retakeRequest=null;
+          if(submittedDirection!==request.after)fail('局部重拍动作稿已变化，保留原片。');
+          const release=root.NovaFlowWebRuntime.armH3Retake(request);
+          try{return await tools.execute(op,options);}
+          finally{release();}
+        };
         if(!slot){
-          const result=await tools.execute(op,options);
+          const result=await executeMedia();
           return deliveries?checkFile(result):result;
         }
         const {previous,marked}=markSubmission(kind);
         let result;
-        try{result=await tools.execute(op,options);}
+        try{result=await executeMedia();}
         catch(error){
           // Restore only on an explicit refusal before submission, never on timeout.
           if(error?.dispatched===false&&root.localStorage.getItem(slot.key)===marked){
@@ -3898,10 +3907,15 @@
               const pageDraft=h3?.hasDraft?.(page?.genType,page?.prompt,page?.h3?.seconds);
               const change=intent?.approvedChange||message;
               const scopedEdit=h3?.facialRevision?.(change)||h3?.phraseRevision?.(change)>=0;
+              const precise=action==='generate_video'&&h3?.phraseRevision?.(change)>=0&&
+                typeof root.NovaFlowWebRuntime?.armH3Retake==='function';
               if(!intent?.ratedVideo&&action==='generate_video'&&pageDraft&&!scopedEdit&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
               const capture=root.NovaFlowMediaAgent?.captureH3TextDraft,method=api()?.promptAssistantVideoDraft;
-              if(terms?.operation_video_rewrite_v3!==true||typeof capture!=='function'||typeof method!=='function')return op;
-              onStatus(scopedEdit&&action==='generate_video'?'正在局部调整动作稿。H3 会重新生成整段，其他画面也可能变化。':'正在按视频框架整理提示词…');
+              if(terms?.operation_video_rewrite_v3!==true||typeof capture!=='function'||typeof method!=='function'){
+                if(precise)fail('局部重拍的动作稿服务不可用，已保留原片。');
+                return op;
+              }
+              onStatus(precise?'正在核对原片与指定段落。重拍只生成副本。':scopedEdit&&action==='generate_video'?'正在局部调整动作稿。H3 会重新生成整段，其他画面也可能变化。':'正在按视频框架整理提示词…');
               if(root.NovaFlowAudioStudio?.isOpen?.()!==true||root.NovaFlowAudioStudio?.sub?.()!=='video')await tools.execute({action:'open',surface:'video'},{signal});
               // A mode the user names wins over the one the page was left on.
               if(intent?.mode&&/文生|图生|首尾帧|多参/.test(positiveRequest)&&root.NovaFlowAiSequenceGeneration?.capture?.()?.genType!==intent.mode){
@@ -3936,6 +3950,12 @@
                 h3?.hasDraft?.(page?.genType,issued,page?.h3?.seconds);
               const editPage=!intent?.ratedVideo&&!intent?.approvedChange&&sameDraft&&(scopedEdit||intent?.revision&&!linkedWork);
               const source=reviewed?issued:editPage?page.prompt:brief;
+              const originalId=priorTask?.outputs?.length===1&&priorTask.outputs[0]?.id;
+              const currentTake=()=>!signal.aborted&&operation===serial&&selectionStillCurrent()&&
+                priorTask===state.activeTask&&priorTask?.outputs?.length===1&&priorTask.outputs[0].id===originalId&&
+                videoInputs.get(priorTask)===videoInputKey();
+              if(precise&&(!originalId||!issued||source!==issued||!currentTake()))
+                fail('找不到对应的单条原片和动作稿，未提交重拍。');
               const alone=intent?.ratedVideo||linkedWork||/【画面与动作】/.test(source)?source:message;
               const tries=[{source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 {source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
@@ -3964,6 +3984,10 @@
                 }catch(error){root.console?.warn?.('[Foart tools] video draft failed:',String(error?.message||error));}
               }
               // Even with no framework draft, what goes out says what is actually in the pictures.
+              if(precise){
+                if(!text||!currentTake())fail('指定段落未通过核对，已保留原片。');
+                retakeRequest={before:issued,after:text,id:originalId,current:currentTake};
+              }
               if(!text)return pictureFacts&&!brief.includes(pictureFacts.slice(0,20))?{...op,operation:{...op.operation,prompt:(brief+'\n画面实际内容：'+pictureFacts).slice(0,1500)}}:op;
               h3?.rememberDraft?.({mode:result.draft.h3Mode,durationSeconds:result.draft.durationSeconds,prompt:text,modelText:result.draft.modelPrompt});
               videoDraft=text;return {...op,operation:{...op.operation,prompt:text}};

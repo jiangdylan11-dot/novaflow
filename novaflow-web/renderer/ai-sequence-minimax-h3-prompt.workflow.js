@@ -1227,6 +1227,7 @@
   // note, patch the prior accepted sentences rather than rewriting the body,
   // contacts, camera and soundtrack. Never match by subject name or seed.
   const performances = new Map()
+  const retakePlans = new WeakMap()
   const facialRevision = feedback => /^(?:请|麻烦)?(?:只|仅)(?:改|调整|修改|加强|优化)(?:一下)?(?:眼神|眼睛|目光|表情)(?=[，,。！：:\s]|$)|^only (?:change|adjust) (?:the )?(?:eyes|gaze|expression)\b/i.test(stringValue(feedback).trim())
   // A numbered phrase is the interval displayed in the bilingual timeline,
   // not a beat number. Never infer a phrase from a beat or from a new scene.
@@ -1280,6 +1281,10 @@
         const actingCues=previous.actingCues.slice()
         actingCues[target]=cues[target]
         accepted={...previous,displayPrompt,modelPrompt,actingCues}
+        if (intent.h3Mode==='first_last' && target>0 && target<cues.length-1 &&
+            previous.displayPrompt!==displayPrompt && previous.modelPrompt!==modelPrompt) {
+          retakePlans.set(accepted,{phrase:target+1,previous,revision:accepted})
+        }
       }
     } else if (facialRevision(intent.requirements) && matches) {
       const patch = {...previous, actingCues:previous.actingCues.slice()}
@@ -1389,6 +1394,7 @@
     rememberDraft,
     facialRevision,
     phraseRevision,
+    retakePlan: draft=>retakePlans.get(draft),
     reconcilePerformance,
     hasDraft,
     assertExplicitReferences,

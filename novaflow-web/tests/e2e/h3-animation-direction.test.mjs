@@ -519,6 +519,10 @@ test('local dance changes keep both languages, adjacent phrases, cues and soundt
     assert.equal(workflow.phraseRevision(text),-1,text)
   }
   const result=patch({prompt:original.displayPrompt+'\n上一稿被退回的原因：翻译错误。这次必须改正。'})
+  assert.equal(workflow.retakePlan(changed),undefined)
+  assert.equal(workflow.retakePlan(result)?.previous,original)
+  assert.equal(workflow.retakePlan(result)?.revision,result)
+  assert.equal(workflow.retakePlan(result)?.phrase,2)
   for(const k of ['modelPrompt','displayPrompt']){
     const head=t=>t.slice(0,t.indexOf('1.5–2.5')),tail=t=>t.slice(t.indexOf('2.5–4'))
     assert.equal(head(result[k]),head(original[k]))
@@ -536,6 +540,7 @@ test('dance staging keeps the movement distinct from idle and from a scoped edit
   assert.match(breaking,/TWO acting entries/)
   const hip=directions('做一段4秒的hiphop舞蹈，循环。')
   assert.match(hip,/visible counter-action above the waist/)
+  assert.match(hip,/free arm path in the SAME clause/)
   assert.doesNotMatch(hip,/cross-behind pivot|diagonal skate/)
   assert.doesNotMatch(directions('听hiphop的待机动画'),/full-body rock/)
   assert.doesNotMatch(directions('4秒breaking地板舞蹈'),/low crossing steps/)
