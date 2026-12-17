@@ -231,6 +231,8 @@ function firstTakeIssue(brief,model,display) {
 }
 
 const restageRequested = feedback => /动作.{0,6}(?:丰富|单一|不合理|重复|无聊|太少|太小)|上下蹲|只会蹲|重做动作|只有点头|重新编舞|repetitive|only squats/i.test(feedback);
+const danceMotion=/街舞|斗舞|舞蹈|跳舞|舞步|机械舞|霹雳舞|芭蕾|机器人舞|\b(?:danc\w*|hip[- ]?hop|breaking|popping|footwork)\b/i;
+const restrictedSupport=/待机|原地不动|上半身|坐着|坐姿|不离地|(?:脚|腿|下肢|下半身|站姿).{0,5}(?:固定|不动|不移动|不要动|不能动|别动)|固定双脚|不(?:要|许)?(?:迈步|换脚|抬脚|移动脚)|\b(?:idle|seated|stationary|planted|upper body|feet (?:stay |remain )?(?:still|fixed))\b/i;
 
 // The general film guide includes examples of cuts, camera moves and dialogue.
 // A short locked character shot has its own output schema and needs none of those
@@ -375,6 +377,11 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
   if (fixedFace && notes.length) notes.push('Keep the facial expression fixed as requested. Omit any suggested face or eye changes.');
   if (timing) {
     if (/机械舞/.test(brief)) notes.push('Translate the dance name 机械舞 as robot dance (popping), keeping 机械舞 in Chinese. The dancer and their appearance remain unchanged.');
+    // In H3 an opening instruction to plant both feet can pin a dancer for
+    // the entire shot. Describe the moving support and reserve a stop for a hit.
+    if (!preserveAction && (!revision || reviseAction) && danceMotion.test(brief) && !restrictedSupport.test(brief)) {
+      notes.push('For this dance, if the reference and request allow full body movement, put a specific traveling or alternating support action in the FIRST performance sentence together with the signature upper-body gesture. The first shape loads one support. Drive a contrasting second shape from the other support. Describe the path and direction of the free limb. Make the two shapes clearly different in level and angle. Restrict stillness to the short accent it belongs to. Continue the pulse below the isolated joint. Use the last change of support to arrive back at the opening pose for a loop. Respect any constraints on locomotion and explicit foot placements.');
+    }
     notes.push('Write six fields: style, silhouette, performance, phrases, overall_soundscape, non_diegetic_music. Each text is an en/zh pair. The server supplies [Shot 1] and <Picture 1> before the action. Supply no resource labels in the opening fields. Make the activity readable in silhouette. Keep the opening under 40 words. Show the change of attention in the timed acting field.');
     notes.push('For a costumed figure, use the performing role plus visible costume instead of repeating a species name in the prompts. Preserve the exact outer head contour. A fitted item covering the head stays smooth, intact and snug through movement. Use the reference for anatomy. Give the viewer an unmistakable action in the opening sentence, including its change of shape.');
     if (!revision || reviseAction) notes.push('Make the character act on something: show where attention goes just before the accent and how it changes after. Read the mood from this pose and setting. Keep fitted parts attached. Let only a visible loose part trail the strongest reversal. Keep facial limits and stillness as requested.');
@@ -393,7 +400,7 @@ export function holdFraming(intent,model,display) {
   const hex=/((?:[a-z-]+ ){0,2})(#[0-9a-f]{6})\b/i.exec(model);
   const frame=['image_video','first_last'].includes(intent.h3Mode)&&Array.isArray(intent.images);
   if(!hex&&!frame)return {model,display};
-  const mobile=frame && /街舞|斗舞|舞蹈|跳舞|舞步|机械舞|霹雳舞|芭蕾|机器人舞|跑步|奔跑|冲刺|跳跃|腾空|翻滚|侧踢|跨步|走路|行走|滑步|\b(?:danc\w*|hip[- ]?hop|breaking|popping|footwork|jump\w*|running|walking|leap\w*)\b/i.test(words)
+  const mobile=frame && (danceMotion.test(words) || /跑步|奔跑|冲刺|跳跃|腾空|翻滚|侧踢|跨步|走路|行走|滑步|\b(?:jump\w*|running|walking|leap\w*)\b/i.test(words))
     && !/位置不动|位置固定|不许移动|固定位置|stay in place|fixed position/i.test(words);
   const locks=[
     ['The camera holds a static shot.', '镜头固定。'],

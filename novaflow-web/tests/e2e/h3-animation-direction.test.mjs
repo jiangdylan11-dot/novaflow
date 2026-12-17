@@ -241,6 +241,15 @@ test('paired acting lines become one bilingual shot with the original contacts, 
   assert.ok(animation('听音乐待机\n上一稿被退回的原因：保留原台词和媒体标签。这次必须改正。').compiled.timedPerformance)
 })
 
+test('a camera lock allows dance weight transfers while an idle or an explicit support constraint wins',()=>{
+  const cue=/alternating support action/
+  assert.match(animation('镜头固定，跳机械舞').compiled.userText,cue)
+  for(const brief of ['双脚固定，跳机械舞','做个街舞风格的待机','小鸡坐着跳舞','镜头固定，双脚不要动，只跳上半身机械舞','robot dance with feet still']){
+    assert.doesNotMatch(animation(brief).compiled.userText,cue,brief)
+  }
+  const draft=readDance(animation(),danceReply())
+  assert.doesNotMatch(animation(draft.displayPrompt,'只改眼神，抬肘时眼睛看右边').compiled.userText,cue)
+})
 test('short image performances share one validated clock without pinning a dancer to the frame',()=>{
   const take=animation()
   assert.ok(take.compiled.timedPerformance)
