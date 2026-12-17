@@ -15,7 +15,7 @@ const ROUTES={foartOperationStart:'planner',artAgentChat:'chat',promptAssistantV
 // page: 'drawing' | 'video' | 'audio' | 'other'; prompt: what the page's prompt box holds;
 // task: what 小桃 finished earlier in this conversation; plan: what the planner answers.
 // frame: the first picture in the video page's slot ({width,height}); controls: native fields the planner may set.
-export async function probe({page='drawing',prompt='',task=null,genType='text_video',plans=[],artEnabled=false,pending=null,frame=null,controls=[],draftFailures=0,reading=null,readingOff=false,chatHandler=null,model=MODEL,onPreview=()=>{},uploadHost=null,planReply='开始'}={}) {
+export async function probe({page='drawing',prompt='',task=null,genType='text_video',plans=[],artEnabled=false,visionArt=false,pending=null,frame=null,controls=[],draftFailures=0,reading=null,readingOff=false,chatHandler=null,model=MODEL,onPreview=()=>{},uploadHost=null,planReply='开始'}={}) {
   const root={console:{...console,warn(){},debug(){}},crypto:webcrypto,AbortController,setTimeout,clearTimeout,btoa:value=>Buffer.from(value,'binary').toString('base64')};
   root.window=root;if(reading&&!readingOff)root.localStorage={getItem:key=>key==='foart.xiaotao.brain-reads'?'1':null};createContext(root);
   // reading: what the brain answers when it reads the turn (an object, or a function of the question); without it the rules decide.
@@ -59,7 +59,7 @@ export async function probe({page='drawing',prompt='',task=null,genType='text_vi
       if(next?.plannerFailure)return {ok:false,errorCode:"provider-failed",error:"测试规划服务中断"};
       return {ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:next?'act':'done',reply:next?'继续':'好的。',operations:next?[next]:[]},...(next?{foartOperationSession:{opaque:1}}:{})}};},
     promptAssistantVideoDraft:async()=>{if(draftFailures-->0)throw Error('upload failed');return {ok:true,quota:{settled_credits:1},draft:{status:'preview-only',applyAvailable:false,textOnly:true,displayPrompt:'【写好的视频稿】',modelPrompt:'draft',h3Mode:genType,durationSeconds:5}};},promptAssistantRewriteAudioPrompt:async()=>({ok:false,error:'stub'}),
-    onlineTextArtAvailableSync:()=>artEnabled,onlineVisionArtAvailableSync:()=>false};
+    onlineTextArtAvailableSync:()=>artEnabled,onlineVisionArtAvailableSync:()=>visionArt};
   const api=()=>new Proxy(base,{get(target,key){if(ROUTES[key])touched.push(key);return target[key];}});
   const bridge={clearPrepared(){},hasResult:()=>!!task,async captureChat(){return {artContext:{surface:page},images:[]};}};
   const c=root.NovaFlowXiaotaoArtAgent.createController({bridge,api,onPreview,uploadHost});

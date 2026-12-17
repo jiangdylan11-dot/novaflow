@@ -387,12 +387,12 @@ test('fast navigation still checks native work and respects stop before the next
 });
 
 const coinGoal='先画一个金币图标，然后用这张图生成旋转视频';
-async function imagePipeline({pause=true,review,outputs=1,resourceId='fresh',jobs,chatHandler,task}={}){
+async function imagePipeline({visionArt=false,pause=true,review,outputs=1,resourceId='fresh',jobs,chatHandler,task}={}){
   const placed=[];
   const plans=jobs||[{action:'image_generate',generationMode:'txt2img',useResult:false,prompt:'金币图标'},
     ...(pause?[{plannerFailure:true}]:[]),
     {action:'media',operation:{action:'generate_video',target:'video',prompt:'旋转',...(resourceId?{resourceId}:{})}}];
-  const p=await probe({page:'drawing',artEnabled:true,plans,task,chatHandler,uploadHost:{async place(item){
+  const p=await probe({page:'drawing',artEnabled:true,visionArt,plans,task,chatHandler,uploadHost:{async place(item){
     placed.push(item.name);p.video.genType='image_video';p.video.referenceSlots=[{occupied:true,name:item.name}];
   }}});
   const root=p.root,tools=root.NovaFlowFoartTools,rt=root.__NovaFlowArtGenerate,run=tools.execute;
@@ -421,8 +421,8 @@ const campaign='给春节活动做一套游戏宣传素材，统一用青绿和�
 const poster={...iconStep,deliveryId:'image_1',prompt:'竖版活动海报，青绿和金色'};
 const keyArt={...iconStep,deliveryId:'image_2',prompt:'登录主视觉，青绿和金色'};
 const flame={...iconStep,deliveryId:'image_3',prompt:'火焰技能图标，青绿和金色'};
-async function campaignPipeline(jobs,{store=taskStorage(),review,chatHandler}={}){
-  const setup=await imagePipeline({jobs,review,chatHandler});
+async function campaignPipeline(jobs,{store=taskStorage(),review,chatHandler,visionArt=false}={}){
+  const setup=await imagePipeline({jobs,review,chatHandler,visionArt});
   const {p,rt}=setup,output=[];
   p.root.localStorage=store;
   rt.run=async()=>{
@@ -558,6 +558,159 @@ test('campaign grouped plan stops after missing receipt and retains the last ver
   assert.equal(saved.awaiting,'image_generate');
   assert.deepEqual(saved.completed,['image_1','image_2']);
   assert.deepEqual(saved.images.map(row=>row.name),['art1.png','art2.png']);
+});
+
+const changePoster={action:'image_generate',generationMode:'img2img',useResult:true,prompt:'只收窄海报上的高光，保留轮廓'};
+async function revisionSet({steps=[changePoster],review}={}){
+  const calls=[],refs=[],sources=[];
+  const setup=await campaignPipeline([artPlan([poster,keyArt,flame]),...steps],{review,visionArt:true,
+    chatHandler:async payload=>{calls.push(payload);return calls.length===1?reviewAnswer:
+      {ok:true,data:{reply:'{"answer":"change","plan":"改用边缘渐隐的反光。"}'}};}});
+  const {p,rt}=setup;
+  drawingPage(p);
+  const tools=p.root.NovaFlowFoartTools,execute=tools.execute,run=rt.run;
+  rt.run=async()=>{await run();rt.state.results[0].imageUrl='data:image/png;base64,'+Buffer.from(rt.state.results[0].id).toString('base64');};
+  rt.references=()=>refs;
+  rt.selectedResult=()=>rt.state.results[0];
+  tools.captureDrawingReferenceRoles=()=>refs.map((ref,i)=>({index:i+1,identity:ref.dataUrl,role:'subject'}));
+  tools.execute=async(op,opts)=>{
+    if(op.action!=='use_result')return execute(op,opts);
+    sources.push(opts.reviewed.id);
+    refs[0]={dataUrl:opts.reviewed.imageUrl,drawingRole:'subject'};
+    rt.state.mode='img2img';
+    return {action:'use_result',phase:'applied',sourceResultId:opts.reviewed.id};
+  };
+  const made=await p.say(campaign);
+  assert.equal(made.error,'');
+  const proposal=await p.say('海报的反光太亮了，你看看怎么改？');
+  assert.match(proposal.reply,/缩小高光/);
+  return {...setup,sources,calls,refs};
+}
+test('named revision uses the reviewed artwork, keeps sibling deliveries and compares only matching versions',async()=>{
+  const {p,rt,sources,calls}=await revisionSet();
+  assert.equal(rt.selectedResult().id,'im3');
+  const approved=await p.say('可以');
+  assert.equal(approved.error,'',approved.reply+approved.error);
+  assert.deepEqual(sources,['im1']);
+  assert.deepEqual(Array.from(p.c.state.activeTask.outputs,o=>o.id),['im4','im2','im3']);
+  assert.doesNotMatch(approved.reply,/art2\.png|art3\.png/);
+  assert.match(approved.reply,/海报.*art4.png/s);
+  await p.say('登录主视觉还是不对');
+  assert.equal(calls[1].images.length,1);
+  assert.equal(calls[1].images[0].dataUrl,rt.state.results.find(o=>o.id==='im2').imageUrl);
+  assert.doesNotMatch(JSON.stringify(p.c.state.activeTask),/base64/);
+});
+test('named revision refuses changed artwork, unrelated selections and repeated text-only redraws',async()=>{
+  await Promise.all(['source','selection','wrongPlan'].map(async kind=>{
+    const {p,rt,sources,output}=await revisionSet({steps:[poster,poster]});
+    if(kind==='source')rt.state.results.find(o=>o.id==='im1').imageUrl=artUrl;
+    if(kind==='selection')rt.selectedResult=()=>rt.state.results[1];
+    const approved=await p.say('可以');
+    assert.equal(approved.ok,false,kind+approved.reply);
+    assert.equal(output.length,3);
+    assert.equal(sources.length,0);
+    assert.equal(p.starts.length,kind==='wrongPlan'?2:1);
+  }));
+});
+test('named revision compares the correct before and after images on a repeat complaint',async()=>{
+  const {p,rt,calls}=await revisionSet();
+  const approved=await p.say('可以');
+  assert.equal(approved.error,'',approved.error);
+  await p.say('海报还是不对');
+  assert.deepEqual(Array.from(calls[1].images,img=>img.dataUrl),[rt.state.results[0].imageUrl,rt.state.results.at(-1).imageUrl]);
+});
+
+const twinGoal='给弓箭手游戏做一套图标，分开交付两个文件：一张冰霜箭技能图标、一张火焰箭技能图标。';
+async function twinGallery(steps=[]){
+  const calls=[];
+  const setup=await campaignPipeline([artPlan([{...poster,prompt:'冰霜箭技能图标'},{...keyArt,prompt:'火焰箭技能图标'}]),...steps],
+    {chatHandler:async payload=>{calls.push(payload);return reviewAnswer;}});
+  const {p,rt}=setup;
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{await run();rt.state.results[0].imageUrl='data:image/png;base64,'+Buffer.from(rt.state.results[0].id).toString('base64');};
+  rt.selectedResult=()=>rt.state.results.at(-1);
+  const done=await p.say(twinGoal);
+  assert.equal(done.error,'');
+  return {...setup,calls};
+}
+test('named comparison reads the target then its sibling, never calls them a revision pair',async()=>{
+  const {p,rt,calls}=await twinGallery();
+  const response=await p.say('金框不统一，按冰霜箭的边框，只改火焰箭。你看怎么改？');
+  assert.equal(calls.length,1,response.reply+response.error);
+  assert.deepEqual(Array.from(calls[0].images,item=>item.dataUrl),rt.state.results.map(item=>item.imageUrl));
+  assert.match(calls[0].message,/图2是同组参考「冰霜箭技能图标」/);
+  assert.match(response.reply,/对照了「冰霜箭技能图标」，只改「火焰箭技能图标」/);
+  assert.doesNotMatch(response.reply,/修改前后/);
+  rt.state.results[1].imageUrl=artUrl;
+  assert.match((await p.say('可以')).error,/已变化/);
+  assert.equal(p.starts.length,1);
+});
+test('named comparison never guesses between two different requested changes',async()=>{
+  const {p,calls}=await twinGallery();
+  const response=await p.say('冰霜箭和火焰箭都不对，你看看怎么改？');
+  assert.match(response.reply,/哪个结果/);
+  assert.equal(calls.length,0);
+});
+test('named handoff uses the specified icon instead of selection or stale model id',async()=>{
+  const {p,placed}=await twinGallery([{...spinStep,operation:{...spinStep.operation,resourceId:'im1'}}]);
+  traceMedia(p);
+  const done=await p.say('用火焰箭做一个3秒旋转视频');
+  assert.deepEqual(placed,['art2.png'],done.reply+done.error);
+});
+
+test('campaign a confirmed provider failure can resume explicitly without losing earlier deliveries',async()=>{
+  const {p,store,rt}=await campaignPipeline([poster,{plannerFailure:true}]);
+  await p.say(campaign);
+  await p.say('保存任务');
+  const next=await campaignPipeline([keyArt],{store});
+  next.rt.state.results=[...rt.state.results];
+  await next.p.say('任务列表');
+  let attempts=0;
+  next.rt.run=async()=>{attempts++;next.rt.state.error='模型资源暂时不足';return {phase:'provider-failed'};};
+  const paused=await next.p.say('继续任务 1');
+  assert.equal(attempts,1);
+  assert.match(paused.reply,/这张图生成失败/);
+  const row=JSON.parse(store[Object.keys(store).find(key=>key.includes('saved-task'))]);
+  assert.deepEqual(row.completed,['image_1']);
+  assert.equal(row.v,1);
+  const after=await campaignPipeline([keyArt,flame],{store});
+  after.rt.state.results=[...rt.state.results];
+  await after.p.say('任务列表');
+  const done=await after.p.say('继续任务 1');
+  assert.deepEqual(after.output,['art2.png','art3.png'],done.reply+done.error);
+});
+test('campaign first confirmed failure waits for a manual resume and does not report a finished file',async()=>{
+  const {p,rt,output}=await campaignPipeline([poster,poster,keyArt,flame]);
+  const run=rt.run;
+  let attempts=0;
+  rt.run=async()=>{attempts++;rt.state.error='模型资源暂时不足';return {phase:'provider-failed'};};
+  const paused=await p.say(campaign);
+  assert.equal(attempts,1);
+  assert.match(paused.status,/等待继续/);
+  assert.doesNotMatch(paused.reply,/实际文件/);
+  rt.run=run;
+  rt.state.error='';
+  const done=await p.say('继续');
+  assert.deepEqual(output,['art1.png','art2.png','art3.png'],done.error+done.reply);
+});
+
+
+test('feedback status reports progress without publishing a partial plan or late updates',async()=>{
+  const gate=Promise.withResolvers(),started=Promise.withResolvers();
+  const p=await probe({task:coin,chatHandler:async payload=>{started.resolve(payload);return gate.promise;}});
+  p.root.__NovaFlowArtGenerate.state.results=[{id:'coin',imageUrl:artUrl}];
+  const pending=p.say('不满意');
+  const req=await started.promise;
+  assert.equal(req.readingOnly,true);
+  req.onResponseStarted();
+  assert.match(p.c.state.status,/正在整理修改意见/);
+  assert.equal(p.c.state.messages.some(row=>row.role==='assistant'),false);
+  gate.resolve(reviewAnswer);
+  const done=await pending;
+  req.onResponseStarted();
+  assert.equal(done.status,p.c.state.status);
+  assert.match(done.reply,/缩小高光/);
 });
 function traceMedia(p){
   const calls=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;

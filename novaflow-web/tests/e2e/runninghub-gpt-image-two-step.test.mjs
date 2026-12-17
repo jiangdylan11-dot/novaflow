@@ -159,3 +159,41 @@ test('the 2.5 line that fell back at submit settles its hold at the official GPT
   assert.equal(settle[4], 4);
   assert.equal(done.charged, 4);
 });
+
+test('a terminal resource failure is actionable only after the hold has been released',async()=>{
+  for(const releaseFailure of [false,true]){
+    const p=ports(),rh=provider({finalStatus:'FAILED',failPayload:{taskId:'t-77',status:'FAILED',errorCode:1015,errorMessage:'Resource exhausted. Please try again later.'}});
+    if(releaseFailure)p.release=async()=>{throw Error('ledger unreachable');};
+    const args={ports:p,config:config(),fetchImpl:rh.fetchImpl};
+    const {ticket}=await beginChargedGptImage({...args,request:request()});
+    assert.equal((await finishChargedGptImage({...args,ticket})).pending,true);
+    const result=await finishChargedGptImage({...args,ticket});
+    assert.match(result.error,/模型资源暂时不足/);
+    assert.equal(result.generationFailed,!releaseFailure);
+    assert.equal(p.events.some(([event])=>event==='settle'),false);
+  }
+});
+
+test('the website stops on a final 502 but still polls through transient gateway failures',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {runInNewContext}=await import('node:vm');
+  const src=readFileSync(new URL('../../renderer/novaflow-web-runtime.js',import.meta.url),'utf8');
+  const api=src.slice(src.indexOf('  async function api(base,'),src.indexOf('  // A charge or a refund'));
+  const method=src.slice(src.indexOf('    async runningHubGptImage('),src.indexOf('    async qwenLoraCatalog('));
+  for(const kind of ['released','unknown','temporary']){
+    let polls=0,waits=0;
+    const context={AbortSignal,authHeaders:()=>({}),noteChargeBalance(){},setTimeout:f=>{waits++;f();},
+      fetch:async url=>{
+        if(url.endsWith('/start'))return Response.json({ticket:'test'});
+        polls++;
+        if(kind==='temporary')return polls===1?new Response('gateway',{status:502}):Response.json({ok:true,pending:false});
+        return Response.json({ok:false,pending:false,charged:0,generationFailed:kind==='released',error:'模型资源暂时不足'},{status:502});
+      }};
+    const runtime=runInNewContext(api+'\nconst auth=(...args)=>api("",...args);({'+method+'})',context);
+    const res=await runtime.runningHubGptImage({count:1});
+    assert.equal(res.ok,kind==='temporary');
+    assert.equal(!!res.generationFailed,kind==='released');
+    assert.equal(polls,kind==='temporary'?2:1);
+    assert.equal(waits,polls);
+  }
+});

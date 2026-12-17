@@ -155,7 +155,7 @@
   // picture or video offers three next changes. One short text request: the page, the last task and the feedback.
   // previous: 桃子's last proposal ({feedback, plan}) that `message` answers. The brain judges the answer itself: any way
   // of saying yes that adds no change is a yes (Dylan 2026-12-14: 确定/好/行/改吧 all mean 可以), a new view gets a new plan.
-  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, proofSize = '', videoSamples = 0, executed = '', targetName = ''} = {}) {
+  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, referenceName = '', proofSize = '', videoSamples = 0, executed = '', targetName = ''} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
@@ -191,6 +191,7 @@
         : medium==='video'
         ? '附图从左到右是上次成片在时长 10%、50%、90% 处的三个画面，比较主体、姿态和构图变化。只看到了三个静帧，未看到中间过程。只描述这三帧可见的变化，不得断言原视频用的是直接切换、渐变或其他转场，也不能声称核实了流畅度、声音或循环接缝。未要求改变的未知项直接省略。'
         : proofSize ? '图1是当前成图，图2是同一成图按比例缩到 '+proofSize+' 像素再放大观察的模拟。比较关键细节在小尺寸下的可读性，不要把像素放大产生的锯齿当作原图缺陷，也不能声称看过真实页面。'
+        : referenceName ? '图1是唯一要调整的作品，图2是同组参考「'+clip(referenceName,100)+'」。两张是不同作品。只对照用户指出的属性，具体说明图1如何向图2靠拢，保留图1的独有内容，图2不动。不要描述成修改前后。observed 只说最影响统一性的一处可见差异，plan 给出一个具体做法，各用一句话，不列举其他物件。'
         : paired ? '图1是当前结果，图2是同一作品修改前的版本。先找与反馈有关的可见差异，分清哪些已改善、哪些没变或变差。只针对图1提出修改。若两版不足以分辨，直接说明。'
         : '附图是上次成图缩略图，结合可见细节对照用户反馈。没有修改前的图，不能声称比较过两个版本。',
       ...(medium==='video' && hasPreview && videoSamples===12 ? [

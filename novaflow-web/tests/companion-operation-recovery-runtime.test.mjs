@@ -134,3 +134,27 @@ test('quote failure is not marked as submitted and nothing is stored',async()=>{
   assert.equal(second.ok,false);assert.equal(second.providerSubmitted,false);assert.equal(badQuote.calls.some(x=>x.path.endsWith('/operation/prepare')),false);
   assert.equal([...badQuote.storage.keys()].some(k=>k.startsWith(prefix)),false);
 });
+
+test('structured feedback signals only its first content and waits for a settled response',{timeout:3500},async()=>{
+  const first=Promise.withResolvers(),events=[];
+  let stream,finished=false;
+  const f=setup({execute:init=>{
+    assert.equal(init.headers.Accept,'text/event-stream');
+    assert.doesNotMatch(init.body,/onResponseStarted|onDelta/);
+    return new Response(new ReadableStream({start(controller){
+      stream=controller;
+      for(const delta of [' ','{"answer":','"change"}'])controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify({delta})+'\n\n'));
+    }}),{headers:{'content-type':'text/event-stream'}});
+  }});
+  const pending=f.api.artAgentChat({...payload(),readingOnly:true,onDelta:assert.fail,
+    onResponseStarted:(...args)=>{events.push(args);first.resolve();}}).then(result=>{finished=true;return result;});
+  await first.promise;
+  assert.equal(finished,false);
+  const body={ok:true,reply:'{"answer":"keep"}',model,receipt:{status:'settled',outcome:'success',charged:1,uncollected:0}};
+  stream.enqueue(new TextEncoder().encode('data: '+JSON.stringify({status:200,body})+'\n\n'));
+  stream.close();
+  const result=await pending;
+  assert.deepEqual(events,[[]]);
+  assert.equal(result.data.reply,body.reply);
+  assert.doesNotMatch(JSON.stringify(result),/change/);
+});

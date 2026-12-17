@@ -606,6 +606,9 @@ export function describeImageFailure(httpStatus, data) {
       : '内容未通过在线审核，请修改后再试';
     return { message, statusCode: 400, retryable: false, moderation: true };
   }
+  if (business === 1015 && /resource[_ ]exhausted/i.test(String(data?.errorMessage || ''))) {
+    return {message:'当前绘图模型资源暂时不足，请稍后继续。',statusCode:503,retryable:false,moderation:false};
+  }
   return described;
 }
 
@@ -961,7 +964,9 @@ export async function finishChargedGptImage({ ports, config, ticket: rawTicket, 
   const status = String(task?.status || '').toUpperCase();
   if (status === 'FAILED') {
     const error = imageError(400, task);
-    return failed(error.message, { moderation: error.moderation === true, quota: await release(error.moderation ? 'moderation' : 'rejected') });
+    const quota = await release(error.moderation ? 'moderation' : 'rejected');
+    const generationFailed = !error.moderation && (!ticket.reserved || quota?.status === 'released');
+    return failed(error.message, { moderation: error.moderation === true, quota, generationFailed });
   }
   if (status !== 'SUCCESS') return { ok: true, pending: true, status: status || 'RUNNING' };
   const image = await downloadGptImageResult({ fetchImpl, task, taskId: ticket.taskId, endpoint: ticket.endpoint, fellBack: ticket.fellBack });

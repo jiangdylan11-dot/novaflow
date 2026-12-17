@@ -1560,7 +1560,7 @@ async function handleRunningHubGptImagePoll(req:Request,session:{user:PublicUser
     const config={...base,creditConfig};
     const outcome=await finishChargedGptImage({ports:createFeatureCreditPorts(creditRpc),config,ticket});
     if(outcome.pending)return jsonResponse(req,200,{ok:true,pending:true,status:outcome.status});
-    if(outcome.ok===false)return jsonResponse(req,outcome.moderation?400:502,{ok:false,pending:false,error:outcome.error,moderation:outcome.moderation===true,timeout:outcome.timeout===true,charged:0});
+    if(outcome.ok===false)return jsonResponse(req,outcome.moderation?400:502,{ok:false,pending:false,error:outcome.error,generationFailed:outcome.generationFailed===true,moderation:outcome.moderation===true,timeout:outcome.timeout===true,charged:0});
     return jsonResponse(req,200,{ok:true,pending:false,charged:outcome.charged,remaining:outcome.remaining,billing:outcome.billing,quota:outcome.quota,message:outcome.billing?.message,images:[outcome.image]});
   }catch(error){return imageRouteError(req,error);}
 }

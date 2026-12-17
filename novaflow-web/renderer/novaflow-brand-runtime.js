@@ -87222,6 +87222,7 @@
         setArtGenerateStatus(failure.label, !declined);
         clearArtGenerateRunIfCurrent(runToken);
         if(declined)return {phase:'cancelled-before-dispatch'};
+        if(error?.generationFailed)return {phase:'provider-failed'};
       } finally {
         try { authorizationContext?.release?.(); } catch {}
       }
@@ -87626,7 +87627,11 @@
         return;
       }
       const payload = sent?.result && typeof sent.result === "object" ? sent.result : sent;
-      if (!sent || sent.ok === false || payload?.ok === false) throw new Error(String(payload?.error || sent?.error || "云端出图失败"));
+      if (!sent || sent.ok === false || payload?.ok === false) {
+        const error=new Error(String(payload?.error || sent?.error || "云端出图失败"));
+        if(sent?.generationFailed===true && ctx.batchCount===1)error.generationFailed=true;
+        throw error;
+      }
       const image = Array.isArray(payload.images) ? payload.images[0] : null;
       let imageUrl = String(image?.imageDataUrl || payload?.imageDataUrl || "");
       if (!imageUrl) throw new Error(String(payload?.error || "云端出图没有返回图片"));

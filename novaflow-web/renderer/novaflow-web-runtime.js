@@ -392,6 +392,10 @@
       const error = new Error(String(parsed.error || (status === 546 ? '在线服务达到运行限制，本次未完成，请稍后重试' : status === 504 ? '在线服务响应超时，本次未完成' : 'request failed ' + status)));
       error.status = status;
       error.code = parsed.code;
+      if(path==='/api/client/runninghub/gpt-image/poll'&&parsed.ok===false&&parsed.pending===false){
+        error.pollFinished=true;
+        error.generationFailed=parsed.generationFailed===true&&parsed.charged===0;
+      }
       throw error;
     }
     noteChargeBalance(path, parsed);
@@ -1940,7 +1944,14 @@
         if(controller.signal.aborted||Date.now()>=payload.pricingExpiresAt)throw Object.assign(Error('在线积分价格已过期，本次未提交。'),{code:'companion-pricing-changed'});
         if(!accountOwner.current()||controller.signal.aborted)throw Object.assign(Error('登录会话已变化，本次未提交。'),{code:'assistant-selection-changed'});
         providerSubmitted=true;
-        const onDelta = typeof payload.onDelta === 'function' && !payload.readingOnly ? text => {
+        // Structured feedback can signal progress, but partial JSON must never
+        // reach the chat transcript or become an executable suggestion.
+        let announced=false;
+        const onDelta = payload.readingOnly===true && typeof payload.onResponseStarted==='function' ? text=>{
+          if(announced||!text.trim()||controller.signal.aborted||!accountOwner.current()||!safeImageCurrent())return;
+          announced=true;
+          payload.onResponseStarted();
+        } : typeof payload.onDelta === 'function' && !payload.readingOnly ? text => {
           if (!controller.signal.aborted && accountOwner.current() && safeImageCurrent()) payload.onDelta(text);
         } : undefined;
         result=await api(base,'POST','/api/web/companion/operation/execute',{operationToken:op.token,intent},65000,controller.signal,onDelta);
@@ -3563,7 +3574,7 @@
               try{polled=await auth('POST','/api/client/runninghub/gpt-image/poll',{ticket:started.ticket},30000);pollErrors=0;}
               catch(error){
                 // A refusal (审核、超时、积分) is final; a transport slip is retried a few times.
-                if(Number(error?.status)>=400&&Number(error?.status)<500)throw error;
+                if(error?.pollFinished||Number(error?.status)>=400&&Number(error?.status)<500)throw error;
                 if(++pollErrors>=5)throw error;
                 continue;
               }
@@ -3574,7 +3585,7 @@
           }
         }
         return {ok:true,result:await auth('POST','/api/client/runninghub/gpt-image',payload||{},180000)};
-      }catch(error){return {ok:false,error:String(error.message||error)};}
+      }catch(error){return {ok:false,error:String(error.message||error),...(error?.generationFailed?{generationFailed:true}:{})};}
     },
 
     async qwenLoraCatalog(payload = {}) {
