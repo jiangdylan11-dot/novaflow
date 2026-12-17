@@ -190,16 +190,25 @@ function performanceDirection(source,feedback,seconds,hasFrames,mode) {
   if (!idle && !revision && !limited && /挥手|招手|鞠躬|转身|跳跃|起跳|落地|庆祝|街舞|斗舞|打斗|连招|冲刺|\b(?:jumps?|bows?|dancing|celebrates?|sprints?)\b/i.test(brief)) {
     notes.push('Design the performance around the character’s intention. Pick one readable anticipation, a decisive pose and a recovery within the available time. Make the eyes or balance lead, show the support taking weight before it releases, and let a visible loose detail finish last. With multiple actions, use the recovery to prepare the next move. Follow the requested order and avoid adding tricks.');
   }
-  if (idle && !revision && !limited) {
-    notes.push('Direct a restrained character idle. Use one small readable action led by an articulating joint. Keep the original support contacts and balance. Let one connected body part respond slightly later, then let one visible loose detail catch up. Give the face one quiet thought through the gaze or eyelid tension. Avoid adding independent gestures, props or camera changes. Respect explicit stillness, action limits and anatomy.');
-    if (hasFrames) notes.push('The supplied frame defines appearance. Refer to the subject by role and frame. Skip the inventory of clothing, colours, accessories and facial features. Describe only what moves. Do not introduce eyewear or other new objects. Preserve the resting gaze direction.');
-    if (groove) {
-      notes.push('Listening to music: let a shallow chin dip lead a soft delayed shoulder pulse if the anatomy permits. Keep both feet on their marks when standing. Let the torso absorb the dip a little. Keep relaxed limbs passive. Convey the groove through the contrast between a quick dip and an unhurried rebound. Keep the accents related, varying the rebound. Match any specified tempo and count.');
-      if (!beats && seconds===2 && !/速度|快慢|节奏快|慢速|每秒|次|bpm|tempo|once|twice|第.{0,4}秒|[0-9]\.[0-9]+/i.test(brief)) {
-        notes.push('For this two-second idle, lead the first shot with the action: the character nods twice in a continuous groove, one complete down-up nod per second. Repeat the small bouncing movement throughout, first nod a little stronger, second lighter. Use natural cadence words instead of timestamped instructions. Put framing last. Keep the action paragraph concise (about 60 English words), match a requested beat to the nods. Preserve explicit user directions.');
+  const weakActing=/不生动|莫名其妙|没感觉|不自然|没用|没什么用|没效果|僵硬|生硬|机械感|lifeless|robotic|stiff/i.test(feedback);
+  const fixedFace=/表情不变|面无表情|固定表情|expressionless|fixed expression/i.test(brief);
+  const facialEdit=!fixedFace && /眼神|眼睛|眼皮|目光|表情|更拽|再拽|\b(?:gaze|eyes?|expression|cockier)\b/i.test(feedback);
+  const detailEdit=/细节|跟随|惯性|余动|\b(?:details?|follow.through)\b/i.test(feedback);
+  const preserveAction=limited || /不改动作|动作不变|保持.{0,6}动作|保留.{0,6}动作|只改|仅改|keep the motion/i.test(feedback);
+  const reviseAction=weakActing && !preserveAction && ((!facialEdit && !detailEdit) || /动作莫名其妙|动作不自然|动作生硬|动作僵硬|重做动作/i.test(feedback));
+  const musicalRevision=revision && reviseAction && /律动|听歌|点头|\b(?:groove|nods?)\b/i.test(brief) && /音乐|鼓点|节拍|\b(?:music|beat)\b/i.test(source+' '+feedback);
+  if ((idle && !revision && !limited) || musicalRevision) {
+    if (hasFrames) notes.push('The supplied frame defines appearance. Refer to the subject by role and frame. Skip the inventory of clothing, colours, accessories and facial features. Describe only what moves. Do not introduce eyewear or other new objects.');
+    if (groove || musicalRevision) {
+      notes.push('Stage an understated musical idle. Find a personal reaction to the sound in the existing expression. Make that reaction visible: the gaze catches the beat before the body, a brief change of eyelids or chin shows enjoyment, then the original attitude returns. Choose one coherent groove for the pose. For a standing figure, feet stay planted while a soft knee spring sends a slight diagonal shoulder rock through the chest. The head rides the rebound with a small rhythmic nod, chin level and gaze out, never bowing to the floor. Let one visible loose detail swing a fraction late. Hands or wings relax. Keep the silhouette compact.');
+      if (!beats && !/速度|快慢|节奏快|慢速|每秒|次|bpm|tempo|once|twice|第.{0,4}秒|[0-9]\.[0-9]+/i.test(brief)) {
+        notes.push('Choose a steady pulse that fits '+seconds+' seconds. Start in motion, compress quickly on a bass hit, spring back loosely on the offbeat. Vary the emphasis, not the tempo. Give the soundtrack the same pulse. Lead the shot with this action, keep it concise and do not enumerate joints or prescribe timestamps.');
       }
+      if (hasFrames && !fixedFace) notes.push('Include one visible change in the eyes or expression timed to the pulse, then release it. Replace appearance lists with a reference to Picture 1.');
+    } else {
+      notes.push('Direct a restrained character idle. Use one small readable action led by an articulating joint. Keep the original support contacts and balance. Let one connected body part respond slightly later, then let one visible loose detail catch up. Give the face one quiet thought through the gaze or eyelid tension. Avoid adding independent gestures, props or camera changes. Respect explicit stillness, action limits and anatomy.');
     }
-    if (/循环|无缝|loop/i.test(brief) || groove) notes.push('For matching endpoints, return the gaze, posture and trailing detail to their starting phases with matching speed across the seam. Do not hold or duplicate the end pose. Distinct requested endpoints take priority.');
+    if (/循环|无缝|loop/i.test(brief) || groove || musicalRevision) notes.push('For matching endpoints, bring the body, gaze and trailing detail back into phase with matching speed across the seam. Keep the pulse through the cut. Distinct requested endpoints take priority.');
   }
   if(beats>0 && beats<=32) {
     notes.push('Fit '+beats+' counts into '+seconds+' seconds. Each count spans '+Number((seconds/beats).toFixed(4))+' seconds. Preserve explicit cues. Land contacts or changes of direction on the pulse. Group quick counts into one gesture and its rebound.');
@@ -208,7 +217,8 @@ function performanceDirection(source,feedback,seconds,hasFrames,mode) {
     }
   }
   if(revision) {
-    if (/眼神|眼睛|眼皮|目光|更拽|再拽|gaze|eyes?|cockier/i.test(feedback)) {
+    if (reviseAction) notes.push('The previous performance did not read. Preserve the intended action and constraints. Replace the unmotivated gesture with a specific visible reaction to its trigger. Change the actual path, overlap or rhythm of that gesture, not just adjectives. Keep all unrelated actions intact.');
+    if (facialEdit) {
       notes.push('Show the requested attitude through a specific change of gaze direction, eyelid tension or gaze timing. For an eyes-only edit leave the head, body, contacts, amplitude, soundtrack and beat times unchanged. Do not invent eyewear.');
     }
     const timing=beats && previous && beats!==previous
@@ -216,9 +226,15 @@ function performanceDirection(source,feedback,seconds,hasFrames,mode) {
       : 'Preserve other beats and timings verbatim where possible.';
     notes.push('Revise the existing choreography in place. Locate the subject, action and beat first. '+timing+' For a missed accent sharpen arrival and release. For sliding anchor the support until weight transfers. Apply only the relevant fix and reconnect the edited motion at both ends.');
   }
+  if (facialEdit || detailEdit || (hasFrames && !revision && !limited)) {
+    if (!fixedFace && (!revision || facialEdit)) notes.push('If the face is readable, express a change of thought, not a static mood label. Tie one small, visible facial change to the motive for the action. Describe the resting expression, its change just before or on the accent, and the release. Use only the requested area on a localized edit. When there is no new visual target, keep the gaze anchored. Show a change in eyelid tension or focus instead of arbitrary side-to-side glances. Do not force a smile, wink or blink.');
+    if (!revision || detailEdit) notes.push('For secondary motion, choose a distinctive feature already visible. Show cause and timing: what pulls it, which way it continues when the driver reverses, and how it settles. A rigid detail follows its attachment; a flexible one lags. Keep primary movement and timing intact on a detail edit.');
+  }
   if(/生硬|僵硬|机械感|不够自然|不够生动|\bstiff\b/i.test(feedback || source)) {
     notes.push('For stiffness, stagger the initiation, impact and recovery instead of moving every part in unison. In the requested scope only, let visible flexible details trail a reversal, overshoot and settle. For facial acting, let the gaze anticipate a change, a visible expression react to the effort, and the face relax on recovery. Respect any fixed expression or still detail, and use only features present in the reference.');
   }
+  if (musicalRevision && facialEdit) notes.push('On the musical accent let the lids soften in enjoyment for an instant before the usual confident stare returns. Maintain a single eyeline. Fold that response into the revised groove, not a separate final action.');
+  if (fixedFace && notes.length) notes.push('Keep the facial expression fixed as requested. Omit any suggested face or eye changes.');
   if (notes.length && mode!=='multi_reference') notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');
   return notes.length?'\n\n'+notes.join(' '):'';
 }
