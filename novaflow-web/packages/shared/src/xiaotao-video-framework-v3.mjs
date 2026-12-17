@@ -1,5 +1,5 @@
-// Server-owned, text-only H3 draft contract. It does not analyse media, apply
-// a prompt, or start generation. Each request receives an isolated H3 factory.
+// Server-owned H3 draft contract with optional opening/closing images.
+// Each request receives an isolated H3 factory.
 import {createHash} from 'node:crypto';
 import {restoreChineseTerms} from './h3-chinese-terms.mjs';
 import {createH3Format,createH3Workflow} from './xiaotao-h3-factory-v3.mjs';
@@ -59,7 +59,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     const suffix='Source prompt:\n'+prepared.prompt;
     if(!prepared.requirements.endsWith(suffix))invalid();
     const systemText=prepared.requirements.slice(0,-suffix.length).trim()+(images?
-      (images.length===2?'\nThe first supplied image is the first frame and the second is the last frame. Preserve their distinct roles.':'\nThe supplied image is the opening frame.')+' Describe only visible details; do not claim to hear audio.' :
+      (images.length===2?'\nThe first supplied image is the first frame and the second is the last frame. Preserve their distinct roles.':'\nThe supplied image is the opening frame.')+' Describe only visible details; do not claim to hear audio. Check the silhouette, gaze, joints and actual contact points before choosing motion. Do not mistake eyelids, facial markings or shadows for accessories. Omit uncertain costume details. Infer attitude from posture and expression unless the user specifies it. Express that attitude through timing and a visible gesture.' :
       '\nReference labels identify slots only; no reference media has been analysed. Never invent unseen visual or audio facts.');
     let additional;
     try {additional=workflow.toModelReferences(requirements,prepared.protocol.references);} catch {invalid();}
@@ -72,7 +72,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // Live 602: the paddle and the water went opposite ways because nothing said which way the boat heads. Any travel, push, throw or flow
     // gets its directions said next to the words, in frame terms.
     const row=DIRECTED_MOTION.test(prepared.prompt+'\n'+additional)?'\n\nDirections: look at the picture and write in both prompts, in frame terms (向左 / 向右 / 向上 / 向下), which way each moving thing heads, which way its action pushes (a stroke, kick or step drives the opposite way), and which way the water, dust, hair, cloth, smoke or bubbles react; all of them agree.':'';
-    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds)+'\n\n'+LANGUAGE_CONTRACT;
+    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,!!images,intent.h3Mode)+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
@@ -176,17 +176,41 @@ function requestedBeats(text) {
   return total;
 }
 
-function performanceDirection(source,feedback,seconds) {
+function performanceDirection(source,feedback,seconds,hasFrames,mode) {
   const previous=requestedBeats(source);
   const beats=requestedBeats(feedback)??previous;
   const notes=[];
+  const revision=feedback && /【画面与动作】|integrated_multimodal_description|【镜头\s*\d+】/.test(source);
+  const brief=source.split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0]+'\n'+feedback;
+  const idle=/待机|原地轻晃|呼吸循环|\b(?:idle|idling|standby|breathing loop)\b/i.test(brief)
+    && !/不要待机|取消待机|待机转|从待机|离开待机|按钮|图标|呼吸灯|粒子特效|\b(?:icon|button|particles|idle to)\b/i.test(brief);
+  const groove=/听(?:着|到)?(?:音乐|歌)|律动|跟着节奏|随节拍|\b(?:groov\w*|listening to (?:the )?music|nod\w* to the beat)\b/i.test(brief)
+    && !/不要律动|不跟节拍|不听音乐|without music|no groove/i.test(brief);
+  const limited=/只(?:许|让|动|眨|做|能)|不(?:要|许|能)?(?:点头|低头|动头)|头(?:部)?(?:保持)?不动|全身静止|完全静止|\b(?:only|motionless|no nodding|head still)\b/i.test(brief);
+  if (!idle && !revision && !limited && /挥手|招手|鞠躬|转身|跳跃|起跳|落地|庆祝|街舞|斗舞|打斗|连招|冲刺|\b(?:jumps?|bows?|dancing|celebrates?|sprints?)\b/i.test(brief)) {
+    notes.push('Design the performance around the character’s intention. Pick one readable anticipation, a decisive pose and a recovery within the available time. Make the eyes or balance lead, show the support taking weight before it releases, and let a visible loose detail finish last. With multiple actions, use the recovery to prepare the next move. Follow the requested order and avoid adding tricks.');
+  }
+  if (idle && !revision && !limited) {
+    notes.push('Direct a restrained character idle. Use one small readable action led by an articulating joint. Keep the original support contacts and balance. Let one connected body part respond slightly later, then let one visible loose detail catch up. Give the face one quiet thought through the gaze or eyelid tension. Avoid adding independent gestures, props or camera changes. Respect explicit stillness, action limits and anatomy.');
+    if (hasFrames) notes.push('The supplied frame defines appearance. Refer to the subject by role and frame. Skip the inventory of clothing, colours, accessories and facial features. Describe only what moves. Do not introduce eyewear or other new objects. Preserve the resting gaze direction.');
+    if (groove) {
+      notes.push('Listening to music: let a shallow chin dip lead a soft delayed shoulder pulse if the anatomy permits. Keep both feet on their marks when standing. Let the torso absorb the dip a little. Keep relaxed limbs passive. Convey the groove through the contrast between a quick dip and an unhurried rebound. Keep the accents related, varying the rebound. Match any specified tempo and count.');
+      if (!beats && seconds===2 && !/速度|快慢|节奏快|慢速|每秒|次|bpm|tempo|once|twice|第.{0,4}秒|[0-9]\.[0-9]+/i.test(brief)) {
+        notes.push('For this two-second idle, lead the first shot with the action: the character nods twice in a continuous groove, one complete down-up nod per second. Repeat the small bouncing movement throughout, first nod a little stronger, second lighter. Use natural cadence words instead of timestamped instructions. Put framing last. Keep the action paragraph concise (about 60 English words), match a requested beat to the nods. Preserve explicit user directions.');
+      }
+    }
+    if (/循环|无缝|loop/i.test(brief) || groove) notes.push('For matching endpoints, return the gaze, posture and trailing detail to their starting phases with matching speed across the seam. Do not hold or duplicate the end pose. Distinct requested endpoints take priority.');
+  }
   if(beats>0 && beats<=32) {
     notes.push('Fit '+beats+' counts into '+seconds+' seconds. Each count spans '+Number((seconds/beats).toFixed(4))+' seconds. Preserve explicit cues. Land contacts or changes of direction on the pulse. Group quick counts into one gesture and its rebound.');
     if(/街舞|斗舞|舞蹈|跳舞|舞步|\bdanc\w*|breaking|hip[- ]?hop/i.test(source+' '+feedback)) {
       notes.push('Write exactly '+beats+' numbered dance accents in both prompts. Connect them with changes in support and flowing arcs. Vary the speed within beats. Show a short compression before a hit and let the rebound power the next count. Keep any requested holds.');
     }
   }
-  if(feedback && /【画面与动作】|integrated_multimodal_description|【镜头\s*\d+】/.test(source)) {
+  if(revision) {
+    if (/眼神|眼睛|眼皮|目光|更拽|再拽|gaze|eyes?|cockier/i.test(feedback)) {
+      notes.push('Show the requested attitude through a specific change of gaze direction, eyelid tension or gaze timing. For an eyes-only edit leave the head, body, contacts, amplitude, soundtrack and beat times unchanged. Do not invent eyewear.');
+    }
     const timing=beats && previous && beats!==previous
       ? 'Replace the old count with the new total. Redistribute the existing moves across the same duration, using transitions as accents. Preserve the requested order, identity, camera and endpoints.'
       : 'Preserve other beats and timings verbatim where possible.';
@@ -195,6 +219,7 @@ function performanceDirection(source,feedback,seconds) {
   if(/生硬|僵硬|机械感|不够自然|不够生动|\bstiff\b/i.test(feedback || source)) {
     notes.push('For stiffness, stagger the initiation, impact and recovery instead of moving every part in unison. In the requested scope only, let visible flexible details trail a reversal, overshoot and settle. For facial acting, let the gaze anticipate a change, a visible expression react to the effort, and the face relax on recovery. Respect any fixed expression or still detail, and use only features present in the reference.');
   }
+  if (notes.length && mode!=='multi_reference') notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');
   return notes.length?'\n\n'+notes.join(' '):'';
 }
 
