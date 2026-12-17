@@ -14,19 +14,19 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false) {
     // A single clock for both languages. These rows are folded into one H3
     // shot before the existing language, reference and timeline checks.
     const bilingual=description=>({type:'object',additionalProperties:false,required:['en','zh'],
-      properties:{en:{type:'string',description},zh:{type:'string',description:'Natural Simplified Chinese equivalent of en. Translate verbs and adjectives fully. Keep only proper names and technical dance names in English. Same contacts, timing and direction.'}}});
+      properties:{en:{type:'string',description},zh:{type:'string',description:'Natural Simplified Chinese equivalent of en. Translate verbs and adjectives fully. Retain the canonical dance name (Breaking, Hip-hop or Popping) when applicable. Translate the movement naturally, keeping other English terms only for proper names. Same contacts, timing and direction.'}}});
     const row = {
-      endSeconds:{type:'number',description:'Cumulative end in seconds, chosen to fit the effort. Budget contrasting lengths for a quick accent and sustained travel. Do not divide duration evenly by row count by default.'},
+      endSeconds:{type:'number',description:'Use the supplied endSeconds list exactly when given. Otherwise choose the cumulative end in seconds to fit the effort. Budget contrasting lengths for a quick accent and sustained travel. Do not divide duration evenly by row count by default.'},
       movement:bilingual('English. Lead with a concrete support change and path of the center of mass for whole-body dance. Show the actual foot placement or pivot. Otherwise describe the primary movement at the requested scale. Respect stationary parts.'),
-      accent:bilingual('Short sentence showing what makes this motion recognizable. For dance: give an asymmetric silhouette, the exact joint that drives the accent and what stays still against it. Show a change of speed. Empty if the motion has no accent.'),
+      accent:bilingual('For paired counts, the next distinct action on the second count is mandatory. Otherwise a short sentence showing what makes this motion recognizable. For dance: give an asymmetric silhouette, the exact joint that drives the accent and what stays still against it. Show a change of speed. Empty if the motion has no accent.'),
       acting:bilingual('One readable reaction timed around the accent. Choose a visible channel. Only describe an eye movement if a pupil is clearly visible. Otherwise act with head angle or posture. Never add a new costume detail here. Empty when fixed or inapplicable.'),
       response:bilingual('Choose one visible loose detail. Describe how its attachment, material and weight affect its direction and delayed settling on a reversal. Empty when irrelevant.')
     };
     properties.style=bilingual('The visible rendering medium only, e.g. 3D CG. No shot markers.');
-    properties.silhouette=bilingual('Look closely at Picture 1. Give one short sentence on what frames the face and how it moves. Identify the actual item, color and fit. Distinguish skin, eyelids, markings and fur from worn objects. Eyewear requires actual lenses and a frame, never infer it from colored eye surrounds. When uncertain omit the detail. Empty for an uncostumed subject.');
-    properties.performance=bilingual('One active sentence naming the exact performance and signature movement. Contrast opening and peak shapes. Include how the two sides of the body move for a dance. Identify by role or pronoun. Omit labels, shot markers and times.');
+    properties.silhouette=bilingual('Look closely at Picture 1. One short sentence about ONE verified item defining the outer contour in motion. Prefer the outermost headwear or garment. Distinguish skin, eyelids, markings and fur from worn objects. Omit ambiguous details around the eyes. Empty for an uncostumed subject.');
+    properties.performance=bilingual('One active sentence naming the exact performance and signature movement. Contrast opening and peak shapes. Include how the two sides of the body move for a dance. Identify by role or pronoun. Include the total number of dance counts when supplied. Omit labels, shot markers and time codes.');
     properties.phrases={type:'array',items:{type:'object',additionalProperties:false,required:Object.keys(row),properties:row}};
-    properties.overall_soundscape=bilingual('One sentence of plausible sounds of this action and its surroundings. Use N/A for requested silence.');
+    properties.overall_soundscape=bilingual('One sentence of plausible sounds of this action and its surroundings. Match footfalls to the actual contact surface and footwear visible in the image. Use N/A for requested silence.');
     properties.non_diegetic_music=bilingual('A specific musical pulse and instrumentation serving the performance. Use N/A for requested silence.');
   }
   if(reference)properties.editPolicy={type:'object',additionalProperties:false,

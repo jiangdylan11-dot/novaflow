@@ -284,6 +284,56 @@ test('music, costume, idle, exclusions and scoped feedback do not restage a danc
   assert.ok(!animation(prior,'表情不变，镜头拉远').compiled.timedPerformance)
 })
 
+test('four-second street dance briefs allocate twelve visible actions through the last contact',()=>{
+  for (const style of ['breaking','hiphop','poping','街舞']) {
+    const {userText}=animation('做一段4秒的'+style+'舞蹈，循环。').compiled
+    assert.match(userText,/Fit 12 counts into 4 seconds/)
+    assert.match(userText,/exactly 6 rows of two successive counts each/)
+    assert.match(userText,/0\.667, 1\.333, 2, 2\.667, 3\.333, 4/)
+    assert.match(userText,/Only the very last action may return/)
+    assert.doesNotMatch(userText,/fewest connected phrases/)
+  }
+  const action='【画面与动作】Breaking，0–1.2秒：交叉步。1.2–2.6秒：低位支撑。2.6–4秒：回位。'
+  const edit=animation(action,'舞蹈表现太少了，4秒可以完成12拍动作，动作要有变化。').compiled.userText
+  assert.match(edit,/Rebuild the phrasing for the new count/)
+  assert.match(edit,/exactly 6 rows/)
+  assert.doesNotMatch(edit,/Preserve other beats and timings verbatim|phrase ends in order/)
+  assert.match(animation(action,'只改眼神').compiled.userText,/phrase ends in order: 1.2, 2.6, 4/)
+})
+
+test('pairing respects user timing, count, restraint and action scope',()=>{
+  for (const brief of ['听hiphop音乐的待机','4秒极慢breaking','双脚固定的hip-hop','4秒hiphop按120 BPM跳','轻微点头，街舞风格待机','4秒9拍街舞','4秒街舞，0–2秒滑步，2–4秒定格','12拍舞蹈，第4拍落地','12拍街舞，逐拍指定动作','街舞，不要12拍']) {
+    assert.doesNotMatch(animation(brief).compiled.userText,/rows of two successive counts/,brief)
+  }
+  assert.doesNotMatch(animation('跳hiphop','',2).compiled.userText,/Fit 12 counts/)
+  assert.match(animation('四秒跳八拍街舞').compiled.userText,/exactly 4 rows/)
+  assert.match(animation('十二拍breaking地板舞').compiled.userText,/exactly 6 rows/)
+  assert.doesNotMatch(animation('breaking toprock，保持站姿').compiled.userText,/low travelling footwork/)
+})
+
+test('both H3 tracks share the pair clock and reject missing second actions',()=>{
+  const take=animation('四秒12拍街舞，循环')
+  const part=(en='',zh='')=>({en,zh})
+  const reply={
+    style:part('3D CG','三维动画'),silhouette:part(),
+    performance:part('The dancer crosses into a hip-hop slide.','舞者从交叉步转入嘻哈滑步。'),
+    overall_soundscape:part('Fabric rustles.','布料摩擦声。'),
+    non_diegetic_music:part('A funk beat.','放克节拍。'),
+    phrases:danceReply().phrases,
+  }
+  assert.throws(()=>readDance(take,reply),/6组连续双拍/)
+  reply.phrases=Array.from({length:6},()=>structuredClone(reply.phrases[0]))
+  const draft=readDance(take,reply)
+  assert.match(draft.modelPrompt,/over 12 counts/)
+  assert.match(draft.displayPrompt,/12拍/)
+  assert.match(draft.modelPrompt,/0–0\.667s:.*0\.667–1\.333s:.*3\.333–4s:/)
+  assert.match(draft.displayPrompt,/0–0\.667秒：.*0\.667–1\.333秒：.*3\.333–4秒：/)
+  reply.phrases[3].accent={en:'',zh:''}
+  assert.throws(()=>readDance(take,reply),/第4组双拍/)
+  reply.phrases[3].accent=reply.phrases[3].movement
+  assert.throws(()=>readDance(take,reply),/第4组双拍/)
+})
+
 test('a copied accent on a retained row is emitted once in each language',()=>{
   const prior=readDance(animation(),danceReply()).displayPrompt
   const reply=danceReply()
