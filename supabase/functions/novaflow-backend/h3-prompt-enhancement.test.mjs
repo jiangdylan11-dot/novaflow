@@ -685,7 +685,7 @@ test('a display slip alone keeps the answer: one small no-reasoning call rewrite
   }), /镜头或切换时间不一致/);
 });
 
-test('every character clip acts in timed beats with the face and follow-through named, in every mode and length; the camera is locked only without a camera, cut or transition request', () => {
+test('character clips use duration-aware choreography, in every mode and length; the camera is locked only without a camera, cut or transition request', () => {
   const frame = label => ({label, dataUrl:'data:image/jpeg;base64,aGVsbG8='});
   const labels = {image_video:'Available resource labels: <Picture 1> = captured image slot first_frame. Never invent a resource label.',
     first_last:'Available resource labels: <Picture 1> = captured image slot first_frame; <Picture 2> = captured image slot last_frame. Never invent a resource label.',
@@ -697,21 +697,23 @@ test('every character clip acts in timed beats with the face and follow-through 
     for (const seconds of [2, 5]) {
       const built = optimize(mode, '小羊拿着红包开心地拜年', seconds, frames);
       assert.ok(lively(built), `${mode} ${seconds}s gets the performance rules`);
-      assert.match(JSON.stringify(built.body.text.format.schema), /locked static (?:camera|shot)/);
+      assert.match(JSON.stringify(built.body.text.format.schema), /(?:locked static (?:camera|shot)|camera holds a static shot)/);
       assert.match(userText(built), /Apply the SHORT CHARACTER ANIMATION rules/);
     }
     for (const source of ['小羊拿着红包拜年，镜头缓慢推近', '小羊转身，画面转场到夜空烟花', '小羊拜年，1秒时切到脸部特写']) {
       const built = optimize(mode, source, 2, frames);
       assert.ok(lively(built), `${mode} ${source} still gets the performance rules`);
       assert.match(systemText(built), /the camera, cuts, transitions and shots stay exactly as the user asked/);
-      assert.doesNotMatch(JSON.stringify(built.body.text.format.schema), /locked static (?:camera|shot)/);
+      assert.doesNotMatch(JSON.stringify(built.body.text.format.schema), /(?:locked static (?:camera|shot)|camera holds a static shot)/);
       assert.doesNotMatch(systemText(built), /The camera is locked/);
       assert.match(userText(built), /the camera, cuts and shots stay as the user asked/);
     }
   }
   // A still-camera wording is no camera request.
   assert.match(systemText(optimize('image_video', '小羊拜年，镜头固定', 2, [frame('<Picture 1>')])), /The camera is locked/);
-  assert.match(edge.liveShortClipRules(2, 'image_video'), /attitude[\s\S]*2 distinct, big, readable actions[\s\S]*whole body[\s\S]*how many times[\s\S]*last 0\.4 seconds/);
-  assert.match(edge.liveShortClipRules(5, 'image_video'), /4 distinct, big, readable actions[\s\S]*a new action about every 0\.7 to 1 second[\s\S]*last 0\.6 seconds/);
+  const dance = optimize('first_last', '白鸡四秒街舞斗舞，固定镜头，回到起始姿势', 4, [frame('<Picture 1>'), frame('<Picture 2>')]);
+  assert.match(systemText(dance), /4-second clip[\s\S]*which foot takes weight[\s\S]*hips turn against the shoulders/);
+  assert.match(systemText(dance), /return the weight, contacts, facing/);
+  assert.doesNotMatch(JSON.stringify(dance.body), /one counted repetition|at least three times|half a beat behind|a new action about every/);
   assert.match(edge.liveShortClipRules(2, 'first_last'), /settle lands on the pose and expression of the final frame <Picture 2>/);
 });
