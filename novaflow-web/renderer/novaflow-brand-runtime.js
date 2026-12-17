@@ -87071,7 +87071,7 @@
         if (agentPrepared.promptOnlyOptimization === true) preparedCurrent = false;
         else { setArtGenerateStatus(String(error?.message || '桃子建议已失效，请重新分析'), true); return; }
       }
-      if (preparedCurrent) return runArtGenerate({ drawingPrepared: agentPrepared, ownerGuard, artConfirmationTicket:options.artConfirmationTicket, reviewedSize:options.reviewedSize });
+      if (preparedCurrent) return runArtGenerate({ drawingPrepared: agentPrepared, ownerGuard, artConfirmationTicket:options.artConfirmationTicket, reviewedSize:options.reviewedSize, onCloudSubmitted:options.onCloudSubmitted });
     }
     const ui = window.NovaFlowUiDesignDrawing;
     const getCurrentContext = () => ({ state: ART_GENERATE_STATE, references: artGenerateReferences(), referenceLimit: artGenerateReferenceLimit(),
@@ -87085,7 +87085,7 @@
         const prepared = await ui.prepare({ ...getCurrentContext(), getCurrentContext, isOwnerCurrent: ownerCurrent });
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
         ART_GENERATE_STATE.running = false;
-        return await runArtGenerate({ uiPrepared: prepared, ownerGuard });
+        return await runArtGenerate({ uiPrepared: prepared, ownerGuard, onCloudSubmitted:options.onCloudSubmitted });
       } catch (error) {
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
         ART_GENERATE_STATE.running = false;
@@ -87107,7 +87107,7 @@
         const drawingPrepared = await window.NovaFlowArtPrepare.prepare({ ...getCurrentContext(), isOwnerCurrent: ownerCurrent });
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
         ART_GENERATE_STATE.running = false;
-        return await runArtGenerate({ drawingPrepared, ownerGuard });
+        return await runArtGenerate({ drawingPrepared, ownerGuard, onCloudSubmitted:options.onCloudSubmitted });
       } catch (error) {
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
         ART_GENERATE_STATE.running = false;
@@ -87599,6 +87599,57 @@
     return sent;
   }
 
+  function cloudArtReceipt(promptId,delivered,mode,settings,payload,startedAt){
+    const chargedCredits = payload.billing?.chargedCredits ?? payload.charged;
+    const balanceAfter = payload.billing?.balanceAfter ?? payload.remaining;
+    const settle=isOwnerCurrent=>window.NovaFlowArtGenerateCreditPricing?.recordSettlement?.({
+      isOwnerCurrent,
+      promptId,
+      settlement: { status: Number(chargedCredits) > 0 ? "settled" : "not_charged", charge_amount: chargedCredits },
+      credits: { deducted: chargedCredits, balance: balanceAfter },
+      pricing: payload.billing || null
+    });
+    const result = {
+      id: `artgen_${Date.now().toString(36)}`,
+      kind: "original",
+      source: "generate",
+      mode,
+      provider: "gpt",
+      nsfw: !!settings.nsfw,
+      name: `${promptId}.png`,
+      imageUrl:delivered.imageUrl,
+      width:delivered.width,height:delivered.height,
+      ...(delivered.requestedWidth?{requestedWidth:delivered.requestedWidth,requestedHeight:delivered.requestedHeight,customSizeApplied:delivered.customSizeApplied}:{}),
+      createdAt: new Date().toISOString(),
+      ...(startedAt?{generationElapsedSec:Math.max(1,Math.round((Date.now()-startedAt)/1000))}:{}),
+      workflow: "runninghub-gpt-image",
+      charged: Number(chargedCredits) || 0,
+      remaining: balanceAfter,
+      billing: payload.billing || null
+    };
+    return {result,settle};
+  }
+
+  // Decode against the original size, never the current canvas settings.
+  // The caller must verify the saved revision before publishing this image.
+  async function recoverCloudImage(ref,binding){
+    const payload=await window.electronAPI?.pollSavedCloudImage?.(ref,binding);
+    if(!payload?.image)return payload;
+    const {image,settings}=payload;
+    const delivered=await resolveGptDeliveredImage(image.imageDataUrl,settings);
+    const {result,settle}=cloudArtReceipt(image.taskId,delivered,settings.mode,settings,payload);
+    result.id='artgen_rh_'+image.taskId;
+    result.placedInSource=false;
+    return {result,publish(current){
+      if(!current())return;
+      const index=ART_GENERATE_STATE.results.findIndex(item=>item.id===result.id);
+      if(index<0)ART_GENERATE_STATE.results.unshift(result);
+      else ART_GENERATE_STATE.results[index]=result;
+      settle(current);
+      renderArtGenerateSurfaces({forceBottom:true});
+    }};
+  }
+
   async function runArtGenerateOnRunningHub(ctx) {
     const api = window.electronAPI;
     if (!api || typeof api.runningHubGptImage !== "function") throw new Error("云端出图接口未就绪，请刷新页面后重试");
@@ -87643,7 +87694,11 @@
         count: 1,
         width: ctx.settingsSnapshot.width,
         height: ctx.settingsSnapshot.height
-      });
+      },batchCount===1&&ctx.options?.onCloudSubmitted?{
+        onCloudSubmitted:ctx.options.onCloudSubmitted,
+        recoverySettings:{mode:ctx.runMode,nsfw:!!ctx.settingsSnapshot.nsfw,gptSize:ctx.settingsSnapshot.gptSize,
+          gptCustomWidth:ctx.settingsSnapshot.gptCustomWidth,gptCustomHeight:ctx.settingsSnapshot.gptCustomHeight}
+      }:undefined);
       if (ctx.ownerGuard?.() !== true) {
         // Only finish the run that owns this token; never alter a newer run.
         if (ART_GENERATE_STATE.runToken === ctx.runToken) {
@@ -87674,33 +87729,8 @@
       }
       const promptId = String(image?.taskId || payload?.promptId || `rh_${Date.now()}`);
       lastPromptId = promptId;
-      const chargedCredits = payload.billing?.chargedCredits ?? payload.charged;
-      const balanceAfter = payload.billing?.balanceAfter ?? payload.remaining;
-      window.NovaFlowArtGenerateCreditPricing?.recordSettlement?.({
-        isOwnerCurrent: ctx.ownerGuard,
-        promptId,
-        settlement: { status: Number(chargedCredits) > 0 ? "settled" : "not_charged", charge_amount: chargedCredits },
-        credits: { deducted: chargedCredits, balance: balanceAfter },
-        pricing: payload.billing || null
-      });
-      const result = {
-        id: `artgen_${Date.now().toString(36)}`,
-        kind: "original",
-        source: "generate",
-        mode: ctx.runMode,
-        provider: "gpt",
-        nsfw: !!ctx.settingsSnapshot.nsfw,
-        name: `${promptId}.png`,
-        imageUrl,
-        width:delivered.width,height:delivered.height,
-        ...(delivered.requestedWidth?{requestedWidth:delivered.requestedWidth,requestedHeight:delivered.requestedHeight,customSizeApplied:delivered.customSizeApplied}:{}),
-        createdAt: new Date().toISOString(),
-        generationElapsedSec: Math.max(1, Math.round((Date.now() - artImageStartedAt) / 1000)),
-        workflow: "runninghub-gpt-image",
-        charged: Number(chargedCredits) || 0,
-        remaining: balanceAfter,
-        billing: payload.billing || null
-      };
+      const {result,settle}=cloudArtReceipt(promptId,delivered,ctx.runMode,ctx.settingsSnapshot,payload,artImageStartedAt);
+      settle(ctx.ownerGuard);
       artImageStartedAt = Date.now();
       const placementCurrent = () => {
         try { return ctx.ownerGuard() === true && (ctx.prepared?.assertCurrent?.(), true); }
@@ -87857,6 +87887,7 @@
       setMode: setArtGenerateMode,
       setNsfw: setArtGenerateNsfwEnabled,
       run: runArtGenerate,
+      recoverCloudImage,
       references: artGenerateReferences,
       referenceLimit: artGenerateReferenceLimit,
       isReferenceSizePending: (index, dataUrl) => ART_GENERATE_REFERENCE_SIZE_PENDING.has(artGenerateReferenceSizeToken(index, dataUrl)),

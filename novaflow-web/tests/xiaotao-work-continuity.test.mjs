@@ -1269,6 +1269,206 @@ test('asking about live save or postponing without a save command never writes p
   assert.deepEqual(output,['art1.png']);
   assert.deepEqual(savedRows(store),[]);
 });
+const testRef='01111111-2222-4333-a444-555555555555';
+async function interruptedDrawing({mixed=false,late=false,save=true}={}){
+  let binding;
+  const {p,store,rt}=await campaignPipeline([async req=>{
+    if(save&&!late)await p.say('保存进度');
+    return artPlan([mixed?iconStep:poster])(req);
+  }]);
+  drawingPage(p);
+  rt.run=async options=>{
+    options.onCloudSubmitted({expiresAt:Date.now()+500000,remember:async scope=>{binding=scope;return testRef;}});
+    if(late&&save)await p.say('保存进度并暂停');
+    throw Error('test interrupted');
+  };
+  const result=await p.say(mixed?launchBrief:campaign);
+  assert.match(result.error,/test interrupted/);
+  if(save){
+    const row=savedRows(store)[0];
+    assert.equal(row.v,2);
+    assert.equal(row.cloud?.ref,testRef);
+    assert.equal(row.cloud.delivery,mixed?'image_generate':'image_1');
+    assert.doesNotMatch(JSON.stringify(p.c.state.messages),new RegExp(testRef));
+  }
+  return {store,binding};
+}
+function cloudFile(rt){
+  const result={id:'rh_recovered',name:'recovered.png',width:1024,height:1024,imageUrl:'data:image/png;base64,iVBORw0KGgo='};
+  return {result,publish(current){assert.ok(current());rt.state.results.unshift(result);}};
+}
+test('cloud receipt is opt-in and late save can recover an independent file without repeating its drawing',async()=>{
+  const unsaved=await interruptedDrawing({save:false});
+  assert.equal(unsaved.binding,undefined);
+  assert.equal(savedRows(unsaved.store).length,0);
+  const {store,binding}=await interruptedDrawing({late:true});
+  const {p,rt,output}=await campaignPipeline([keyArt,flame],{store});
+  let polls=0;
+  rt.recoverCloudImage=async(ref,scope)=>{
+    assert.equal(ref,testRef);assert.equal(scope,binding);
+    return ++polls===1?{pending:true}:cloudFile(rt);
+  };
+  assert.match((await p.say('任务列表')).reply,/取回任务 1/);
+  assert.equal(polls,0);
+  assert.match((await p.say('取回上次的图')).reply,/还在生成/);
+  assert.equal(p.starts.length,0);
+  assert.match((await p.say('取回任务 1')).reply,/已取回 recovered.png/);
+  assert.equal(p.starts.length,0);
+  const row=savedRows(store)[0];
+  assert.equal(row.v,1);
+  assert.deepEqual(row.completed,['image_1']);
+  assert.equal(row.images[0].deliveryId,'image_1');
+  assert.match(row.images[0].hash,/^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify(store),/base64|iVBOR|01111111-2222/);
+  await p.say('取回任务 1');
+  assert.equal(polls,2);
+  const done=await p.say('继续任务 1');
+  assert.equal(done.error,'');
+  assert.equal(output.length,2);
+  assert.equal(savedRows(store).length,0);
+  assert.doesNotMatch(JSON.stringify(p.starts),new RegExp(testRef));
+});
+test('cloud receipt continues a mixed job directly into video and audio without redrawing',async()=>{
+  const {store}=await interruptedDrawing({mixed:true});
+  const {p,rt,output,placed}=await campaignPipeline([videoJob,arcSound,soundtrack],{store});
+  rt.recoverCloudImage=async()=>cloudFile(rt);
+  const media=traceMedia(p);
+  const done=await p.say('继续上次任务');
+  assert.equal(done.error,'',done.reply);
+  assert.deepEqual(output,[]);
+  assert.deepEqual(placed,['recovered.png']);
+  assert.deepEqual(media,[['generate_video',3],['generate_sfx',2],['generate_music',30]]);
+  assert.equal(savedRows(store).length,0);
+});
+test('cloud receipt keeps lost responses inert and requires a separate retry after confirmed failure',async()=>{
+  const {store}=await interruptedDrawing();
+  const {p,rt,output}=await campaignPipeline([poster],{store});
+  rt.recoverCloudImage=async()=>{throw Error('private error');};
+  assert.match((await p.say('继续上次任务')).reply,/暂时无法核实/);
+  assert.equal(savedRows(store)[0].v,2);
+  rt.recoverCloudImage=async()=>({failed:true});
+  assert.match((await p.say('继续上次任务')).reply,/已确认失败/);
+  assert.equal(savedRows(store)[0].v,1);
+  assert.deepEqual(savedRows(store)[0].completed,[]);
+  assert.equal(p.starts.length+output.length,0);
+});
+test('cloud receipt cannot publish from a stale tab, an expired job or a cancelled turn',async()=>{
+  const {store}=await interruptedDrawing();
+  const {p,rt}=await campaignPipeline([],{store});
+  const key=Object.keys(store).find(k=>k.includes('saved-task'));
+  let polls=0;
+  const blocked=Promise.withResolvers(),started=Promise.withResolvers();
+  rt.recoverCloudImage=async()=>{polls++;started.resolve();await blocked.promise;return cloudFile(rt);};
+  const waiting=p.say('继续上次任务');
+  await started.promise;
+  p.c.stop();
+  blocked.resolve();
+  await waiting;
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(rt.state.results.length,0);
+  rt.recoverCloudImage=async()=>{
+    polls++;
+    const record=JSON.parse(store[key]);record.cloud.expiresAt=Date.now()-1;
+    store[key]=JSON.stringify(record);return cloudFile(rt);
+  };
+  assert.match((await p.say('继续上次任务')).reply,/进度已变化/);
+  assert.match((await p.say('继续上次任务')).reply,/取回时间已过/);
+  assert.equal(rt.state.results.length,0);
+  assert.equal(polls,2);
+  assert.equal(p.starts.length,0);
+});
+test('cloud receipt retains a later change and shared art direction while waiting in another tab',async()=>{
+  const ice={...poster,prompt:'冰霜箭技能图标，左上打光，切角金边，箭头占画幅75%'};
+  const {p,rt,store}=await campaignPipeline([artPlan([ice])]);
+  drawingPage(p);
+  const held=new Set();
+  const locks={async request(key,opts,run){
+    assert.equal(opts.ifAvailable,true);
+    if(held.has(key))return run(null);
+    held.add(key);try{return await run({});}finally{held.delete(key);}
+  }};
+  p.root.navigator={locks};
+  const accepted=Promise.withResolvers(),finish=Promise.withResolvers();
+  rt.run=async options=>{
+    await p.say('保存进度');
+    options.onCloudSubmitted({expiresAt:Date.now()+500000,remember:async()=>testRef});
+    await new Promise(r=>setTimeout(r,5));
+    accepted.resolve();await finish.promise;throw Error('interrupted');
+  };
+  const first=p.say(twinGoal);
+  await accepted.promise;
+  assert.equal(savedRows(store)[0].cloud.seriesPrompt,ice.prompt);
+  await p.say('火焰箭换成紫火');
+  assert.match(savedRows(store)[0].goal,/紫火/);
+  const next=await campaignPipeline([{...keyArt,prompt:'火焰箭技能图标，紫火'}],{store});
+  next.p.root.navigator={locks};
+  let polls=0;
+  next.rt.recoverCloudImage=async()=>++polls===1?{pending:true}:cloudFile(next.rt);
+  assert.match((await next.p.say('继续上次任务')).reply,/另一个页面/);
+  assert.equal(polls,0);
+  finish.resolve();await first;
+  const done=await next.p.say('继续上次任务');
+  assert.equal(done.error,'',done.reply);
+  assert.equal(polls,2);
+  assert.equal(next.p.starts[0].foartContext.workProgress.seriesExample.description,ice.prompt);
+  assert.match(next.p.starts[0].message,/紫火/);
+  assert.equal(next.output.length,1);
+  assert.equal(savedRows(store).length,0);
+});
+test('cloud receipt on the last drawing completes the list without a fresh planner or another generation',async()=>{
+  const {p,rt,store}=await campaignPipeline([artPlan([poster,keyArt,flame])]);
+  drawingPage(p);
+  const draw=rt.run;
+  rt.run=async options=>{
+    if(rt.state.results.length<2)return draw();
+    await p.say('保存进度');
+    options.onCloudSubmitted({expiresAt:Date.now()+500000,remember:async()=>testRef});
+    throw Error('interrupted');
+  };
+  await p.say(campaign);
+  assert.equal(savedRows(store)[0].cloud.delivery,'image_3');
+  const next=await campaignPipeline([],{store});
+  next.rt.recoverCloudImage=async()=>cloudFile(next.rt);
+  assert.match((await next.p.say('继续上次任务')).reply,/清单已全部完成/);
+  assert.equal(next.p.starts.length,0);
+  assert.equal(savedRows(store).length,0);
+});
+test('cloud receipt is available for a targeted critique only when the user asks',async()=>{
+  const {store}=await interruptedDrawing();
+  const calls=[];
+  const {p,rt,output}=await campaignPipeline([],{store,chatHandler:async request=>{calls.push(request);return reviewAnswer;}});
+  rt.recoverCloudImage=async()=>cloudFile(rt);
+  assert.match((await p.say('找回刚才的图')).reply,/已取回/);
+  assert.equal(calls.length,0);
+  assert.equal(p.c.state.activeTask.outputs[0].deliveryLabel,'竖版活动海报');
+  const feedback=await p.say('刚才的海报高光太强，你看看怎么改？');
+  assert.equal(calls.length,1,feedback.reply);
+  assert.match(calls[0].message,/竖版活动海报 · recovered\.png/);
+  assert.doesNotMatch(JSON.stringify(calls),new RegExp(testRef));
+  assert.deepEqual(output,[]);
+  assert.equal(savedRows(store).length,1);
+});
+test('cloud receipt retries transport trouble, delivers the paid file on a full disk and withholds subsequent work',async()=>{
+  const {store}=await interruptedDrawing();
+  const {p,rt,output}=await campaignPipeline([keyArt],{store});
+  const original=savedRows(store)[0];
+  let polls=0;
+  rt.recoverCloudImage=async()=>{
+    if(!polls++)return {offline:true};
+    // Reject writes without changing the original marker or its scope.
+    const full=Object.create(null);
+    for(const key of Object.keys(store))full[key]=store[key];
+    full.getItem=store.getItem;full.setItem=()=>{throw Error('disk full');};
+    p.root.localStorage=full;
+    return cloudFile(rt);
+  };
+  const done=await p.say('继续上次任务');
+  assert.match(done.reply,/已取回 recovered.png.*进度未能更新/);
+  assert.equal(rt.state.results[0].name,'recovered.png');
+  assert.deepEqual(savedRows(store)[0],original);
+  assert.equal(polls,2);
+  assert.equal(p.starts.length+output.length,0);
+});
 function traceMedia(p){
   const calls=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
   tools.execute=async(op,opts)=>{

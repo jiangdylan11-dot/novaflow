@@ -1821,6 +1821,44 @@
   }
   // Background, opt-in, method-only upload. The rollout flag stays false until
   // cloud acceptance; no feedback or generation call waits for this network work.
+
+  // A signed receipt can only be polled by its original account. Keep it out
+  // of saved briefs, chat history and planner requests. Purge stale receipts
+  // on access, and remove live ones as soon as the checkpoint is consumed.
+  async function imageReceiptStore(action,ref,value){
+    const db=await new Promise((resolve,reject)=>{
+      const req=root.indexedDB.open('foart-cloud-receipts',1);
+      req.onupgradeneeded=()=>req.result.createObjectStore('images');
+      req.onerror=req.onblocked=()=>reject(Error('receipt-store-unavailable'));
+      req.onsuccess=()=>resolve(req.result);
+    });
+    try{
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction('images','readwrite'),store=tx.objectStore('images');
+        tx.onabort=()=>reject(Error('receipt-storage-failed'));
+        const cursor=store.openCursor();
+        cursor.onsuccess=()=>{
+          const item=cursor.result;
+          if(!item)return;
+          if(!(item.value.expiresAt>Date.now()))item.delete();
+          item.continue();
+        };
+        const req=action==='save'?store.add(value,ref):action==='forget'?store.delete(ref):store.get(ref);
+        tx.oncomplete=()=>resolve(req.result);
+      });
+    }finally{db.close();}
+  }
+  function cloudImageSubmission(started,owner,settings){
+    const {expiresAt,taskId,ticket}=started;
+    if(!owner?.current()||!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()||
+       typeof taskId!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(taskId)||!ticket)return null;
+    return {expiresAt,async remember(binding){
+      if(!owner.current()||expiresAt<=Date.now()||typeof binding!=='string'||!binding)return null;
+      const ref=root.crypto.randomUUID();
+      await imageReceiptStore('save',ref,{owner:owner.owner,binding,ticket,taskId,expiresAt,settings});
+      return ref;
+    }};
+  }
   const auth = (method, path, body, timeoutMs) => api(CONFIG.authUrl, method, path, body, timeoutMs);
   // Grok reads reference frames for 反推 and 多参 compiles; the 20 s that suits a credit read is what
   // used to end those with "signal timed out".
@@ -3553,6 +3591,31 @@
     // One picture: the server reserves the hold and submits (/start), then this side asks /poll
     // every few seconds until RunningHub finishes, so a slow line is not cut off by one request's
     // limit. A server without the two-step routes (404) still takes the single request.
+    async forgetSavedCloudImage(ref){
+      if(validOperationId(ref))await imageReceiptStore('forget',ref);
+    },
+    async pollSavedCloudImage(ref,binding){
+      const owner=captureFoartBillingOwner();
+      if(!owner?.current()||!validOperationId(ref))return null;
+      try{
+        const row=await imageReceiptStore('read',ref);
+        if(!row||row.owner!==owner.owner||row.binding!==binding||row.expiresAt<=Date.now()||!owner.current())return null;
+        let data;
+        try{data=await auth('POST','/api/client/runninghub/gpt-image/poll',{ticket:row.ticket},30000);}
+        catch(error){
+          if(!owner.current())return null;
+          if(error?.generationFailed===true)return {failed:true};
+          if(!error?.pollFinished&&(!error?.status||error.status>=500))return {offline:true};
+          return null;
+        }
+        if(!owner.current()||data?.ok!==true)return null;
+        if(data.pending===true)return {pending:true};
+        const image=data.images?.[0];
+        if(data.pending!==false||data.images?.length!==1||image?.taskId!==row.taskId||
+           !/^data:image\/(?:png|jpeg|webp);base64,/i.test(image.imageDataUrl))return null;
+        return {image,settings:row.settings,billing:data.billing,charged:data.charged,remaining:data.remaining};
+      }catch{return null;}
+    },
     async runningHubGptImage(payload, options={}) {
       try {
         if(payload?.contract==='confirmed-reference-v1'){
@@ -3562,10 +3625,15 @@
         }
         const count=Math.round(Number(payload?.count)||1);
         if(count===1){
+          const receiptOwner=options.onCloudSubmitted?captureFoartBillingOwner():null;
           let started=null;
           try{started=await auth('POST','/api/client/runninghub/gpt-image/start',payload||{},120000);}
           catch(error){if(Number(error?.status)!==404)throw error;}
           if(started&&typeof started.ticket==='string'){
+            if(receiptOwner){
+              const receipt=cloudImageSubmission(started,receiptOwner,options.recoverySettings);
+              if(receipt)try{options.onCloudSubmitted(receipt);}catch{} // Still poll an accepted order.
+            }
             const deadline=Date.now()+8*60*1000;
             let pollErrors=0;
             while(Date.now()<deadline){

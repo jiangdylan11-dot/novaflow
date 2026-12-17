@@ -618,3 +618,35 @@ test('a manual re-theme of a screen is written as the settled reskin: named them
   const m=(await multi.adapter.prepare({state:multi.state,references:two,referenceLimit:10})).promptSnapshot.prompt;
   assert.match(m,/^<image1>是唯一布局与业务依据；<image2>是风格来源[^\n]*。\n按用户的要求给<image1>这张游戏界面整体换主题：<image1>的界面布局，用<image2>的画风，做一个海盗主题的背包界面。/);
 });
+
+test('a prepared agent drawing forwards its receipt outside the request body and recovery leaves the canvas alone',async()=>{
+  const {sandbox,state,failures}=environment();
+  Object.assign(state,{provider:'gpt',count:1,gptSize:'1024x1024'});
+  sandbox.pendingArtAgentPreparation={agentRun:true,assertCurrent(){},state:{...state},references:[],promptSnapshot:{prompt:'frost'}};
+  let options,placements=0;
+  sandbox.placeArtGenerateResultIntoSource=async()=>{placements++;return true;};
+  const image={imageDataUrl:'data:image/png;base64,result',taskId:'rh-ui'};
+  sandbox.electronAPI={captureFoartSessionGuard:()=>()=>true,runtimeProviderUsageSettlement:'web-control-plane-v1',
+    runningHubGptImage:async(body,opts)=>{
+      assert.equal('onCloudSubmitted' in body,false);
+      options=opts;
+      return {ok:true,result:{ok:true,images:[image]}};
+    },
+    pollSavedCloudImage:async()=>({image:{...image,taskId:'rh-other'},settings:options.recoverySettings})
+  };
+  const onCloudSubmitted=()=>{};
+  await sandbox.runArtGenerate({requireAgentDraft:true,onCloudSubmitted});
+  assert.deepEqual(failures,[]);
+  assert.equal(options?.onCloudSubmitted,onCloudSubmitted);
+  assert.equal(options.recoverySettings.gptSize,'1024x1024');
+  const selected=state.selectedResultId,before=state.results.length;
+  const recovered=await sandbox.recoverCloudImage('test','binding');
+  recovered.publish(()=>false);
+  assert.equal(state.results.length,before);
+  recovered.publish(()=>true);
+  recovered.publish(()=>true);
+  assert.equal(state.results.length,before+1);
+  assert.equal(state.selectedResultId,selected);
+  assert.equal(state.results[0].name,'rh-other.png');
+  assert.equal(placements,1);
+});
