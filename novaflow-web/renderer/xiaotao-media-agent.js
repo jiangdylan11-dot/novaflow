@@ -566,7 +566,7 @@
     }
     return best;
   }
-  function sustainedOutline(rows){
+  function sustainedOutline(rows,report){
     if(rows.some((r,i)=>!r.box||!Number.isFinite(r.time)||i&&r.time<=rows[i-1].time))return '';
     let span=longestOutlineSpan(rows,rows.map(r=>r.box),3),region='';
     // Motion on one side can hide a hold on the other. Use a fixed split,
@@ -591,10 +591,11 @@
       }
     }
     if(!span)return '';
+    report.hold={from:span.from,to:span.to};
     const visible=rows.filter(r=>r.label&&r.time>=span.from&&r.time<=span.to).map(r=>'#'+r.label);
     return '约 '+span.from+'–'+span.to+' 秒的 '+span.count+' 次取样中，'+region+'前景轮廓两两重合至少 85%（交集占并集），与首尾取样重合均不足七成。可对照图中'+visible.join('、')+'核对是否有意定格，轮廓相近不能证明表情或局部停住。';
   }
-  function silhouetteEvidence(rows){
+  function silhouetteEvidence(rows,report){
     const samples=rows.filter(r=>r.label);
     if(samples.length!==12||samples.some(r=>!r.box))return '';
     const changes=[];
@@ -612,7 +613,7 @@
       const mark=r=>'#'+r.label+' 约'+Math.round(r.box[key]*100/48)+'%';
       changes.push(name+'占比最小在'+mark(low)+'，最大在'+mark(high));
     }
-    return color+sustainedOutline(rows)+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
+    return color+sustainedOutline(rows,report)+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
   }
   // Describe runs of low change between the numbered samples. The samples
   // cannot recover individual beats, or tell a deliberate hold from a stall.
@@ -680,12 +681,98 @@
         const peak=rows.reduce((p,q)=>q.delta>p.delta?q:p);
         const i=Math.max(1,rows.indexOf(peak));
         const report={axis:axisChange(rows),bands:bandEvidence(rows),...(overlay?{overlay}:{}),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
-          cadence:cadenceEvidence(rows),silhouette:silhouetteEvidence(rows),end:difference(first,prev),tail:rows.at(-1).delta};
+          cadence:cadenceEvidence(rows),end:difference(first,prev),tail:rows.at(-1).delta};
+        report.silhouette=silhouetteEvidence(rows,report);
         const samples=rows.filter(r=>r.label);
         if(samples.length===12&&samples.every(r=>r.box))outlines.set(report,{ratio,samples});
         return report;
       }
     };
+  }
+  // Match one interior action in the submitted take. Fixed screen coordinates
+  // cannot identify a limb across a turn, a cut, or an alternating combination.
+  function gestureReview(prompt,feedback,times,hold){
+    if(!prompt||times?.length!==12||!times.every((t,i)=>Number.isFinite(t)&&(!i||t>times[i-1]))||
+      !/僵|呆板|卡住|停住|定住|冻住|不连贯|反了|错边|用错|双翅|左右搞反/.test(feedback)||
+      /整段|整条|全部|重编|重做|别动|不要改|只改|只动|表情|眼神|嘴|服装|造型|背景|镜头|配乐|音效|第.{1,3}(?:帧|拍|段)|\d+秒/.test(feedback))return;
+    const scene=prompt.split('【环境声音】')[0];
+    if(/转身|背身|转圈|侧身转|换边|交替|左右轮|轮流|交叉|切镜|转场|运镜/.test(scene))return;
+    const rows=[...scene.matchAll(/(\d+(?:\.\d+)?)–(\d+(?:\.\d+)?)秒：([\s\S]*?)(?=\d+(?:\.\d+)?–\d+(?:\.\d+)?秒：|$)/g)];
+    if(rows.length<3||rows.length>8||rows.some((r,i)=>+r[1]!==+(rows[i-1]?.[2]||0)||+r[2]<=+r[1]))return;
+    const options=[];
+    for(let i=1;i<rows.length-1;i++){
+      const [,from,to,action]=rows[i];
+      if(/(?:画面|屏幕|镜头|观众)(?:的|中)?[左右]|(?:向|往|至)[左右]侧/.test(action))continue;
+      const parts=[...action.matchAll(/([左右]侧?(?:翅膀?|手臂|臂|手|腿|脚))[^，。！？；、\n]{0,5}?(?:甩|挥|勾|扫|抡|打出|击出|踢|抛|推出|拍出|招手)[^，。！？；、\n]*/g)];
+      if(parts.length!==1||parts[0][0].length>36||/定格|停住|保持不动|蓄力不发/.test(action))continue;
+      const [path,limb]=parts[0];
+      if(/[左右]/.test(path.slice(limb.length))||/不要|并未|不得|禁止/.test(action))continue;
+      const labels=times.flatMap((t,k)=>t>=+from&&t<+to?[k+1]:[]);
+      if(labels.length<2)continue;
+      const held=hold&&Math.min(+to,hold.to)-Math.max(+from,hold.from)>=.25;
+      if(!held&&!/反了|错边|用错|左右搞反/.test(feedback))continue;
+      options.push({phrase:i+1,limb,path,action,labels,held:!!held});
+    }
+    if(options.length!==1)return;
+    const {phrase,limb,path,action,labels,held}=options[0];
+    if(new RegExp((limb[0]==='左'?'右':'左')+'(?:侧)?(?:翅膀?|手臂|臂|手|腿|脚)').test(feedback))return;
+    const instruction=[
+      '依据用户的反馈核对单侧动作，输出一个 JSON。用户只想讨论或叫停时写 {"answer":"discuss","reply":"答复"}。若看不清或动作符合意图，写 {"answer":"ask","question":"一个具体问题"}。',
+      '对照首格和第'+phrase+'段的 '+labels.map(n=>'#'+n).join('、')+'，这是同一个镜头。原动作稿只用于确认意图：'+action,
+      '对照取样区间的轮廓变化与本应持续的动作路径。先看画面里实际保持的姿势和移动的部位。若动作在顶点拖住，或另一侧代替主动侧发力，提出一次局部纠正。保留本来要求的停顿。不要从静帧推测节拍。',
+      '仅观察首帧躯干朝向和中线标志。能看到胸口填 front，看到背部填 back，正侧面、遮挡、转身或交叉填 unknown。系统按朝向将角色'+limb+'换算为屏幕方位。不要自行换算。anchor 填胸背中心稳定可见的衣物标志，没有就填躯干中线。',
+      '只选择段内两格。各用一句话写这一格看得见的动作。纠正方案包括支撑点怎样蓄力，躯干怎样传到主动侧同时另一侧保持，过峰后主动侧怎样接回结束姿势。catch 只写主动侧的回收。各用一个具体短句，不用左右或时间编号，称主动侧、另一侧，保留原动作和其他部位。',
+      '{"answer":"change","samples":[{"index":整数,"detail":"可见动作"},{"index":整数,"detail":"可见动作"}],"gesture":{"view":"front/back/unknown","cause":"hold/side/both","anchor":"可见中线标志","load":"准备","drive":"传递","catch":"回收"}}'
+    ].join('\n');
+    function parse(plan,samples){
+      if(!plan||typeof plan!=='object'||!Array.isArray(samples)||samples.length!==2||samples[0]?.index===samples[1]?.index||samples.some(s=>!labels.includes(s?.index)))return;
+      const {cause,view,anchor,load,drive,catch:recover}=plan;
+      if(!['front','back'].includes(view)||!['side','hold','both'].includes(cause)||cause!=='side'&&!held)return;
+      const side=view==='back'?limb[0]:limb[0]==='左'?'右':'左';
+      const opposite=side==='左'?'右':'左';
+      if(new RegExp('(?:画面|屏幕)的?'+opposite).test(feedback))return;
+      if([anchor,load,drive,recover].some(v=>typeof v!=='string'||!v.trim()||v.length>48||/[\n\r#@<>]|第.{0,3}段|全片|整段|音乐|运镜|定格|停住/.test(v)))return;
+      // Only normalize an explicitly stationary counterpart of the same
+      // anatomical part. Never swap an active or ambiguous direction.
+      const other=(limb[0]==='左'?'右':'左')+limb.slice(1);
+      const fixed=new RegExp(other+'(?=固定|保持|始终贴|撑在)','g');
+      const moves=[load,drive,recover].map(v=>v.trim().replace(fixed,'另一侧').replace(/[，。]+$/,''));
+      if(/[左右]|\b(?:left|right)\b/i.test(anchor+moves.join('')))return;
+      const mark=/[\u4e00-\u9fff]/.test(anchor)&&!/项链|金链|吊坠|挂件|围巾|帽|飘带/.test(anchor)?anchor:view==='front'?'胸口中线':'背部中线';
+      // "The other side holds then reverses" assigns recovery to the
+      // supporting limb. Keep it stationary through the single return.
+      const recovery=/另一侧|对侧|另[一只条]*[翼翅手臂腿脚]/.test(moves[2])?
+        limb+'顺势接回结束姿势，另一侧保持原位':moves[2].replace(/主动侧/g,limb);
+      return '只改第'+phrase+'段，保持原朝向。以首帧'+mark+'为界，角色'+limb+'在画面'+side+'侧。只用这一侧主动发力，'+moves[0]+'，'+moves[1]+'。保留原动作“'+path+'”，收势时'+recovery+'。出手和收势只做一次。其余动作与造型不变。';
+    }
+    // Transfer and recovery alone can erase the outbound stroke. Check the
+    // target phrase in both the approved text and the actual model input.
+    function matches(draft,plan){
+      const side=plan.match(/在画面([左右])侧/)?.[1];
+      if(!side)return false;
+      const body=(text,unit)=>{
+        const marker=i=>rows[i][1]+'–'+rows[i][2]+unit;
+        return text?.split(marker(phrase-1))[1]?.split(marker(phrase))[0]||'';
+      };
+      const zh=body(draft?.displayPrompt,'秒：'),en=body(draft?.modelPrompt,'s:');
+      const label=side==='左'?'left':'right';
+      const onscreen=new RegExp("(?:screen|frame)(?:['’]s)?[ -]"+label+"\\b|\\b"+label+"(?: side)? of (?:the )?(?:frame|screen)\\b","i");
+      // The Chinese draft may name only the anatomical side. Its original
+      // action must survive, and the H3 input must give both coordinates.
+      const anatomy=/翅/.test(limb)?'wing':/手|臂/.test(limb)?'(?:arm|hand|forearm)':'(?:leg|foot)';
+      const active=new RegExp('\\b'+(limb[0]==='左'?'left':'right')+'[ -]'+anatomy+'\\b','i');
+      const conflict=new RegExp('(?:画面|屏幕)的?'+(side==='左'?'右':'左'));
+      if(!zh.includes(path)||conflict.test(zh)||!onscreen.test(en)||!active.test(en))return false;
+      const support=new RegExp('\\b(?:(?:opposite|other) side|(?:opposite|other|'+(limb[0]==='左'?'right':'left')+')[ -]'+anatomy+')\\b[^,.;]{0,48}\\b(?:reverses|swings|sweeps|whips|strikes|hooks|kicks)\\b','i');
+      if(support.test(en))return false;
+      if(/向外|往外/.test(path)&&!/\b(?:out|outward[s]?|away)\b/i.test(en))return false;
+      if(/向前|往前/.test(path)&&!/\b(?:forward[s]?|ahead)\b/i.test(en))return false;
+      return true;
+    }
+    // A sampled silhouette can localize a hold, not identify a joint.
+    const observed=held?'约 '+hold.from+'–'+hold.to+' 秒的取样轮廓相近。原稿要求角色'+limb+'主动发力。':
+      '需要核对第'+phrase+'段的出手侧。原稿指定的是角色'+limb+'。';
+    return {instruction,phrase,parse,observed,matches};
   }
   function motionText(m,prior){
     if(!m||m.count<2)return '';
@@ -960,5 +1047,5 @@
       '仅按本地采样作等权风险估计。未试听，旋律、编配、情绪与实际听感不计分。'].join('\n');
   }
 
-  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
+  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,gestureReview,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
 })(typeof window!=='undefined'?window:globalThis);

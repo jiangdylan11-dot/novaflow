@@ -1432,7 +1432,8 @@
       let proofSize='',proofGrid=false,proofAssumed=false,videoSamples=0,sampleTimes,highlights,comparison,referenceName='';
       let videoSource,olderSource,previousHighlights,motion,previousMotion,profile,lightMap,priorLightMap,layerStats,canShade=false;
       const axisChanges=[];
-      const inputKey=rating&&task.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
+      const inputKey=task?.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
+      let gesture;
       const project=jobProject(),style=direction();
       const drawing=drawingInputs.get(task);
       let drawingCapability;
@@ -1455,6 +1456,18 @@
         if(/^data:image\/jpeg;base64,/i.test(thumb)&&thumb.length<500000){
           videoSamples=preview?.count===12?12:3;
           if(videoSamples===12){sampleTimes=preview.times;highlights=preview.highlights;motion=root.NovaFlowMediaAgent.motionText?.(preview.motion);axisChanges[0]=!!preview.motion?.axis;}
+          // Propose only a single bound repair. A normal review, an editor
+          // selection or a later revision must not silently arm another take.
+          if(!rating&&!previous&&task===owner&&task.outputs?.length===1&&inputKey&&inputKey===videoInputKey()&&
+            videoSamples===12&&typeof preview.sameSource==='function'&&!videoRevisions.has(task)&&
+            typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&video?.genType==='first_last'&&
+            video.h3?.profile==='h3_original'&&+video.h3.steps===6&&+video.h3.fps===24){
+            const issued=videoDirections.get(task);
+            if(issued&&root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.hasDraft?.(video.genType,issued,video.h3.seconds)){
+              gesture=root.NovaFlowMediaAgent.gestureReview?.(issued,message,sampleTimes,preview.motion?.hold);
+              if(gesture)videoSource=preview.sameSource;
+            }
+          }
           images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的'+videoSamples+'个时间点'});
           if(rating&&compareVersions&&task.editorSource?.previous&&videoSamples===12){
             const earlier=await root.NovaFlowMediaAgent.captureFeedbackPreview('editor-original',stillReviewing,
@@ -1554,6 +1567,7 @@
       if(last&&target.image?.accepted?.length)last.constraints=[...(last.constraints||[]),...target.image.accepted];
       if(last&&task.editorSource?.composite)last.composite=true;
       if(last&&motion)last.motion=motion;
+      if(last&&gesture)last.gesture=gesture.instruction;
       if(last&&lightMap)last.lightMap=lightMap;
       if(last&&priorLightMap)last.priorLightMap=priorLightMap;
       if(last&&layerStats)last.layerStats=layerStats;
@@ -1608,7 +1622,7 @@
       if(!stillReviewing())return interrupted();
       const failure={failed:true,retry:referenceName&&!previous?{target,stillReviewing,message}:null};
       if(!answer?.ok)return failure;
-      if(report&&videoSource&&(!await videoSource()||olderSource&&!await olderSource()||!stillReviewing()))return interrupted();
+      if((report||gesture)&&videoSource&&(!await videoSource()||olderSource&&!await olderSource()||!stillReviewing()))return interrupted();
       if(report&&task.editorSource&&!task.editorSource.unchanged())return {changed:true};
       if(report){
         const parsed=reader.readRating(answer.data?.reply,report);
@@ -1640,7 +1654,15 @@
         const remember=parsed.items.length===1&&lastRating?.items?.length===1?rememberHint(parsed.items[0]):'';
         return {reply:parsed.reply+remember+(diagnostic&&profile?'\n'+profile:'')+(motion?'\n当前版　'+motion:'')+(previousMotion?'\n改前版　'+previousMotion:'')+(repair?'\n可直接说“只恢复上一版四角透明”，我会先检查切角范围，再在本地生成独立副本。':'')};
       }
-      const parsed=reader.parseChange(answer.data?.reply,sampleTimes);
+      const parsed=reader.parseChange(answer.data?.reply,sampleTimes,gesture);
+      if(gesture&&parsed?.answer==='change'){
+        if(!parsed.observed||root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.phraseRevision?.(parsed.plan)!==gesture.phrase-1)
+          return {reply:'未能核对指定动作和对应取样，原片已保留。'};
+        parsed.observed=gesture.observed;
+        target.videoSource=videoSource;
+        target.inputKey=inputKey;
+        target.gestureEdit={phrase:gesture.phrase,matches:gesture.matches};
+      }
       // Sample labels identify approximate times, never frame numbers for H3.
       if(parsed?.answer==='change'&&parsed.plan&&sampleTimes?.length===12){
         parsed.plan=parsed.plan.replace(/#(1[0-2]|[1-9])(?![0-9a-f]|\s*\d+\.\d+\s*(?:s|秒))/gi,
@@ -3781,10 +3803,17 @@
         return active?.submission;
       }
       let submittedVideoInputs,submittedDirection,retakeRequest;
+      // A missing draft may fall back to a brief for a fresh video. For an
+      // approved phrase this would spend a full take and change other frames.
+      const requiresRetake=!!intent?.gestureEdit||(
+        typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&
+        root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.phraseRevision?.(intent?.approvedChange||message)>=0);
       async function dispatchTool(op,options){
         if(redirect)return null;
         const kind=savedMediaKind(op);
         if(!kind)return tools.execute(op,options);
+        if(kind==='generate_video'&&requiresRetake&&!retakeRequest)
+          fail('指定动作未通过局部重拍核对，已保留原片。');
         if(saveWanted&&!slot&&!await persistReceipts())return null;
         if(redirect)return null;
         if(kind==='generate_video'){
@@ -3978,6 +4007,9 @@
               const scopedEdit=h3?.facialRevision?.(change)||h3?.phraseRevision?.(change)>=0;
               const precise=action==='generate_video'&&h3?.phraseRevision?.(change)>=0&&
                 typeof root.NovaFlowWebRuntime?.armH3Retake==='function';
+              const gestureEdit=intent?.gestureEdit;
+              if(gestureEdit&&(!precise||h3.phraseRevision(change)!==gestureEdit.phrase-1))
+                fail('局部重拍范围已变化，原片已保留，未重新生成整段。');
               if(!intent?.ratedVideo&&action==='generate_video'&&pageDraft&&!scopedEdit&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
               const capture=root.NovaFlowMediaAgent?.captureH3TextDraft,method=api()?.promptAssistantVideoDraft;
               if(terms?.operation_video_rewrite_v3!==true||typeof capture!=='function'||typeof method!=='function'){
@@ -4029,7 +4061,7 @@
               const tries=[{source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 {source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 ...(includeReferenceImages&&pictureFacts?[{source:bindMaterials(brief),images:false}]:[])];
-              for(const attempt of tries){
+              for(const attempt of gestureEdit?tries.slice(0,2):tries){
                 if(signal.aborted)break;
                 try{
                   // The retry is told what the last draft got wrong, the way the planner retry is.
@@ -4047,6 +4079,11 @@
                   result=await method({request:snapshot.request,...scope,isInputCurrent:current,onPricingQuote,confirmPricingQuote,confirmImageUpload,onBillingNotice:()=>true});
                   if(result?.quota)collectBilling(billing,{ok:true,data:{quota:result.quota}});
                   text=result?.ok===true?String(result.draft?.displayPrompt||'').trim():'';
+                  if(text&&gestureEdit&&!gestureEdit.matches(result.draft,change)){
+                    text='';
+                    draftIssue='改动段须保留引号内的原动作和画面方位，英文也必须写出相应路径与 screen left 或 screen right';
+                    continue;
+                  }
                   if(text)break;
                   draftIssue=String(result?.draftIssue||'');
                   root.console?.warn?.('[Foart tools] video draft not accepted:',String(result?.error||draftIssue||'no text'));
@@ -4072,7 +4109,10 @@
               const text=result?.ok===false?'':String(data?.prompt||'').trim();
               return text?{...op,operation:{...op.operation,prompt:text}}:op;
             }
-          }catch(error){root.console?.warn?.('[Foart tools] framework prompt skipped:',String(error?.message||error));}
+          }catch(error){
+            if(action==='generate_video'&&requiresRetake)throw error;
+            root.console?.warn?.('[Foart tools] framework prompt skipped:',String(error?.message||error));
+          }
           return op;
         };
         // Outside an explicit prompt request, what the person wants is the result: a description, a change to the
@@ -5674,7 +5714,8 @@
       }
       let proposalFeedback='';
       if(pendingProposal&&!folderItem&&recordMessage){const proposal=pendingProposal;pendingProposal=null;
-        if(!proposal.needsRefinement&&proposal.plan&&!state.staged.length&&uploadApi()?.goAhead?.(message)){return acceptProposal(message,proposal);}
+        const approveGesture=proposal.target?.gestureEdit&&/^按(?:你的|这个)?建议改(?:一下)?[。！!]?$/.test(message.trim());
+        if(!proposal.needsRefinement&&proposal.plan&&!state.staged.length&&(approveGesture||uploadApi()?.goAhead?.(message))){return acceptProposal(message,proposal);}
         // Any other answer is judged by the brain against the proposal: a yes in other words is a yes, a new view a new plan.
         if(!state.staged.length&&!state.pending){
           beginUser(message);state.pending=true;state.error='';state.status='桃子正在看你的回复…';notify();
@@ -5927,6 +5968,7 @@
       // A paused job is not a question. A new instruction or a new file starts its own turn.
       if(pendingIntent?.checkpoint)pendingIntent=null;
       if(acceptedPlan&&state.activeTask)task={...task,surface:state.activeTask.surface,mode:state.activeTask.mode,revision:true,discussion:false,
+        gestureEdit:acceptedPlan.target?.gestureEdit,
         ratedVideo:acceptedPlan.target?.videoSource,inputKey:acceptedPlan.target?.inputKey,fromRating:!!acceptedPlan.target?.fromRating,reviewedImage:acceptedPlan.target?.image,reviewedReference:acceptedPlan.target?.referenceImage,approvedChange:acceptedPlan.plan,
         reviewedDelivery:acceptedPlan.target?.image&&acceptedPlan.target?.output?.deliveryId?acceptedPlan.target.output:
           acceptedPlan.target?.fromRating&&acceptedPlan.target.image?{...acceptedPlan.target.output,deliveryLabel:acceptedPlan.target.output.name||'本次成图'}:null};

@@ -1355,6 +1355,13 @@
     if(last?.attempts?.length)kept.push('上次已尝试 '+last.attempts.join(' / ')+'。若用户仍不满意，先判断是范围不对、改动不够还是破坏了保留项，提出不同做法，禁止擅自换模型。');
     const medium = last?.surface || page?.surface;
     const timeline=medium==='video'&&videoSamples===12&&hasPreview;
+    if(timeline&&last?.gesture&&!previous)return [
+      last.gesture,
+      '原要求 '+clip(last.request,320),
+      '本次反馈 '+clip(message,600),
+      '取样实测 '+last.motion,
+      ...kept
+    ].join('\n');
     // In a named comparison the user has already identified both works. Avoid
     // repeating the entire batch, other outputs and unrelated revision rules.
     if(medium==='image'&&hasPreview&&referenceName&&!previous)return [
@@ -1434,12 +1441,16 @@
       '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+(timeline?'"samples":[{"index":1,"detail":"这一格的可见事实"},{"index":2,"detail":"另一格的可见事实"}],':hasPreview?'"observed":"仅change，当前事实",':'')+'"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
     ].join('\n');
   }
-  function parseChange(text,sampleTimes) {
+  function parseChange(text,sampleTimes,gesture) {
     const raw = String(text || ''), start = raw.indexOf('{'), end = raw.lastIndexOf('}');
     if (start < 0 || end <= start) return null;
     let data; try {data = JSON.parse(raw.slice(start, end + 1));} catch {return null;}
     if (!data || typeof data !== 'object') return null;
     // Bind observations to the actual sampled timestamps, never model-supplied seconds.
+    if(gesture&&data.answer==='change'){
+      data.plan=gesture.parse(data.gesture,data.samples);
+      if(!data.plan)return {answer:'discuss',reply:'还不能把方向和停顿可靠地对到一个动作段，原片已保留。'};
+    }
     if(sampleTimes?.length===12&&Array.isArray(data.samples)){
       const rows=data.samples;
       delete data.observed;

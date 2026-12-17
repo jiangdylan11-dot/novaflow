@@ -27,7 +27,7 @@ function fixture({abortAt=Infinity,remote=false,oversize=false,pixels}={}){
       remote?{objectUrl:'https://example.invalid/clip.mp4'}:{blob:new Blob(['source'])})})}
   }
   vm.runInNewContext(media,root)
-  return {video,times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,run:(id='exact')=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels})}
+  return {video,times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,gesture:root.NovaFlowMediaAgent.gestureReview,run:(id='exact')=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels})}
 }
 
 test('review separates key colour drift from changes in foreground at matching times',async()=>{
@@ -91,6 +91,8 @@ test('an interior pose stays visible to review despite a quiet tail and changing
   assert.match(text,/连续变化较小的最长取样段约 1\.09–1\.999 秒/)
   assert.match(text,/0\.454–1 秒的 7 次取样中，前景轮廓两两重合至少 85%/)
   assert.match(text,/图中#4、#5、#6核对是否有意定格.*不能证明/)
+  assert.equal(sheet.motion.hold.from,.454)
+  assert.equal(sheet.motion.hold.to,1)
   assert.doesNotMatch(JSON.stringify(sheet.motion),/mask/)
   // Each neighbouring pair of translating boxes overlaps by 17/19.
   // Long travel, a pose that becomes the ending, or a broken background
@@ -154,6 +156,115 @@ test('a cancelled, different or remote result cannot supply evidence',async()=>{
   assert.equal(await fixture().run('different'),'')
   assert.equal(await fixture({remote:true}).run(),'')
 })
+const timedGesture='【画面与动作】\n【镜头 1】0–1秒：压低视线。1–2秒：右臂挥出短弧，另一侧留在腰间。2–3秒：回到起始姿势。'
+const held={from:1.15,to:1.9},times=Array.from({length:12},(_,i)=>+(3*i/11).toFixed(2))
+const repair={cause:'hold',view:'front',anchor:'衣襟',load:'后脚承重',drive:'转肩送出主动侧',catch:'屈膝缓冲接回'}
+const evidence=[{index:6,detail:'衣襟朝前。'},{index:7,detail:'手臂仍举起。'}]
+
+test('only a single identified interior gesture can use a camera-relative repair',()=>{
+  const inspect=fixture().gesture
+  const turn=(text=timedGesture,msg='动作呆板',interval=held)=>inspect(text,msg,times,interval)
+  const cue=turn()
+  assert.equal(cue.phrase,2)
+  assert.match(cue.parse(repair,evidence),/^只改第2段，.*右臂在画面左侧.*后脚承重.*转肩.*屈膝/)
+  assert.match(cue.parse({...repair,view:'back'},evidence),/右臂在画面右侧/)
+  assert.match(turn(timedGesture.replace('右臂','左腿').replace('挥出','踢出')).parse(repair,evidence),/左腿在画面右侧/)
+  assert.equal(cue.parse({...repair,view:'unknown'},evidence),undefined)
+  assert.equal(cue.parse({...repair,drive:'左臂挥出'},evidence),undefined)
+  assert.equal(cue.parse(repair,[evidence[0],{index:11}]),undefined)
+  assert.equal(turn(timedGesture,'画面右侧僵硬').parse(repair,evidence),undefined)
+  for(const msg of ['只改眼神，动作别动','整个表情僵住','重做整段','背景错了','第2段僵住'])assert.equal(turn(timedGesture,msg),undefined)
+  for(const text of ['转身','两臂交叉','挥完定格','左臂挥出'])assert.equal(turn(timedGesture.replace('短弧','短弧，'+text)),undefined)
+  assert.equal(turn(timedGesture,'动作呆板',null),undefined)
+  assert.equal(turn(timedGesture.replace('右臂','画面右侧手臂')),undefined)
+  const side=turn(timedGesture,'用错边了',null)
+  assert.equal(side.parse(repair,evidence),undefined)
+  assert.match(side.parse({...repair,cause:'side'},evidence),/右臂在画面左侧/)
+})
+
+test('a rebound cannot replace the original outbound motion or move it into a different phrase',()=>{
+  const action='左臂向外挥出后猛地勾回身体'
+  const original=timedGesture.replace('右臂挥出短弧',action)
+  const cue=fixture().gesture(original,'动作呆板',times,held)
+  const plan=cue.parse(repair,evidence)
+  assert.ok(plan.includes(action))
+  const ambiguous=cue.parse({...repair,anchor:'吊坠',catch:'另一侧保持后反向接回结束姿势'},evidence)
+  assert.match(ambiguous,/胸口中线.*收势时左臂顺势接回结束姿势，另一侧保持原位/)
+  const displayPrompt=original.replace(action,'以画面右侧为主动侧，'+action)
+  const modelPrompt='0–1s: Compress. 1–2s: The left arm on screen right whips outward then hooks back. 2–3s: Relax.'
+  assert.ok(cue.matches({displayPrompt,modelPrompt},plan))
+  assert.ok(cue.matches({displayPrompt:original,modelPrompt},plan))
+  assert.ok(!cue.matches({displayPrompt:displayPrompt.replace('画面右','画面左'),modelPrompt},plan))
+  assert.ok(!cue.matches({displayPrompt,modelPrompt:modelPrompt.replace('left arm','right arm')},plan))
+  assert.ok(!cue.matches({displayPrompt,modelPrompt:modelPrompt.replace('then hooks back',', then the opposite arm stays back and reverses')},plan))
+  assert.ok(!cue.matches({displayPrompt:displayPrompt.replace('向外挥出后',''),modelPrompt},plan))
+  assert.ok(!cue.matches({displayPrompt,modelPrompt:modelPrompt.replace('whips outward then ','').replace('Relax','Reach out')},plan))
+  assert.ok(!cue.matches({displayPrompt,modelPrompt:modelPrompt.replace('screen right','screen left')},plan))
+})
+
+test('the approved coordinate survives an omitted translation in the actual retake plan',()=>{
+  const ctx={}
+  vm.runInNewContext(readFileSync(new URL('../../renderer/ai-sequence-minimax-h3-prompt.workflow.js',import.meta.url),'utf8'),ctx)
+  const h3=ctx.NovaFlowAiSequenceMiniMaxH3PromptWorkflow
+  const intent={h3Mode:'first_last',durationSeconds:3,references:[{key:'first_frame',sourceId:'opening'}]}
+  const original={displayPrompt:timedGesture,modelPrompt:'0–1s: Lower gaze. 1–2s: Right arm swings in a short arc. 2–3s: Rest.',
+    actingCues:['0–1','1–2','2–3'].map(range=>({range,en:'Eyes open.',zh:'睁眼。'}))}
+  h3.reconcilePerformance({...intent,prompt:'Start'},original,'session')
+  const cue=fixture().gesture(timedGesture,'动作僵硬',times,held)
+  const requirements=cue.parse(repair,evidence)
+  const apply=action=>h3.reconcilePerformance({...intent,prompt:timedGesture,requirements},{
+    ...original,modelPrompt:original.modelPrompt.replace('Right arm',action),
+    displayPrompt:timedGesture.replace('右臂','转肩，右臂')
+  },'session')
+  const draft=apply('Turn, then the right arm')
+  assert.equal(h3.retakePlan(draft).revision,draft)
+  assert.match(draft.modelPrompt,/1–2s: Turn, then the right arm on screen left swings in a short arc\. 2–3s: Rest\./)
+  assert.match(draft.displayPrompt,/画面左侧的右臂挥出短弧/)
+  assert.ok(cue.matches(draft,requirements))
+  const conflict=apply('Turn, then the right arm on screen right')
+  assert.ok(!cue.matches(conflict,requirements))
+  assert.doesNotMatch(conflict.modelPrompt,/screen left/)
+})
+
+for(const scenario of ['accepted','missing path','changed source'])test('one bound gesture retake after approval · '+scenario,async()=>{
+  const job={action:'media',operation:{action:'generate_video',target:'video',prompt:'开始',seconds:3}}
+  let submitted,armed=0,sameSource=true,drafts=0
+  const p=await probe({page:'video',genType:'first_last',frame:{width:384,height:384},visionVideo:true,prompt:timedGesture,plans:[job,job],
+    chatHandler:async payload=>{
+      submitted=payload.message
+      return {ok:true,data:{reply:JSON.stringify({answer:'change',gesture:repair,samples:evidence})}}
+    }})
+  p.video.referenceSlots.push({key:'last_frame',sourceId:'f2',occupied:true,name:'last.png'})
+  Object.assign(p.video.h3,{seconds:3,steps:6,fps:24,profile:'h3_original'})
+  p.root.NovaFlowAiSequenceGeneration.setRequest=()=>{}
+  const media=p.root.NovaFlowMediaAgent,api=p.root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow
+  media.gestureReview=fixture().gesture
+  media.captureFeedbackPreview=async()=>({count:12,times,dataUrl:'data:image/jpeg;base64,AAAA',motion:{hold:held},sameSource:async()=>sameSource})
+  api.phraseRevision=msg=>msg.startsWith('只改第2段，')?1:-1
+  p.root.NovaFlowWebRuntime={...p.root.NovaFlowWebRuntime,armH3Retake:r=>{
+    assert.equal(r.before,timedGesture)
+    assert.equal(r.id,'r1')
+    armed++
+    return ()=>{}
+  }}
+  await p.say('按当前提示词直接生成视频')
+  const preview=await p.say('动作感觉还是很呆板，你看看具体错在哪，怎么改？')
+  assert.match(submitted,/右臂挥出短弧/)
+  assert.match(preview.reply,/只改第2段.*右臂在画面左侧/)
+  assert.equal(armed,0)
+  sameSource=scenario!=='changed source'
+  const revised=timedGesture.replace('右臂挥出短弧','在画面左侧转肩推进，右臂挥出短弧')
+  p.api().promptAssistantVideoDraft=async()=>{
+    drafts++
+    const modelPrompt=drafts===1||scenario==='missing path'?'1–2s: Turn.':'1–2s: The right arm on screen left swings in a short arc. 2–3s: Recover.'
+    return {ok:true,draft:{displayPrompt:revised,modelPrompt,h3Mode:'first_last',durationSeconds:3,textOnly:false,status:'preview-only',applyAvailable:false}}
+  }
+  const result=await p.say('按建议改一下')
+  assert.equal(armed,scenario==='accepted'?1:0,result.error+result.reply)
+  assert.equal(drafts,scenario==='changed source'?0:2)
+  if(!armed)assert.ok(!result.ops.includes('generate_video'))
+})
+
 test('an approved review uses the submitted shot even if the page prompt has since been edited',async()=>{
   const prompt='【画面与动作】\n【镜头 1】从 @首帧 开始跳舞。0–1秒：交叉步。1–3秒：撑地扫腿。3–4秒：回到 @尾帧。'
   const next='只改第二段，扫腿后立即弹起。'

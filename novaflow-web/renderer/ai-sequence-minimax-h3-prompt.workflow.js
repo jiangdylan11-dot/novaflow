@@ -1237,7 +1237,7 @@
     if (!hit || /第.{1,4}(?:拍|段)|音乐|配乐|音效|音频|运镜|时长|时间码|变速|加速|减速/.test(text.slice(hit[0].length))) return -1
     return (Number(hit[1]) || '〇一二三四五六七八'.indexOf(hit[1]))-1
   }
-  function replacePhrase(previous, next, cues, index, unit) {
+  function replacePhrase(previous, next, cues, index, unit, binding) {
     const marker=cues[index].range+unit
     const stop=cues[index+1]?.range
     const bounds=text=>{
@@ -1255,8 +1255,22 @@
     }
     const a=bounds(previous),b=bounds(next)
     if (!a || !b) return null
-    const replacement=next.slice(...b).trim(), original=previous.slice(...a)
+    let replacement=next.slice(...b).trim()
+    const original=previous.slice(...a)
     if (!replacement || /[\r\n]|<Picture|@(?:首帧|尾帧)/i.test(replacement+original)) return null
+    // Keep the approved coordinate in the movement sentence itself. The
+    // worker can omit unchanged sentences when extracting the local action.
+    // Never infer a side here or silently replace a contradicting direction.
+    if (binding) {
+      const [,limb,side,part,screen]=binding
+      if (unit==='秒：' && !/画面|屏幕/.test(replacement) && original.includes(limb))
+        replacement=replacement.replace(limb,'画面'+screen+'侧的'+limb)
+      if (unit==='s:' && !/\b(?:frame|screen|camera)\b/i.test(replacement)) {
+        const name=/翅/.test(part)?'wing':/手|臂/.test(part)?'(?:arm|hand|forearm)':'(?:leg|foot)'
+        const actor=new RegExp('\\b'+(side==='左'?'left':'right')+'[ -]'+name+'\\b','i')
+        replacement=replacement.replace(actor,'$& on screen '+(screen==='左'?'left':'right'))
+      }
+    }
     return previous.slice(0,a[0])+original.replace(/\S(?:.*\S)?/,()=>replacement)+previous.slice(a[1])
   }
   function reconcilePerformance(intent, draft, owner) {
@@ -1275,8 +1289,10 @@
     let accepted = draft
     const target=phraseRevision(intent.requirements)
     if (matches && target>=0 && target<cues.length) {
-      const displayPrompt=replacePhrase(previous.displayPrompt,draft.displayPrompt,cues,target,'秒：')
-      const modelPrompt=replacePhrase(previous.modelPrompt,draft.modelPrompt,cues,target,'s:')
+      const binding=intent.h3Mode==='first_last'&&target>0&&target<cues.length-1&&
+        /以首帧[^，。\n]{1,48}为界，角色(([左右])侧?(翅膀?|手臂|臂|手|腿|脚))在画面([左右])侧。只用这一侧主动发力/.exec(intent.requirements)
+      const displayPrompt=replacePhrase(previous.displayPrompt,draft.displayPrompt,cues,target,'秒：',binding)
+      const modelPrompt=replacePhrase(previous.modelPrompt,draft.modelPrompt,cues,target,'s:',binding)
       if (displayPrompt && modelPrompt && displayPrompt.length<=12000 && modelPrompt.length<=12000) {
         const actingCues=previous.actingCues.slice()
         actingCues[target]=cues[target]
