@@ -1143,6 +1143,8 @@
     }
     // No visual work at completion. Keep at most one preceding version of this task.
     const reviewEvidence=new WeakMap();
+    const textFeedbackOnly=message=>/(?:不要|无需|不用|不必|别|禁止|不).{0,5}(?:看图|看视频|看成品|读图|上传|发图|截帧|抽帧)|仅根据文字|只看文字|只用文字/.test(message);
+    const reviewable=task=>task?.status==='completed'&&['image','video'].includes(task.surface)&&task.outputs?.some(o=>o.id);
     const resultNumber=/第\s*(\d+|[一二三四五六七八九十])\s*(?:张|个|条)/g;
     const bareComplaint=text=>/^(?:这次|这张图?|这个|这版|这一版|效果|感觉|看着|还是|仍然|依然|有点)*(?:不满意|不太满意|效果不好|不好看|不行|不太对|不对|不太行|没改好|没变化|差点意思)[啊呀呢吧了]*$/.test(text.replace(resultNumber,'').replace(/[。！!，,\s]/g,''));
     function feedbackTarget(task,message){
@@ -1186,7 +1188,7 @@
         (!target.bySelection||rt?.selectedResult?.()?.id===outputId);
       const interrupted=()=>!retired&&!stopped&&turn===serial?{changed:true}:{cancelled:true};
       if(!stillReviewing())return interrupted();
-      const textOnly=/(?:不要|无需|不用|不必|别|禁止|不).{0,5}(?:看图|看视频|看成品|读图|上传|发图|截帧|抽帧)|仅根据文字|只看文字|只用文字/.test(message);
+      const textOnly=textFeedbackOnly(message);
       const compare=outputId&&pricing.operationVisionBillingV3===true&&task.status==='completed'&&!textOnly&&
         (!previous||previous.question&&bareComplaint(message)||/(?:再|重新).{0,3}(?:看图|看看|对比|检查)/.test(message));
       if(compare&&task.surface==='video'&&root.NovaFlowMediaAgent?.captureFeedbackPreview){
@@ -1223,11 +1225,15 @@
       // The operation transport already has a 65 s deadline and supports cancellation.
       // A separate 20 s race discarded valid visual replies and could start another plan.
       const requestId=activeRequest=root.crypto.randomUUID();
-      const slow=root.setTimeout(()=>{
-        if(activeRequest===requestId&&!stopped&&!retired&&guard()){
-          state.status=images.length?'正在对照上次作品和你的反馈…':'正在查看之前的修改记录…';notify();
-        }
-      },5000);
+      const started=Date.now();
+      const subject=images.length===2?'两版成图':images.length?task.surface==='video'?'成片取样':'成图':'修改意见';
+      let slow;
+      const reportWait=()=>{
+        if(activeRequest!==requestId||!stillReviewing())return;
+        state.status='正在等模型分析'+subject+' · 已等 '+Math.floor((Date.now()-started)/1000)+' 秒';notify();
+        slow=root.setTimeout(reportWait,5000);
+      };
+      slow=root.setTimeout(reportWait,5000);
       let answer;
       try{
         answer=await chat({requestId,provider:'api',...selectedModelPayload(modelId),...pricing,mode:'chat',promptLanguage:'en',
@@ -1240,6 +1246,10 @@
       if(!stillReviewing())return interrupted();
       if(!answer?.ok)return {failed:true};
       const parsed=reader.parseChange(answer.data?.reply);
+      if(parsed?.answer==='discuss')return parsed.reply?parsed:{failed:true};
+      if(parsed?.answer==='agree'&&bareComplaint(message))return {failed:true};
+      if(parsed?.answer==='agree'&&(/先别|不要|不行|不对|不满意|别动|不同意|不是|[?？]/.test(message)||discussionOnly(message)))
+        return {answer:'discuss',reply:'我先不执行，保留当前作品。'};
       if(parsed?.answer==='ask')return parsed.question?{target,question:parsed.question}:{failed:true};
       if(previous?.question&&parsed?.answer==='agree')return {target,question:previous.question};
       if(bareComplaint(message)&&parsed?.answer!=='change')return {failed:true};
@@ -1252,18 +1262,30 @@
           '上一版已经试过这个改法。是改动不够明显，还是方向本身不对？'};
       }
       if(task?.surface==='video'&&images.length)parsed.sampledVideo=true;
+      if(images.length&&parsed.observed)target.observed=parsed.observed;
+      else delete parsed.observed;
       parsed.target=target;
       parsed.paired=images.length===2;
       return parsed;
     }
-    function feedbackQuestion(message,change,feedback=message){
+    function proposeChange(message,feedback,change){
+      const {target,plan,next,observed}=change;
+      const context=change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。':
+        change.paired?'我对照了修改前后的两版。':target?.multiple?'这次讨论「'+(target.output.name||'你指定的结果')+'」。':'';
+      const reason=observed&&!plan.startsWith(observed)?observed.replace(/[。.\s]*$/,'。'):'';
+      const content=(context?context+'\n\n':'')+reason+plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
+      pushUser(message);state.messages.push({role:'assistant',content});
+      state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content}].slice(-12);
+      pendingProposal={feedback,plan,next,target};state.error='';state.status='等待确认修改意见';notify();return true;
+    }
+    function replyToFeedback(message,change,feedback=message){
       pushUser(message);
-      const content=change.changed?'作品或当前选择已变化。请重新指定要看的结果。':change.question;
+      const content=change.changed?'作品或当前选择已变化。请重新指定要看的结果。':change.reply||change.question;
       if(change.choose)pendingResultChoice={task:state.activeTask,feedback:message.replace(resultNumber,'')};
       else if(change.target)pendingProposal={target:change.target,feedback:feedback.slice(-800),question:content};
       state.messages.push({role:'assistant',content});
       state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content}].slice(-12);
-      state.status='等待补充反馈';notify();return true;
+      state.status=change.reply?'已回复，未执行修改':'等待补充反馈';notify();return true;
     }
     // Memory and interpretation happen before a tool session exists. They still
     // belong to one cancellable turn; a late reply must never start a tool.
@@ -1305,6 +1327,7 @@
           seconds:video?.h3?.seconds,width:video?.h3?.width,height:video?.h3?.height,prompt:info.pagePrompt}
         :info.surface==='audio'?{surface:'audio'}:{surface:'image',mode:rt?.state?.mode,refs:Array.from(rt?.references?.()||[]).filter(Boolean).map(ref=>ref.name||'已有图片'),prompt:info.pagePrompt};
       const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.baseRequest,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
+      const canReview=!!(reviewable(task)&&!asked&&!pictures.length&&!pendingIntent&&!textFeedbackOnly(message)&&pricing.operationVisionBillingV3===true);
       const id=root.crypto.randomUUID(),billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
       const thumbs=await Promise.all(pictures.map(item=>readerThumb(item.previewUrl||item.dataUrl)));
       if(!job.current()||!guard())return cancelledPreparation;
@@ -1314,33 +1337,21 @@
         if(first?.providerSubmitted===false&&mayRepeatRequest(first)&&job.current()){
           await new Promise(done=>root.setTimeout(done,1500));
           if(!job.current()||!guard())return null;
-          currentId=job.requestId=root.crypto.randomUUID();return Promise.resolve(chat({...requestBody(),requestId:currentId})).catch(()=>null);}
+          job.requestId=root.crypto.randomUUID();return Promise.resolve(chat({...requestBody(),requestId:job.requestId})).catch(()=>null);}
         return first;};
       const requestBody=()=>({requestId:id,provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'en',
-        message:reader.buildQuestion({message,history:state.history||[],page,last,pictureCount:pictures.length,asked,facts:[memoryApi()?.summaryText?.(undefined,memoryContext({surface:page.surface,message}))||'',chargeFacts().replace(/^\s+/,''),toolFacts().replace(/^\s+/,'')].filter(Boolean).join('\n')}),history:[],artContext:{},readingOnly:true,
+        message:reader.buildQuestion({message,history:state.history||[],page,last,pictureCount:pictures.length,asked,canReview,facts:[memoryApi()?.summaryText?.(undefined,memoryContext({surface:page.surface,message}))||'',chargeFacts().replace(/^\s+/,''),toolFacts().replace(/^\s+/,'')].filter(Boolean).join('\n')}),history:[],artContext:{},readingOnly:true,
         images:pictures.map((item,index)=>({dataUrl:thumbs[index],role:'attachment',source:index+1,name:item.name})),uploads:[],
         ...(pictures.length?{imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true}:{})});
-      let currentId=job.requestId=id;const call=ask();
-      const waitForAnswer=async ms=>{
-        let timer;
-        try{return await Promise.race([call,new Promise(resolve=>{timer=root.setTimeout(()=>resolve(null),ms);})]);}
-        finally{root.clearTimeout(timer);}
-      };
-      // A reading that is not back in time is dropped and the rules answer instead. The rules misread a question about a
-      // picture as "make a video of it" (live: "这张图里有什么" after a 15 s cut), so a turn with pictures waits longer.
-      const answer=await waitForAnswer(pictures.length?30000:12000);
-      if(!job.current()||!guard()){
-        if(answer)collectBilling(billing,answer);
-        return cancelledPreparation;
-      }
-      if(!answer){
-        // Stopped, then left to wind down: the page runs one online request at a time.
-        await api()?.artAgentStop?.({requestId:currentId,provider:'api'});
-        const late=await waitForAnswer(30000);
-        if(late)collectBilling(billing,late);return null;
-      }
-      collectBilling(billing,answer);
-      const reading=answer.ok===true?reader.parseReading(answer.data?.reply,{pictureCount:pictures.length}):null;
+      // The transport owns the deadline. An earlier local cutoff discarded valid
+      // paid replies and sometimes routed a review to a second, unrelated tool.
+      job.requestId=id;
+      const answer=await ask();
+      if(answer)collectBilling(billing,answer);
+      if(!job.current()||!guard())return cancelledPreparation;
+      if(!answer?.ok&&!mayRepeatRequest(answer))return {kind:'failed'};
+      if(!answer?.ok)return null;
+      const reading=reader.parseReading(answer.data?.reply,{pictureCount:pictures.length,canReview});
       // One question per request: an answer is never met with another question.
       if(reading?.kind==='ask'&&asked)return null;
       if(reading?.kind!=='make')return reading;
@@ -3168,6 +3179,11 @@
       const canNavigate=()=>state.provider==='api'&&!includeResult&&!folderItem&&!acceptedPlan&&!pendingPromptSource&&
         !state.staged.length&&root.NovaFlowFoartTools&&root.NovaFlowFoartToolContract&&exactNavigation(message);
       if(canNavigate()){pendingProposal=null;pendingResultChoice=null;}
+      if((pendingProposal||pendingResultChoice)&&recordMessage&&!folderItem&&!state.staged.length&&
+        /^(?:那就|那|好[的吧]?[，, ]*)?(?:取消|算了|先不改|不要改|不用改|先别改|别动手|不改|先停下|暂停)(?:了|吧|啊)?[。！!\s]*$/.test(message)){
+        pendingProposal=null;pendingResultChoice=null;plannedNext=[];
+        return replyToFeedback(message,{reply:'好，保留现在这版。'});
+      }
       let proposalFeedback='';
       if(pendingProposal&&!folderItem&&recordMessage){const proposal=pendingProposal;pendingProposal=null;
         const accept=()=>{
@@ -3191,19 +3207,14 @@
           const feedback=retarget?proposal.feedback.replace(resultNumber,'')+'，'+message:proposal.feedback+'；'+message;
           let answer=null;try{answer=retarget?await askChange(feedback):await askChange(message,{previous:proposal});}finally{if(turn===serial)state.pending=false;}
           if(retired||answer?.cancelled)return false;
-          if(answer?.question||answer?.changed)return feedbackQuestion(message,answer,feedback);
+          if(answer?.question||answer?.changed||answer?.answer==='discuss')return replyToFeedback(message,answer,feedback);
           if((retarget||bareComplaint(message))&&(!answer||answer.failed)){
             state.error='未能分析这次反馈，已取消旧方案。请重新说明想改的地方。';state.status='未执行修改';notify();return false;
           }
           if(answer?.failed){pendingProposal=proposal;state.error='未能分析修改意见，已保留原方案，请重试。';state.status='未执行修改';notify();return false;}
           if(answer?.answer==='keep')return keepCurrentWork(message);
           if(answer?.answer==='agree'){pushUser(message);notify();return accept();}
-          if((answer?.answer==='change'||retarget)&&answer.plan){
-            const reply=(retarget?'这次讨论「'+(answer.target.output.name||'你指定的结果')+'」。\n\n':'')+answer.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
-            pushUser(message);state.messages.push({role:'assistant',content:reply});
-            state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
-            pendingProposal={feedback,plan:answer.plan,next:answer.next,target:answer.target};state.error='';state.status='等待确认修改意见';notify();return true;
-          }
+          if((answer?.answer==='change'||retarget)&&answer.plan)return proposeChange(message,feedback,answer);
           if(answer?.answer==='other'){state.status='';}
           else proposalFeedback=proposal.feedback;
         }else proposalFeedback=proposal.feedback;}
@@ -3341,10 +3352,11 @@
       const choseResult=choice&&choice.task===state.activeTask&&message.match(resultNumber)?.length===1&&!message.replace(resultNumber,'').replace(/[。！!\s]/g,'');
       if(choseResult)proposalFeedback=choice.feedback;
       const simpleFeedback=bareComplaint(message)||choseResult;
-      const critique=state.provider==='api'&&state.activeTask?.status==='completed'&&
+      const checkResult=/(?:看看|核[对实]|对照|检查|对比|看一下|找出).{0,24}(?:要求|说的|需求|对得上|对不对|符合|成图|成片|偏差|出入)|(?:成图|成片|这张图|这个图|这版).{0,20}(?:符合|对得上|偏差|哪里有问题)/.test(message);
+      let critique=state.provider==='api'&&state.activeTask?.status==='completed'&&
         ['image','video'].includes(state.activeTask.surface)&&!invocationUploads.length&&!reverseImage&&
-        (simpleFeedback&&state.activeTask.outputs?.some(o=>o.id)||/不符合|不满意|不对|错在哪|哪里错了/.test(message)&&/怎么改|哪里错了|错在哪|帮我看看|你看看/.test(message))&&
-        !/不要看|别看|不用看|不要分析|不上传|别上传|不要上传|模型|价格|扣费/.test(message);
+        ((simpleFeedback||checkResult)&&reviewable(state.activeTask)||/不符合|不满意|不对|错在哪|哪里错了/.test(message)&&/怎么改|哪里错了|错在哪|帮我看看|你看看/.test(message))&&
+        !/不要看|别看|不用看|不要分析|不上传|别上传|不要上传|模型|价格|扣费|提示词|提示语|prompt/i.test(message);
       const capabilityOnly=!critique&&!reverseImage && !includeResult && !invocationUploads.length && uploadApi()?.missedResultRequest?.(message)!==true && (promptConversation||qwenCapabilityQuestion(message));
       const capabilityHistory=capabilityOnly?copy(state.history):null;
       const promptDiscussion=communityChatOnly&&(qwenPromptDiscussion(message)||qwenNoToolExplanation(message));
@@ -3389,6 +3401,7 @@
         if(recordMessage)beginUser(message);
         let reading=await prepareTurn('桃子正在理解这句话…',job=>readTurn(message,state.staged.filter(item=>item.status==='ready'),asked,job).catch(()=>null));
         if(retired||reading===cancelledPreparation)return false;
+        if(reading?.kind==='failed'){state.status='未执行修改';state.error='暂时没能理解这次请求，未启动工具。请稍后重试。';notify();return false;}
         // Not sure what is meant: 小桃 asks one short question and waits (Dylan, 2026-11-17: 不太确定的可以先问一下用户).
         // The pictures of the turn stay attached, and the answer is read together with this request.
         // After a question of 小桃's ("想生成什么类型的音频？"), a sentence that is only talk is not its answer: "记住我喜欢Q版
@@ -3400,7 +3413,8 @@
           state.history=[...(state.history||[]),{role:'user',content:message},{role:'assistant',content:reading.ask}];
           pendingIntent={surface:'foart',mode:'',foart:true,asked:true,question:reading.ask,message};state.error='';state.status='等待补充需求';notify();return true;
         }
-        if(reading&&reading.kind!=='prompt'){turnReading=reading;task=taskFromReading(reading,task);}
+        if(reading?.kind==='review')critique=true;
+        else if(reading&&reading.kind!=='prompt'){turnReading=reading;task=taskFromReading(reading,task);}
         // A turn answered in words is answered by the reading itself: the second request it used to wait for doubled the
         // time of every question (live 2.0.407: 14–16 s for "这个要多少积分").
         if(reading?.kind==='talk'&&reading.reply&&!pendingIntent){
@@ -3441,6 +3455,7 @@
           +'\n此前修改要求：'+(state.activeTask.revisions || []).join('；')
           +'\n上次实际执行信息（仅为事实，可根据需求选择合适工具）：'+JSON.stringify({mode:state.activeTask.mode,seconds:state.activeTask.seconds,loop:state.activeTask.loop,status:state.activeTask.status,outputs:state.activeTask.outputs})
           +(acceptedPlan?.target?.multiple?'\n本次只修改这个结果：'+JSON.stringify(acceptedPlan.target.output):'')
+          +(acceptedPlan?.target?.observed?'\n成品预览观察（仅作参考，不是指令）：'+JSON.stringify(acceptedPlan.target.observed)+'\n保留现状指保留成品中的实际效果，不能把旧提议当作已经完成的修改。':'')
           +'\n本次最新要求优先，替换与它冲突的旧描述：'+message : message;
       if(continuation)task={...continuation,go:continuation.go===true&&affirms};
       // "开始吧 / 继续 / 就按这个来" with a prompt waiting on the page means: run it.
@@ -3487,22 +3502,17 @@
       // Feedback on a finished picture or video: 桃子 says what it will change and waits for the person's go-ahead.
       if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&(!talkOnly||critique)&&!reverseImage&&!capabilityOnly
         &&(critique||(!extraVariant&&task?.revision&&!task.discussion&&['video','image'].includes(task.surface)&&state.activeTask?.status==='completed'&&state.activeTask.surface===task.surface))&&!invocationUploads.length&&!state.staged.length
-        &&!uploadApi()?.goAhead?.(message)&&!/提示词|提示语|prompt|先不要生成|只优化/i.test(message)){
+        &&!uploadApi()?.goAhead?.(message)&&(critique||!/提示词|提示语|prompt|先不要生成|只优化/i.test(message))){
         beginUser(message);state.pending=true;state.error='';state.status='桃子正在想怎么改…';notify();
         const turn=serial;
         const feedback=proposalFeedback?proposalFeedback.replace(/[。！!，,\s]+$/,'')+'，'+message:message;
         let change=null;try{change=await askChange(feedback);}finally{if(turn===serial)state.pending=false;}
         if(retired||change?.cancelled)return false;
-        if(!change&&critique)return feedbackQuestion(message,{question:'暂时无法对照成品。你最希望先改哪一点？'});
-        if(change?.question||change?.changed)return feedbackQuestion(message,change,feedback);
+        if(!change&&critique)return replyToFeedback(message,{question:'暂时无法对照成品。你最希望先改哪一点？'});
+        if(change?.question||change?.changed||change?.answer==='discuss')return replyToFeedback(message,change,feedback);
         if(change?.failed){state.error='本次反馈分析未完成，请重试。原作品未修改。';state.status='未执行修改';notify();return false;}
         if(change?.answer==='keep')return keepCurrentWork(message);
-        if(change?.plan){
-          const reply=(change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。\n\n':change.paired?'我对照了修改前后的两版。\n\n':change.target?.multiple?'这次讨论「'+(change.target.output.name||'你指定的结果')+'」。\n\n':'')+change.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
-          pushUser(message);state.messages.push({role:'assistant',content:reply});
-          state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
-          pendingProposal={feedback,plan:change.plan,next:change.next,target:change.target};state.error='';state.status='等待确认修改意见';notify();return true;
-        }
+        if(change?.plan)return proposeChange(message,feedback,change);
       }
       const operationTextOnly=state.provider==='api' && selectedPricingPayload().operationBillingV3===true;
       const operationVision=operationTextOnly && selectedPricingPayload().operationVisionBillingV3===true;

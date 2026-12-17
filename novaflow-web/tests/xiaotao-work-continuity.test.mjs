@@ -281,6 +281,91 @@ async function imagePipeline({pause=true,review,outputs=1,resourceId='fresh',job
 }
 const reviewAnswer={ok:true,data:{reply:JSON.stringify({answer:'change',plan:'缩小高光，保留轮廓。',next:[]})}};
 const artUrl='data:image/png;base64,YQ==';
+test('a natural comparison request takes one visual turn with the ordinary settings, no speculative tool call',async()=>{
+  for(const text of ['你自己看看，跟我说的对得上吗？','你能找出偏差在哪儿吗？','先不要生成，你对照一下我的要求']){
+    const calls=[];
+    const p=await probe({task:coin,chatHandler:async payload=>{calls.push(payload);return reviewAnswer;}});
+    p.root.__NovaFlowArtGenerate.state.results=[{id:'coin',imageUrl:artUrl}];
+    const reply=await p.say(text);
+    assert.match(reply.reply,/缩小高光/,text);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].images[0].dataUrl,artUrl);
+    assert.equal(p.starts.length,0);
+  }
+});
+test('the optional intent reader can ask for a review, even after its old timeout, but cannot override text only',async()=>{
+  for(const textOnly of [false,true]){
+    const calls=[];
+    const p=await probe({task:coin,reading:{},chatHandler:async payload=>{
+      calls.push(payload);
+      if(calls.length>1)return reviewAnswer;
+      await new Promise(done=>setTimeout(done,20));
+      return {ok:true,data:{reply:JSON.stringify(textOnly?{kind:'talk',reply:'只根据文字说明。'}:{kind:'review',sure:true})}};
+    }});
+    p.root.setTimeout=(fn,ms)=>setTimeout(fn,ms===12000?1:ms);
+    p.root.__NovaFlowArtGenerate.state.results=[{id:'coin',imageUrl:artUrl}];
+    await p.say((textOnly?'只看文字，':'')+'这和当初的想法有点出入吧？');
+    assert.equal(calls[0].message.includes('"kind":"review"'),!textOnly);
+    assert.deepEqual(calls.map(c=>c.images.length),textOnly?[0]:[0,1]);
+    assert.equal(p.starts.length,0);
+  }
+});
+test('a lost intent reply with unknown billing does not fall through to a second paid operation',async()=>{
+  let calls=0;
+  const p=await probe({task:coin,reading:{},chatHandler:async()=>{calls++;return {ok:false,billingUnknown:true,providerSubmitted:true};}});
+  const result=await p.say('这和最初的想法有些出入吧？');
+  assert.equal(result.ok,false);
+  assert.equal(calls,1);
+  assert.equal(p.starts.length,0);
+});
+test('observations stay separate from proposed work across a correction and discussion',async()=>{
+  const calls=[];
+  const rows=[{answer:'change',observed:'左圆是绿色。',plan:'把左圆改成红色。'},
+    {answer:'change',observed:'左圆是红色。',plan:'保留现有颜色，把两个图形靠近。'},
+    {answer:'discuss',reply:'两者的间距会变窄，先不改。'}];
+  const p=await probe({task:coin,chatHandler:async payload=>{
+    calls.push(payload);return {ok:true,data:{reply:JSON.stringify(rows.shift())}};
+  }});
+  p.root.__NovaFlowArtGenerate.state.results=[{id:'coin',imageUrl:artUrl}];
+  assert.match((await p.say('不满意')).reply,/左圆是绿色。把左圆改成红色/);
+  const adjustment=await p.say('别改颜色，靠近点');
+  assert.doesNotMatch(adjustment.reply,/红色/);
+  const pause=await p.say('只解释一下效果，先别动手');
+  assert.match(pause.reply,/会变窄/);
+  assert.doesNotMatch(pause.reply,/要按这个方向改吗/);
+  assert.deepEqual(calls.map(call=>call.images.length),[1,0,0]);
+  for(const call of calls.slice(1))assert.match(call.message,/当前作品上次实见.*左圆是绿色/);
+  assert.equal(p.starts.length,0);
+});
+test('a wrong model verdict does not permit editing after a request to pause',async()=>{
+  let calls=0;
+  const p=await probe({task:coin,chatHandler:async()=>++calls===1?reviewAnswer:{ok:true,data:{reply:'{"answer":"agree"}'}}});
+  p.root.__NovaFlowArtGenerate.state.results=[{id:'coin',imageUrl:artUrl}];
+  await p.say('不满意');
+  const paused=await p.say('我只是想了解效果，先别动手');
+  assert.match(paused.reply,/先不执行/);
+  assert.equal(p.starts.length,0);
+});
+test('an explicit cancellation takes no extra call and a confirmed edit keeps observed facts out of the instructions',async()=>{
+  for(const cancel of [true,false]){
+    const replies=[{answer:'change',observed:'左圆是绿色。',plan:'把左圆改成红色。'},
+      {answer:'change',plan:'保持当前颜色，只缩小间距。'}];
+    const p=await probe({task:coin,chatHandler:async()=>({ok:true,data:{reply:JSON.stringify(replies.shift())}})});
+    p.root.__NovaFlowArtGenerate.state.results=[{id:'coin',imageUrl:artUrl}];
+    await p.say('不满意');
+    if(cancel){
+      assert.match((await p.say('先不改了')).reply,/保留现在这版/);
+      assert.equal(replies.length,1);
+      assert.equal(p.starts.length,0);
+    }else{
+      await p.say('别改颜色，只缩小间距');
+      const made=await p.say('可以');
+      assert.equal(p.starts.length,1);
+      assert.match(made.sent,/成品预览观察.*左圆是绿色[\s\S]*用户已同意的修改意见.*只缩小间距/);
+      assert.doesNotMatch(made.sent,/把左圆改成红色|base64/);
+    }
+  }
+});
 test('a short complaint uses a single visual review, never starts work, and a refusal cannot become approval',async()=>{
   const calls=[];
   const p=await probe({task:coin,reading:{},chatHandler:async payload=>{

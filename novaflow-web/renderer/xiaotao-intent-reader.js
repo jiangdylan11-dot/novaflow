@@ -40,7 +40,7 @@
   // asked: 小桃 already asked one question about this request ({original, question}); `message` is the person's answer.
   // facts: what 小桃 knows that the page does not show (the person's saved preferences, what has been charged), for a
   // turn that is answered in words: the reading then answers it itself and no second request is made.
-  function buildQuestion({message, history = [], page = null, last = null, pictureCount = 0, asked = null, facts = ''} = {}) {
+  function buildQuestion({message, history = [], page = null, last = null, pictureCount = 0, asked = null, facts = '', canReview = false} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     return [
       '你是 Foart 里的助手桃子。下面是用户刚说的一句话，以及你作为同事坐在他屏幕前能看到的一切。请像人一样理解他真正要什么，然后只输出一个 JSON，不要解释。',
@@ -54,6 +54,7 @@
         : '【用户这一句】' + clip(message, 1200),
       '',
       '理解时注意：',
+      ...(canReview ? ['- 桃子能读取上一件成品。用户希望你看实际作品、核实与要求的偏差或诊断效果时，优先返回 {"kind":"review","sure":true}，系统会取回预览。不要让他再上传。纯讨论、进度、费用、提示词、新任务和用户不允许看图时都不能用 review。'] : []),
       '- 用户描述画面、提修改、说“再做一个/重做/开始吧”，要的是成品（make），不是只改提示词；只有他明说“提示词”或“先不要生成”才是 prompt。',
       '- 话里出现的“粒子、特效、模板、压缩”等词，如果是在描述画面内容，就只是内容，不是要去用那个工具；明确要用工具或去别的版块才是 operate。',
       '- 软件里有这些现成的工具和版块，用户要用它们就是 operate，不是生成：一键拆图（把图拆成图层）、抠图、高清放大、扩图、压缩、格式转换、图集、粒子编辑、骨骼动画编辑、音视频剪辑、导出、打开或切换版块、UI 换主题（“切换成某某主题”）。',
@@ -74,7 +75,7 @@
       // The decision comes first: with sure/ask last, a brain had already written a mode and then called itself sure
       // (live: DeepSeek asked about "换一下" in one run and guessed in the next).
       'JSON 字段（按这个顺序写：先定 sure，再写理解）：',
-      '{"sure":true|false,"ask":"sure 为 false 时要问用户的那一句话，否则留空","kind":"make|prompt|operate|talk","surface":"video|image|audio|other","mode":"text_video|image_video|first_last|multi_reference|txt2img|img2img|music|sfx|",',
+      '{"sure":true|false,"ask":"sure 为 false 时要问用户的那一句话，否则留空","kind":"make|prompt|operate|talk'+(canReview?'|review':'')+'","surface":"video|image|audio|other","mode":"text_video|image_video|first_last|multi_reference|txt2img|img2img|music|sfx|",',
       '"first":"new1|new2|new3|keep|none","last":"new1|new2|new3|keep|first|none","loop":true|false,"seconds":数字或null,"width":数字或null,"height":数字或null,',
       (pictureCount ? '"pictures":["图1里实际有什么（不超过三十字）", …],' : '') + '"brief":"不超过三十字，只写成品画面和动作；不是 make 就留空",',
       '"reply":"只有 kind 是 talk 时才写：你作为桃子直接回答用户这句话（中文，简洁，像同事说话，只说 Foart 和他的制作；不知道的数字不要编）；其他情况留空"}',
@@ -83,7 +84,7 @@
 
   // Reads the brain's answer. Anything outside what the app can carry out makes the whole reading void (null):
   // a half-understood turn is handed to the rules, never guessed.
-  function parseReading(text, {pictureCount = 0} = {}) {
+  function parseReading(text, {pictureCount = 0, canReview = false} = {}) {
     // The first complete {...} in the answer: a brain may add a sentence, a fence or a second object after it.
     const raw = String(text || ''), start = raw.indexOf('{');
     if (start < 0) return null;
@@ -95,6 +96,7 @@
     }
     if (end < 0) return null;
     let data; try {data = JSON.parse(raw.slice(start, end + 1));} catch {return null;}
+    if (canReview && !pictureCount && data?.kind==='review' && data.sure===true) return {kind:'review'};
     if (!data || typeof data !== 'object' || !KINDS.includes(data.kind)) return null;
     // Not sure, and it said what it needs to know: 小桃 asks that one question before doing anything.
     if (data.sure === false && data.kind !== 'talk' && clip(data.ask, 160).length > 3) return {kind: 'ask', ask: clip(data.ask, 160)};
@@ -158,18 +160,31 @@
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
     const medium = last?.surface || page?.surface;
+    // Editing a pending proposal is a conversation about an unchanged result.
+    // Repeating the old brief, transcript and proposal as equal evidence makes the
+    // model describe the requested version as if it had already been produced.
+    if(previous&&!hasPreview&&previous.target?.observed)return [
+      '你是 Foart 里的助手桃子。处理一件'+(medium==='video'?'视频':'图片')+'的修改意见。只输出一个 JSON。',
+      '【用户之前的修改要求】'+clip(previous.feedback,400),
+      previous.question?'【桃子上次追问，尚无待执行方案】'+clip(previous.question,160):
+        '【桃子上一条修改意见，正在等用户确认】'+clip(previous.plan,400),
+      ...(kept.length?['【保留项】'+JSON.stringify(kept)]:[]),
+      '【当前作品上次实见，之后未执行任何修改】'+clip(previous.target.observed,220),
+      '【用户的回复】'+clip(message,600),
+      '以最新回复为准。旧建议未执行。用户否定的改法完全作废。只描述这次要动的部分，保留项按属性说“保持现状”，不要重述它的具体取值。用位置、类别称呼对象。',
+      '修改意见写 {"answer":"change","plan":"一句话说清完整的新改法"}。仅讨论或叫停写 {"answer":"discuss","reply":"直接回答，不执行"}。只有保留要求写 {"answer":"keep"}。信息不足写 {"answer":"ask","question":"具体问题"}。无关话题写 {"answer":"other"}。',
+      ...(previous.plan?['只有明确同意原方案、没有任何新增要求才写 {"answer":"agree"}。']:[]),
+    ].join('\n');
     const plan = [
-      '一段给用户确认的修改意见，用自然简洁的中文。要求明确就说具体改动。感受模糊时，结合用途和作品细节，指出最影响观感的一处及原因，再说怎么改、保留什么。不要堆砌术语或套用固定结尾。',
-      medium === 'image'
-        ? '看静态画面的主体、层次、形状、材质和光色，选择与反馈相关的细节。图标要考虑缩小后是否易读。不要凭空设计动作、镜头或添加无关元素。'
-        : '根据反馈选择动作、节奏、表情或镜头等真正相关的因素。动作问题说清起势、主动作或跟随关系，用户要求去掉的效果也要避免再由动作引入。',
-      '用户明确不改的内容必须保留。区分已经执行的结果和还没确认的建议。只写可落实的修改，不声称已完成，不重复确认问题。'
+      '以用户原话、明确要保留的内容和最新反馈为准，先核对可见事实。不要预设一定有错。',
+      '有可见偏差、妨碍用途的具体问题或用户明确要改时，answer=change。plan 是给用户确认、同意后可直接执行的一句中文，只写怎么改和保留什么。先调整已有元素，无依据不要新增元素或文字。不要复述任务、报文件名或说“最小改动”。',
+      '若要求都满足且反馈没指明哪里不好，必须 answer=ask。question 先简短说核对无误的部分，接着只问一个区分方向的问题。不要臆测位置、比例或缺失元素。证据不足也用 ask。',
+      medium==='image'?'判断层次、形状、材质和光色是否服务用途，图标注意缩小后是否易读。':'关注与要求有关的姿态、动作和节奏，不能把用户要求去掉的效果重新带入。',
     ].join('');
-
     return [
       '你是 Foart 里的助手桃子，正在帮用户做' + ({video: '视频', image: '图片'}[medium] || '作品') + '。只输出一个 JSON，不要解释。',
       '',
-      '【页面】' + describePage(page),
+      ...(!last?.request && page ? ['【页面】' + describePage(page)] : []),
       '【上一个任务】' + describeLast(last),
       !hasPreview ? '本轮没有成品预览，只依据用户描述和记录分析。' : medium==='video'
         ? '附图从左到右是上次成片在时长 10%、50%、90% 处的三个画面，比较主体、姿态和构图变化。只看到了三个静帧，未看到中间过程。只描述这三帧可见的变化，不得断言原视频用的是直接切换、渐变或其他转场，也不能声称核实了流畅度、声音或循环接缝。未要求改变的未知项直接省略。'
@@ -177,22 +192,19 @@
         : '附图是上次成图缩略图，结合可见细节对照用户反馈。没有修改前的图，不能声称比较过两个版本。',
       ...(targetName ? ['【本次反馈对象】' + clip(targetName, 100)] : []),
       ...(executed ? ['【本次实际生成描述节选，仅作记录，不能证明画面效果】' + clip(executed, 500)] : []),
-      '结合用途判断最影响成品的一处问题，把可见事实和审美推测分开。反馈很短时先给出有依据的判断，不要让用户重新描述整件作品。若上次改法没解决问题，说明为什么，改变具体做法，不要只加重同一个形容词。用户否定的是待确认建议时，不能把建议当作已执行的改动，也不能当作同意。',
       ...(kept.length ? ['【已确认保留的要求，最新反馈优先】' + JSON.stringify(kept)] : []),
       ...(revisions.length ? ['【近期修改】' + JSON.stringify(revisions)] : []),
-      '先对照原始要求、近期修改、实际回执和最新反馈，找出偏差，保留已认可部分。没有看到成品时不可声称看过，推测要说明依据。相同问题反复未解决时换一种具体做法，可建议用户自行换模型，不能代用户切换。',
+      '结合原始要求、近期修改、实际回执和最新反馈。未确认的建议没执行过。反复未解决要换做法，可建议用户换模型，不能代为切换。',
       talk ? '【之前的对话】\n' + talk : '【之前的对话】无',
+      ...(hasPreview ? ['change 时先写 observed，只描述当前作品可见事实，不写期望或建议。plan 不重复 observed。'] : []),
       ...(previous ? ['【用户之前的修改要求】' + clip(previous.feedback, 400), previous.question ? '【桃子上次追问，尚无待执行方案】' + clip(previous.question, 160) : '【桃子上一条修改意见，正在等用户确认】' + clip(previous.plan, 400), '【用户的回复】' + clip(message, 600)]
         : wantPlan ? ['【用户对刚做好的成品说】' + clip(message, 600)] : []),
       '',
-      '用户只要求保留当前成品的某些特征、没有要求改动或同意执行时，answer 写 keep，plan 写一句确认保留内容的话，next 留空。不要把只要求保留当成重新生成授权。',
-      ...(previous ? [previous.question ? '用户在补充反馈，结合追问和答复给出具体改法，answer 写 change。没有待执行方案，不可写 agree。说的是另一件事，写 other。' : 'answer：判断用户的回复。只是表示同意、没有提出任何新的修改（不论用什么说法），写 agree；在意见上加了、减了或改了什么，写 change，并在 plan 里把他的话合进上一条意见，重写一版完整的；说的是和这次修改无关的另一件事，写 other。',
-        'plan：answer 是 change 时写，' + plan + '其他情况留空。']
-        : wantPlan ? ['有实际修改时 answer 写 change，plan 针对用户这句话写' + plan] : []),
-      'next：三条用户看完' + (wantPlan ? '按这个意见改出来的' : '这个') + '成品后可能想接着提的修改，每条不超过十二个字，贴合当前作品，不得与用户明确要求保留的内容冲突，像用户自己会说的话。',
-      '',
-      '只有缺少决定方向的关键信息、现有证据不足以提出可行新方案时，answer 写 ask，question 只问一个能区分方向的具体问题，plan 和 next 留空。其余情况省略 question。',
-      '{' + (previous ? '"answer":"agree|change|other|keep|ask",' : wantPlan ? '"answer":"change|keep|ask",' : '') + (wantPlan || previous ? '"plan":"…",' : '') + '"next":["…","…","…"]}',
+      '用户只要求保留写 keep。用户只想了解效果、明确暂停或不想执行时写 discuss，在 reply 里直接回答或确认暂停。',
+      ...(previous ? [previous.question ? '根据追问和回答补全改法。尚无待执行方案，禁止 agree。' : '仅明确同意原方案且没有任何新意见时写 agree。否定或补充要求时写 change，整合成完整新方案。', '无关的新话题写 other。'] : []),
+      plan,
+      '只输出对应的字段，省略空字段。change 可附 next 数组，给出用户可能追加的要求，每条最多12字，不重复方案或声称已改好。',
+      '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+(hasPreview?'"observed":"仅change，当前事实",':'')+'"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
     ].join('\n');
   }
   function parseChange(text) {
@@ -200,7 +212,9 @@
     if (start < 0 || end <= start) return null;
     let data; try {data = JSON.parse(raw.slice(start, end + 1));} catch {return null;}
     if (!data || typeof data !== 'object') return null;
-    return {answer: ['agree', 'change', 'other', 'keep', 'ask'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
+    return {answer: ['agree', 'change', 'other', 'keep', 'ask', 'discuss'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
+      ...(typeof data.observed==='string'?{observed:clip(data.observed,220)}:{}),
+      ...(data.answer==='discuss'&&typeof data.reply==='string'?{reply:clip(data.reply,400)}:{}),
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }

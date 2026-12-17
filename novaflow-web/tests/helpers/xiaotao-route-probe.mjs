@@ -46,7 +46,9 @@ export async function probe({page='drawing',prompt='',task=null,genType='text_vi
   const policy={version:'sha256:'+'a'.repeat(64),expiresAt:Date.now()+60000,defaultModel:model,config,models:[{id:model,available:true}]};
   const touched=[],starts=[],questions=[],resumes=[];
   const base={captureFoartBillingOwner:()=>({owner:'test-user',current:()=>true}),captureFoartSessionGuard:()=>()=>true,onlineBusinessAvailableSync:()=>true,
-    artAgentStop:async()=>({ok:true}),artAgentStatus:async()=>({ok:true}),companionPricing:async()=>({ok:true,policy}),foartOperationCancel:async()=>({ok:true}),
+    artAgentStop:async()=>({ok:true}),artAgentStatus:async()=>({ok:true}),companionPricing:async()=>({ok:true,policy}),
+    // A simulated tool run has no outstanding charge. Close its fake session instead of polling for another 95 s.
+    foartOperationCancel:async()=>({ok:true,billingConfirmed:true,data:{quota:{status:'settled',settled_credits:0}}}),
     artAgentChat:chatHandler|| (async payload=>reading&&/^你是 Foart 里的助手(?:小桃|桃子)/.test(payload.message)?(questions.push(payload.message),{ok:true,data:{reply:JSON.stringify(typeof reading==='function'?reading(payload.message):reading)}}):({ok:true,data:{reply:'好的。',history:[...payload.history,{role:'user',content:payload.message},{role:'assistant',content:'好的。'}]}})),
     foartOperationStart:async payload=>{starts.push(payload);const next=plans.shift();
       if(next?.busy)return {ok:false,providerSubmitted:false,errorCode:'operation-busy',error:'请求已发送或另一操作正在运行。'};
