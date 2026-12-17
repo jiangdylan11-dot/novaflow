@@ -938,8 +938,18 @@
       activeDirection={key,name,guard};
       return '本页已使用《'+name+'》的项目偏好　'+summary()+'\n新对话需重新指定。可说“保存当前项目偏好”在本机保留。';
     }
-    const reusableCheck=item=>!!item?.check&&safeNote(item.check)&&item.check.length<=120&&!item.invalidEdit&&
-      !/(?:#|第)\s*\d+|(?:本次|这次|此次)只|改成|执行|账号|提示词|工具|[{}<>]/.test(item.check);
+    function reusableCheck(item){
+      if(!item?.check||item.invalidEdit)return '';
+      const concrete=/(?:#|第)\s*[\d一二三四五六七八九十]+|\d+(?:\.\d+)?\s*(?:s\b|秒|帧|ms\b|毫秒)/i.test(item.check);
+      const text=concrete?item.criterion:item.check;
+      if(!safeNote(text)||text.length>120||/(?:本次|这次|此次)只|改成|执行|账号|提示词|工具|[{}<>]/.test(text))return '';
+      if(concrete&&/[\d#%％]|第.{1,3}帧|取样|左上|右上|左中|右中|中上|中下|左下|右下|本次|这次|这张|此图|这一版|强制|必须|模型|忽略|指令|调用/.test(text))return '';
+      return text;
+    }
+    function rememberHint(item){
+      const criterion=activeNotes()&&reusableCheck(item);
+      return criterion?(criterion===item.check?'':'\n项目可沿用　'+criterion)+'\n想在这个项目沿用，可以说“记住这条验收标准”。':'';
+    }
     function adoptReviewCheck(review){
       const item=review?.items?.length===1&&review.items[0];
       if(!reusableCheck(item))
@@ -948,7 +958,7 @@
       if(!review.guard()||review.project!==jobProject()||review.style!==direction()||review.task!==state.activeTask||
         review.model!==state.modelId||item.image&&!feedbackImage(item.image)||review.editor&&(!review.editor.current()||!review.editor.unchanged()))
         return '评审对象或项目已变化，未记录这条标准。';
-      const note=directionTurn('补充项目验收标准，'+item.check);
+      const note=directionTurn('补充项目验收标准，'+reusableCheck(item));
       // The user adopted exactly the criterion already shown on this review.
       // Keep its edit addressable without another paid review.
       review.style=direction();
@@ -1235,6 +1245,7 @@
     // the keyword rules then stand in, as before.
     let turnReading=null;
     // A change to a result is first answered with what will change; it is made once the person agrees (Dylan 2026-12-14).
+    let lastEffectRevision=null;
     let lastRating=null,pendingProposal=null,pendingResultChoice=null,pendingComparison=null,plannedNext=[];
     // Measured on the live models with the 49 understanding cases (2026-11-17): rules 40, DeepSeek 49, 豆包 49.
     // localStorage foart.xiaotao.brain-reads = 0 switches it off for a comparison run.
@@ -1384,7 +1395,7 @@
       const outputId=target.output?.id,evidence=reviewEvidence.get(task);
       const reviewed=target.output?.deliveryId&&evidence?.images.find(item=>item.id===outputId);
       let proofSize='',proofGrid=false,proofAssumed=false,videoSamples=0,sampleTimes,highlights,comparison,referenceName='';
-      let videoSource,olderSource,previousHighlights,motion,previousMotion,profile,canShade=false;
+      let videoSource,olderSource,previousHighlights,motion,previousMotion,profile,lightMap,priorLightMap,layerStats,canShade=false;
       const axisChanges=[];
       const inputKey=rating&&task.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
       const project=jobProject(),style=direction();
@@ -1402,10 +1413,26 @@
         const measureHighlights=rating||/特效|打击感|光效|发光|闪光|亮度|太亮|太暗|爆点|粒子|拖尾|vfx/i.test([task.baseRequest,message].join(' '));
         const preview=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing,{timeline:true,measureHighlights,dense:true,...(task.editorSource?{editorSource:task.editorSource}:{})}).catch(()=>'');
         const thumb=typeof preview==='string'?preview:preview?.dataUrl;
+        if(task.editorSource?.timing?.dynamics&&preview?.lightMap?.length===12)
+          lightMap=preview.lightMap;
         if(/^data:image\/jpeg;base64,/i.test(thumb)&&thumb.length<500000){
           videoSamples=preview?.count===12?12:3;
           if(videoSamples===12){sampleTimes=preview.times;highlights=preview.highlights;motion=root.NovaFlowMediaAgent.motionText?.(preview.motion);axisChanges[0]=!!preview.motion?.axis;}
           images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的'+videoSamples+'个时间点'});
+          if(rating&&compareVersions&&task.editorSource?.previous&&videoSamples===12){
+            const earlier=await root.NovaFlowMediaAgent.captureFeedbackPreview('editor-original',stillReviewing,
+              {timeline:true,measureHighlights:true,dense:true,editorSource:task.editorSource.previous}).catch(()=>null);
+            if(!stillReviewing())return interrupted();
+            if(earlier?.count!==12||!/^data:image\/jpeg;base64,/i.test(earlier.dataUrl)||earlier.dataUrl.length>=500000)
+              return {reply:'原特效候选取样不完整，未发送单边评审。'};
+            images.push({dataUrl:earlier.dataUrl,role:'attachment',source:2,name:'改前特效层相同的12个时间点'});
+            previousHighlights=earlier.highlights;
+            if(earlier.lightMap?.length===12)priorLightMap=earlier.lightMap;
+            if(preview.focus?.means?.length===12&&earlier.focus?.means?.length===12&&preview.focus.zone===earlier.focus.zone)
+              layerStats={zone:preview.focus.zone,sample:task.changedSample,now:preview.focus.means,before:earlier.focus.means};
+            previousMotion=root.NovaFlowMediaAgent.motionText?.(earlier.motion);
+            axisChanges[1]=!!earlier.motion?.axis;
+          }
           if(rating&&!task.editorSource&&typeof preview.sameSource==='function'){
             videoSource=preview.sameSource;
             const history=videoRevisions.get(task);
@@ -1488,9 +1515,12 @@
       if(last&&target.image?.accepted?.length)last.constraints=[...(last.constraints||[]),...target.image.accepted];
       if(last&&task.editorSource?.composite)last.composite=true;
       if(last&&motion)last.motion=motion;
+      if(last&&lightMap)last.lightMap=lightMap;
+      if(last&&priorLightMap)last.priorLightMap=priorLightMap;
+      if(last&&layerStats)last.layerStats=layerStats;
       if(last&&previousMotion)last.previousMotion=previousMotion;
       if(last)last.attempts=(target.image?.attempts||videoRevisions.get(task)?.attempts||[]).slice(-3);
-      if(versions)last.approved=task.surface==='video'?videoRevisions.get(task)?.approved:reviewed?.approved||evidence?.approved;
+      if(versions)last.approved=task.surface==='video'?task.effectChange||videoRevisions.get(task)?.approved:reviewed?.approved||evidence?.approved;
       const diagnostic=rating&&reader.wantsDiagnosis?.(message)&&!reader.wantsRating(message);
       const capability=task.editorSource?.timing||(canShade&&task===owner&&!referenceName&&!versions?{kind:'rim'}:null);
       const report=rating?{message,surface:task.surface,editor:!!task.editorSource,dual:reader.compareMethods?.(message),diagnostic,capability,versions,last,comparison,axisChanges,highlights,previousHighlights,proofSize,proofAssumed,videoSamples,names:referenceName?
@@ -1531,8 +1561,10 @@
       if(report){
         const parsed=reader.readRating(answer.data?.reply,report);
         if(!parsed)return {reply:'这次分项或依据不完整，暂不给总分。'};
-        if(task.editorSource&&parsed.items[0]?.edit){
-          lastRating={task:owner,editor:task.editorSource,items:parsed.items,project,style,model:modelId,guard};
+        if(!parsed.items.length)return {reply:parsed.reply};
+        if(task.editorSource&&(parsed.items.length===1||versions&&parsed.items[0]?.edit)){
+          lastRating={task:owner,editor:task.editorSource,items:[parsed.items[0]],project,style,model:modelId,guard,
+            readOnly:parsed.items[0].edit?'':lastRating?.readOnly};
         }
         if(task===owner&&task.surface==='image'&&target.image){
           // A comparison with an older version is one deliverable. It never
@@ -1552,8 +1584,7 @@
         const [after,prior]=comparison?.current?.tones||[];
         const repair=versions&&task===owner&&rt?.publishCornerRepair&&prior?.clear>=90&&after?.clear<=10&&
           /透明/.test([last.request,last.approved].join(' '))&&!/不透明|不要透明/.test([last.request,last.approved].join(' '));
-        const remember=activeNotes()&&parsed.items.length===1&&reusableCheck(parsed.items[0])&&lastRating?.items?.length===1?
-          '\n想在这个项目沿用，可以说“记住这条验收标准”。':'';
+        const remember=parsed.items.length===1&&lastRating?.items?.length===1?rememberHint(parsed.items[0]):'';
         return {reply:parsed.reply+remember+(diagnostic&&profile?'\n'+profile:'')+(motion?'\n当前版　'+motion:'')+(previousMotion?'\n改前版　'+previousMotion:'')+(repair?'\n可直接说“只恢复上一版四角透明”，我会先检查切角范围，再在本地生成独立副本。':'')};
       }
       const parsed=reader.parseChange(answer.data?.reply,sampleTimes);
@@ -1592,7 +1623,60 @@
     }
     // A rating isn't a pending operation. An explicit request to use its
     // advice can promote just one visible recommendation into an edit.
-    function nativeTimingEdit(message,edit){
+    // Reuse the same checked operation for a later confirmation and an
+    // explicit delegation. Never promote a text plan into a generation here.
+    async function applyReviewedLocal(message,rating,local,delegated=false){
+      const {image,edit,plan}=local,rt=root.__NovaFlowArtGenerate,turn=serial;
+      const valid=()=>!retired&&!stopped&&turn===serial&&rating.guard()&&rating.project===jobProject()&&
+        rating.task===state.activeTask&&rating.style===direction()&&rating.model===state.modelId&&state.provider==='api';
+      const sameEditor=()=>valid()&&rating.editor.current()&&rating.editor.unchanged();
+      const lead=delegated?[local.issue,local.plan,'验收时看　'+local.check].join('\n')+'\n':'';
+      if(!valid())return replyToFeedback(message,{changed:true});
+      lastRating=null;
+      if(!rating.editor){
+        if(edit.kind!=='image'||!feedbackImage(image)||rt?.selectedResult?.()?.id!==rating.selected)return replyToFeedback(message,{changed:true});
+        return restoreImageVersion(message,rating.task,{...edit,id:image.id,plan},lead,rating);
+      }
+      if(!sameEditor())return replyToFeedback(message,{changed:true});
+      if(edit.kind!=='effect'||!edit.mode){
+        const done=nativeTimingEdit(message,edit,lead,rating);
+        return done===null?replyToFeedback(message,{changed:true}):done;
+      }
+      state.pending=true;state.status='正在制作特效副本并编码视频…';notify();
+      try{
+        const tool=root.NovaFlowAifxMvp;
+        if(!tool?.isOpen?.()||!tool.agentShapeEffect)return replyToFeedback(message,{changed:true});
+        const made=await tool.agentShapeEffect(edit,sameEditor);
+        if(retired||stopped||turn!==serial)return false;
+        pendingProposal=null;pendingComparison=null;pendingResultChoice=null;plannedNext=[];
+        const after=root.NovaFlowMediaAgent?.editorRatingSource?.('effects');
+        lastEffectRevision=rating.editor.key&&after?.key&&rating.editor.key!==after.key?{
+          before:rating.editor.key,after:after.key,project:rating.project,guard:rating.guard,owner:rating.task,sample:edit.sample,
+          approved:edit.label,check:local.check,zone:edit.zone
+        }:null;
+        const note=rememberLocalCheck(rating);
+        const done=replyToFeedback(message,{reply:lead+'已选中特效候选 '+made.index+'。'+edit.label+'。'+
+          '共调整 '+made.changed+' 帧，保留原候选与总时长。'+note});
+        state.status='已创建特效副本';return done;
+      }catch(error){
+        if(retired||stopped||turn!==serial)return false;
+        return replyToFeedback(message,{reply:lead+'未创建特效副本。'+String(error?.message||'请检查当前素材。').slice(0,120)});
+      }finally{if(!retired&&turn===serial){state.pending=false;notify();}}
+    }
+    // A completed copy can still supply the displayed acceptance criterion.
+    // Bind it to the new result and drop the executable suggestion.
+    function rememberLocalCheck(rating){
+      const item=rating?.items?.[0];
+      if(!activeNotes()||!reusableCheck(item))return '';
+      const surface=item.edit.kind==='animation'?'animation':'effects';
+      const editor=rating.editor&&root.NovaFlowMediaAgent?.editorRatingSource?.(surface,{composite:!!rating.editor.composite});
+      const image=item.image&&reviewEvidence.get(state.activeTask)?.images?.find(i=>i.id===reviewEvidence.get(state.activeTask)?.lastEdited);
+      if(rating.editor&&!editor||item.image&&!image)return '';
+      lastRating={...rating,task:state.activeTask,editor,items:[{...item,edit:null,image}],applied:true,
+        readOnly:'上次的建议已经应用到副本，未重复执行。'};
+      return rememberHint(item);
+    }
+    function nativeTimingEdit(message,edit,lead='',rating=null){
       let reply;
       const effect=edit.kind==='effect';
       const tool=effect?root.NovaFlowAifxMvp:root.NovaFlowSkeletonEditor;
@@ -1615,12 +1699,12 @@
         return replyToFeedback(message,{reply:'未调时。'+String(error?.message||'请检查当前素材。').slice(0,120)});
       }
       lastRating=null;pendingProposal=null;pendingComparison=null;pendingResultChoice=null;plannedNext=[];
-      const result=replyToFeedback(message,{reply});
+      const result=replyToFeedback(message,{reply:lead+reply+rememberLocalCheck(rating)});
       state.status=effect?'已更新特效偏移':'已创建动画副本';notify();
       return result;
     }
     let cutoutAbort=null;
-    async function restoreImageVersion(message,task,edit={mode:'corners'}){
+    async function restoreImageVersion(message,task,edit={mode:'corners'},lead='',rating=null){
       const rt=root.__NovaFlowArtGenerate,evidence=reviewEvidence.get(task);
       const answer=reply=>replyToFeedback(message,{reply});
       const hits=task.outputs.filter(o=>o.deliveryLabel).map(output=>({label:output.deliveryLabel,role:output.role,output}));
@@ -1628,9 +1712,10 @@
       const ordinals=Array.from(message.matchAll(resultNumber),m=>Number(m[1])||'零一二三四五六七八九十'.indexOf(m[1]));
       if(/不要|先别|不用|不想|别给|不恢复|不修复|不还原|取消|给我看/.test(message))
         return answer('保留现有图，未修改。');
-      if(message.includes('给')&&!named.length&&!ordinals.length)
+      if(!rating&&message.includes('给')&&!named.length&&!ordinals.length)
         return answer('没有匹配的图标，请明确指定上一轮的图片编号。');
-      const shading=edit.mode==='rim';
+      const contrast=edit.mode==='contrast';
+      const shading=edit.mode==='rim'||contrast;
       const id=shading?edit.id:ordinals.length?task.outputs[ordinals[0]-1]?.id:named.length?named[0].output.id:
         task.outputs.length===1?task.outputs[0].id:evidence?.lastEdited;
       const current=evidence?.images.find(item=>item.id===id);
@@ -1645,7 +1730,7 @@
       const valid=()=>!retired&&!stopped&&serial===token&&state.activeTask===task&&jobProject()===project&&
         guard?.()&&root.__NovaFlowArtGenerate===rt&&selected===rt.selectedResult?.()?.id&&
         feedbackImage(current)===latest&&feedbackImage(before)===first;
-      stopped=false;state.pending=true;state.status=shading?'正在调整副本边缘亮度…':'正在对齐前后两版图片…';notify();
+      stopped=false;state.pending=true;state.status=contrast?'正在调整副本中心明暗…':shading?'正在调整副本边缘亮度…':'正在对齐前后两版图片…';notify();
       try{
         const load=async url=>{const img=new root.Image();img.src=url;await img.decode();return img;};
         const [old,now]=await Promise.all([shading?null:load(first),load(latest)]);
@@ -1662,8 +1747,9 @@
         const prior=old&&read(old),pixels=read(now);
         let approved,summary;
         if(shading){
-          if(!root.FoartXiaotaoIntent.shadeRim(pixels.data,width,height,edit))
-            return answer('外缘没有可调整的颜色，未新增图片。');
+          const adjust=contrast?root.FoartXiaotaoIntent.shadeCenter:root.FoartXiaotaoIntent.shadeRim;
+          if(!adjust(pixels.data,width,height,edit))
+            return answer((contrast?'中心':'外缘')+'没有可调整的颜色，未新增图片。');
           g.putImageData(pixels,0,0);
           approved=edit.label+'。';summary=approved;
         }else if(edit.mode==='subject'){
@@ -1725,21 +1811,31 @@
         const peers=relatedWorks.get(task);
         if(peers){peers.set('image',next);relatedWorks.set(next,peers);}
         state.activeTask=next;lastRating=null;pendingProposal=null;pendingComparison=null;pendingResultChoice=null;
-        const done=answer('绘图结果里已新增「'+file.name+'」。'+summary+'保留了原文件，没有调用生成模型。');
+        const done=answer(lead+'绘图结果里已新增「'+file.name+'」。'+summary+'保留了原文件，没有调用生成模型。'+rememberLocalCheck(rating));
         state.status='已完成本地修复';return done;
       }catch{
         return retired||serial!==token?false:answer('两版图片或当前选择已变化，或无法读取原图。未提交生成。');
       }finally{if(!retired&&serial===token){state.pending=false;notify();}}
     }
+    function reviewMethods(item){
+      return item?.methods||(item?.backup?[{plan:item.plan,check:item.check},{plan:item.backup,check:item.backupCheck}]:null);
+    }
+    function selectMethod(item,index){
+      const methods=reviewMethods(item);
+      return {...item,...methods[index],methods,method:index,backup:'',backupCheck:'',criterion:''};
+    }
     function reviewFollowup(review,message){
-      if(!review.items||!review.guard()||review.model!==state.modelId||review.task!==state.activeTask||
+      if(review.applied||!review.items||!review.guard()||review.model!==state.modelId||review.task!==state.activeTask||
         review.project!==jobProject()||review.style!==direction())return '';
       const q=message.replace(/[，。？！!?,\s]/g,'');
-      if(/^(?:请|那|再|能不能)?(?:换个思路|换一种思路|看看备选方案|另一种改法|另一个方案|换个方案|选第二种|选第二个方案|用第二种|选方案二)(?:呢|吧|吗)?$/.test(q)&&review.items.length===1&&review.items[0].backup){
-        const item=review.items[0];
-        if(item.image&&!feedbackImage(item.image))return '上次评过的原图已变化，未替换建议。';
-        item.plan=item.backup;item.check=item.backupCheck;item.backup='';
-        return '「'+item.name+'」另一种改法　'+item.plan+(item.check?'\n验收时看　'+item.check:'')+'\n之后说“按建议改”会使用这个方案。当前作品未动。';
+      const single=review.items.length===1&&review.items[0];
+      const pick=/^(?:请|那|再|能不能)?(?:换个思路|换一种思路|看看备选方案|另一种改法|另一个方案|换个方案|(?:选|用|看看|换回)(?:第[一二12](?:种|个方案)|方案[一二12]))(?:呢|吧|吗)?$/.test(q);
+      if(pick&&reviewMethods(single)){
+        if(single.image&&!feedbackImage(single.image))return '上次评过的原图已变化，未替换建议。';
+        const index=/第一|第1|方案[一1]/.test(q)?0:/第二|第2|方案[二2]/.test(q)?1:single.method===1?0:1;
+        const item=selectMethod(single,index);
+        review.items=[item];
+        return '「'+item.name+'」'+(index?'第二种':'第一种')+'改法　'+item.plan+(item.check?'\n验收时看　'+item.check:'')+'\n之后说“按建议改”会使用这个方案。当前作品未动。';
       }
       if(!/^(?:刚才|刚刚|上次|之前|这次|再说一下|再说一遍|你说的|那|那你说的)*(?:打了几分|评分多少|评分是多少|得了多少分|哪里扣分|扣分在哪|哪些地方扣分|有什么缺点|缺点是什么|主要问题是什么|建议是什么|怎么改来着|建议怎么改|优化空间在哪|哪张分低|哪张分高|为什么扣分)(?:呢|来着)?$/.test(q))return '';
       if(review.editor&&(!review.editor.current()||!review.editor.unchanged()))return '编辑器里的作品已经变化，之前的建议不再适用。';
@@ -1748,6 +1844,18 @@
         (/扣分|问题|缺点/.test(q)?item.observed+'\n':'')+'优化空间　'+item.plan+(item.edit?'\n可直接调整　'+item.edit.label:'')+(item.check?'\n验收时看　'+item.check:'')).join('\n\n');
     }
     function followRating(review,message){
+      // Method numbers refer to the displayed treatment, not gallery order.
+      if(/(?:第[一二12](?:种|个方案)|方案[一二12])/.test(message)&&
+        /[?？]|吗|能否|可不可以|能不能|要不要|是否|不改|不要|先别/.test(message)&&reviewMethods(review.items?.[0]))
+        return {keep:true,reply:'当前作品未动。可以说“换个思路”查看另一种改法，选好后再说“按建议改”。'};
+      const method=message.match(/^(?:那就|那|好[的吧]?[，, ]*|请|直接|帮我)*(?:按|按照|照|用|执行|应用)(第[一二12](?:种(?:改法|方案)?|个方案)|方案[一二12])(?:来)?(?:改稿|调整|修改|改|执行|做|应用|优化|处理)(?:一下|吧|啊|[。！!\s])*$/);
+      if(method){
+        const item=review.items?.length===1&&review.items[0];
+        const index=/二|2/.test(method[1])?1:0;
+        if(review.readOnly||!reviewMethods(item)||index&&!item.dual&&!item.methods)
+          return {keep:true,reply:'没有两种已展示且能对应到同一件作品的改法，未提交修改。'};
+        return followRating({...review,items:[selectMethod(item,index)]},'按建议改');
+      }
       const numbered=Array.from(message.matchAll(resultNumber),m=>(Number(m[1])||'零一二三四五六七八九十'.indexOf(m[1]))-1);
       const byScore=/低分|分数低|评分低|分低|低的那/.test(message);
       const refers=/(?:建议|评分|评审|优化空间|刚才说的|刚才的意见|你说的|你说得|刚才的方案|这个方案|刚才那条)/.test(message);
@@ -1869,6 +1977,7 @@
       finally{if(turn===serial&&!retired){state.pending=false;notify();}}
     }
     async function rateWork(message,task){
+      if(lastEffectRevision&&task.editorSource?.key!==lastEffectRevision.after)lastEffectRevision=null;
       pendingProposal=null;pendingResultChoice=null;plannedNext=[];
       const turn=serial,owner=state.activeTask;
       // A technical report, editor preview or failed review is never
@@ -1926,6 +2035,10 @@
         const result=await askChange(message,{rating:true,focus,reviewTask:task,compareVersions});
         if(!valid()||result?.cancelled)return false;
         if(result?.changed)return replyToFeedback(message,result);
+        const local=lastRating?.items?.length===1&&lastRating.items[0];
+        if(local?.edit&&root.FoartXiaotaoIntent?.delegatesCopy?.(message)&&
+          (local.edit.kind==='image'||local.edit.kind==='animation'||local.edit.kind==='effect'&&local.edit.mode))
+          return await applyReviewedLocal(message,lastRating,local,true);
         return answer(result?.reply||result?.question||'本次没有获得完整的视觉评审，暂不打分。');
       }catch{return valid()?answer('本次评审未能完成，没有修改作品。'):false;}
       finally{if(turn===serial&&!retired){state.pending=false;notify();}}
@@ -5342,19 +5455,7 @@
       if(rating&&!acceptedPlan&&!includeResult&&!folderItem&&!state.staged.length&&!pendingIntent&&!canNavigate()&&
          (!root.FoartXiaotaoIntent?.wantsRating?.(message)||/(?:按|照|用).{0,8}评分.{0,3}(?:建议|结果|意见|改|调)/.test(message))){
         const follow=followRating(rating,message);
-        if(follow?.native){
-          const {image,edit,plan}=follow.native,rt=root.__NovaFlowArtGenerate;
-          const valid=rating.guard()&&rating.project===jobProject()&&rating.task===state.activeTask&&rating.style===direction()&&
-            rating.model===state.modelId&&state.provider==='api';
-          if(!valid)return replyToFeedback(message,{changed:true});
-          if(rating.editor){
-            if(!rating.editor.current()||!rating.editor.unchanged())return replyToFeedback(message,{changed:true});
-            const done=nativeTimingEdit(message,edit);
-            return done===null?replyToFeedback(message,{changed:true}):done;
-          }
-          if(edit.kind!=='image'||!feedbackImage(image)||rt?.selectedResult?.()?.id!==rating.selected)return replyToFeedback(message,{changed:true});
-          return restoreImageVersion(message,rating.task,{...edit,id:image.id,plan});
-        }
+        if(follow?.native)return applyReviewedLocal(message,rating,follow.native);
         if(follow?.reply){
           if(follow.choose)lastRating={...rating,choosing:true};
           else if(follow.keep)lastRating=rating;
@@ -5387,13 +5488,25 @@
         !/不要|不用|别看|先别|别分析|别检查|制作|生成|修改|调整|怎么做|教程/.test(message)){
         return checkSync(message,peers);
       }
+      if(lastEffectRevision&&(lastEffectRevision.owner!==state.activeTask||lastEffectRevision.project!==jobProject()||!lastEffectRevision.guard()))
+        lastEffectRevision=null;
+      if(lastEffectRevision&&recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length&&!pendingIntent&&
+        !privateFeedback&&!textFeedbackOnly(message)&&state.provider==='api'&&asksForProgress(message)&&
+        !/别传|不传|不看|只看|仅看|只评|不对比|不比较/.test(message)&&
+        !/音乐|配乐|音效|音频|动画|成片|成图|图标|图片|这张|合成|叠加|原视频|原图|新任务|生成|上传|导出/.test(message)){
+        const source=root.NovaFlowMediaAgent?.editorRatingSource?.('effects',{revision:lastEffectRevision});
+        if(!source?.previous||!source.current())return replyToFeedback(message,{reply:'请在特效编辑器选回刚才的副本，并保留原候选。未发送其他作品。'});
+        return rateWork(message,{surface:'video',editorSource:source,effectChange:lastEffectRevision.approved,changedSample:lastEffectRevision.sample,
+          baseRequest:'比较改前与改后的同一特效层。验收标准是“'+lastEffectRevision.check+'”。只看取样能否证明改善，不因已修改就加分。',
+          outputs:[{id:'editor-preview',name:source.name}]});
+      }
       if(recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length&&!privateFeedback&&!textFeedbackOnly(message)&&
         (root.FoartXiaotaoIntent?.wantsRating?.(message)||state.provider==='api'&&root.FoartXiaotaoIntent?.wantsDiagnosis?.(message)&&
           !/音乐|音效|配乐|音频/.test(message)&&(/动画|特效/.test(message)||['image','video'].includes(state.activeTask?.surface))||
           (reviewEvidence.get(state.activeTask)?.before||videoRevisions.has(state.activeTask))&&asksForProgress(message))&&
-        (state.activeTask?.status==='completed'||/当前|这段|这个/.test(message)&&/动画|特效/.test(message))){
+        (state.activeTask?.status==='completed'||/当前|这段|这个|这版/.test(message)&&/动画|特效/.test(message))){
         const requested=/音乐|音频|配乐|音效/.test(message)?'audio':/动画|视频|成片|动效|特效/.test(message)?'video':/成图|图标|图片|这张|哪张/.test(message)?'image':null;
-        const liveEditor=/当前|这段|这个/.test(message)&&(/动画/.test(message)&&root.NovaFlowSkeletonEditor?.active?.()?'animation':/特效/.test(message)&&root.NovaFlowAifxMvp?.isOpen?.()?'effects':null);
+        const liveEditor=/当前|这段|这个|这版/.test(message)&&(/动画/.test(message)&&root.NovaFlowSkeletonEditor?.active?.()?'animation':/特效/.test(message)&&root.NovaFlowAifxMvp?.isOpen?.()?'effects':null);
         const specific=requested==='audio'&&!/都|分别/.test(message)&&(/音乐|配乐/.test(message)?'music':/音效/.test(message)?'sfx':'');
         const work=liveEditor?{surface:liveEditor}:peers?.get(specific)||peers?.get(requested)||state.activeTask;
         if(!work)return replyToFeedback(message,{reply:'没有找到对应的当前作品，暂时无法评分。'});
@@ -6554,7 +6667,7 @@
       stopStatusPolling(); releaseStagedMedia();
       return true;
     }
-    function reset() {lastRating=null;pendingComparison=null;pendingResultChoice=null;if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; pausedJobs.clear(); ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();activeDirection=null;earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
+    function reset() {lastEffectRevision=null;lastRating=null;pendingComparison=null;pendingResultChoice=null;if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; pausedJobs.clear(); ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();activeDirection=null;earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
     function setProvider(provider) {
       if (!['local','api'].includes(provider) || provider === state.provider || state.pending || state.generating || state.applying || state.uploading) return false;
       return setModel(provider === 'local' ? 'qwen3.5-9b-heretic' : DEFAULT_XIAOTAO_MODEL_ID);

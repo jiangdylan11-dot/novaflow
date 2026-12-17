@@ -463,3 +463,60 @@ test('guided critique applies the same user holds to the first proposal, alterna
   assert.equal(read().items[0].edit,null);
   assert.equal(read().items[0].canEdit,false);
 });
+
+test('effect dynamics requires matching regional evidence, direction, permissions and frame bounds',()=>{
+  const report={editor:true,surface:'video',diagnostic:true,videoSamples:12,names:['月牙'],last:{surface:'video'},message:'这个特效你自己想办法优化',
+    capability:{kind:'effect',frames:39,dynamics:true,fps:24}};
+  const pulse={tool:'pulse',sample:4,zone:'中下',radius:2,percent:30};
+  const read=(edit=pulse,next='增强中下区域亮度，在#4形成集中明暗重音。',more={})=>reader.readRating(JSON.stringify({
+    works:[{canEdit:true,edit,next,diagnosis:'起手过亮，爆发缺乏重音。',check:'月牙轮廓完整。',ratings:[4,3,3,4].map(n=>[n,'取样有可见差异'])}]
+  }),{...report,...more}).items[0].edit;
+  assert.equal(read().zone,8);
+  const accent={...pulse,tool:'accent',radius:3};
+  const contrast='中下区域在峰前先压暗再提亮，强化爆发。';
+  assert.equal(read(accent,contrast).frame,10);
+  assert.equal(read(accent,'中下区域先提亮再压暗。'),null);
+  assert.equal(read(accent,contrast,{message:'保留原有起手'}),null);
+  assert.equal(read({...accent,sample:2},contrast),null);
+  assert.equal(read({...accent,sample:12},contrast),null);
+  assert.equal(read({...accent,percent:41},contrast),null);
+  for(const bad of [{percent:100},{sample:0},{radius:0},{zone:6},{zone:'右中'},{zone:null},{tool:'shift',frames:1},{percent:-30}]){
+    assert.equal(read({...pulse,...bad}),null,JSON.stringify(bad));
+  }
+  for(const next of ['增强中下区域亮度，在#6形成峰值','增强中下区域亮度20%','压暗中下区域亮度','增强中下区域亮度，同时加宽弧线']){
+    assert.equal(read(pulse,next),null,next);
+  }
+  for(const message of ['原有亮度不变','保持原色','收尾不要动'])assert.equal(read(pulse,undefined,{message}),null);
+  const combined={capability:{...report.capability,composite:true,offset:2}};
+  assert.equal(read(pulse,undefined,combined),null);
+  const tail={tool:'tail',sample:7,percent:60};
+  const fade='收尾段逐渐压暗，保留消散节奏。';
+  assert.equal(read(tail,fade,combined).frame,19);
+  assert.equal(read({...tail,sample:1},fade,combined),null);
+  assert.equal(read({...tail,sample:12},fade),null);
+  assert.equal(read(tail,fade,{message:'保留原本的拖尾'}),null);
+});
+
+test('local copy delegation stays distinct from diagnostics, price, examples and uncertain approval',()=>{
+  for(const ask of ['这张图你自己想办法优化','当前特效你看着改一下吧','这版动画你自己决定怎么调整']){
+    assert.ok(reader.delegatesCopy(ask),ask);
+    assert.ok(reader.wantsDiagnosis(ask),ask);
+  }
+  for(const ask of ['当前特效怎么没力度','这张图你自己想办法优化可以吗？','这段视频你看着改一下，先给我方案','这个特效你来优化，先别动','假设这张图你自己想办法改','这张图你自己想办法改，需要多少费用？','这张图先看看，这个动画先打分','这段配乐你自己优化']){
+    assert.equal(reader.delegatesCopy(ask),false,ask);
+  }
+});
+
+test('effect dynamics rejects scores that contradict measured peak comparisons',()=>{
+  const stats={zone:8,sample:4,now:[50,74,70,112,96,88,57,33,17,9,3,1],before:[50,74,99.2,106.1,96,88,57,33,17,9,3,1]};
+  const report={surface:'video',editor:true,versions:true,names:['当前版','改前版'],last:{surface:'video',layerStats:stats}};
+  const work=diagnosis=>({diagnosis,canEdit:false,next:'保留原片。',ratings:[3,3,4,4].map(n=>[n,'轮廓清楚'])});
+  const read=text=>reader.readRating(JSON.stringify({works:[work(text),work('#4亮度高于#3，峰值较弱。')]}),report);
+  const conflict=read('#3中下亮度70，#4峰值112未高于#3。');
+  assert.equal(conflict.items.length,0);
+  assert.match(conflict.reply,/上升 6.9/);
+  assert.match(conflict.reply,/上升 42.0/);
+  assert.doesNotMatch(conflict.reply,/\/ 100|未高于/);
+  assert.equal(read('#4亮度高于#3，跃升较明显。').items.length,2);
+  assert.match(reader.buildRatingQuestion(report),/直接引用.*中下区域平均亮度/);
+});

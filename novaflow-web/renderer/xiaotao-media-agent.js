@@ -360,7 +360,7 @@
   // player, a remote URL, or the reference images as evidence of the finished video.
   // One local read of the existing sheet. Exclude labels and gutters. These
   // are screen-space measurements of samples, not gameplay or timing events.
-  function sampleHighlights(ctx,w,h,columns,label,count){
+  function sampleHighlights(ctx,w,h,columns,label,count,lightMap,focus){
     if(!ctx.getImageData)return;
     try{
       const width=columns*(w+2)-2;
@@ -368,19 +368,40 @@
       const coverage=[];
       for(let index=0;index<count;index++){
         const start=index%columns*(w+2)+Math.floor(index/columns)*(h+label)*width;
-        let hot=0;
+        let hot=0,energy=0,total=0,area=0;
+        const zones=lightMap&&new Uint32Array(9);
         for(let row=0;row<h;row++){
           let p=4*(start+row*width);
           for(let x=0;x<w;x++,p+=4){
-            if(54*data[p]+183*data[p+1]+19*data[p+2]>=160*256)hot++;
+            const luma=54*data[p]+183*data[p+1]+19*data[p+2];
+            const cell=zones?3*Math.floor(3*row/h)+Math.floor(3*x/w):0;
+            if(focus&&(!focus.zone||cell+1===focus.zone)){total+=luma;area++;}
+            if(luma>=160*256){
+              hot++;energy+=luma;
+              if(zones)zones[cell]++;
+            }
           }
         }
+        if(area)focus.means.push(Math.round(total/area/256*10)/10);
         coverage.push(Math.round(hot*1000/(w*h))/10);
+        if(zones){
+          const max=Math.max(...zones);
+          const name=['左上','中上','右上','左中','中央','右中','左下','中下','右下'][zones.indexOf(max)];
+          lightMap.push(hot<12?'—':Math.round(energy/hot/256)+'/'+name);
+        }
       }
       if(Math.max(...coverage)>0)return coverage;
     }catch{ /* An unavailable readback shouldn't prevent visual feedback. */ }
   }
-  function editorRatingSource(surface,{composite=false}={}){
+  // Keep only opaque identities between turns. Reacquire both frame arrays
+  // from the live resource, so removed candidates can be garbage-collected.
+  const layerKeys=new WeakMap();
+  function layerKey(frames){
+    if(!Array.isArray(frames))return null;
+    if(!layerKeys.has(frames))layerKeys.set(frames,{});
+    return layerKeys.get(frames);
+  }
+  function editorRatingSource(surface,{composite=false,revision=null}={}){
     if(surface==='animation'){
       const host=root.NovaFlowSkeletonEditor;
       const api=host?.active?.()&&host.api?.();
@@ -391,17 +412,32 @@
     if(surface!=='effects')return null;
     const tool=root.NovaFlowAifxMvp,view=tool?.isOpen?.()&&tool.getState();
     if(!view||view.isGenerating||view.finalProduct?.source!=='result')return null;
-    if(composite)return tool.agentCompositeSource?.()||null;
+    const key=layerKey(view.generatedFrames);
+    if(revision&&(composite||!key||key!==revision.after||revision.before===key))return null;
+    const shape=tool.effectDynamics?.();
+    const timing=shape?{kind:'effect',frames:shape.count,fps:shape.fps,dynamics:true}:null;
+    if(composite){
+      const source=tool.agentCompositeSource?.();
+      if(!source||!timing)return source||null;
+      return {...source,key,timing:{...timing,...source.timing,composite:true}};
+    }
     const frames=view.generatedFrames,first=frames?.[0],candidate=view.candidates?.[view.selectedCandidate];
     const width=first?.naturalWidth||first?.width,height=first?.naturalHeight||first?.height;
     if(!candidate||!width||!height||frames.length<2)return null;
+    const prior=revision&&view.candidates.find(c=>layerKey(c.frames)===revision.before);
+    if(revision&&(!prior||prior.frames?.length!==frames.length))return null;
+    const previousFrames=prior?.frames;
     const current=()=>{
       const data=tool.isOpen()&&tool.getState();
       return !!data&&!data.isGenerating&&data.candidates?.[data.selectedCandidate]===candidate&&
-        data.finalProduct?.source==='result'&&data.generatedFrames===frames;
+        data.finalProduct?.source==='result'&&data.generatedFrames===frames&&data.activeResource===view.activeResource&&
+        data.source===view.source&&(!timing||!!tool.effectDynamics?.())&&
+        (!prior||data.candidates.includes(prior)&&prior.frames===previousFrames);
     };
-    return {name:'当前特效候选 '+(view.selectedCandidate+1)+' 的结果层',current,unchanged:current,
-      open:()=>({width,height,count:frames.length,frame:i=>frames[i]})};
+    const scene=list=>({width,height,count:list.length,measureLayer:!!timing,compareLayer:!!prior,zone:revision?.zone,frame:i=>list[i]});
+    return {name:'当前特效候选 '+(view.selectedCandidate+1)+' 的结果层',current,unchanged:current,timing,key,
+      previous:prior?{open:()=>current()?scene(previousFrames):null}:null,
+      open:()=>current()?scene(frames):null};
   }
   // Extra local probes between the labelled frames share the same seek.
   // Measure changes in screen pixels, not joint velocity or hit events.
@@ -618,10 +654,12 @@
           g.fillText('#'+(index+1)+(time==null?'  frame '+(frame+1):'  ~'+time.toFixed(2)+'s'),x+4,y+h+16,Math.max(1,w-8));
         }
       }
-      const highlights=timeline&&measureHighlights?sampleHighlights(g,w,h,columns,label,count):null;
+      const lightMap=scene?.measureLayer?[]:null;
+      const focus=lightMap&&scene.compareLayer?{zone:scene.zone,means:[]}:null;
+      const highlights=timeline&&measureHighlights?sampleHighlights(g,w,h,columns,label,count,lightMap,focus):null;
       for(const quality of [0.82,0.68,0.5]){
         const dataUrl=canvas.toDataURL('image/jpeg',quality);
-        if(dataUrl.length<500000)return timeline?{dataUrl,count,times,...(motion?{motion:motion.report()}:{}),...(highlights?{highlights}:{})}:dataUrl;
+        if(dataUrl.length<500000)return timeline?{dataUrl,count,times,...(motion?{motion:motion.report()}:{}),...(highlights?{highlights}:{}),...(highlights&&lightMap?.length===count?{lightMap}:{}),...(focus?.means.length===count?{focus}:{})}:dataUrl;
       }
       return '';
   }

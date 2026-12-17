@@ -5502,7 +5502,7 @@
         const title = document.createElement('div')
         title.className = 'aifx-res-name'
         const made = String(entry.name || '').replace(/\.[a-z0-9]+$/i, '') + '_特效' + (index + 1)
-        title.textContent = candidate.savedName || made
+        title.textContent = candidate.savedName || made + (candidate.localEdit ? ' · ' + candidate.localEdit : '')
         title.title = (candidate.savedName ? '仓库里的文件：' + candidate.savedName + ' · ' : '') + made + ' · seed ' + candidate.seed
         const facts = document.createElement('div')
         facts.className = 'aifx-res-meta'
@@ -7901,6 +7901,145 @@
     }
   }
 
+  // Local corrections are a separate candidate. Only a single additive
+  // layer can be safely encoded without flattening subject or depth masks.
+  const singleAdditiveLayer = candidate => candidate?.blend === 'additive' && !candidate.lifted &&
+    !candidate.front && !candidate.frontKeyed && !candidate.inner && !candidate.cutout && !candidate.looped
+  const effectDynamics = () => {
+    const candidate = state.candidates[state.selectedCandidate], frames = state.resultFrames
+    if (!isAifxAppOpen() || !candidate || state.isGenerating || state.previewMode === 'template' ||
+        state.spineProject || !state.result || candidate.frames !== frames || frames.length < 3 ||
+        !singleAdditiveLayer(candidate) || typeof window.VideoEncoder !== 'function') return null
+    const width = frames[0]?.naturalWidth || frames[0]?.width
+    const height = frames[0]?.naturalHeight || frames[0]?.height
+    if (!width || !height || width % 2 || height % 2 || frames.some(f =>
+      (f?.naturalWidth || f?.width) !== width || (f?.naturalHeight || f?.height) !== height)) return null
+    return { width, height, count: frames.length, fps: MODEL_FPS }
+  }
+
+  const effectGain = (i, count, { mode, frame, percent, radius }) => {
+    const strength = percent / 100
+    if (mode === 'tail') {
+      const t = Math.max(0, (i - frame) / (count - 1 - frame))
+      return -strength * t * t * (3 - 2 * t)
+    }
+    if (mode === 'accent') {
+      // Ease into a short dip before the peak. Each join has zero slope.
+      const t = (i - frame) / radius
+      if (t <= -2 || t >= 1) return 0
+      const wave = Math.cos(Math.PI * t)
+      return strength * (t < -1 ? (wave - 1) / 2 : t > 0 ? (1 + wave) / 2 : wave)
+    }
+    const distance = Math.abs(i - frame)
+    return distance > radius ? 0 : strength * (1 + Math.cos(Math.PI * distance / (radius + 1))) / 2
+  }
+
+  const agentShapeEffect = async (edit, valid) => {
+    const spec = effectDynamics()
+    if (!spec || typeof valid !== 'function') throw new Error('请选中单层、非循环的叠加特效结果')
+    const { width, height, count, fps } = spec
+    const { mode, frame, percent, radius, zone } = edit
+    const tail = mode === 'tail', accent = mode === 'accent'
+    if (zone != null && (tail || !Number.isSafeInteger(zone) || zone < 1 || zone > 9)) throw new Error('请选择有效的画面区域')
+    if (!Number.isSafeInteger(frame) || frame < 0 || frame >= count || !Number.isSafeInteger(percent) ||
+        (tail ? frame >= count - 1 || percent < 10 || percent > 85 :
+        accent ? !Number.isSafeInteger(radius) || radius < 2 || radius > 5 || percent < 10 || percent > 40 ||
+          frame < 2 * radius || frame + radius >= count :
+          mode !== 'pulse' || !Number.isSafeInteger(radius) || radius < 1 || radius > 6 ||
+          Math.abs(percent) < 5 || Math.abs(percent) > 45)) throw new Error('特效调整参数超出当前序列范围')
+    const list = state.candidates, original = list[state.selectedCandidate], frames = original.frames
+    const resource = state.activeResource, source = state.source, motion = state.motion, offset = motion?.offset
+    const view = JSON.stringify([original.place, original.view])
+    const check = () => {
+      if (!valid() || state.activeResource !== resource || state.source !== source || state.motion !== motion ||
+          motion?.offset !== offset || !isAifxAppOpen() || state.isGenerating || state.spineProject ||
+          state.previewMode === 'template' || state.candidates !== list || list[state.selectedCandidate] !== original ||
+          state.resultFrames !== frames || JSON.stringify([original.place, original.view]) !== view ||
+          !singleAdditiveLayer(original)) throw new Error('当前素材、工程或候选已变化')
+    }
+    check()
+    if (!window.NovaFlowFxMp4) await loadTemplateMaker()
+    check()
+    const encoder = window.NovaFlowFxMp4
+    if (!encoder || !await encoder.supported(width, height, fps)) throw new Error('浏览器无法编码此尺寸的视频，原候选未动')
+    const output = frames.slice()
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const g = canvas.getContext('2d', { willReadFrequently: true })
+    // The nine positions are in result-layer coordinates. A soft elliptical
+    // mask covers the centre of one cell, fading to zero one cell away.
+    const mask = zone ? new Float32Array(width * height) : null
+    if (mask) {
+      const x0 = (zone - 1) % 3 + 0.5, y0 = Math.floor((zone - 1) / 3) + 0.5
+      for (let y = 0; y < height; y++) {
+        const dy = (y + 0.5) * 3 / height - y0
+        for (let x = 0; x < width; x++) {
+          const dx = (x + 0.5) * 3 / width - x0
+          const t = Math.min(1, Math.max(0, (Math.sqrt(dx * dx + dy * dy) - 0.45) / 0.55))
+          mask[y * width + x] = 1 - t * t * (3 - 2 * t)
+        }
+      }
+    }
+    let changed = 0
+    const bytes = await encoder.encode({ width, height, count, fps, frameAt: async i => {
+      check()
+      g.clearRect(0, 0, width, height)
+      g.drawImage(frames[i], 0, 0)
+      const image = g.getImageData(0, 0, width, height), pixels = image.data
+      const amount = effectGain(i, count, edit)
+      if (amount) {
+        let touched = false
+        for (let p = 0; p < pixels.length; p += 4) {
+          const gain = mask ? amount * mask[p / 4] : amount
+          if (!gain || !pixels[p + 3]) continue
+          for (let j = p; j < p + 3; j++) {
+            const c = pixels[j]
+            // Roll off toward white so a boost doesn't clip the inner core.
+            const value = Math.round(c * (1 + gain * (gain > 0 ? 1 - c / 255 : 1)))
+            if (value !== c) { pixels[j] = value; touched = true }
+          }
+        }
+        if (touched) {
+          const copy = document.createElement('canvas')
+          copy.width = width
+          copy.height = height
+          copy.getContext('2d').putImageData(image, 0, 0)
+          output[i] = copy
+          changed++
+        }
+      }
+      // The MP4 is the additive layer over black. Preserve original alpha in
+      // the separate sequence, including reused canvases outside the edit.
+      for (let p = 3; p < pixels.length; p += 4) if (pixels[p] !== 255) {
+        const a = pixels[p] / 255
+        pixels[p - 3] *= a; pixels[p - 2] *= a; pixels[p - 1] *= a
+      }
+      return pixels
+    } })
+    if (!changed) throw new Error('指定时段没有可见变化，未创建重复副本')
+    check()
+    const video = 'data:video/mp4;base64,' + await blobToBase64(new Blob([bytes], { type: 'video/mp4' }))
+    check()
+    const label = tail ? '收尾衰减' : accent ? '蓄力与爆发' : percent > 0 ? '局部增强' : '局部减弱'
+    const result = { frames: output, videos: [video] }
+    const candidate = { seed: original.seed, recipe: original.recipe, place: original.place, view: original.view,
+      deliver: original.deliver, under: original.under, blend: original.blend, cut: original.cut, glowEdge: original.glowEdge,
+      edgeFaded: original.edgeFaded, localEdit: label, result, frames: output }
+    stopPlayback()
+    list.push(candidate)
+    state.selectedCandidate = list.length - 1
+    state.result = result
+    state.resultFrames = output
+    stashResults()
+    resourcesKey = ''
+    syncPreviewMode()
+    renderCandidates()
+    refreshUi()
+    drawPreview()
+    return { index: list.length, count, changed, fps, label }
+  }
+
   const agentShiftEffect = (step) => {
     const frames = state.resultFrames
     if (!isAifxAppOpen() || !state.motion || state.isGenerating || state.previewMode === 'template' ||
@@ -8579,7 +8718,7 @@
   }
 
   window.NovaFlowAifxMvp = {
-    agentCompositeSource, agentShiftEffect,
+    agentCompositeSource, agentShiftEffect, effectDynamics, agentShapeEffect,
     pipeline: PIPELINE_ID,
     source: RUNTIME_SOURCE,
     open: openApp,
@@ -8658,6 +8797,7 @@
       const client = CLIENT()
       if (!client) throw new Error('AI 特效：导出模块未加载')
       if (!state.result) throw new Error('AI 特效：还没有可导出的结果')
+      if (state.candidates[state.selectedCandidate]?.localEdit) return state.resultFrames.map(frame => client.keyFrameToRgba(frame, options || {}))
       return client.keyFrames(state.result.frames, options || {})
     },
     dispatchExport,

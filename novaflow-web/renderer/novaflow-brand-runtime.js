@@ -87894,7 +87894,7 @@
       setReference: setArtGenerateReference,
       refreshReferences: refreshArtGenerateReferences,
       publishCornerRepair(id, originalUrl, imageUrl, mode='corners') {
-        const editLabel = {corners:'透明切角',center:'还原中心',outline:'透明轮廓',subject:'主体合成',rim:'边缘压暗'}[mode];
+        const editLabel = {corners:'透明切角',center:'还原中心',outline:'透明轮廓',subject:'主体合成',rim:'边缘压暗',contrast:'中心对比'}[mode];
         if(typeof editLabel!=='string')return null;
         const state=ART_GENERATE_STATE;
         const original=state.results.find(row=>row.id===id&&row.imageUrl===originalUrl);

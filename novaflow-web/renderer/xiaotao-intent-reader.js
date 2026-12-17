@@ -302,21 +302,43 @@
   }
 
   const compareMethods=text=>/(?:两|2)(?:个|套|种)(?:不同的?)?(?:处理)?(?:改法|方案|办法|思路)/.test(text);
+  // Evaluate an explicit, open-ended request against the current work.
+  // This permits only an independently validated, local copy operation.
+  function delegatesCopy(text){
+    const s=String(text||'').trim();
+    if(!/这张|这幅|这段|这个|这版|当前|刚做|刚才|成图|成片/.test(s)||compareMethods(s))return false;
+    if(/上传|别传|不传|隐私|只看文字|不看图|不分析|报错|打开|运行|程序|工具|教程|怎么用|怎么制作|保存失败|一般来说|通常|按建议|提示词/.test(s))return false;
+    if(/[?？「」“”]|吗|呢|能否|可以不|能不能|要不要|为什么|是否|费用|收费|报价|价格|成本|多少钱|如果|假设|等我|确认|讲讲|告诉|解释|方案|建议|思路|怎么做|怎么改|如何|点评|评分|打分/.test(s))return false;
+    if(/没让|不是让|不是叫|不让|不准|禁止|暂停|先不|不执行|不做|无需|等下|等会|只需|仅需|只想|给我讲|先说|先看|先分析|先给|先评|先想|不想|别|不要|不用|不许|不能|不需要|不改|不动|只看|只评|只说|只分析|只给|只改|仅改|取消/.test(s))return false;
+    if(/生成|重做|重画|重绘|画一张|替换|覆盖|导出|批量|全部|分别|每个|每张|每段|对比(?:一下|两|这|前后)|前后对比|音乐|音效|配乐|音频/.test(s))return false;
+    return /(?:(?:你(?:来)?|你?自己)(?:想个?办法|看着办?|拿主意|决定|做主|判断|酌情)(?:一下)?[，, ]*(?:帮我|直接|在副本上|给我|来|怎么)*|你来|你自己|自行|(?:在|用|做个|新建)(?:一个)?副本(?:上)?(?:直接|自行|帮我)*)(?:优化|调整|修改|修一下|改(?:好|进|一改)?)(?:一下|下|好|到位)?(?:吧|啊|就行)?(?:[，。！!,.\s]|$)/.test(s);
+  }
+
   function wantsDiagnosis(text){
     const s=String(text||'');
+    if(delegatesCopy(s))return true;
     if(/耗时|响应|报错|打不开|出错|导出|上传|保存失败|不上传|别传|不要看|不用分析|不需要分析|别分析|只看文字|不看图|教程|一般来说|通常|如果|假设|先别看|生成|帮我改|直接改|修改一下|怎么用|怎么制作|画一张|按建议/.test(s))return false;
+    if(/这张|这幅|这段|这个|这版|当前/.test(s)&&
+       /自己想办法|你来决定|你看着|你自己优化|自行优化/.test(s)&&/只说|只评|只看|只给|先说|先给|别改|不改|别动|不要动|等我确认|可以吗|行吗|[?？]/.test(s))return true;
     if(compareMethods(s)&&/改法|改这|优化这|这张图|这段视频|这段动画|当前特效/.test(s))return true;
     return /这张|这幅|这段|这个|这版|当前|刚做|刚才|成图|成片/.test(s)&&
-      /诊断|点评|挑[个一]?毛病|帮我挑|分析.{0,8}(?:一下|原因|问题)|哪里(?:出|有)问题|问题(?:出)?在哪|差在哪|为什么|为啥|怎么.{0,8}(?:显得|看着|看起来|感觉)/.test(s)&&
-      /诊断|点评|毛病|分析|哪里.*问题|问题.*哪|差在哪|高级|廉价|塑料|质感|主次|不协调|不舒服|不对劲|不自然|僵|没劲|生硬|别扭|冲击|力度|轻飘|打击感|拖沓|没力|发飘|慢半拍|遮挡|挡住|太抢|看不清|层次|跳帧|卡顿|节奏|穿帮|乱|糊|不像|不够|太平|单薄/.test(s);
+      /诊断|点评|帮我找(?:找)?问题|挑[个一]?毛病|帮我挑|分析.{0,8}(?:一下|原因|问题)|哪里(?:出|有)问题|问题(?:出)?在哪|差在哪|为什么|为啥|怎么.{0,8}(?:显得|看着|看起来|感觉)/.test(s)&&
+      /诊断|点评|毛病|分析|哪里.*问题|问题.*哪|差在哪|高级|廉价|塑料|质感|主次|不协调|不舒服|不对劲|不自然|僵|没劲|生硬|别扭|冲击|力度|轻飘|打击感|拖沓|没力|发飘|慢半拍|遮挡|挡住|太抢|看不清|层次|跳帧|卡顿|节奏|穿帮|乱|糊|不像|不够|太平|单薄|普通|差点意思|素材拼|无力/.test(s);
   }
 
   // Only expose capabilities backed by a live editor or an identified image.
   // The response describes a possible follow-up, never executable code.
+  const effectZones=['左上','中上','右上','左中','中央','右中','左下','中下','右下'];
   function reviewTools(cap){
     if(cap?.kind==='animation')return '当前动画每秒 '+cap.fps+' 帧，共 '+cap.frames+' 帧。分段调时可选的关键帧（从0计）'+JSON.stringify(cap.keys)+'。可把一个中间关键帧从 from 移到 to，两边分别等比缩放，首尾不动，格式 {"tool":"key","from":整数,"to":整数}。如整体调速更合适，用 {"tool":"speed","percent":速度增减百分数}，范围 -30 到 30。两种都只改副本。';
-    if(cap?.kind==='effect')return '当前视频特效长 '+cap.frames+' 帧，已偏移 '+cap.offset+' 帧。只有当合成里能看出时机问题时，才可建议整体平移，格式 {"tool":"shift","frames":整数}，负数提前、正数延后，最多 8 帧。不能用平移解决遮挡面积、亮度或拖尾长度。';
-    if(cap?.kind==='rim')return '若只有图标外边缘过亮，可在新副本压暗四边一圈，格式 {"tool":"rim","width":边带宽度占短边的整数百分比,"percent":压暗的整数百分比}。宽 2 到 12，压暗 5 到 35，向内渐变。默认影响边带内所有颜色，若 next 明确只压高光则仅处理亮部。需要选中特定材质或改轮廓时不适用。';
+    if(cap?.kind==='effect')return [
+      '当前视频特效长 '+cap.frames+' 帧。只按实际取样定位，不猜测未拍到的动作。',
+      Number.isSafeInteger(cap.offset)?'已偏移 '+cap.offset+' 帧。只有当合成里能看出时机问题时，才可建议整体平移，格式 {"tool":"shift","frames":整数}，负数提前、正数延后，最多 8 帧。不能用平移解决遮挡面积、亮度或拖尾长度。':'',
+      cap.dynamics?'可以在特效副本调整亮度包络，保留时长、形状与原素材。定位用取样编号 sample（1到12），不是帧号。若缺少明暗重音，可用 {"tool":"pulse","sample":4,"radius":2,"percent":30}。中心最强，两边各渐变 1 到 6 帧，百分数 5 到 45 为增强，-45 到 -5 为减弱。若拖尾过亮，可用 {"tool":"tail","sample":7,"percent":60}，从该取样之后逐渐压暗到结尾，减幅 10 到 85。默认只改变选中时段内的整层亮度。':'',
+      cap.dynamics?'若开头已经很亮、缺少明暗反差，继续提亮可能无效。可选 {"tool":"accent","sample":4,"radius":3,"percent":30}。先在峰值前短暂压暗，再提亮至峰值，平滑回到原片。radius 是从暗点到峰值的帧数，2 到 5。峰前至少留两倍 radius、峰后至少留一个 radius，强度 10 到 40。仅用于用户需要明显爆发且允许改变峰前亮度的情形，next 明确写出“先压暗再提亮”。':'',
+      cap.dynamics&&!cap.composite?'pulse 或 accent 可选局部柔边椭圆，zone 直接填写画面九宫格的中文方位词（左上、中上、右上、左中、中央、右中、左下、中下、右下），不要填数字。改局部时 next 必须写出与 zone 完全相同的方位词，调整全层须省略 zone 且 next 明写整层。不支持选中特定材质、自动跟踪或改形状。':''
+    ].filter(Boolean).join('');
+    if(cap?.kind==='rim')return '若图标中心明暗层次挤在一起，或反差太硬，可在副本用 {"tool":"contrast","percent":整数} 增强或减弱中心明暗对比，正数增强，负数减弱，幅度 5 到 30。只作用于中心圆区，向外渐隐，不选中具体物体，不改变四周边框。next 写清“增强中心对比”或“减弱中心对比”。若只有图标外边缘过亮，可在新副本压暗四边一圈，格式 {"tool":"rim","width":边带宽度占短边的整数百分比,"percent":压暗的整数百分比}。宽 2 到 12，压暗 5 到 35，向内渐变。默认影响边带内所有颜色，若 next 明确只压高光则仅处理亮部。需要选中特定材质或改轮廓时不适用。';
     return '';
   }
 
@@ -331,8 +353,26 @@
       if(tool==='speed'&&integer(percent,-30,30)&&percent!==0)
         return {kind:'animation',timing:{speed:1+percent/100},label:'新建动作副本，整体'+(percent>0?'加速':'减速')+Math.abs(percent)+'%'};
     }
-    if(cap.kind==='effect'&&tool==='shift'&&integer(frames,-8,8)&&frames&&Math.abs(cap.offset+frames)<=30&&Math.abs(cap.offset+frames)<cap.frames)
+    if(cap.kind==='effect'&&cap.dynamics&&integer(edit.sample,1,12)&&integer(cap.frames,3,Number.MAX_SAFE_INTEGER)){
+      // Same rounding as the labelled contact sheet. Composite samples refer
+      // to the playback clock, while the edit acts on source layer frames.
+      const frame=Math.round((edit.sample-1)*(cap.frames-1)/11)-(cap.offset??0);
+      const tail=tool==='tail';
+      const zone=edit.zone==null?null:effectZones.indexOf(edit.zone)+1;
+      if(!integer(frame,0,cap.frames-(tail?2:1))||zone!=null&&(tail||cap.composite||!integer(zone,1,9)))return null;
+      const accent=tool==='accent'&&integer(percent,10,40)&&integer(edit.radius,2,5)&&frame>=2*edit.radius&&frame+edit.radius<cap.frames;
+      if(accent||tail&&integer(percent,10,85)||tool==='pulse'&&Number.isSafeInteger(percent)&&integer(Math.abs(percent),5,45)&&integer(edit.radius,1,6)){
+        const position='新建特效副本，在结果层第 '+(frame+1)+' 帧'+(zone?'的'+effectZones[zone-1]+'区域柔边':'整层');
+        const label=accent?'新建特效副本，'+(zone?effectZones[zone-1]+'区域':'整层')+'先压暗再提亮。第 '+(frame-edit.radius+1)+' 帧最暗，第 '+(frame+1)+' 帧达到峰值，强度 '+percent+'%':
+          tail?position+'之后逐渐压暗，末帧降低 '+percent+'%':
+          position+(percent>0?'增强':'减弱')+Math.abs(percent)+'%，前后各 '+edit.radius+' 帧渐变';
+        return {kind:'effect',mode:tool,frame,percent,sample:edit.sample,...(zone?{zone}:{}),...(tail?{}:{radius:edit.radius}),label};
+      }
+    }
+    if(cap.kind==='effect'&&tool==='shift'&&Number.isSafeInteger(cap.offset)&&integer(frames,-8,8)&&frames&&Math.abs(cap.offset+frames)<=30&&Math.abs(cap.offset+frames)<cap.frames)
       return {kind:'effect',step:frames,label:'当前视频的整条特效'+(frames>0?'延后':'提前')+Math.abs(frames)+' 帧，偏移到 '+(cap.offset+frames)+' 帧，超出首尾的部分不显示'};
+    if(cap.kind==='rim'&&tool==='contrast'&&integer(percent,-30,30)&&Math.abs(percent)>=5)
+      return {kind:'image',mode:'contrast',percent,label:'新建图片副本，中心明暗对比'+(percent>0?'增强':'减弱')+Math.abs(percent)+'%，向外渐隐，保留四周和透明度'};
     if(cap.kind==='rim'&&tool==='rim'&&integer(width,2,12)&&integer(percent,5,35)){
       const highlights=/高光|亮部|亮边|亮带|反光/.test(plan.split(/[，,。]/)[0]);
       return {kind:'image',mode:'rim',width,percent,highlights,label:'新建图片副本，四周宽 '+width+'% 的边带'+(highlights?'仅亮部':'全部颜色')+'最多压暗 '+percent+'%，向内渐变，保留中心和透明度'};
@@ -344,10 +384,30 @@
     if(!edit||/重绘|重新生成|新增|再加|同时改|更换|叠加|不调整|不移动|无需|不建议/.test(plan))return false;
     const values=(unit)=>Array.from(plan.matchAll(new RegExp('(-?\\d+(?:\\.\\d+)?)\\s*'+unit,'g')),m=>Number(m[1]));
     const percent=values('[%％]'),frames=values('帧');
+    if(edit.kind==='image'&&edit.mode==='contrast'){
+      const change=plan.split(/[，,。；;]/).filter(s=>!/^\s*(?:保留|保持|不动|维持|不改变|不改)/.test(s)).join('，');
+      const up=/增强|提高|提升|拉开|加强|加大/.test(change),down=/降低|减弱|减小|收敛|弱化|减轻/.test(change);
+      return /中心|中央/.test(change)&&/对比|反差/.test(change)&&(edit.percent>0?up&&!down:down&&!up)&&
+        !/外框|金框|边框|边缘|饱和|色相|换色|锐化|清除|只改|只动|单独|整体提亮|整体压暗/.test(change)&&
+        percent.every(n=>Math.abs(n)===Math.abs(edit.percent));
+    }
     if(edit.kind==='image'){
       return /外[框围侧缘圈]|金框|边框|边带|四周|边缘/.test(plan)&&/调暗|压[低暗]|减[弱少]|降低|暗[一些点]|削弱/.test(plan)&&
         !/提亮|只[调改动]|色相|饱和度|描边宽|单独/.test(plan)&&
         (percent.length===0||percent.length===1&&percent[0]===edit.percent);
+    }
+    if(edit.kind==='effect'&&edit.mode){
+      if(/位移|平移|提前|延后|变速|加速|减速|缩短|延长|饱和|色相|改色|扩[大散]|缩小|加宽|只(?:改|调|动|提亮|压暗)|单独|中心区域|边缘区域|不提亮|不压暗/.test(plan)||
+        frames.length||percent.some(n=>Math.abs(n)!==Math.abs(edit.percent)))return false;
+      const positions=effectZones.filter(name=>plan.includes(name));
+      if(edit.zone?positions.length!==1||positions[0]!==effectZones[edit.zone-1]||/整层|全层|全屏/.test(plan):
+         positions.length||/中段|弧顶|弧尖|刀尖|内圈|外圈|局部|上方|下方|左侧|右侧|中心|中间|顶端|两端|仅对|仅将|只对|仅提亮|仅压暗/.test(plan))return false;
+      if([...plan.matchAll(/#(\d+)/g)].some(m=>Number(m[1])!==edit.sample))return false;
+      const up=/提亮|调亮|增亮|提升|提高|加强|增强|加亮|抬高|拉高|强化/.test(plan);
+      const down=/压暗|调暗|压低|降低|削弱|减弱|衰减|淡出|收暗|减淡|减亮|减小|压下/.test(plan);
+      if(edit.mode==='accent')return down&&up&&/(?:压暗|调暗|压低|降低|减弱).{0,30}(?:提亮|调亮|增亮|增强|加强|拉高|抬高)/.test(plan);
+      if(edit.mode==='tail')return down&&!up&&/尾|末|结束|后半|后段|收束/.test(plan);
+      return (edit.percent>0?up&&!down:down&&!up)&&/光|明暗|亮|闪|爆发|峰值/.test(plan);
     }
     if(edit.kind==='effect')return (edit.step>0?/延后|后移|推迟|往后/.test(plan)&&!/提前|前移/.test(plan):
       /提前|前移|往前/.test(plan)&&!/延后|后移/.test(plan))&&
@@ -360,6 +420,32 @@
     const speed=edit.timing.speed;
     return /整体|整段|全程/.test(plan)&&(speed>1?/加速|加快|提速/.test(plan):/放慢|减速|减慢/.test(plan))&&
       percent.every(n=>n===Math.round(100*Math.abs(speed-1)));
+  }
+
+  // Adjust the slope of a luminance curve around middle grey. Ease the
+  // change away from pure white/black, the border and transparent pixels.
+  function shadeCenter(pixels,w,h,edit){
+    if(w!==h||pixels.length!==w*h*4||!nativeSuggestion({tool:'contrast',percent:edit.percent},{kind:'rim'}))return 0;
+    let changed=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const p=(y*w+x)*4;
+      if(!pixels[p+3])continue;
+      const dx=(x+.5)/w-.5,dy=(y+.5)/h-.5;
+      const distance=dx*dx+dy*dy;
+      if(distance>=.4*.4)continue;
+      const t=Math.max(0,(Math.sqrt(distance)-.22)/.18);
+      const mask=1-t*t*(3-2*t);
+      const luma=(54*pixels[p]+183*pixels[p+1]+19*pixels[p+2])/(256*255);
+      const delta=edit.percent/100*mask*4*luma*(1-luma)*(luma-.5);
+      if(!delta)continue;
+      const gain=delta>0?delta/(1-luma):-delta/luma;
+      const aim=delta>0?255:0;
+      for(let i=p;i<p+3;i++){
+        const next=Math.round(pixels[i]+gain*(aim-pixels[i]));
+        if(next!==pixels[i]){changed++;pixels[i]=next;}
+      }
+    }
+    return changed;
   }
 
   function shadeRim(pixels,w,h,edit){
@@ -554,15 +640,22 @@
   function reviewHolds(message,constraints=[]){
     const kept=[message,...constraints].join('。').split(/[，,。；;\n！!？?]/)
       .filter(s=>/保留|维持|保持|不变|不动|不改|别.{0,2}(?:改|动|调|换)|不要.{0,2}(?:改|动|调|换)|锁定/.test(s));
+    const light=kept.some(s=>/亮度|明暗|光强|发光|高光|亮部|反差|对比/.test(s));
+    const center=kept.some(s=>/中心|中央|主[体角]|主图/.test(s));
+    const end=kept.some(s=>/收尾|尾部|拖尾|尾迹|末帧/.test(s));
+    const start=kept.some(s=>/起手|前摇|前段|开头|蓄力|峰前/.test(s));
     const colour=kept.some(s=>/原色|配色|颜色|色彩|色调/.test(s));
     const rim=kept.some(s=>/外框|金框|边框|框体/.test(s));
     const length=kept.some(s=>/总时长|总帧数|动画时长|片长/.test(s));
     const timing=kept.some(s=>/时机|时间点|节奏|关键帧|偏移/.test(s));
-    const text=[rim?'保留边框':null,colour?'保留原有配色与明暗':null,length?'保持总时长':null,timing?'保持原有时机和节奏':null].filter(Boolean).join('，');
+    const text=[start?'保留起手':null,center?'保留主体':null,light?'保持亮度':null,end?'保留收尾':null,rim?'保留边框':null,colour?'保留原有配色与明暗':null,length?'保持总时长':null,timing?'保持原有时机和节奏':null].filter(Boolean).join('，');
     function conflicts(plan,edit){
-      if(edit?.tool==='rim'&&(rim||colour)||edit?.tool==='speed'&&length||timing&&['key','shift','speed'].includes(edit?.tool))return true;
+      if((light||colour||end)&&['pulse','tail','accent'].includes(edit?.tool))return true;
+      if(start&&edit?.tool==='accent'||edit?.tool==='contrast'&&(light||colour||center))return true;
+      if(edit?.tool==='rim'&&(rim||colour||light)||edit?.tool==='speed'&&length||timing&&['key','shift','speed'].includes(edit?.tool))return true;
       const changes=plan.split(/[，,。；;\n]/).filter(s=>!/^\s*(?:同时|并)?(?:保持|维持|保留|不改|不动|不调|不换|不变|不要|锁定)/.test(s));
-      return changes.some(s=>colour&&/压暗|提亮|调暗|加深|调亮|压低|降亮|增亮|换色|改色|重配色|降低饱和|提升饱和|调色|(?:颜色|色相|明度|亮度|配色|色调).{0,5}(?:改为|改成|调|增|减|降低|提高|变深|变浅)|(?:染|改|换|变|调)成.{0,5}(?:色|黑|白)/.test(s)||
+      return changes.some(s=>end&&/尾|末帧/.test(s)&&/减|降低|压暗|变亮|提亮|衰减|延长|缩短|调整|淡出/.test(s)||
+        (colour||light)&&/增强.{0,4}对比|减弱.{0,4}对比|压暗|提亮|调暗|加深|调亮|压低|降亮|增亮|换色|改色|重配色|降低饱和|提升饱和|调色|(?:颜色|色相|明度|亮度|配色|色调).{0,5}(?:改为|改成|调|增|减|降低|提高|变深|变浅)|(?:染|改|换|变|调)成.{0,5}(?:色|黑|白)/.test(s)||
         rim&&/金框|边框|框体|外框/.test(s)&&/减|增加|加厚|加宽|变薄|变窄|收窄|缩窄|去掉|调整|改成|取消|压暗|调暗|提亮|替换|缩小|放大|修改|重绘/.test(s)&&!/勿动|不动|不改|不变/.test(s)||
         length&&/(?:缩短|延长|改变).{0,5}(?:时长|片长)|整(?:段|体)(?:调速|加快|加速|放慢|减速)/.test(s)||
         timing&&/提前|延后|减速|加快|加速|放慢|前移|后移|变速|推迟/.test(s));
@@ -607,11 +700,15 @@
         last.attempts?.length||wantsDiagnosis(message)||/备选/.test(message)?
         ['若同一问题有另一种可行机制，可用 backup 写一句不同的具体做法，backupCheck 写对应的验收标准。保留项与目标不变，不换模型、不给重复措辞，不确定就省略。']:[]),
       ...(last.motion?['图1 '+last.motion]:[]),
+      ...(last.lightMap?['特效层 #1 至 #12 亮部像素均值（亮度≥160，满值255）/亮部像素最多的九宫格方位，过少记为横线。'+last.lightMap.join('，')+'。面积变化与亮度变化要分开判断。用 zone 时 next 写出具体画面方位词，例如“增强右中区域亮度”，避免含糊的“局部”“弧中段”。']:[]),
       ...(video&&videoSamples===12?performanceReview(last,message):[]),
       ...(last.motion?.includes('上缘带')?['动作可读性一项需指明给出的两次取样中上、下亮部各向左还是向右。位置百分比变大即向右。亮部随形态变化，不等于物体整体移动。若画面与局部测量冲突就填null。']:[]),
       ...(last.motion||last.previousMotion?['亮部占比是面积，不等于亮度。用取样编号区分前段、消散段，不得用开头的状态概括全程，未提供击中时刻不得认定命中。若亮部主轴明显偏转，检查两端位置并写出朝向可能变化，不能直接判为不旋转或朝向始终一致。画面一致性评风格和形体连续性。要求未提供或无法判断时给null。']:[]),
       ...(last.previousMotion?['图2 '+last.previousMotion]:[]),
-      ...(last.style?['项目偏好（仅作风格参考，本轮要求优先）'+clip(last.style,300)]:[]),
+      ...(last.layerStats?['同一改动区的前后差值已经计算好，直接引用。'+(layerEvidence(last.layerStats)?.text||'')+'。若有明显变化，应区分视觉上是否过猛、是否自然等主观意见和客观数值。不要重新推算差值。','对照同一区域的实测值。'+(effectZones[last.layerStats.zone-1]||'整层')+'区域全像素平均亮度（含暗部，满值255），按 #1 至 #12 排列。图1 '+last.layerStats.now.join('，')+'。图2 '+last.layerStats.before.join('，')+'。比较爆发前后的反差与衰减，注意可能变得突兀。不能把亮部均值、亮部占比或方位当成区域平均亮度。']:[]),
+      ...(last.priorLightMap?['图2改前特效层相同取样的亮部均值和方位 '+last.priorLightMap.join('，')+'。只比较相同取样。超过亮度阈值的像素集合可能变化，不要把均值当成整块区域亮度。']:[]),
+      ...(last.style?['项目偏好（仅作风格参考，本轮要求优先）'+clip(last.style,300),
+        '若 check 包含具体取样、帧号或秒数，且同一标准能用于本项目同类作品，另填 criterion，用一句通用、可观察的验收标准描述。不要含帧号、数值、方位或操作指令，不要推广单件作品的特例，无法通用则留空。']:[]),
       ...(last.attempts?.length?['同一作品已经尝试过 '+last.attempts.join(' / ')+'。若问题仍在，请区分改错区域、变化不足与破坏保留项，给出不同的可执行改法。']:[]),
       '先按实际用途判断。透明边界、必留文字和角色身份等交付要求若明确违反，要在需求符合度中说明并优先修复。每条扣分依据说明具体位置和使用影响。',
       ...(last.approved?['上次同意的改法（仅作目标，不能证明已实现）'+clip(last.approved,160)+'。从两版实图判断目标达成情况和应保留部分有无退步，不为新版预设更高分。']:[]),
@@ -641,7 +738,47 @@
   function ratingReply(raw,report){
     return readRating(raw,report)?.reply||'';
   }
-  function checkVideoEvidence(work,axis,coverage){
+  function layerEvidence(stats){
+    const points=values=>Array.isArray(values)&&values.length===12&&values.every(n=>Number.isFinite(n)&&n>=0&&n<=255);
+    if(!points(stats?.now)||!points(stats.before))return null;
+    const {now,before,sample}=stats;
+    if(!Number.isInteger(sample)||sample<1||sample>12)return null;
+    const start=Math.max(0,sample-2),end=Math.min(12,sample+1);
+    const zone=effectZones[stats.zone-1]||'整层';
+    const describe=values=>{
+      const rows=values.slice(start,end);
+      const delta=values[sample-1]-rows[0];
+      return rows.join(' → ')+(sample>1?'（'+(delta>0?'上升 ':delta<0?'下降 ':'变化 ')+Math.abs(delta).toFixed(1)+'）':'');
+    };
+    const text=zone+'区域平均亮度，#'+(start+1)+' 到 #'+end+'，满值 255。'+
+      (sample>1?'括号内为 #'+(sample-1)+' 到 #'+sample+' 的变化。':'')+
+      '\n改前　'+describe(before)+'\n当前　'+describe(now);
+    function disagrees(work,i){
+      const values=i?before:now;
+      for(const statement of [work.diagnosis,...work.ratings.map(r=>r[1])]){
+        if(typeof statement!=='string'||/亮部均值|亮部占比|面积|色差|图[12]|改前|旧版|新版|旋转角度/.test(statement)||
+           !/亮度|峰值|明暗|亮峰|更亮|更暗/.test(statement))continue;
+        for(const [,a,word,b] of statement.matchAll(/#(\d{1,2})[^#，。；\n]{0,16}?(未高于|不高于|未低于|不低于|低于|高于|小于|大于|等于)\s*#(\d{1,2})/g)){
+          const diff=values[Number(a)-1]-values[Number(b)-1];
+          if(!Number.isFinite(diff))return true;
+          if(word==='等于'&&diff!==0||/^(?:低|小)/.test(word)&&diff>=0||/^(?:高|大)/.test(word)&&diff<=0||
+            /^(?:未|不)高/.test(word)&&diff>0||/^(?:未|不)低/.test(word)&&diff<0)return true;
+        }
+      }
+      return false;
+    }
+    return {text,disagrees};
+  }
+
+  function checkVideoEvidence(work,axis,coverage,lightMap){
+    // Correct unsupported full-clip numeric ranges using the actual measured
+    // samples, without asserting that brightness proves a hit.
+    if(typeof work.diagnosis==='string'&&Array.isArray(lightMap)){
+      const values=lightMap.map(n=>parseInt(n,10)).filter(Number.isFinite);
+      if(values.length>1)work.diagnosis=work.diagnosis.replace(/(?:全程|整段)(?:亮度|亮部均值)(?:差|差异|变化)(?:不足|小于|不到|不超过|仅)(\d+(?:\.\d+)?)(?![\d.%％])/g,
+        (claim,amount)=>Math.max(...values)-Math.min(...values)>Number(amount)?
+          '各取样可测亮部均值在 '+Math.min(...values)+' 至 '+Math.max(...values)+' 之间':claim);
+    }
     const fading=Array.isArray(coverage)&&Math.max(...coverage)>2&&coverage.at(-1)<.15*Math.max(...coverage);
     const flatClaim=s=>fading&&/(?:全程|始终|一直|整段).{0,5}(?:亮度|亮部|明暗|亮区).{0,4}(?:稳定|均匀|不变|一致|没变化)/.test(s);
     const unobservedStart=Array.isArray(coverage)&&coverage[0]>=5&&coverage[0]>=.85*Math.max(...coverage);
@@ -692,7 +829,10 @@
     const valid=row=>Array.isArray(row)&&row.length===2&&(row[0]===null||Number.isInteger(row[0])&&row[0]>=1&&row[0]<=5)&&
       typeof row[1]==='string'&&row[1].trim();
     if(!axes||!Array.isArray(works)||works.length!==names.length||!works.every(w=>Array.isArray(w?.ratings)&&w.ratings.length===axes.length&&w.ratings.every(valid)&&typeof w.next==='string'&&w.next.trim()))return '';
-    if(surface==='video')works.forEach((work,i)=>checkVideoEvidence(work,report.axisChanges?.[i],i?report.previousHighlights:report.highlights));
+    const measured=versions&&surface==='video'&&layerEvidence(report.last?.layerStats);
+    if(measured&&works.some(measured.disagrees))
+      return {items:[],reply:measured.text+'\n评审对亮度高低的判断与实测相反，本次撤下评分和改法。请结合回放判断是否有冲击力。'};
+    if(surface==='video')works.forEach((work,i)=>checkVideoEvidence(work,report.axisChanges?.[i],i?report.previousHighlights:report.highlights,i?report.last?.priorLightMap:report.last?.lightMap));
     const diagnostic=!!report.diagnostic;
     const holds=reviewHolds(report.message,report.last?.constraints);
     const attempts=report.last?.attempts||[];
@@ -715,12 +855,13 @@
         !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(w.next);
       const candidate=canEdit&&i===0&&!repeated&&check&&issue?nativeSuggestion(w.edit,report.capability,w.next):null;
       const edit=supportsSuggestion(w.next,candidate)?candidate:null;
-      return {issue,check:retry?backupCheck:blocked?'':check,edit,canEdit,holds:holds.text,invalidEdit:!!w.edit&&!edit&&!!report.capability,retry,
+      return {issue,check:retry?backupCheck:blocked?'':check,
+        criterion:!retry&&!blocked&&report.last?.style&&check?note(w.criterion,80):'',edit,canEdit,holds:holds.text,invalidEdit:!!w.edit&&!edit&&!!report.capability,retry,
         ...(!retry&&!w.edit&&canEdit&&backup&&i===0?{backup,backupCheck}:{})};
     });
     const common=axes.map((_,i)=>i).filter(i=>works.every(w=>w.ratings[i][0]!==null));
     const scores=works.map(w=>common.length<3?null:Math.round(common.reduce((sum,i)=>sum+w.ratings[i][0],0)*20/common.length));
-    const lines=[];
+    const lines=measured?[measured.text]:[];
     if(versions&&works.length===2){
       const measured=reviewChecks(report);
       if(measured)lines.push(measured);
@@ -747,7 +888,7 @@
         if(backup){
           lines.push('第二种改法　'+backup);
           if(backupCheck)lines.push('第二种验收　'+backupCheck);
-          if(!report.editor)lines.push('回复“换个思路”可选第二种，当前没有改动。');
+          if(!report.editor)lines.push('可以说“按第一种改”或“按第二种改”。当前没有改动。');
         }else lines.push('本次只有一种可确认的改法。');
       }else if(suggestions[i].backup&&works.length===1&&!report.editor)lines.push('还可以说“换个思路”，查看另一种改法。');
       lines.push('');
@@ -755,7 +896,7 @@
     if(!diagnostic)lines.push((videoSamples?'基于 '+videoSamples+' 个时间点的取样，无法确认逐帧流畅度和音画同步。':proofSize?'含'+(proofAssumed?'假设的 ':' ')+proofSize+' 像素模拟。':'基于成图预览。')+
       (common.length>=3?'总分按'+(works.length===2?'共同':'')+common.length+'项等权折算，仅供选稿参考。':'可比较项少于三项。'));
     return {reply:lines.join('\n'),items:works.map((work,i)=>({
-      name:clip(names[i],70),score:diagnostic?null:scores[i],plan:clip(work.next,130),...suggestions[i],
+      name:clip(names[i],70),score:diagnostic?null:scores[i],plan:clip(work.next,130),...suggestions[i],dual:!!report.dual,
       observed:work.ratings.flatMap(([score,reason],index)=>score===null?[]:[axes[index]+' '+clip(reason,44)]).join('。')
     }))};
   }
@@ -863,5 +1004,5 @@
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, compareMethods, imageProfile, shadeRim, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, delegatesCopy, compareMethods, imageProfile, shadeRim, shadeCenter, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });

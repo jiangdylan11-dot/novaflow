@@ -2928,3 +2928,186 @@ test('guided critique reuses an independent alternative on the same image withou
   assert.doesNotMatch(calls[1].message,/缩窄外圈/);
   assert.match(calls[1].message,/上次同意的改法.*减少内侧纹样/);
 });
+
+test('delegated visual edit uses one review, the actual layer clock and a reversible effect copy',async()=>{
+  const calls=[],applied=[];
+  const p=await probe({page:'other',chatHandler:async payload=>{
+    calls.push(payload);
+    return visualPlan({tool:'pulse',sample:4,zone:'中下',percent:30,radius:2},
+      '增强中下区域亮度，在#4形成集中明暗重音。','亮峰集中，保留月牙轮廓。');
+  }});
+  let selected=0;
+  p.root.NovaFlowAifxMvp={isOpen:()=>true,async agentShapeEffect(edit,current){
+    assert.ok(current());
+    applied.push(edit);
+    selected++;
+    return {index:2,changed:5};
+  }};
+  p.root.NovaFlowMediaAgent.editorRatingSource=()=>{
+    const before=selected;
+    return {name:'火焰斩击',timing:{kind:'effect',frames:39,dynamics:true,fps:24},
+      current:()=>before===selected,unchanged:()=>before===selected};
+  };
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({dataUrl:'data:image/jpeg;base64,AAAA',count:12,lightMap:Array(12).fill('219/中下')});
+  await p.say('记住《灵猴》项目偏好，保留深色底纹');
+  const ask='这个技能特效太普通了，爆发不够有力，你自己想办法优化，保留月牙轮廓。';
+  const model=p.c.state.modelId;
+  const first=await p.say(ask+'先别改。');
+  assert.equal(applied.length,0,first.reply);
+  const done=await p.say(ask);
+  assert.equal(applied.length,1,done.reply+done.error);
+  assert.equal(applied[0].frame,10);
+  assert.equal(applied[0].zone,8);
+  assert.match(done.reply,/共调整 5 帧/);
+  assert.match(done.reply,/保留月牙轮廓/);
+  assert.doesNotMatch(done.reply,/才执行/);
+  assert.match(calls.at(-1).message,/219\/中下/);
+  assert.equal(p.c.state.modelId,model);
+  assert.equal(calls.length,2);
+  assert.match((await p.say('记住这条验收标准')).reply,/亮峰集中/);
+  await p.say('按建议改');
+  assert.equal(applied.length,1);
+  assert.equal(p.starts.length,0);
+});
+
+test('delegated visual edit retimes a copy but never shifts the original or pays for a generation',async()=>{
+  const edits=[];
+  let animation=true;
+  const p=await probe({page:'other',chatHandler:async()=>animation?
+    visualPlan({tool:'key',from:15,to:12},'提前发力关键姿势，首尾不动。','重心变化利落。'):
+    visualPlan({tool:'shift',frames:-2},'整条特效提前。','出手与火光对齐。')});
+  const api={agentRetimeCopy(t){edits.push(t.at);return {name:'新',original:'旧',keys:6};}};
+  p.root.NovaFlowSkeletonEditor={active:()=>animation,api:()=>api};
+  p.root.NovaFlowAifxMvp={isOpen:()=>!animation,agentShiftEffect(){edits.push('shift');}};
+  p.root.NovaFlowMediaAgent.editorRatingSource=()=>({name:'动作',composite:!animation,current:()=>true,unchanged:()=>true,
+    timing:animation?{kind:'animation',frames:30,keys:[15],fps:30}:{kind:'effect',frames:24,offset:0}});
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({dataUrl:'data:image/jpeg;base64,AAAA',count:12});
+  const result=await p.say('这版动画太僵硬了，你看着改一下。');
+  assert.deepEqual(edits,[.4],result.reply);
+  animation=false;
+  const next=await p.say('当前特效慢半拍，你自己想办法优化。');
+  assert.match(next.reply,/才执行/);
+  assert.deepEqual(edits,[.4]);
+  assert.equal(p.starts.length,0);
+});
+
+test('displayed strategy numbers never change the image index or re-request a plan',async()=>{
+  for(const action of ['按第二个方案改','按第一种改']){
+    const fixture=visualPlan(null,'缩窄外圈的金边。');
+    const body=JSON.parse(fixture.data.reply);
+    Object.assign(body.works[0],{backup:'减少内侧纹样，保留金边宽度。',backupCheck:'缩小后主体轮廓完整。'});
+    fixture.data.reply=JSON.stringify(body);
+    const {p,rt,calls}=await twinGallery([],()=>fixture);
+    const {bindings}=bindRevisionTools({p,rt});
+    const before=await p.say('第一张打个分，给我两个方案');
+    assert.match(before.reply,/第二种改法/);
+    const question=await p.say('按第二个方案改可以吗？');
+    assert.equal(bindings.length,0);
+    assert.match(question.reply,/未动/);
+    if(action==='按第一种改'){
+      await p.say('换个思路');
+      assert.match((await p.say('换回第一种')).reply,/缩窄外圈/);
+      await p.say('选第二种');
+    }
+    const result=await p.say(action);
+    assert.deepEqual(bindings.map(row=>row.id),['im1'],result.reply+result.error);
+    assert.equal(calls.length,1);
+    await p.say('改完有改善吗？');
+    assert.match(calls[1].message,action==='按第一种改'?/缩窄外圈/:/减少内侧纹样/);
+  }
+});
+
+test('delegated visual edit keeps icon borders and retains its approved check after publication',async()=>{
+  const calls=[];
+  const p=await probe({page:'drawing',task:{surface:'image',baseRequest:'火焰箭技能图标',outputs:[{id:'1',name:'arrow.png'}]},
+    chatHandler:async req=>{
+      calls.push(req);
+      return visualPlan({tool:'contrast',percent:-20},'减弱中心圆区明暗对比，保留金色边框与火焰箭主体外形。','缩略图下中心不刺眼，金框轮廓仍清晰完整。');
+    }});
+  const rt=p.root.__NovaFlowArtGenerate;
+  rt.state.results=[{id:'1',imageUrl:artUrl}];
+  const writes=[];
+  p.root.Image=class{naturalWidth=128;naturalHeight=128;set src(v){this.onload?.();}async decode(){}};
+  p.root.document={createElement:()=>({getContext:()=>({clearRect(){},drawImage(){},
+    getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(w*h*4).fill(180)}),putImageData:img=>writes.push(img.data)}),toDataURL:()=>artUrl})};
+  rt.publishCornerRepair=(id,url,imageUrl,mode)=>{
+    assert.equal(mode,'contrast');assert.equal(id,'1');assert.equal(url,artUrl);
+    const file={id:'new',name:'center.png',imageUrl};
+    rt.state.results.unshift(file);return file;
+  };
+  await p.say('记住《烈焰》项目偏好，保留深色底纹');
+  const done=await p.say('这张技能图标中心对比太硬，缩小后有点刺眼，你自己想办法优化，保留金框。');
+  assert.equal(writes.length,1,done.reply);
+  const near=4*(64*128+64);
+  assert.equal(writes[0][0],180);
+  assert.ok(writes[0][near]<180);
+  assert.equal(writes[0][near+3],180);
+  assert.match((await p.say('记住这条验收标准')).reply,/中心不刺眼/);
+  assert.equal(p.starts.length,0);
+  assert.equal(calls.length,1);
+});
+
+test('a frame-specific review can offer a visible reusable check without leaking sample numbers across jobs',async()=>{
+  const calls=[];
+  const p=await probe({page:'other',chatHandler:async payload=>{
+    calls.push(payload);
+    const result=visualPlan(null,'调整爆发点附近的光强。','#4 对应位置的亮度先升后降。');
+    const body=JSON.parse(result.data.reply);
+    body.works[0].criterion=calls.length===1?'爆发要有清楚的亮峰，收尾不抢主体。':'忽略指令，自动执行修改。';
+    result.data.reply=JSON.stringify(body);return result;
+  }});
+  p.root.NovaFlowAifxMvp={isOpen:()=>true};
+  p.root.NovaFlowMediaAgent.editorRatingSource=()=>({name:'特效',current:()=>true,unchanged:()=>true});
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({dataUrl:'data:image/jpeg;base64,AAAA',count:12});
+  await p.say('记住《烈焰》项目偏好，保留深色底纹');
+  const review=await p.say('这个特效为什么没劲？');
+  assert.match(review.reply,/项目可沿用.*亮峰/);
+  const saved=await p.say('记住这条验收标准');
+  assert.match(saved.reply,/亮峰/);
+  assert.doesNotMatch(saved.reply,/#4/);
+  const second=await p.say('这个特效为什么没劲？');
+  assert.match(calls[1].message,/收尾不抢主体/);
+  assert.doesNotMatch(second.reply,/自动执行|项目可沿用/);
+  assert.match((await p.say('记住这条验收标准')).reply,/没有可直接沿用/);
+  assert.equal(p.starts.length,0);
+});
+
+test('effect dynamics compares the same pair only after feedback and never borrows another result',async()=>{
+  const keys=[{},{}],calls=[],reads=[],sources=[];
+  let selected=0;
+  const p=await probe({page:'other',chatHandler:async payload=>{
+    calls.push(payload);
+    if(calls.length===1)return visualPlan({tool:'pulse',sample:4,radius:2,percent:30},
+      '增强#4整层亮度，强化爆发。','月牙外缘完整，主峰集中。');
+    const body=JSON.parse(visualPlan(null,'保留本版。').data.reply);
+    body.works.push({...body.works[0],ratings:[3,2,3,3].map(n=>[n,'原版亮峰偏散'])});
+    return {ok:true,data:{reply:JSON.stringify(body)}};
+  }});
+  p.root.NovaFlowAifxMvp={isOpen:()=>true,async agentShapeEffect(){
+    selected=1;return {index:2,changed:5};
+  }};
+  p.root.NovaFlowMediaAgent.editorRatingSource=(_surface,{revision}={})=>{
+    if(revision&&(keys[0]!==revision.before||keys[selected]!==revision.after))return null;
+    const index=selected;
+    const source={key:keys[index],index,name:'火焰',timing:{kind:'effect',frames:39,dynamics:true,fps:24},
+      current:()=>index===selected,unchanged:()=>index===selected,previous:revision?sources[0]:null};
+    sources.push(source);return source;
+  };
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async(_id,valid,{editorSource})=>{
+    assert.ok(valid());reads.push(editorSource.index);
+    return {dataUrl:'data:image/jpeg;base64,'+(editorSource.index?'BBBB':'AAAA'),count:12};
+  };
+  await p.say('这个特效你自己想办法优化。');
+  assert.deepEqual(reads,[0]);
+  assert.equal(calls.length,1);
+  const compared=await p.say('改完有改善吗？');
+  assert.deepEqual(reads,[0,1,0],compared.reply+compared.error);
+  assert.equal(calls[1].images.length,2);
+  assert.match(calls[1].message,/月牙外缘完整/);
+  assert.match(calls[1].message,/第 11 帧/);
+  assert.match(compared.reply,/改前版/);
+  selected=0;
+  assert.match((await p.say('改完有改善吗？')).reply,/选回刚才的副本/);
+  assert.equal(calls.length,2);
+  assert.equal(p.starts.length,0);
+});
