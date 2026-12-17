@@ -34,7 +34,7 @@ try {
   const condition=Object.values(graph).find(x=>x.class_type==='MiniMaxH3ReferenceToVideo');
   assert.equal(condition._meta.h3_bindings.length,15);
   assert.equal(JSON.stringify(condition._meta.h3_bindings.map(x=>x.sourceId)),JSON.stringify(bindings.map(x=>x.sourceId)));
-  assert.match(Object.values(graph).find(x=>x.class_type==='UNETLoader').inputs.unet_name,profile==='h3_original'?/^minimax_h3_ref2va_int8_convrot\.safetensors$/:/10Eros_Max_8stepTurbo_v1\.0_ref2va_orthfix_int8\.safetensors$/);
+  assert.match(Object.values(graph).find(x=>x.class_type==='UNETLoader').inputs.unet_name,profile==='h3_original'?/^Minimax_H3\\minimax_h3_ref2va_int8_convrot\.safetensors$/:/10Eros_Max_8stepTurbo_v1\.0_ref2va_orthfix_int8\.safetensors$/);
   assert.equal(workflowModelId(task.workflow.module,options),profile==='beta6_int8'?'minimax-h3-beta6':'minimax-h3');
   for(const mode of ['t2v','i2v','fl2v','r2v'])assert.doesNotThrow(()=>ctx.NovaFlowAiSequenceMiniMaxH3Workflow.getWorkflowJson({profile,mode}));
   console.log('PASS',profile,'15-file queue serialize/remap/private-worker graph, profile dispatch and all mode templates');

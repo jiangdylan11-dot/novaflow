@@ -241,6 +241,71 @@ test('paired acting lines become one bilingual shot with the original contacts, 
   assert.ok(animation('听音乐待机\n上一稿被退回的原因：保留原台词和媒体标签。这次必须改正。').compiled.timedPerformance)
 })
 
+test('short dance briefs describe the mechanics of the requested style in order',()=>{
+  const direction = text => animation(text).compiled.userText
+  for (const brief of ['跳一段breaking','霹雳舞','breakdance']) {
+    assert.match(direction(brief),/sweeping downrock/)
+    assert.doesNotMatch(direction(brief),/Hip-hop dance:|Popping:/)
+  }
+  const standing=direction('breaking toprock，保持站姿')
+  assert.match(standing,/crossing footwork/)
+  assert.doesNotMatch(standing,/sweeping downrock/)
+  for (const brief of ['hiphop','Hip-hop','嘻哈舞']) {
+    assert.match(direction(brief),/continuous grounded groove/)
+    assert.doesNotMatch(direction(brief),/Breaking:|Popping:/)
+  }
+  for (const brief of ['poping','Popping','震感舞']) {
+    assert.match(direction(brief),/muscular hits followed by immediate release/)
+    assert.doesNotMatch(direction(brief),/alternating support action|Breaking:|Hip-hop dance:/)
+  }
+  assert.match(direction('先popping再hiphop最后breaking'),/Popping:.*Hip-hop dance:.*Breaking:/)
+  assert.match(direction('机械舞'),/precisely isolated joint angles/)
+  assert.doesNotMatch(direction('双脚固定，跳hiphop'),/travelling step|alternating support action/)
+})
+
+test('music, costume, idle, exclusions and scoped feedback do not restage a dance',()=>{
+  for (const prompt of ['听hiphop音乐轻轻点头','穿着hip-hop服装站着','poping风格待机','不要再跳breaking','breaking waves','popping bubbles']) {
+    assert.doesNotMatch(animation(prompt).compiled.userText,/Make each recognizable|alternating support action|For actual dance/,prompt)
+  }
+  const prior='【画面与动作】breaking地板舞，0–2秒：扫腿。2–4秒：起身。【背景音乐】hiphop'
+  const edit=animation(prior,'只改眼神，动作不变').compiled.userText
+  assert.doesNotMatch(edit,/Make each recognizable|For floorwork|Replace the rejected movement/)
+  assert.match(edit,/phrase ends in order: 2, 4/)
+  const replace=animation(prior,'把breaking换成hiphop').compiled.userText
+  assert.match(replace,/Hip-hop dance:/)
+  assert.doesNotMatch(replace,/Breaking:|For floorwork|phrase ends in order/)
+  const soundtrack=animation(prior,'配乐换成hiphop').compiled.userText
+  assert.doesNotMatch(soundtrack,/Hip-hop dance:|Replace the rejected movement/)
+  assert.match(soundtrack,/phrase ends in order: 2, 4/)
+  const local=animation(prior,'只改第二段，短暂停顿就放松。其他段落、表情、镜头和音乐都原样保留。').compiled
+  assert.ok(local.timedPerformance)
+  assert.match(local.userText,/phrase ends in order: 2, 4/)
+  assert.doesNotMatch(local.userText,/eyes-only edit/)
+  assert.ok(!animation(prior,'表情不变，镜头拉远').compiled.timedPerformance)
+})
+
+test('a copied accent on a retained row is emitted once in each language',()=>{
+  const prior=readDance(animation(),danceReply()).displayPrompt
+  const reply=danceReply()
+  const first=reply.phrases[0]
+  first.movement.zh+=first.accent.zh
+  first.movement.en+=' '+first.accent.en
+  const result=readDance(animation(prior,'只改第二段，其他段落、表情、镜头和音乐都原样保留。'),reply)
+  assert.equal(result.displayPrompt.split(first.accent.zh).length,2)
+  assert.equal(result.modelPrompt.split(first.accent.en).length,2)
+})
+
+test('listening idles use visible acting channels and distinguish costume from markings',()=>{
+  const {systemText,userText}=animation('听着音乐有点律动，做个2秒待机','',2).compiled
+  assert.match(systemText,/apparent mass, resting attitude/)
+  assert.match(systemText,/If the gaze is unreadable/)
+  assert.match(userText,/upper-body response to the sound/)
+  assert.doesNotMatch(userText,/For actual dance/)
+  const fields=xiaotaoVideoResponseFormat('first_last',true).schema.properties
+  assert.match(fields.silhouette.properties.en.description,/markings/)
+  assert.match(fields.phrases.items.properties.acting.properties.en.description,/pupil is clearly visible/)
+})
+
 test('a camera lock allows dance weight transfers while an idle or an explicit support constraint wins',()=>{
   const cue=/alternating support action/
   assert.match(animation('镜头固定，跳机械舞').compiled.userText,cue)

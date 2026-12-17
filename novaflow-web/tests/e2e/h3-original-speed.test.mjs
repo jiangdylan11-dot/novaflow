@@ -58,6 +58,22 @@ test('original H3 keeps the 24 fps timeline and applies the shift to sampling an
   catalogue.LoraLoaderModelOnly={input:{required:{lora_name:[['minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors']]}}}
   assert.equal(find(await submit(ref),'BasicScheduler').inputs.steps,6)
   assert.equal(find(await submit({...auto,profile:'h3_original'}),'BasicScheduler').inputs.steps,6)
+  const files = catalogue.UNETLoader.input.required.unet_name[0]
+  const [fl, multi] = files
+  const checkpoint = graph => find(graph,'UNETLoader').inputs.unet_name
+  assert.equal(checkpoint(await submit(ref)),multi)
+  assert.equal(checkpoint(await submit(base)),fl)
+  files.push('Minimax_H3\\'+fl,'Minimax_H3/'+multi)
+  assert.equal(checkpoint(await submit(base)),'Minimax_H3\\'+fl)
+  assert.equal(checkpoint(await submit(ref)),'Minimax_H3/'+multi)
+  files.splice(0,2)
+  assert.equal(checkpoint(await submit(auto)),'Minimax_H3\\'+fl)
+  assert.equal(checkpoint(await submit({...auto,profile:'h3_original'})),'Minimax_H3\\'+fl)
+  const nestedRef = await submit(ref)
+  api.validateWorkflow(nestedRef,ref)
+  files[1]='other/'+multi
+  await assert.rejects(submit(ref),/minimax_h3_ref2va/)
+  files[1]='Minimax_H3/'+multi
   delete catalogue.MiniMaxH3TurboLoRA
   await assert.rejects(submit({...auto,profile:'h3_original'}),/MiniMaxH3TurboLoRA/)
   assert.match(find(await submit({...auto,profile:'beta5_int8'}),'UNETLoader').inputs.unet_name,/10Eros/)
@@ -78,7 +94,7 @@ test('original H3 keeps the 24 fps timeline and applies the shift to sampling an
     assert.equal(shift.inputs.shift_video,34)
     assert.equal(turbo.class_type,'MiniMaxH3TurboLoRA')
     assert.equal(turbo.inputs.strength,2)
-    assert.equal(parent(turbo).inputs.unet_name,'minimax_h3_fl2va_int8_convrot.safetensors')
+    assert.equal(parent(turbo).inputs.unet_name,'Minimax_H3\\minimax_h3_fl2va_int8_convrot.safetensors')
     let upstream = parent(find(graph,'BasicGuider'))
     if (acceleration !== 'off') {
       assert.equal(upstream.class_type,'NovaFlowH3SageAttention')
@@ -131,7 +147,7 @@ test('reference Turbo is the first adapter, cannot be bypassed or stacked twice'
     assert.equal(user.inputs.lora_name,descriptor.name)
     assert.equal(turbo.inputs.lora_name,'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors')
     assert.equal(turbo.inputs.strength_model,1)
-    assert.equal(parent(turbo).inputs.unet_name,'minimax_h3_ref2va_int8_convrot.safetensors')
+    assert.equal(parent(turbo).inputs.unet_name,'Minimax_H3\\minimax_h3_ref2va_int8_convrot.safetensors')
     assert.throws(()=>api.buildWorkflow({...request,loras:[{...descriptor,name:turbo.inputs.lora_name}]}),/internal Turbo/)
     assert.throws(()=>api.validateWorkflow(graph,{...request,loras:[]}),/LoRA/)
     turbo.inputs.strength_model = 0

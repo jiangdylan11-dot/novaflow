@@ -109,6 +109,11 @@ export async function createWorkflowHost({ rendererDir, logger, comfy, objectInf
     return info?.[name]?.input?.required;
   };
   const listsH3File = (input, file) => Array.isArray(input?.[0]) && input[0].includes(file);
+  // Use only the two supported locations. Comfy expects its own path separator.
+  function originalH3File(input, name) {
+    const file = name.split(/[\\/]/).pop();
+    return ['Minimax_H3\\' + file, 'Minimax_H3/' + file, file].find(path => listsH3File(input, path));
+  }
 
   async function checkOriginalH3(graph) {
     // The original weights are optional on existing nodes. Do not silently
@@ -121,7 +126,10 @@ export async function createWorkflowHost({ rendererDir, logger, comfy, objectInf
     if (!turbo) throw new Error('H3 原版缺少加速节点');
     const [loader, adapter] = await Promise.all(['UNETLoader',turbo.class_type].map(lookupH3Node));
     const missing = [];
-    if (!listsH3File(loader?.unet_name, name)) missing.push(name);
+    const resolved = originalH3File(loader?.unet_name, name);
+    if (!resolved) missing.push(name);
+    else unet.inputs.unet_name = resolved;
+    if (!comfy) return;
     if (!adapter?.lora_name) missing.push(turbo.class_type);
     else if (!listsH3File(adapter.lora_name, turbo.inputs.lora_name)) missing.push(turbo.inputs.lora_name);
     if (missing.length) throw new Error('当前算力节点缺少 H3 原版依赖 ' + missing.join('、') + '，请补齐并重启算力节点，或选择 10Eros。');
@@ -141,7 +149,7 @@ export async function createWorkflowHost({ rendererDir, logger, comfy, objectInf
       const turbo = await lookupH3Node('MiniMaxH3TurboLoRA');
       if (!turbo?.low_vram || !listsH3File(turbo.lora_name, 'minimax_h3_turbo_4step.safetensors')) return options;
       const [loader, shift, sage] = await Promise.all(['UNETLoader','MiniMaxH3SigmaShift','NovaFlowH3SageAttention'].map(lookupH3Node));
-      if (!listsH3File(loader?.unet_name, 'minimax_h3_fl2va_int8_convrot.safetensors') ||
+      if (!originalH3File(loader?.unet_name, 'minimax_h3_fl2va_int8_convrot.safetensors') ||
           !shift?.shift_video || !shift?.shift_audio || !sage?.model) return options;
       return { ...options, profile:'h3_original' };
     } catch {
@@ -307,8 +315,10 @@ export async function createWorkflowHost({ rendererDir, logger, comfy, objectInf
           String(error && error.message ? error.message : error));
       }
       const graph = asPrompt(result, module + '.' + method);
-      if (comfy && module === 'NovaFlowAiSequenceMiniMaxH3Workflow' && method === 'buildWorkflow' &&
-          (options?.profile ?? options?.params?.profile) === 'h3_original') await checkOriginalH3(graph);
+      if (module === 'NovaFlowAiSequenceMiniMaxH3Workflow' && method === 'buildWorkflow') {
+        const bag = { ...request?.params, ...request };
+        if (bag.profile === 'h3_original' || (!bag.profile && bag.h3Variant === 'original')) await checkOriginalH3(graph);
+      }
       return graph;
     },
 

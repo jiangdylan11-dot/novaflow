@@ -1,7 +1,7 @@
 (function (root, factory) {
   const defaultSteps = 6
   const profiles = Object.freeze([
-    Object.freeze({ id: 'h3_original', label: 'H3 · 原版', steps: defaultSteps, referenceSteps: defaultSteps, checkpoint: 'minimax_h3_fl2va_int8_convrot.safetensors', referenceCheckpoint: 'minimax_h3_ref2va_int8_convrot.safetensors' }),
+    Object.freeze({ id: 'h3_original', label: 'H3 · 原版', steps: defaultSteps, referenceSteps: defaultSteps, checkpoint: 'Minimax_H3\\minimax_h3_fl2va_int8_convrot.safetensors', referenceCheckpoint: 'Minimax_H3\\minimax_h3_ref2va_int8_convrot.safetensors' }),
     Object.freeze({ id: 'beta5_int8', label: 'H3 · 10Eros', steps: defaultSteps, checkpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors', referenceCheckpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors' }),
   ])
   const instances = new Map(profiles.map(profile => [profile.id, factory(profile, 'off', false)]))
@@ -1469,8 +1469,10 @@
 
     const [unetId, unet] = oneByClass(workflow, 'UNETLoader')
     const expectedUnet = mode === 'r2v' ? MODELS.ref2va : MODELS.fl2va
+    const matchesOriginal = profile.id === 'h3_original' &&
+      [expectedUnet.replace('\\','/'), expectedUnet.split('\\').pop()].includes(unet.inputs.unet_name)
     if (
-      unet.inputs.unet_name !== expectedUnet ||
+      (unet.inputs.unet_name !== expectedUnet && !matchesOriginal) ||
       unet.inputs.weight_dtype !== 'default'
     ) {
       throw new TypeError('MiniMax H3 workflow uses the wrong UNet')
