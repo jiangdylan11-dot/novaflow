@@ -58,7 +58,8 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // Source is untrusted user input, so do not put it inside system text.
     const suffix='Source prompt:\n'+prepared.prompt;
     if(!prepared.requirements.endsWith(suffix))invalid();
-    const systemText=prepared.requirements.slice(0,-suffix.length).trim()+(images?
+    const systemText=prepared.requirements.slice(0,-suffix.length).trim()+
+      '\nFor character acting, reason silently from the requested purpose, the physical and social setting and the specific character. Identify the current activity, the trigger for moving and which parts are free to respond. Give the action a motive the viewer can see. Express temperament through the chosen gesture, effort, asymmetry and timing. A reserved character might suppress a reaction where an outgoing one follows through. Match the available space, footing, props, relationships and anatomy. Keep the requested task, identity, framing and explicit limits above any examples. Never assume a dance from clothing or background music. When the brief is sparse, preserve the original situation and avoid inventing props or bystanders. Apply this only where a character is present.'+(images?
       (images.length===2?'\nThe first supplied image is the first frame and the second is the last frame. Preserve their distinct roles.':'\nThe supplied image is the opening frame.')+' Describe only visible details; do not claim to hear audio. Check the silhouette, gaze, joints and actual contact points before choosing motion. Do not mistake eyelids, facial markings or shadows for accessories. Omit uncertain costume details. Infer attitude from posture and expression unless the user specifies it. Express that attitude through timing and a visible gesture.' :
       '\nReference labels identify slots only; no reference media has been analysed. Never invent unseen visual or audio facts.');
     let additional;
@@ -195,14 +196,28 @@ function performanceDirection(source,feedback,seconds,hasFrames,mode) {
   const facialEdit=!fixedFace && /眼神|眼睛|眼皮|目光|表情|更拽|再拽|\b(?:gaze|eyes?|expression|cockier)\b/i.test(feedback);
   const detailEdit=/细节|跟随|惯性|余动|\b(?:details?|follow.through)\b/i.test(feedback);
   const preserveAction=limited || /不改动作|动作不变|保持.{0,6}动作|保留.{0,6}动作|只改|仅改|keep the motion/i.test(feedback);
-  const reviseAction=weakActing && !preserveAction && ((!facialEdit && !detailEdit) || /动作莫名其妙|动作不自然|动作生硬|动作僵硬|重做动作/i.test(feedback));
-  const musicalRevision=revision && reviseAction && /律动|听歌|点头|\b(?:groove|nods?)\b/i.test(brief) && /音乐|鼓点|节拍|\b(?:music|beat)\b/i.test(source+' '+feedback);
+  const restage=/动作.{0,6}(?:丰富|单一|不合理|重复|无聊|太少|太小)|上下蹲|只会蹲|重做动作|只有点头|重新编舞|repetitive|only squats/i.test(feedback);
+  const reviseAction=!preserveAction && (restage || (weakActing && ((!facialEdit && !detailEdit) || /动作莫名其妙|动作不自然|动作生硬|动作僵硬/i.test(feedback))));
+  const danceDirection=brief.replace(/(?:不要|不想|取消|别|没有必要|without |no )(?:跳|做)?(?:街舞|嘻哈|斗舞|hip[- ]?hop|street dance)/gi,'')
+    .replace(/(?:街舞|嘻哈|斗舞)(?:鸡|风格|服装|造型|音乐|背景|海报)|hip[- ]?hop (?:music|clothes|outfit|poster)/gi,'');
+  const hiphop=/街舞|嘻哈|斗舞|hip[- ]?hop|street dance|popping|locking/i.test(danceDirection);
+  const constrained=/坐着|坐在|坐姿|躺|趴着|双手.{0,4}(?:捧|拿|端|抱)|双翼.{0,4}(?:捧|拿|端|抱)|手脚不动|\b(?:seated|sitting|lying down|both hands full)\b/i.test(brief);
+  const musicalRevision=revision && reviseAction && (hiphop || (/律动|听歌|点头|\b(?:groove|nods?)\b/i.test(brief) && /音乐|鼓点|节拍|\b(?:music|beat)\b/i.test(source+' '+feedback)));
+  if ((idle || musicalRevision || hiphop || restage) && !preserveAction) {
+    notes.push('Before writing, choose the action by the brief, setting and character. The requested activity and limits take priority. Read what the character is doing, where weight can move, what occupies the hands and who or what could prompt a reaction. Infer temperament from posture and expression, not clothing alone. Make a specific choice of gesture and timing that reveals that temperament. Respect the setting: keep seated or supported figures supported, leave occupied hands busy, and treat a flat key background as an asset plate with no invented scenery or partner. Fit the action to the available space. Do not print the analysis.');
+  }
   if ((idle && !revision && !limited) || musicalRevision) {
     if (hasFrames) notes.push('The supplied frame defines appearance. Refer to the subject by role and frame. Skip the inventory of clothing, colours, accessories and facial features. Describe only what moves. Do not introduce eyewear or other new objects.');
-    if (groove || musicalRevision) {
-      notes.push('Stage an understated musical idle. Find a personal reaction to the sound in the existing expression. Make that reaction visible: the gaze catches the beat before the body, a brief change of eyelids or chin shows enjoyment, then the original attitude returns. Choose one coherent groove for the pose. For a standing figure, feet stay planted while a soft knee spring sends a slight diagonal shoulder rock through the chest. The head rides the rebound with a small rhythmic nod, chin level and gaze out, never bowing to the floor. Let one visible loose detail swing a fraction late. Hands or wings relax. Keep the silhouette compact.');
+    if (groove || hiphop || musicalRevision) {
+      if (hiphop && !constrained) {
+        notes.push('For an in-place hip-hop groove, let the character own the beat through the upper body. Change the silhouette across the phrase. If standing freely, shift weight sideways over one foot as the opposite shoulder rolls forward. Let the free arm or wing sweep across the chest, then open with a crisp chest hit. Reverse the shoulder angle on the rebound, with a quick heel pivot or wrist flick if allowed. Keep the hips at a steady height. Choose only the moves that suit this character, mood, anatomy and setting. Keep an idle compact, with a visible contrast between a loose swing and a sharp stop. Let one loose detail carry past the stop.');
+        if (restage) notes.push('Replace the failed repeated movement completely. Lead the action paragraph with NEW choreography, in order, using physical verbs and clear screen directions. Omit the rejected action from the generated description, even as a negative. Give the most distinctive gesture space to read. The character stays on the same marks.');
+      } else {
+        if (constrained) notes.push('Keep occupied limbs and existing supports in place throughout. Pick an unoccupied part that is actually free to move and keep the rhythm there.');
+        notes.push('For a musical idle choose a characteristic way the subject keeps time. Start with the part that is free to move in this setting. Let a second part answer off the beat, then recover through a different path. Vary the silhouette without leaving the task or the starting marks. Keep the rhythm apparent with the face cropped out. Do not default to vertical bouncing or repeated nods.');
+      }
       if (!beats && !/速度|快慢|节奏快|慢速|每秒|次|bpm|tempo|once|twice|第.{0,4}秒|[0-9]\.[0-9]+/i.test(brief)) {
-        notes.push('Choose a steady pulse that fits '+seconds+' seconds. Start in motion, compress quickly on a bass hit, spring back loosely on the offbeat. Vary the emphasis, not the tempo. Give the soundtrack the same pulse. Lead the shot with this action, keep it concise and do not enumerate joints or prescribe timestamps.');
+        notes.push('Choose a steady pulse that fits '+seconds+' seconds. Use a pickup, a clear accent and a relaxed release. Give the soundtrack the same pulse. Keep the action concise.');
       }
       if (hasFrames && !fixedFace) notes.push('Include one visible change in the eyes or expression timed to the pulse, then release it. Replace appearance lists with a reference to Picture 1.');
     } else {
@@ -217,14 +232,15 @@ function performanceDirection(source,feedback,seconds,hasFrames,mode) {
     }
   }
   if(revision) {
-    if (reviseAction) notes.push('The previous performance did not read. Preserve the intended action and constraints. Replace the unmotivated gesture with a specific visible reaction to its trigger. Change the actual path, overlap or rhythm of that gesture, not just adjectives. Keep all unrelated actions intact.');
+    if (reviseAction && !restage) notes.push('The previous performance did not read. Preserve the intended action and constraints. Replace the unmotivated gesture with a specific visible reaction to its trigger. Change the actual path, overlap or rhythm of that gesture, not just adjectives. Keep all unrelated actions intact.');
     if (facialEdit) {
       notes.push('Show the requested attitude through a specific change of gaze direction, eyelid tension or gaze timing. For an eyes-only edit leave the head, body, contacts, amplitude, soundtrack and beat times unchanged. Do not invent eyewear.');
     }
-    const timing=beats && previous && beats!==previous
+    const timing=restage && reviseAction ? 'Recompose the movement, preserving only explicit timing, the overall duration, identity, scene and endpoints.' : beats && previous && beats!==previous
       ? 'Replace the old count with the new total. Redistribute the existing moves across the same duration, using transitions as accents. Preserve the requested order, identity, camera and endpoints.'
       : 'Preserve other beats and timings verbatim where possible.';
-    notes.push('Revise the existing choreography in place. Locate the subject, action and beat first. '+timing+' For a missed accent sharpen arrival and release. For sliding anchor the support until weight transfers. Apply only the relevant fix and reconnect the edited motion at both ends.');
+    if (restage && reviseAction) notes.push(timing);
+    else notes.push('Revise the existing choreography in place. Locate the subject, action and beat first. '+timing+' For a missed accent sharpen arrival and release. For sliding anchor the support until weight transfers. Apply only the relevant fix and reconnect the edited motion at both ends.');
   }
   if (facialEdit || detailEdit || (hasFrames && !revision && !limited)) {
     if (!fixedFace && (!revision || facialEdit)) notes.push('If the face is readable, express a change of thought, not a static mood label. Tie one small, visible facial change to the motive for the action. Describe the resting expression, its change just before or on the accent, and the release. Use only the requested area on a localized edit. When there is no new visual target, keep the gaze anchored. Show a change in eyelid tension or focus instead of arbitrary side-to-side glances. Do not force a smile, wink or blink.');
@@ -233,7 +249,7 @@ function performanceDirection(source,feedback,seconds,hasFrames,mode) {
   if(/生硬|僵硬|机械感|不够自然|不够生动|\bstiff\b/i.test(feedback || source)) {
     notes.push('For stiffness, stagger the initiation, impact and recovery instead of moving every part in unison. In the requested scope only, let visible flexible details trail a reversal, overshoot and settle. For facial acting, let the gaze anticipate a change, a visible expression react to the effort, and the face relax on recovery. Respect any fixed expression or still detail, and use only features present in the reference.');
   }
-  if (musicalRevision && facialEdit) notes.push('On the musical accent let the lids soften in enjoyment for an instant before the usual confident stare returns. Maintain a single eyeline. Fold that response into the revised groove, not a separate final action.');
+  if (musicalRevision && facialEdit && !fixedFace && /自信|拽|挑衅|傲|confident|cocky/i.test(brief)) notes.push('On the musical accent let the lids soften in enjoyment for an instant before the usual confident stare returns. Maintain a single eyeline. Fold that response into the revised groove, not a separate final action.');
   if (fixedFace && notes.length) notes.push('Keep the facial expression fixed as requested. Omit any suggested face or eye changes.');
   if (notes.length && mode!=='multi_reference') notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');
   return notes.length?'\n\n'+notes.join(' '):'';
