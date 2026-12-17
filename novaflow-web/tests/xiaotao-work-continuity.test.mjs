@@ -1084,6 +1084,191 @@ test('settled drawing plan runs sequentially and a replan outage preserves steer
   assert.match(p.starts[2].message,/蓝金色/);
   assert.deepEqual(Array.from(p.starts[2].foartContext.workProgress.completed),['image_1']);
 });
+const savedRows=store=>Object.keys(store).filter(key=>key.includes('saved-task')).map(key=>JSON.parse(store[key]));
+test('live save waits for the active image then pauses, survives reload and applies the latest change',async()=>{
+  const {p,rt,output,store}=await campaignPipeline([artPlan([poster,keyArt,flame])]);
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{
+    await p.say('剩下的换成蓝金色');
+    assert.match((await p.say('保存进度并暂停')).reply,/等.*结果确认后.*保存/);
+    assert.deepEqual(savedRows(store),[]);
+    await run();
+  };
+  const done=await p.say(campaign);
+  assert.equal(done.error,'');
+  assert.match(done.reply,/已保存到本机/);
+  assert.deepEqual(output,['art1.png']);
+  const [record]=savedRows(store);
+  assert.deepEqual(record.completed,['image_1']);
+  assert.match(record.goal,/蓝金色/);
+  assert.doesNotMatch(record.goal,/保存进度|暂停/);
+  p.c.retire();
+  const next=await campaignPipeline([artPlan([blue(keyArt),blue(flame)])],{store});
+  drawingPage(next.p);
+  next.rt.state.results=[...rt.state.results];
+  const resumed=await next.p.say('继续上次任务');
+  assert.equal(resumed.error,'');
+  assert.match(next.p.starts[0].message,/蓝金色/);
+  assert.deepEqual(next.output,['art2.png','art3.png']);
+  assert.deepEqual(savedRows(store),[]);
+});
+test('live save without pausing persists verified files before the next submission with no extra planning',async()=>{
+  const {p,rt,output,store}=await campaignPipeline([artPlan([poster,keyArt,flame])]);
+  drawingPage(p);
+  const run=rt.run,rows=[];
+  rt.run=async()=>{
+    if(!output.length)await p.say('保存进度');
+    else rows.push(savedRows(store)[0]);
+    await run();
+  };
+  const done=await p.say(campaign);
+  assert.equal(done.error,'');
+  assert.deepEqual(output,['art1.png','art2.png','art3.png']);
+  assert.equal(p.starts.length+p.resumes.length,1);
+  assert.deepEqual(rows.map(r=>[r.awaiting,...r.completed]),[['image_generate','image_1'],['image_generate','image_1','image_2']]);
+  assert.doesNotMatch(JSON.stringify(rows),/保存进度|data:image|token|session/);
+  assert.deepEqual(savedRows(store),[]);
+});
+test('live save failure stops at the confirmed file and never claims durability',async()=>{
+  const {p,rt,output}=await campaignPipeline([artPlan([poster,keyArt,flame])],{store:{getItem:()=>null,setItem:()=>{throw Error('quota');}}});
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{await p.say('保存任务');await run();};
+  const done=await p.say(campaign);
+  assert.match(done.error,/未能保存任务进度/);
+  assert.doesNotMatch(done.reply,/已存到本机|已保存到本机/);
+  assert.deepEqual(output,['art1.png']);
+  assert.match((await p.say('任务列表')).reply,/本次会话/);
+});
+test('live save keeps pending marker until the confirmed drawing replaces it, even on a storage failure',async()=>{
+  let block=false;
+  const store={};
+  Object.defineProperties(store,{getItem:{value:key=>store[key]??null},removeItem:{value:key=>{delete store[key];}},setItem:{value:(key,value)=>{
+    if(block&&key.includes('saved-task')&&JSON.parse(value).v===1)throw Error('quota');
+    store[key]=value;
+  }}});
+  const {p,rt,output}=await campaignPipeline([artPlan([poster,keyArt,flame])],{store});
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{
+    if(!output.length)await p.say('保存任务');
+    else block=true;
+    await run();
+  };
+  const done=await p.say(campaign);
+  assert.match(done.error,/未能保存任务进度/);
+  assert.deepEqual(output,['art1.png','art2.png']);
+  assert.equal(savedRows(store)[0].awaiting,'image_generate');
+});
+test('live save during planning protects the first image of a mixed delivery on an unknown result',async()=>{
+  const {p,store,rt}=await campaignPipeline([async req=>{await p.say('保存进度');return artPlan([iconStep])(req);}]);
+  drawingPage(p);
+  rt.run=async()=>{throw Error('lost receipt');};
+  const result=await p.say(launchBrief);
+  assert.match(result.error,/lost receipt/);
+  assert.equal(savedRows(store)[0].awaiting,'image_generate');
+  const next=await campaignPipeline([iconStep],{store});
+  assert.match((await next.p.say('继续上次任务')).reply,/避免重复生成/);
+  assert.equal(next.p.starts.length,0);
+});
+test('a saved clarification survives reload and only an answer resumes the remaining tool',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,musicQuestion]});
+  const store=p.root.localStorage=taskStorage();
+  await p.say('生成烟花视频，然后生成配乐');
+  await p.say('保存任务');
+  const before=JSON.stringify(store);
+  assert.match(before,/你想要哪种配乐/);
+  p.c.retire();
+  const other=await probe({page:'audio',plans:[soundtrack]});
+  other.root.localStorage=store;
+  assert.match((await other.say('任务列表')).reply,/你想要哪种配乐/);
+  assert.match((await other.say('查看任务 1')).reply,/你想要哪种配乐/);
+  assert.match((await other.say('继续上次任务')).reply,/你想要哪种配乐/);
+  assert.equal(other.starts.length,0);
+  assert.equal(JSON.stringify(store),before);
+  const done=await other.say('轻盈的弦乐，不要人声');
+  assert.deepEqual(done.ops,['generate_music']);
+  assert.match(done.sent,/弦乐.*哪种配乐/s);
+  assert.deepEqual(savedRows(store),[]);
+});
+test('a saved clarification never outlives its answer or replays a paid step after a second outage',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,musicQuestion]});
+  const store=p.root.localStorage=taskStorage();
+  await p.say('制作光弧视频，然后生成配乐');
+  await p.say('保存任务');
+  const q=await probe({page:'audio',plans:[{plannerFailure:true}]});
+  q.root.localStorage=store;
+  await q.say('继续上次任务，管弦乐');
+  const saved=savedRows(store)[0];
+  assert.equal(saved.question,undefined);
+  assert.match(saved.goal,/管弦乐/);
+  const last=await probe({page:'audio',plans:[soundtrack]});
+  last.root.localStorage=store;
+  const done=await last.say('继续上次任务');
+  assert.deepEqual(done.ops,['generate_music']);
+  assert.match(done.sent,/管弦乐/);
+});
+test('a music preference that asks to wait keeps the saved question and cannot start generation',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,musicQuestion]});
+  const store=p.root.localStorage=taskStorage();
+  await p.say('生成光弧视频，然后生成配乐');
+  await p.say('保存任务');
+  const next=await probe({page:'audio',plans:[soundtrack]});
+  next.root.localStorage=store;
+  await next.say('继续上次任务');
+  await next.say('轻盈弦乐，先别做');
+  assert.match((await next.say('继续上次任务')).reply,/哪种配乐/);
+  assert.equal(next.starts.length,0);
+  assert.match(savedRows(store)[0].question.text,/哪种配乐/);
+});
+test('live save accepts a change and pause together without sending the save command to the planner',async()=>{
+  const {p,rt,output,store}=await campaignPipeline([artPlan([poster,keyArt,flame])]);
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{
+    assert.match((await p.say('进度')).reply,/保存并暂停/);
+    const text='第二张换成紫色，保存并暂停';
+    assert.match((await p.say(text)).reply,/保存进度并暂停/);
+    assert.equal(p.c.state.messages.at(-2).content,text);
+    await run();
+  };
+  const result=await p.say(campaign);
+  assert.equal(result.error,'');
+  assert.match(result.reply,/已保存到本机/);
+  const [row]=savedRows(store);
+  assert.match(row.goal,/登录主视觉换成紫色/);
+  assert.doesNotMatch(row.goal,/暂停|保存/);
+  assert.deepEqual(output,['art1.png']);
+  assert.equal(p.starts.length+p.resumes.length,1);
+});
+test('live save requested in the prompt optimizer is durable before the first image reaches the provider',async()=>{
+  let once=true;
+  const {p,rt,store}=await campaignPipeline([artPlan([poster,keyArt,flame])],{review:async()=>{
+    if(once){once=false;await p.say('保存进度');}
+  }});
+  drawingPage(p);
+  let observed;
+  rt.run=async()=>{observed=savedRows(store)[0];throw Error('未确认');};
+  await p.say(campaign);
+  assert.equal(observed.awaiting,'image_generate');
+  assert.deepEqual(observed.completed,[]);
+  assert.deepEqual(savedRows(store),[observed]);
+});
+test('asking about live save or postponing without a save command never writes progress',async()=>{
+  const {p,rt,store,output}=await campaignPipeline([artPlan([poster,keyArt,flame])]);
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{
+    await p.say('可以保存进度吗？');
+    await p.say('明天再继续');
+    await run();
+  };
+  const done=await p.say(campaign);
+  assert.match(done.reply,/已暂停/);
+  assert.deepEqual(output,['art1.png']);
+  assert.deepEqual(savedRows(store),[]);
+});
 function traceMedia(p){
   const calls=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
   tools.execute=async(op,opts)=>{

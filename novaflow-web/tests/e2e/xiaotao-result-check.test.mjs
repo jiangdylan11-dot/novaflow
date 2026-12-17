@@ -112,7 +112,7 @@ test('the agent hands pictures, effects and videos straight to the user: no look
   assert.ok(!agent.includes('generationChecked'))
   assert.ok(!agent.includes('checkNote'))
   assert.ok(agent.includes("op.action==='effect_generate')receipt=await tools.execute(op,"))
-  const drawing=agent.slice(agent.indexOf('else if(!picture)receipt=await plannerDrawingPrompt('),agent.indexOf("op.action==='effect_generate')receipt=await tools.execute(op,"))
+  const drawing=agent.slice(agent.indexOf('else if(!picture){'),agent.indexOf("op.action==='effect_generate')receipt=await tools.execute(op,"))
   assert.ok(drawing.includes("receipt=await plannerDrawingPrompt(op,message,{asIs:intent?.go===true,signal,beforeRun:"))
   assert.doesNotMatch(drawing,/resultLooker|checkResult|generateAgain/)
   assert.ok(agent.includes("generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await dispatchTool(framed,"))

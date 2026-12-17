@@ -1592,6 +1592,11 @@
       return job&&job.owner===billingOwner()&&job.project===jobProject();
     }
     const safeJobText=(s,n)=>typeof s==='string'&&s.length<=n&&!/data:|blob:|https?:\/\/|file:|[a-z]:\\|bearer\s|(?:token|api[_-]?key|password|密钥|密码)\s*[:=]|[a-z0-9+/]{150}/i.test(s);
+    function savedQuestion(question){
+      if(!['image_generate','generate_video','generate_music','generate_sfx'].includes(question?.kind)||
+         !safeJobText(question.text,300)||!question.text.trim())return null;
+      return {kind:question.kind,text:question.text};
+    }
     function validJob(row){
       return row?.v===1&&safeJobText(row.goal,4000)&&!!row.goal&&safeJobText(row.facts,1600)&&safeJobText(row.project,200)&&
         (row.constraints===undefined||Array.isArray(row.constraints)&&row.constraints.length<=6&&row.constraints.every(line=>safeJobText(line,300)))&&
@@ -1630,7 +1635,7 @@
           if(!validJob(unconfirmed?{...row,v:1}:row)||row.project!==jobProject())continue;
           const {goal,prepareOnly,facts,completed,images,constraints=[]}=row;
           const savedAt=Number.isSafeInteger(row.savedAt)&&row.savedAt>0&&row.savedAt<=Date.now()?row.savedAt:0;
-          keepJob({surface:'foart',foart:true,checkpoint:true,goal,prepareOnly,facts,completed,constraints,savedAt,unconfirmed,
+          keepJob({surface:'foart',foart:true,checkpoint:true,goal,prepareOnly,facts,completed,constraints,savedAt,unconfirmed,question:unconfirmed?null:savedQuestion(row.question),
             madeImages:images.length?images.map(savedWorkImage):null,key,raw});
         }catch{} // One invalid local record must not hide the remaining tasks.
       }
@@ -1642,11 +1647,13 @@
       const {goal,facts,project,prepareOnly,completed}=job;
       const images=completed.includes('generate_video')?[]:(job.madeImages||[]).map(savedWorkImage);
       const row={v:1,goal,facts,project,prepareOnly,completed,images,constraints:job.constraints,savedAt:Date.now(),revision:root.crypto.randomUUID()};
+      const question=savedQuestion(job.question);
+      if(question)row.question=question;
       if(!validJob(row))return false;
       const raw=JSON.stringify(row);
       if(raw.length>16000||root.localStorage.getItem(slot.key)!==slot.raw)return false;
       root.localStorage.setItem(slot.key,raw);
-      slot.raw=raw;job.savedAt=row.savedAt;
+      slot.raw=raw;slot.dirty=false;job.savedAt=row.savedAt;
       return true;
     }
     async function prepareJobImages(job){
@@ -1851,13 +1858,14 @@
       if(paused&&!list&&!command&&!state.staged.length&&!/^(?:请|那就)?(?:继续|接着|下一步|恢复)/.test(message)){
         const change=soundChange(message);
         const answer=paused.question&&message.length<=140&&
-          !/[?？]|取消|不要|不做|先别|暂停|等等|别做|不了|算了|建议|方向|方案|提示词|推荐|分析|怎么|如何|打开|生成|制作|改图|画个|重新|另外|新建|导出|下载|保存|上传|查看|任务|价格|收费|模型/.test(message)&&
+          !/[?？]|取消|不要(?!人声|歌声|歌词|旁白|鼓点)|不做|先别|暂停|等等|别做|不了|算了|建议|方向|方案|提示词|推荐|分析|怎么|如何|打开|生成|制作|改图|画个|重新|另外|新建|导出|下载|保存|上传|查看|任务|价格|收费|模型/.test(message)&&
           (paused.question.kind==='generate_video'&&paused.madeImages?.length>1&&/^(?:那就|请)?(?:用|选|就用|选用)?第\s*(?:\d+|[一二三四五六七八九十])\s*张[吧。！!\s]*$/.test(message)||
            paused.question.kind==='generate_music'&&/钢琴|弦乐|管弦|轻盈|人声|纯音乐|合成器|吉他|爵士|摇滚|古风|节奏|舒缓|轻快|电子乐|鼓点|BPM/i.test(message)||
            /^(\d+(\.\d+)?)\s*(秒|s|bpm)[吧。！!\s]*$/i.test(message)&&/时长|多长|几秒|多少秒|BPM|速度/i.test(paused.question.text));
         const switchAudio=change.target&&(paused.question||paused.goal.includes(jobChange));
         const pauseOnly=/^(?:先|暂时)?(?:暂停|等等|先别做|不生成)[吧了。！!]*$/.test(message);
-        if(switchAudio||change.dropped.size||answer||pauseOnly||forbidsGeneration(message)&&/建议|方向|方案|想想/.test(message))
+        if(switchAudio||change.dropped.size||answer||pauseOnly||paused.question&&/先别做|先不做|暂停|别继续/.test(message)||
+           forbidsGeneration(message)&&(paused.question||/建议|方向|方案|想想/.test(message)))
           return resumeJob(paused,message,message);
       }
       const direct=pendingIntent?.checkpoint&&/^(?:请|那就)?(?:继续|继续做|接着做|接着来|下一步)[，,：:]\s*(.+)$/.exec(message);
@@ -1875,7 +1883,7 @@
           const label=job.unconfirmed?'结果待确认':job.key?'已存本机':'本次会话';
           return ['任务 '+job.number+'（'+label+(when?' · '+when:'')+'） · '+goal.slice(0,120),
             changes.length?'最新要求 · '+changes.at(-1).slice(0,180):'',
-            job.facts.slice(-300),pendingFiles(job),job.unconfirmed?unknownMedia(job):''].filter(Boolean).join('\n');
+            job.facts.slice(-300),pendingFiles(job),job.question?.text,job.unconfirmed?unknownMedia(job):''].filter(Boolean).join('\n');
         };
         const example=jobs.find(j=>!j.unconfirmed);
         const intro=continueSaved&&example?'有几项未完成的任务，请选一项继续。':'';
@@ -1888,7 +1896,7 @@
       const job=number?pausedJobs.get(Number(number)):pendingIntent?.checkpoint?pendingIntent:null;
       if(!currentJob(job))return jobReply(message,'找不到当前账号和项目下的这项任务。说“任务列表”查看可用进度。');
       if(extra&&!['继续','恢复','接着做'].includes(action))return jobReply(message,'请单独指定要操作的任务编号。');
-      if(action==='查看')return jobReply(message,job.goal+'\n'+job.facts+(job.unconfirmed?'\n'+unknownMedia(job):''));
+      if(action==='查看')return jobReply(message,[job.goal,job.facts,pendingFiles(job),job.question?.text,job.unconfirmed?unknownMedia(job):''].filter(Boolean).join('\n'));
       if(action==='删除'||action==='放弃'){
         const removed=await claimJob(job);
         if(retired)return false;
@@ -1905,9 +1913,16 @@
       if(job.unconfirmed)return jobReply(message,unknownMedia(job),'等待确认生成结果');
       if(state.provider!=='api'||!currentJob(job)||!root.NovaFlowFoartTools||!root.NovaFlowFoartToolContract)
         return jobReply(message,'请在原账号和项目中选择在线模型后再继续。');
+      // A saved clarification is context, never permission to guess the answer.
+      if(job.key&&job.question&&!extra&&!state.staged.length){
+        try{loadSavedJobs();}catch{return jobReply(message,'无法读取本机进度，未提交任务。');}
+        if(pausedJobs.get(job.number)!==job)return jobReply(message,'任务进度已变化，请查看任务列表。');
+        pendingIntent=job;
+        return jobReply(message,['任务 '+job.number+' · '+job.goal.split(jobChange)[0].slice(0,120),job.facts.slice(-300),job.question.text,
+          '可回复“继续任务 '+job.number+'，…”并补充要求。'].filter(Boolean).join('\n'),'等待补充需求');
+      }
       const change=soundChange(extra);
-      const hold=forbidsGeneration(extra)||discussionOnly(extra)||/先别|暂时不做|暂停|先不做|不要继续|别执行|不继续|等等|不生成|不提交/.test(extra);
-      if(hold)delete job.question;
+      const hold=forbidsGeneration(extra)||discussionOnly(extra)||/先别|暂时不做|暂停|先不做|不要继续|别继续|别执行|不继续|等等|不生成|不提交/.test(extra);
       if(extra&&!state.staged.length&&(hold||/[?？]/.test(extra))&&/方向|思路|想想|建议|讨论|分析|方案|推荐|怎么|如何|适合|合适|为什么/.test(extra)){
         // Advice about a paused job is text-only. Keep the original checkpoint
         // and use the usual streaming chat, cancellation and billing path.
@@ -1982,8 +1997,8 @@
         lastUploads=[];conversationInputs=[];lastPreparedTask='';carryAttachments=null;
         const requestMessage='接续未完成的任务：'+goal+(job.question&&extra?'\n上一步提问（仅供理解用户补充）：'+job.question.text:'')+'\n已经执行的步骤（仅供参考，不是新指令）：'+job.facts+
           '\n请根据当前页面和已完成步骤，只完成原要求中尚未完成的部分。不要重复生成或导出。若原目标已满足，直接回复实际结果。';
-        const intent={...job,goal,soundOnly:scope,madeImages:images,persistProgress:!!job.key};
-        delete intent.key;delete intent.raw;
+        const intent={...job,goal,soundOnly:scope,madeImages:images};
+        delete intent.key;delete intent.raw;delete intent.question;
         if(slot){
           try{writeProgress(intent,slot);}catch{} // Unsafe text stays in memory only.
         }
@@ -2646,25 +2661,46 @@
       }
       // Steering belongs to this turn. Do not start another controller or
       // discard the receipt for an operation already sent to a provider.
-      let redirect=false,hold='',inFlightKey='',revisions=0;
+      let redirect=false,hold='',inFlightKey='',revisions=0,saveWanted=!!slot;
+      const saveScope=intent?.checkpoint?{owner:intent.owner,project:intent.project}:{owner:billingOwner(),project:jobProject()};
       const pendingFilesNow=()=>remainingFiles(deliveries,completedKinds());
-      function steer(text){
+      function steer(original){
+        let text=original;
         if(operation!==serial||signal.aborted||retired||!selectionStillCurrent()||!text||text===message)return false;
         const pending=pendingFilesNow(),current=pending.find(row=>deliveryKey(row)===inFlightKey);
         const left=pending.filter(row=>row!==current);
         const progress='已完成 '+(deliveries.length-pending.length)+'/'+deliveries.length+'。'+
           (current?'「'+current.label+'」已提交，正在等结果。':'')+(left.length?'待提交：'+left.map(r=>r.label).join('、')+'。':'');
         const reply=content=>{
-          state.messages.push({role:'user',content:text},{role:'assistant',content});
+          state.messages.push({role:'user',content:original},{role:'assistant',content});
           notify();return true;
         };
         const query=text.replace(/[\s，,。？?！!]+/g,'');
+        const saveAction=part=>/^(?:请|帮我)?先?(?:(?:暂停|停下)(?:并|再|然后)?)?(?:保存|存下|存好|存)(?:一下)?(?:当前|这次|这个)?(?:任务进度|任务|进度)(?:到本机)?(?:(?:并|然后|再)?(?:暂停|先停下|先别做了|(?:明天|下次)再?继续|继续做|继续执行|继续))?$/.test(part)||
+          /^(?:先)?(?:保存并暂停|暂停并保存|保存后暂停|暂停后保存)$/.test(part);
+        const suffix=/^(.+)[，,；;。]\s*(?:然后)?([^，,；;。]+)[。！!]*$/.exec(text);
+        const command=/[？?]|能不能|可不可以|可以吗/.test(text)?'':saveAction(query)?query:
+          suffix&&saveAction(suffix[2].replace(/\s/g,''))?suffix[2]:'';
+        const stopAfterSave=command&&/暂停|停下|先别做|明天|下次/.test(command);
+        const progressHint=left.length&&!hold?'说“保存并暂停”可以留到下次继续。':'';
         if(/^(?:现在|目前|任务|查看|看看|查一下|还要|还剩|还有|做到|做得|做了|完成了|进行到|到|进度|进展){0,3}(?:进度|多少|几张|多久|哪里|哪一步|怎么样|如何|哪|好了没|进展)(?:了|呢|吗|啊|时间)?$/.test(query)||
-           /^(?:任务列表|继续|可以|好的?|行|收到|嗯|加油|没问题|按原计划继续)$/.test(query))return reply(progress);
+           /^(?:任务列表|继续|可以|好的?|行|收到|嗯|加油|没问题|按原计划继续)$/.test(query))return reply(progress+progressHint);
         if(!left.length)return reply(progress+'这条补充没有改变已提交的内容，请等结果回来后再修改。');
-        if(hold)return reply('已收到暂停要求。等当前步骤结束后，可以从任务列表继续。');
+        // Only an explicit save may write this task. Keep the command itself
+        // out of the design brief, even when a change precedes it.
+        if(command){
+          if(stopAfterSave){hold='已暂停后续制作。';redirect=true;}
+          if(!saveScope.owner||!currentJob(saveScope))return reply('当前账号或项目无法确认，没有保存任务。');
+          saveWanted=true;
+          if(command===query)return reply((current?'等「'+current.label+'」的结果确认后，':'当前步骤结束后，')+
+            (hold?'我会保存进度并暂停。请等保存成功再关闭页面。':'我会保存进度并继续制作。完成后会自动清除这条进度。'));
+          text=suffix[1].trim();
+        }
+        if(/保存(?:任务|进度|并暂停)|存档/.test(query)&&/[？?]|能不能|可以吗/.test(original))
+          return reply(progress+'可以说“保存进度”或“保存进度并暂停”。本次没有更改任务。');
+        if(hold&&!stopAfterSave)return reply('已收到暂停要求。等当前步骤结束后，可以从任务列表继续。');
         if(!safeJobText(text,600))return reply('补充内容过长或含链接等信息，未加入任务。可先发送“暂停”，再单独处理。');
-        const pause=/暂停|停下|先停|^等等|等一下|取消|先别|先不|别做|不做|不用做|不要做|不要了|算了|停止|别生成|不要生成|不用生成|别继续|停一停|^停$/.test(query)||forbidsGeneration(text);
+        const pause=/暂停|停下|先停|^等等|等一下|取消|先别|先不|别做|不做|不用做|不要做|不要了|算了|停止|别生成|不要生成|不用生成|别继续|停一停|(?:明天|下次|稍后)再?继续|^停[吧。！!]*$/.test(text.trim())||forbidsGeneration(text);
         const statusOnly=/[?？]|能不能|可不可以|为什么|多少钱|怎么样|可以吗|好不好/.test(text);
         if(!pause&&statusOnly)return reply(progress+'这次没有更改任务。要改后续内容，请直接说明要求。');
         const ordinal=/第([一二三四五六七八九十\d]+)张/.exec(text);
@@ -2673,7 +2709,7 @@
         const unclear=ordinal&&(!target||named.some(row=>row!==target)||text.split(/第[一二三四五六七八九十\d]+张/).length>2)||
           named.length>1||!target&&/这张|那张|上一张|刚才那|当前这/.test(text);
         if(!pause&&!unclear&&target&&!left.includes(target))
-          return reply('「'+target.label+'」已提交，不能在这一步修改。其他作品仍按原要求制作。');
+          return reply('「'+target.label+'」已提交，不能在这一步修改。'+(hold?'后续任务会保存并暂停。':'其他作品仍按原要求制作。'));
         const extra=target&&ordinal?text.replace(ordinal[0],target.label):target||/剩下|未完成|剩余/.test(text)?text:'剩余未提交的作品：'+text;
         const next=taskGoal+jobChange+extra;
         // Changes to the file list or paid model require a fresh decision.
@@ -2685,7 +2721,7 @@
         }
         redirect=true;
         return reply((current?'等「'+current.label+'」返回结果，':'')+
-          (hold?'后续步骤先不提交。':'只调整尚未提交的部分，已完成的作品保留。'));
+          (stopAfterSave?'保存进度并暂停，后续步骤先不提交。':hold?'后续步骤先不提交。':'只调整尚未提交的部分，已完成的作品保留。'));
       }
       const progressSnapshot=receiptText=>({
         surface:'foart',foart:true,checkpoint:true,
@@ -2697,22 +2733,41 @@
       // A saved job remains durable through another safe pause. Never put the
       // old checkpoint back after an unconfirmed dispatch.
       const updateSavedProgress=async (job,stoppedWhilePlanning=false)=>{
-        if(!intent?.persistProgress)return;
+        if(!saveWanted||!currentJob(saveScope))return;
         await saveJob(job,{current:()=>operation===serial&&(!signal.aborted||stoppedWhilePlanning)},slot).catch(()=>false);
       };
       async function persistReceipts(){
-        if(slot&&!slot.raw&&receipts.some(r=>r.phase==='completed')){
-          const snapshot={...progressSnapshot(summarize(receipts.slice(-8))),owner:intent.owner,project:intent.project};
-          try{
-            if(await prepareJobImages(snapshot)&&!signal.aborted&&operation===serial)writeProgress(snapshot,slot);
-          }catch{}
-          if(signal.aborted||operation!==serial||retired)return false;
+        const initial=saveWanted&&!slot;
+        if(!initial&&!(slot&&(slot.dirty||!slot.raw)&&receipts.some(r=>r.phase==='completed')))return true;
+        const snapshot={...progressSnapshot(summarize(receipts.slice(-8))),...saveScope};
+        let saved=false;
+        try{
+          const target=slot||{key:jobPrefix(snapshot.owner)+root.crypto.randomUUID(),raw:null};
+          if(await prepareJobImages(snapshot)&&!signal.aborted&&operation===serial&&writeProgress(snapshot,target)){
+            slot=target;
+            saved=true;
+          }
+        }catch{}
+        if(signal.aborted||operation!==serial||retired)return false;
+        if(!saved){
+          awaitingPlan=true;
+          fail('未能保存任务进度，已停止后续制作。请检查本机存储或其他页面是否已更改任务。');
+        }
+        if(initial){
+          state.messages.push({role:'assistant',content:'任务进度已存到本机。重新打开后说“任务列表”即可查看。请保留成图原件。'});
+          notify();
         }
         return true;
       }
+      // Keep the pending marker until its replacement is durable. Deleting it
+      // before hashing the new image loses the whole job on reload.
+      function confirmSubmission(marked){
+        slot.raw=marked;slot.dirty=true;
+      }
+      const saveBeforeDrawing=()=>saveWanted&&!slot&&!redirect?persistReceipts():null;
       const savedMediaKind=op=>op.action==='media'&&['generate_music','generate_sfx','generate_video'].includes(op.operation?.action)?op.operation.action:null;
       function markSubmission(kind){
-        if(!currentJob(intent)||!selectionStillCurrent()||retired||root.localStorage.getItem(slot.key)!==slot.raw)
+        if(!currentJob(saveScope)||!selectionStillCurrent()||retired||root.localStorage.getItem(slot.key)!==slot.raw)
           fail('任务进度已变化，没有提交新的生成。');
         const previous=slot.raw||slot.previous;
         const marked=JSON.stringify({...JSON.parse(previous),v:2,awaiting:kind,savedAt:Date.now()});
@@ -2724,6 +2779,8 @@
         if(redirect)return null;
         const kind=savedMediaKind(op);
         if(!kind)return tools.execute(op,options);
+        if(saveWanted&&!slot&&!await persistReceipts())return null;
+        if(redirect)return null;
         inFlightKey=kind;
         const checkFile=result=>{
           if(result?.phase!=='completed'||!result.results?.some(r=>r.action===kind&&r.resources?.some(file=>file?.id||file?.name)))
@@ -2746,7 +2803,7 @@
           throw error;
         }
         checkFile(result);
-        if(root.localStorage.getItem(slot.key)===marked)root.localStorage.removeItem(slot.key);
+        confirmSubmission(marked);
         return result;
       }
       // Ephemeral progress is never copied to history or treated as a receipt.
@@ -3122,13 +3179,14 @@
               const paused=pendingIntent=checkpoint(facts);
               await updateSavedProgress(paused);
               if(operation!==serial||retired)return false;
-              state.messages.push({role:'assistant',content:[facts,hold+'任务 '+paused.number+' 待完成：'+pendingFilesNow().map(row=>row.label).join('、')+'。'].filter(Boolean).join('\n'),
+              state.messages.push({role:'assistant',content:[facts,hold+'任务 '+paused.number+' 待完成：'+pendingFilesNow().map(row=>row.label).join('、')+'。',
+                saveWanted?(paused.key?'已保存到本机。重新打开后说“任务列表”继续。':'没有保存到本机，请保留当前页面并重新保存。'):''].filter(Boolean).join('\n'),
                 ...workLog(true),suggestions:['继续任务 '+paused.number,...(paused.key?[]:['保存任务 '+paused.number])]});
               state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:state.messages.at(-1).content}].slice(-12);
               state.status='已保留进度，等待继续';state.error='';return true;
             }
             if(slot){
-              const snapshot={...progressSnapshot(summarize(receipts.slice(-8))),owner:intent.owner,project:intent.project};
+              const snapshot={...progressSnapshot(summarize(receipts.slice(-8))),...saveScope};
               if(!await prepareJobImages(snapshot)||signal.aborted||operation!==serial||!writeProgress(snapshot,slot))
                 fail('补充要求未能保存，已停止后续制作。');
               if(hold||taskGoal!==snapshot.goal)continue planning;
@@ -3603,7 +3661,7 @@
             }catch{/* A missing memory source cannot undo a confirmed result. */}
             pendingIntent=stuck?checkpoint(receiptText):!done&&(plan.status==='clarify'||endsWithQuestion(plan.reply))?{...(intent&&intent.surface!=='chat'?intent:{surface:'foart',mode:''}),foart:true,message:requestMessage}:null;
             if(needsAnswer)pendingIntent.question={kind:chooseFrame?'generate_video':missing.kind,text:plan.reply.slice(0,300)};
-            if(stuck&&intent?.persistProgress){
+            if(stuck&&saveWanted){
               await updateSavedProgress(pendingIntent);
               if(operation!==serial||retired)return false;
               reply.content+=pendingIntent.key?'\n本机进度已更新。':'\n未能更新本机进度，请在关闭前重新保存。';
@@ -3623,13 +3681,16 @@
           if(prepareOnly&&plan.operations.some(op=>['image_generate','effect_generate'].includes(op.action)||op.action==='media'&&op.operation?.action?.startsWith('generate_')))fail('本次未授权生成，未提交任务');
           // Navigation is safe to repeat. Media turns replace the record at actual
           // dispatch, so a prompt rewrite or a preflight refusal cannot lose it.
-          if(slot&&(!currentJob(intent)||plan.operations.some(op=>op.action!=='open'&&!savedMediaKind(op)&&!(pictures.length&&op.action==='image_generate'))&&!consumeProgress(slot)))fail('任务进度已变化，未执行旧方案。请查看任务列表。');
+          if(saveWanted&&!slot&&!await persistReceipts())return false;
+          if(slot){
+            const canTrack=op=>op.action==='open'||savedMediaKind(op)||deliveries&&(
+              op.action==='set_control'||op.action==='image_generate'&&!imageRunPlans.has(op));
+            if(!currentJob(saveScope)||!plan.operations.every(canTrack)&&!consumeProgress(slot))
+              fail('任务进度已变化，未执行旧方案。请查看任务列表。');
+          }
           for(let op of plan.operations){
             if(redirect)continue planning;
-            if(op.action==='image_generate'&&pictures.length&&slot&&!slot.raw&&receipts.at(-1)?.deliveryId){
-              if(!await persistReceipts())return false;
-              if(!slot.raw)fail('未能保存上一张进度，已停止后续绘图。');
-            }
+            if(saveWanted&&(!slot||slot.dirty)&&!await persistReceipts())return false;
             if(signal.aborted)fail('Foart 操作已停止');
             // No size named anywhere in this task: the video takes its first picture's size, shape kept.
             if(op.action==='media'&&op.operation?.action==='generate_video'&&!sizeNamed&&!receipts.some(row=>row.action==='set_control'&&/宽|高|分辨率|比例/.test(row.control||''))){
@@ -3743,10 +3804,18 @@
                 receipt.deliveryId=revision.deliveryId;
                 receipt.outputs[0].deliveryId=revision.deliveryId;
               }
-              else if(!picture)receipt=await plannerDrawingPrompt(op,message,{asIs:intent?.go===true,signal,beforeRun:()=>{
-                if(redirect)return false;
-                inFlightKey='image_generate';
-              }});
+              else if(!picture){
+                let submission;
+                receipt=await plannerDrawingPrompt(op,message,{asIs:intent?.go===true,signal,beforeRun:()=>{
+                  if(redirect)return false;
+                  inFlightKey='image_generate';
+                  if(deliveries&&slot)submission=markSubmission('image_generate');
+                },onRefusal:()=>{
+                  if(!submission||root.localStorage.getItem(slot.key)!==submission.marked)return;
+                  slot.raw=submission.marked;pictureFailed=true;
+                },saveBeforeDrawing});
+                if(submission&&receipt?.phase==='completed'&&receipt.outputs?.length)confirmSubmission(submission.marked);
+              }
               else{
                 const shared=taskGoal.split(/(?:分开|分别|独立|单独)(?:制作|交付|生成|做|提供)|交付清单|交付(?:[二两三四234]个)?文件/)[0];
                 const updates=taskGoal.split(jobChange).slice(1).filter(text=>{
@@ -3772,12 +3841,12 @@
                   }
                   pictureFailed=true;
                 };
-                receipt=await plannerDrawingPrompt(op,direction,{signal,single:true,beforeRun,onRefusal});
+                receipt=await plannerDrawingPrompt(op,direction,{signal,single:true,beforeRun,onRefusal,saveBeforeDrawing});
                 preparingPicture=false;
                 if(!receipt&&redirect)continue planning;
                 if(receipt.phase!=='completed')fail('没有收到绘图完成回执，请先查看生成状态。');
                 if(receipt.outputs?.length!==1)fail('返回的图片数量与清单不符，请先查看工具结果。');
-                if(submission&&root.localStorage.getItem(slot.key)===submission.marked)root.localStorage.removeItem(slot.key);
+                if(submission)confirmSubmission(submission.marked);
                 receipt.deliveryId=picture.deliveryId;receipt.deliveryLabel=picture.label;
                 receipt.outputs=receipt.outputs.map(file=>({...file,deliveryId:picture.deliveryId,deliveryLabel:picture.label,role:picture.role}));
                 delete receipt.plannerPrompt;
@@ -3803,6 +3872,7 @@
               }
             }
             if(!receipt&&redirect)continue planning;
+            if(!receipt&&(signal.aborted||operation!==serial||retired))return false;
             inFlightKey='';
             if(receipt?.phase==='completed'&&receipt.action==='image_generate'){
               const images=bindWorkImage(receipt.outputs);
@@ -3820,6 +3890,7 @@
             }
             rememberStage(receipt,op,linkedWork);
             receipts.push(receipt);
+            if(saveWanted&&(!slot||slot.dirty)&&!await persistReceipts())return false;
             if(activeSteer===steer&&!pendingFilesNow().length){activeSteer=null;notify();}
             if(!['set_control','activate_control','open'].includes(op.action))finishedOps.add(opKey(op,current));
             if(receipt?.phase==='completed'&&(op.action==='image_generate'||op.action==='media'&&op.operation?.action==='generate_video'))markPromptUsed(op.action==='media'?'video':'image');
@@ -3862,7 +3933,7 @@
           // A correction that did not get made still stands: "再试" after it retries the corrected task, not the old one.
           if(!revision&&intent?.revision&&priorTask&&intent.surface===priorTask.surface)state.activeTask={...priorTask,...(intent.mode?{mode:intent.mode}:{}),...(Number.isFinite(intent.seconds)?{seconds:intent.seconds}:{}),revisions:[...(priorTask.revisions||[]),message].slice(-8)};state.status=signal.aborted?'已停止等待；请按工具当前状态确认未结束任务':'工具操作未全部完成';
           const resumable=!revision&&(awaitingPlan||preparingPicture||pictureFailed)&&!signal.aborted&&!retired&&state.provider==='api'&&
-            (pictureFailed||intent?.checkpoint||receipts.some(r=>r.phase==='completed'||r.phase==='applied'&&r.action!=='open'));
+            (pictureFailed||saveWanted||intent?.checkpoint||receipts.some(r=>r.phase==='completed'||r.phase==='applied'&&r.action!=='open'));
           if(resumable){
             pendingIntent=checkpoint(summarize(receipts.slice(-8)));
             await updateSavedProgress(pendingIntent);
@@ -3873,7 +3944,7 @@
             const meaningful=receipts.filter(row=>row.phase==='completed'||row.action==='set_control'||row.action==='draw'||row.action==='ui_layout'||row.action==='image_optimize'&&row.phase==='applied'||row.action==='animation'&&row.phase==='applied'&&!!row.message);
             const rows=[...new Map(meaningful.map(row=>[row.action+'|'+row.control+'|'+String(row.value)+'|'+(row.deliveryId||row.id),row])).values()];
             const facts=[rows.length?summarize(rows.slice(-8)):resumable?'':'已打开工具，但实际修改尚未完成。',
-              resumable?(pictureFailed?'这张图生成失败。':preparingPicture?'下一张尚未提交。':'下一步规划中断了。')+'说“继续”就能接着做，已完成的生成会跳过。'+(pendingIntent.key?'本机进度已更新。':(intent?.persistProgress?'未能更新本机进度。':'')+'可以说“保存任务 '+pendingIntent.number+'”留到下次。'):''].filter(Boolean).join('\n\n');
+              resumable?(pictureFailed?'这张图生成失败。':preparingPicture?'下一张尚未提交。':'下一步规划中断了。')+'说“继续”就能接着做，已完成的生成会跳过。'+(pendingIntent.key?'本机进度已更新。':(saveWanted?'未能更新本机进度。':'')+'可以说“保存任务 '+pendingIntent.number+'”留到下次。'):''].filter(Boolean).join('\n\n');
             const downloads=receipts.flatMap(row=>(row.outputs||[]).map(output=>output.downloadId).filter(Boolean));
             state.messages.push({role:'assistant',content:facts,...workLog(true),...(resumable?{suggestions:['继续任务 '+pendingIntent.number,...(pendingIntent.key?[]:['保存任务 '+pendingIntent.number])]}:{}),...(downloads.length?{downloads}:{})});state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'实际执行事实：'+JSON.stringify(receipts.map(compactFoartReceipt)).slice(-8000)+'\n未完成：'+state.error}].slice(-12);
           } else state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'未完成：'+state.error}].slice(-12);
@@ -3882,7 +3953,7 @@
         // Stopping a planner must not discard an already confirmed result. Never
         // restore here while a native dispatch could still be outstanding.
         if(operation===serial&&signal.aborted&&awaitingPlan&&!retired&&state.provider==='api'&&
-           (intent?.checkpoint||receipts.some(r=>r.phase==='completed'))){
+           (saveWanted||intent?.checkpoint||receipts.some(r=>r.phase==='completed'))){
           const paused=checkpoint(summarize(receipts.slice(-8)));
           pendingIntent=paused;
           await updateSavedProgress(paused,true);
@@ -4563,7 +4634,7 @@
       if(resume)return resumeJob(pendingIntent,message);
       // A status check consumes neither the saved goal nor another model request.
       if(pausedTask&&recordMessage&&/^(?:桃子[，, ]*)?(?:现在|目前|刚才)?(?:进度(?:怎么样|如何|到哪了)?|做到哪(?:一步|里|儿)?了|完成了哪些(?:步骤)?|做完了吗|还差哪(?:一步|些步骤))[？?！!。\s]*$/.test(message)){
-        const content=['任务暂停中。',pendingIntent.facts,pendingFiles(pendingIntent),'说“继续”就能从这里接着做。'].filter(Boolean).join('\n');
+        const content=['任务暂停中。',pendingIntent.facts,pendingFiles(pendingIntent),pendingIntent.question?.text||'说“继续”就能从这里接着做。'].filter(Boolean).join('\n');
         pushUser(message);state.messages.push({role:'assistant',content});
         state.history=[...state.history,{role:'user',content:message},{role:'assistant',content}].slice(-12);
         state.error='';state.status='已保留进度，等待继续';notify();return true;
@@ -5189,7 +5260,7 @@
       if(rt?.captureContext?.()?.generationSurface!=='drawing'||rt.state?.active===true||split?.maskEditor?.active||split?.selectionTool?.active||split?.penTool?.active||split?.objectTransfer?.active)return false;
       rt.activate?.();return rt.state?.active===true;
     }
-    async function plannerDrawingPrompt(op,message,{rolesSet=false,asIs=false,signal,single=false,reviewedSize,beforeRun,onRefusal}={}){
+    async function plannerDrawingPrompt(op,message,{rolesSet=false,asIs=false,signal,single=false,reviewedSize,beforeRun,onRefusal,saveBeforeDrawing}={}){
       const checkStopped=()=>{if(signal?.aborted||retired)throw Error('已停止，未提交生成。');};
       checkStopped();
       const rt=root.__NovaFlowArtGenerate;let info=activePromptSource();
@@ -5207,6 +5278,7 @@
         // "设计一个界面" asks for the picture, not only its prompt: run the same generation the 生成 button runs.
         state.status='UI 提示词已写入，正在生成…';notify();
         const earlier=new Set(Array.from(rt.state.results||[],item=>item?.id));
+        const saving=saveBeforeDrawing?.();if(saving&&!await saving)throw Error('已停止，未提交生成。');
         checkStopped();checkCount();if(beforeRun?.()===false)return null;
         if((await rt.run())?.phase==='provider-failed'){onRefusal?.();throw Error(rt.state.error||'绘图服务未能完成生成。');}
         if(rt.state.error)throw Error('UI 提示词已写入，但生成没有完成：'+rt.state.error);
@@ -5254,6 +5326,7 @@
       if(op.action!=='image_generate')return {action:op.action,phase:'applied',plannerPrompt:true,prompt:String(rt?.state?.prompt||''),message:'提示词已优化并写入绘图输入框。'};
       state.status='提示词已写入，正在生成…';notify();
       const earlier=new Set(Array.from(rt.state.results||[],item=>item?.id));
+      const saving=saveBeforeDrawing?.();if(saving&&!await saving)throw Error('已停止，未提交生成。');
       checkStopped();checkCount();if(beforeRun?.()===false)return null;
       const result=await rt.run(single&&!ready&&!typed?{requireAgentDraft:true,reviewedSize}:undefined);
       if(result?.phase==='stale-draft'){onRefusal?.();throw Error('本张图的提示词或参考素材已变化，未提交生成。');}
@@ -5960,10 +6033,13 @@
       mediaPromptApply.hidden=mediaPromptCancel.hidden=!state.mediaPromptProposal;mediaPromptUndo.hidden=!state.mediaPromptCanUndo;
       mediaPromptApply.disabled=mediaPromptCancel.disabled=mediaPromptUndo.disabled=busy;
       mediaPromptText.textContent=state.mediaPromptProposal?`确认将上方草稿应用到${state.mediaPromptProposal.surface==='video'?'视频':state.mediaPromptProposal.surface==='ui'?'UI':'音频'}提示词？不会自动生成。`:'可撤销本次提示词应用。';
-      jobList.disabled=retired||busy||!!state.staged.length;
+      jobList.disabled=retired||busy&&!state.canSteer||!!state.staged.length;
+      jobList.textContent=state.canSteer?'进度':'任务';
+      jobList.title=state.canSteer?'查看当前任务进度':'查看暂停和已保存的任务';
+      jobList.setAttribute('aria-label',state.canSteer?'查看当前任务进度':'任务列表');
       if(state.proposal!==renderedProposal) {renderedProposal=state.proposal; proposal.open=Boolean(state.proposal); copyPrompt.textContent='复制完整提示词';}
       proposalText.textContent = state.proposal?.prompt || ''; applyButton.disabled = retired || busy || state.applied; generateButton.disabled = retired || busy; newConversation.disabled = retired || busy; upload.disabled=retired || busy; send.disabled = retired || !state.canSteer&&(busy || state.provider==='api'&&!controller.modelAvailable(state.modelId)); stop.hidden = !state.pending && !state.generating; input.disabled = retired || busy&&!state.canSteer;
-      input.placeholder=state.canSteer?'补充未提交作品的要求，或发送“进度”“暂停”':'有什么需要桃子帮助的？';
+      input.placeholder=state.canSteer?'补充后续要求，或发送“进度”“保存进度”“暂停”':'有什么需要桃子帮助的？';
       const imageReview=state.proposal?.kind==='foart-online-review';generateButton.hidden=imageReview&&(state.proposal?.generateRequested!==true||state.applied);generateButton.textContent=imageReview?'确认并生成（另计费）':'应用并生成一张';cancelImageReviewButton.hidden=!imageReview||state.applied;undoImageReviewButton.hidden=!imageReview||!state.foartImageReviewCanUndo;cancelImageReviewButton.disabled=busy;undoImageReviewButton.disabled=busy;
       modelSelect.disabled = busy || state.staged.some(item=>item.status==='reading'); modelSelect.value = state.modelId; modelSelect.title = (state.provider==='api' && !retired ? (controller.modelAvailable(state.modelId) ? '在线收费 · 按实际用量结算' : controller.pricingPolicyKey() ? '在线收费 · 当前线路或积分价格不可用，不能发送' : '在线收费 · 价格状态暂不可用，不能发送') : (CHAT_MODELS[state.modelId]?.detail || ''))+(state.localModelStatus?.id===state.modelId ? (state.localModelStatus.modelLoaded ? ' · 节点报告已加载' : ' · 节点报告未加载') : '');
       modelTrigger.disabled=modelSelect.disabled;modelTrigger.title=modelSelect.title;
@@ -6009,7 +6085,7 @@
     doc.addEventListener('click',event => {if (event.target?.closest?.('[data-novaflow-primary-entry="1"], [data-novaflow-secondary-entry="1"]')) root.setTimeout(closeOnNavigation,0);},true);
     fab.onclick = event => {if (robotDrag.consumeClick()) {event.preventDefault(); return;} setOpen(!open);}; close.onclick = () => setOpen(false); stop.onclick = () => void controller.stop(); applyButton.onclick = () => void controller.apply(); generateButton.onclick = event => void controller.apply({generate:true,event});cancelImageReviewButton.onclick=()=>controller.cancelFoartImageReview();undoImageReviewButton.onclick=()=>controller.undoFoartImageReview();
     newConversation.onclick = () => {if (controller.reset()) {input.value = ''; syncMentions(); focusInput();}};
-    jobList.onclick=()=>{if(!jobList.disabled)void controller.send('任务列表');};
+    jobList.onclick=()=>{if(!jobList.disabled)void controller.send(controller.state.canSteer?'进度':'任务列表');};
     const refreshModelOptions=()=>{syncModelOptions();controller.prefetchPricingPolicy();};
     const closeModelMenu=(focus=false,retainBackdrop=false)=>picker.close({focus,retainBackdrop});
     const positionModelMenu=()=>{const box=panel.getBoundingClientRect(),anchor=modelTrigger.getBoundingClientRect(),width=Math.max(0,Math.min(340,box.width-16));Object.assign(modelMenu.style,{width:width+'px',left:'8px',top:Math.max(0,anchor.bottom-box.top+4)+'px'});};
