@@ -835,7 +835,8 @@
         else if(result.ok===false&&result.errorCode==='operation-cancelled-after-dispatch'&&receipt.outcome==='cancel')message='请求提交后被取消，草稿未应用；已产生的费用按回执结算。';
         return no('video-draft-incomplete',message,{quota,draftIssue:String(result?.draftIssue||'').slice(0,200)});
       }
-      return {ok:true,draft:{displayPrompt:draft.displayPrompt,modelPrompt:draft.modelPrompt,h3Mode:draft.h3Mode,durationSeconds:draft.durationSeconds,textOnly:!hasImages,status:'preview-only',applyAvailable:false},modelIdentity:{id:selected.modelId},quota};
+      const accepted=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.reconcilePerformance?.(intent,draft,owner.owner)||draft;
+      return {ok:true,draft:{displayPrompt:accepted.displayPrompt,modelPrompt:accepted.modelPrompt,h3Mode:draft.h3Mode,durationSeconds:draft.durationSeconds,textOnly:!hasImages,status:'preview-only',applyAvailable:false},modelIdentity:{id:selected.modelId},quota};
     }catch{return no('operation-unknown',submitted?ONLINE_RESULT_UNCONFIRMED:'请求未执行，请稍后重试。');}
     finally {clearTimeout(timer);clearTimeout(expiry);unsubscribe();foartSessionObservers.delete(onChange);payload.signal?.removeEventListener?.('abort',onChange);companionCloudRequests.delete(id);}
   }

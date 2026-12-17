@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {xiaotaoVideoResponseFormat} from '../../packages/shared/src/xiaotao-video-response-format.mjs'
 import {canonicalizeXiaotaoV3VideoIntent,inspectXiaotaoV3VideoReply,holdFraming} from '../../packages/shared/src/xiaotao-video-framework-v3.mjs'
 import '../../renderer/h3-prompt-format.js'
 import '../../renderer/ai-sequence-minimax-h3-prompt.workflow.js'
@@ -190,4 +191,97 @@ test('broad polish preserves the current performance across styles and respects 
       assert.doesNotMatch(plan(prior,request,2).userText,/Keep the recognizable performance|Replace the rejected movement/)
     }
   }
+})
+
+const frameUrl='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aS0AAAAASUVORK5CYII='
+function animation(prompt='做一段机械舞',requirements='',durationSeconds=4){
+  const references=['first_frame','last_frame'].map(key=>({key,kind:'image',sourceId:key}))
+  return canonicalizeXiaotaoV3VideoIntent({mode:'video-rewrite',requestId:'animation-1218',h3Mode:'first_last',durationSeconds,prompt,requirements,references,
+    images:references.map(({key})=>({key,dataUrl:frameUrl}))},{visionEnabled:true})
+}
+function danceReply(){
+  const fields=(action,sound,music)=>({integrated_multimodal_description:action,overall_soundscape:sound,non_diegetic_music:music})
+  const part=(en='',zh='')=>({en,zh})
+  return {
+    modelPrompt:fields('[Shot 1] 3D CG, the dancer in <Picture 1> performs a robot dance.','Fabric rustles.','A funk beat.'),
+    displayPrompt:fields('[Shot 1] 3D CG，<Picture 1> 中的舞者跳机械舞。','布料摩擦声。','放克节拍。'),
+    phrases:[
+      {endSeconds:1.5,movement:part('The dancer pivots to the right on the left heel.','舞者以左脚跟为轴向右转。'),
+        accent:part('The right elbow snaps up.','右肘猛地抬起。'),acting:part('The eyes narrow.','眼睛眯起。'),response:part('The sleeve settles.','袖口落下。')},
+      {endSeconds:4,movement:part('The dancer steps back into the pose of <Picture 2>.','舞者退回 <Picture 2> 的姿态。'),
+        accent:part(),acting:part('The eyes relax.','眼睛放松。'),response:part()}
+    ]
+  }
+}
+const readDance=({intent,intentHash},reply)=>inspectXiaotaoV3VideoReply({intent,intentHash,reply:JSON.stringify(reply)})
+test('short image performances share one validated clock without pinning a dancer to the frame',()=>{
+  const take=animation()
+  assert.ok(take.compiled.timedPerformance)
+  const image={...take.intent,h3Mode:'image_video',images:take.intent.images.slice(0,1),references:take.intent.references.slice(0,1),durationSeconds:2,prompt:'听音乐，轻轻点头待机'}
+  const idle=canonicalizeXiaotaoV3VideoIntent(image,{visionEnabled:true}).compiled
+  assert.ok(idle.timedPerformance)
+  assert.match(idle.userText,/keep existing support contacts/)
+  const format=xiaotaoVideoResponseFormat(image.h3Mode,idle.timedPerformance).schema
+  assert.ok(format.required.includes('phrases'))
+  assert.deepEqual(format.properties.phrases.items.required,['endSeconds','movement','accent','acting','response'])
+  assert.ok(!xiaotaoVideoResponseFormat('multi_reference',true).schema.required.includes('phrases'))
+  assert.ok(!plan('做一段机械舞').timedPerformance)
+  assert.ok(!animation('两人对白').compiled.timedPerformance)
+  assert.ok(!animation('做一段机械舞','',10).compiled.timedPerformance)
+  const draft=readDance(take,danceReply())
+  assert.match(draft.displayPrompt,/0–1.5秒：舞者.*1.5–4秒：舞者/)
+  assert.match(draft.modelPrompt,/0–1.5s: The dancer.*1.5–4s: The dancer/)
+  assert.doesNotMatch(draft.displayPrompt,/保持参考图中的大小和位置/)
+  assert.match(readDance(animation('位置固定，做一段机械舞'),danceReply()).displayPrompt,/保持参考图中的大小和位置/)
+  for(const ends of [[0,4],[3,2],[1,3],[1,5]]){
+    const bad=danceReply()
+    bad.phrases.forEach((row,i)=>row.endSeconds=ends[i])
+    assert.throws(()=>readDance(take,bad),/结束秒数/)
+  }
+  const incomplete=danceReply()
+  incomplete.phrases[0].acting.en=''
+  assert.throws(()=>readDance(take,incomplete))
+})
+test('gaze-only feedback retains the accepted contacts, timing and sound within the same draft and owner',async()=>{
+  const first=animation(),original=readDance(first,danceReply())
+  workflow.reconcilePerformance(first.intent,original,'owner')
+  const note=animation(original.displayPrompt,'只改眼神，重拍时朝右斜瞟。')
+  const reply=danceReply()
+  reply.phrases[0].endSeconds=2
+  reply.phrases[0].acting={en:'The eyes glance right.',zh:'眼睛朝右斜瞟。'}
+  reply.phrases[0].accent={en:'Both arms lift.',zh:'双臂抬起。'}
+  reply.displayPrompt.non_diegetic_music='钢琴声。'
+  reply.modelPrompt.non_diegetic_music='Piano music.'
+  const changed=readDance(note,reply)
+  assert.match(changed.modelPrompt,/0–1.5s:/)
+  assert.match(readDance(animation(original.displayPrompt,'重新设计节奏'),reply).modelPrompt,/0–2s:/)
+  assert.match(readDance(animation(original.displayPrompt,'动作太单一，重新编舞'),reply).modelPrompt,/0–2s:/)
+  const reconcile=(intent,owner='owner')=>workflow.reconcilePerformance(intent,changed,owner)
+  assert.equal(reconcile(note.intent,'other'),changed)
+  assert.equal(reconcile({...note.intent,references:[{key:'first_frame',sourceId:'different'}]}),changed)
+  assert.equal(reconcile({...note.intent,requirements:'只改眼神和双臂'}),changed)
+  const locked=reconcile(note.intent)
+  assert.equal(locked.modelPrompt,original.modelPrompt.replace('The eyes narrow.','The eyes glance right.'))
+  assert.equal(locked.displayPrompt,original.displayPrompt.replace('眼睛眯起。','眼睛朝右斜瞟。'))
+  const options={mode:'first_last',durationSeconds:4,prompt:locked.displayPrompt}
+  workflow.rememberDraft({...options,modelText:locked.modelPrompt})
+  const generated=await workflow.compileForGeneration(options)
+  assert.equal(generated.modelText,locked.modelPrompt)
+})
+
+test('a direct generation after a gaze edit sends the timed page draft even if the planner paraphrases it',async()=>{
+  const {probe}=await import('../helpers/xiaotao-route-probe.mjs')
+  const {displayPrompt:prompt,modelPrompt}=readDance(animation(),danceReply())
+  const task={surface:'video',mode:'first_last',baseRequest:'做一段机械舞',outputs:[{id:'video',name:'dance.mp4'}]}
+  const p=await probe({page:'video',task,prompt,genType:'first_last',frame:{width:384,height:384},visionVideo:true,
+    plans:[{action:'media',operation:{action:'generate_video',target:'video',prompt:'改成眼睛斜瞟的机械舞'}}]})
+  p.root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow=workflow
+  workflow.rememberDraft({mode:'first_last',prompt,modelText:modelPrompt,durationSeconds:4})
+  let captured
+  const capture=p.root.NovaFlowMediaAgent.captureH3TextDraft
+  p.root.NovaFlowMediaAgent.captureH3TextDraft=req=>{captured=req;return capture(req)}
+  await p.say('只改眼神，在最强的停顿时朝右侧斜瞟，显得更拽，其他动作和节奏都保留。直接生成。')
+  assert.equal(captured?.sourcePrompt,prompt)
+  assert.equal(captured.includeReferenceImages,true)
+  assert.match(captured.requirements,/朝右侧斜瞟/)
 })

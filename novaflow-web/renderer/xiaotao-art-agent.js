@@ -3180,7 +3180,9 @@
               if(videoDraft)return {...op,operation:{...op.operation,prompt:videoDraft}};
               // "好的，开始生成" changes nothing: the finished draft on the page goes out as it is.
               const h3=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow,page=root.NovaFlowAiSequenceGeneration?.capture?.();
-              if(action==='generate_video'&&h3?.hasDraft?.(page?.genType,page?.prompt,page?.h3?.seconds)&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
+              const pageDraft=h3?.hasDraft?.(page?.genType,page?.prompt,page?.h3?.seconds);
+              const faceOnly=h3?.facialRevision?.(message);
+              if(action==='generate_video'&&pageDraft&&!faceOnly&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
               const capture=root.NovaFlowMediaAgent?.captureH3TextDraft,method=api()?.promptAssistantVideoDraft;
               if(terms?.operation_video_rewrite_v3!==true||typeof capture!=='function'||typeof method!=='function')return op;
               onStatus('正在按视频框架整理提示词…');
@@ -3208,9 +3210,12 @@
               // request in five on the blind brief. Four tries, each told why the last was sent back, then the text-only one.
               // A revision's brief is the finished prompt with the change in it: a retry from the bare sentence (动作再大一点) would
               // write a new video from nothing (live 2.0.595: the idol, the light and the music were gone). It stays on the brief.
-              const alone=linkedWork||/【画面与动作】/.test(brief)?brief:message;
-              const tries=[{source:bindMaterials(brief),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
-                {source:bindMaterials(brief),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
+              // A planner may paraphrase an edit. Keep the exact timed page draft
+              // as its source and the requested facial change in requirements.
+              const source=faceOnly&&intent?.revision&&pageDraft&&includeReferenceImages&&page.prompt.length<=1500&&/【画面与动作】[\s\S]*0–[\d.]+秒：/.test(page.prompt)?page.prompt:brief;
+              const alone=linkedWork||/【画面与动作】/.test(source)?source:message;
+              const tries=[{source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
+                {source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 ...(includeReferenceImages&&pictureFacts?[{source:bindMaterials(brief),images:false}]:[])];
               for(const attempt of tries){
                 if(signal.aborted)break;

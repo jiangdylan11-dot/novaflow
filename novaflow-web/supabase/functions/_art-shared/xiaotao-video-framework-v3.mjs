@@ -74,7 +74,8 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // Live 602: the paddle and the water went opposite ways because nothing said which way the boat heads. Any travel, push, throw or flow
     // gets its directions said next to the words, in frame terms.
     const row=DIRECTED_MOTION.test(prepared.prompt+'\n'+additional)?'\n\nDirections: look at the picture and write in both prompts, in frame terms (向左 / 向右 / 向上 / 向下), which way each moving thing heads, which way its action pushes (a stroke, kick or step drives the opposite way), and which way the water, dust, hair, cloth, smoke or bubbles react; all of them agree.':'';
-    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode)+'\n\n'+LANGUAGE_CONTRACT;
+    const timing=performanceTiming(intent);
+    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing)+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
@@ -82,7 +83,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     const compiled={input:[{role:'system',content:[{type:'input_text',text:systemText}]},
       {role:'user',content:userContent}],imageCount:images?images.length:0,textOnly:!images,systemText,userText,
       // A draft is written twice (English and Chinese); 1200 tokens cut wordier models off and it failed its checks.
-      outputTokens:3000};
+      outputTokens:3000,timedPerformance:!!timing};
     const intentHash=digest({schema:images?'nf.xiaotao.operation.video-h3-vision.v1':'nf.xiaotao.operation.video-h3-text.v1',intent});
     return {intent,compiled,intentHash,validation:{context:prepared.context,current}};
   }
@@ -99,14 +100,23 @@ export function createServerOwnedH3Intent({workflow}={}) {
     const fence=text.trim().match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);
     const content=fence?fence[1]:text;
     let pair;try{pair=JSON.parse(content);}catch{invalidBecause('模型输出不是完整的 JSON');}
+    let actingCues;
+    if (plain(pair) && Object.hasOwn(pair,'phrases')) {
+      const timing=performanceTiming(trusted.intent);
+      if (!timing) invalid();
+      actingCues=composePerformance(pair,timing);
+    }
     if(!plain(pair)||!Object.hasOwn(pair,'modelPrompt')||!Object.hasOwn(pair,'displayPrompt')||
       Object.keys(pair).some(key=>!['modelPrompt','displayPrompt','editPolicy'].includes(key)))invalid();
     // Field names, media labels and shot marks are English in both halves; the language is read from the prose between them.
     const prose=value=>JSON.stringify(value).replace(/[a-z]+(?:_[a-z]+)+|<[^<>\n]{1,24}>|\[Shot \d+\]|\bAt [\d:.]+|N\/A|\\n/g,' ');
     const han=value=>(prose(value).match(/[\u3400-\u9fff]/g)||[]).length,latin=value=>(prose(value).match(/[A-Za-z]/g)||[]).length;
     const swapped=han(pair.modelPrompt)>latin(pair.modelPrompt)&&latin(pair.displayPrompt)>han(pair.displayPrompt)*4;
-    const answer=swapped?JSON.stringify({...pair,modelPrompt:pair.displayPrompt,displayPrompt:pair.modelPrompt}):content;
-    try {return workflow.validateAndRestore({text:answer,context:trusted.validation.context,current:trusted.validation.current});} catch(error) {invalidBecause(error?.message);}
+    const answer=swapped?JSON.stringify({...pair,modelPrompt:pair.displayPrompt,displayPrompt:pair.modelPrompt}):JSON.stringify(pair);
+    try {
+      const result=workflow.validateAndRestore({text:answer,context:trusted.validation.context,current:trusted.validation.current});
+      return actingCues && !swapped ? {...result,actingCues} : result;
+    } catch(error) {invalidBecause(error?.message);}
   }
   return Object.freeze({canonicalize,validateResult});
 }
@@ -157,7 +167,11 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
     if(issue)invalidBecause(issue);
   }
   const held=holdFraming(intent,model,display);
-  return {displayPrompt:held.display,modelPrompt:restoreChineseTerms(held.model,intent.prompt+'\n'+(intent.requirements||'')),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
+  const modelPrompt=restoreChineseTerms(held.model,intent.prompt+'\n'+(intent.requirements||''));
+  // Send only cues which survived normalization in both accepted texts.
+  const cues=result.actingCues?.map(({range,en,zh})=>en && zh && modelPrompt.includes(en) && held.display.includes(zh)
+    ? {range,en,zh} : {range,en:'',zh:''});
+  return {displayPrompt:held.display,modelPrompt,...(cues?{actingCues:cues}:{}),h3Mode:intent.h3Mode,durationSeconds:intent.durationSeconds,textOnly:!Array.isArray(intent.images)};
 }
 
 // Live 2.0.589 (灵猴 a1.png on a plain blue): with a locked camera the writer wrote only "The camera holds a static shot", the video
@@ -215,7 +229,55 @@ function firstTakeIssue(brief,model,display) {
   return '';
 }
 
-function performanceDirection(source,feedback,seconds,mode) {
+const restageRequested = feedback => /动作.{0,6}(?:丰富|单一|不合理|重复|无聊|太少|太小)|上下蹲|只会蹲|重做动作|只有点头|重新编舞|repetitive|only squats/i.test(feedback);
+
+// Only frame-guided single shots use the shared clock. Keep authored cuts,
+// dialogue, long shots, multi-reference edits and untimed legacy drafts intact.
+function performanceTiming(intent) {
+  const {images,durationSeconds:seconds,prompt,requirements}=intent;
+  if (!images?.length || seconds>8 || /分镜|转场|切镜|切到|镜头\s*2|\[Shot 2\]|<d>|台词|对白|\b(?:cuts? to|montage|dialogue)\b/i.test(prompt+'\n'+requirements)) return null;
+  const draft=/【画面与动作】|integrated_multimodal_description/.test(prompt);
+  const visual=prompt.split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0];
+  const spans=Array.from(visual.matchAll(/(\d+(?:\.\d+)?)\s*–\s*(\d+(?:\.\d+)?)\s*(?:秒|s)\s*[:：]/g));
+  if (draft && !spans.length) return null;
+  const retime=restageRequested(requirements) || /重新编|换动作|重新设计|加速|减速|改节奏|重新分配|retime|restage/i.test(requirements) || requestedBeats(requirements)!=null;
+  const ends=spans.map(m=>Number(m[2]));
+  const keep=draft && !retime && ends.length<=8 && ends.at(-1)===seconds && spans.every((m,i)=>Number(m[1])===(ends[i-1]||0) && ends[i]>Number(m[1]));
+  return {seconds,ends:keep?ends:null};
+}
+
+function composePerformance(pair,{seconds,ends}) {
+  const rows=pair.phrases;
+  if (!Array.isArray(rows) || !rows.length || rows.length>8 || (ends && ends.length!==rows.length)) invalidBecause('动作分段数量无效，局部修改请保持原来的分段。');
+  const field='integrated_multimodal_description';
+  for (const key of ['modelPrompt','displayPrompt']) {
+    if (!plain(pair[key]) || typeof pair[key][field]!=='string') invalid();
+  }
+  const cues=[];
+  let start=0;
+  for (const [i,row] of rows.entries()) {
+    const parts=['movement','accent','acting','response'];
+    if (!plain(row) || Object.keys(row).some(k=>k!=='endSeconds' && !parts.includes(k)) || !Number.isFinite(row.endSeconds)) invalid();
+    for (const key of parts) {
+      const part=row[key];
+      if (!plain(part) || Object.keys(part).some(k=>!['en','zh'].includes(k)) ||
+          ![part.en,part.zh].every(v=>typeof v==='string' && !/[\r\n]|\[Shot\s*\d+\]/i.test(v)) ||
+          !!part.en.trim()!==!!part.zh.trim() || (key==='movement' && !part.en.trim())) invalid();
+    }
+    const end=ends?.[i] ?? row.endSeconds;
+    if (end<=start || end>seconds || (i===rows.length-1 && end!==seconds)) invalidBecause('各动作的结束秒数必须递增，最后一段结束在所选时长。');
+    const range=start+'–'+end;
+    cues.push({range,en:row.acting.en.trim(),zh:row.acting.zh.trim()});
+    const line=lang=>parts.map(k=>row[k][lang].trim()).filter(Boolean).join(lang==='en'?' ':'');
+    pair.modelPrompt[field]+=' '+range+'s: '+line('en');
+    pair.displayPrompt[field]+=' '+range+'秒：'+line('zh');
+    start=end;
+  }
+  delete pair.phrases;
+  return cues;
+}
+
+function performanceDirection(source,feedback,seconds,mode,timing) {
   const previous=requestedBeats(source);
   const beats=requestedBeats(feedback)??previous;
   const notes=[];
@@ -229,7 +291,7 @@ function performanceDirection(source,feedback,seconds,mode) {
   const facialEdit=!fixedFace && /眼神|眼睛|眼皮|目光|表情|更拽|再拽|\b(?:gaze|eyes?|expression|cockier)\b/i.test(feedback);
   const detailEdit=/细节|跟随|惯性|余动|\b(?:details?|follow.through)\b/i.test(feedback);
   const preserveAction=limited || /不改动作|动作不变|保持.{0,6}动作|保留.{0,6}动作|只改|仅改|keep the motion/i.test(feedback);
-  const restage=/动作.{0,6}(?:丰富|单一|不合理|重复|无聊|太少|太小)|上下蹲|只会蹲|重做动作|只有点头|重新编舞|repetitive|only squats/i.test(feedback);
+  const restage=restageRequested(feedback);
   const reviseAction=!preserveAction && (restage || (weakActing && ((!facialEdit && !detailEdit) || /动作莫名其妙|动作不自然|动作生硬|动作僵硬/i.test(feedback))));
   if (!revision && !preserveAction && !/【画面与动作】|integrated_multimodal_description|【镜头\s*\d+】/.test(source)) {
     notes.push('For character animation, design these '+seconds+' seconds around how this individual experiences the moment here. If a character of the opposite temperament could play the exact same movement with the same timing, personalize the phrasing without changing the task. Mentally play the shot from start to finish. Keep the main action clear throughout. Write how its energy changes over time, with distinct timing for the driver and the response. In both action tracks show how the expression changes with the action when the face is visible and free to move. For visible loose details describe the cause, direction and delayed response on a reversal. Keep fitted items with their attachment. For a loop continue the motion through the join with matching speed, direction, contacts and expression. Respect distinct endpoints and requested pauses.');
@@ -267,7 +329,15 @@ function performanceDirection(source,feedback,seconds,mode) {
     notes.push('For stiffness, stagger the initiation, impact and recovery instead of moving every part in unison. In the requested scope only, let visible flexible details trail a reversal, overshoot and settle. For facial acting, let the gaze anticipate a change, a visible expression react to the effort, and the face relax on recovery. Respect any fixed expression or still detail, and use only features present in the reference.');
   }
   if (fixedFace && notes.length) notes.push('Keep the facial expression fixed as requested. Omit any suggested face or eye changes.');
-  if (notes.length && mode!=='multi_reference') notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');
+  if (timing) {
+    if (/机械舞/.test(brief)) notes.push('Translate the dance name 机械舞 as robot dance (popping), keeping 机械舞 in Chinese. The dancer and their appearance remain unchanged.');
+    if (!revision || reviseAction) notes.push('For dance, the opening sentence itself must show the signature technique in motion, including the most readable change of shape. Imagine that the video model repeats ONLY that sentence for the whole clip. Would it look like the requested dance? An attitude or style label alone is insufficient. Describe a dancer in costume by their performing role. Choose technique-specific performing joints and concrete paths relative to the body. Distinguish a limb bending at a joint from the whole limb simply spreading out. Give the opposing side a different clear job at the same instant. A locked camera does not pin the performer. Unless limited by the request or pose, give the lower body its own alternating rhythm to drive the performance. For intentional stops, move the accent between different joints with visibly different shapes.');
+    notes.push('Keep visible anatomy and fitted items consistent with the first frame. Read facial markings as part of the face unless an accessory is clearly visible. Keep headwear seated. For stylized movement, use a recognizable performance name and technique. Ask what common action the model might confuse with the requested skill. Choose a silhouette and support pattern that rules out that reading. A nonhuman dancer uses its own anatomy to perform the skill. In a full-body dance carry a rhythmic foundation through every phrase and vary the silhouette above it. Reserve symmetry for deliberate accents.');
+    if (!revision || reviseAction) notes.push('Distinguish an idle with a groove from a dance. For subtle idles keep existing support contacts in the action sentence unless asked to move them. Convey weight through a small change of pressure in place. Let one small impulse travel through the body, with a lighter delayed echo. For music, show a strong and a softer accent with different recoveries. Keep the character engaged with a specific focus even between accents. If eyes are visible, favor a motivated change of focus and return over repeated squinting. Respect requested stillness, closed eyes and facial constraints.');
+    notes.push('Stage one continuous take. Return modelPrompt and displayPrompt with the usual three fields, plus one shared phrases array. Each integrated_multimodal_description contains ONLY [Shot 1], the style, subject reference and a short active premise. The server appends the timed actions. Each row has endSeconds and four en/zh pairs: movement, accent, acting and response. Write connected physical sentences. Describe a single event across the fields, at most one extra short sentence per secondary field. Keep secondary fields short; leave both strings empty if inapplicable. No time labels or shot markers inside a row. Finish at '+seconds+' seconds. Keep the reference endpoint in the last action when supplied.');
+    if (timing.ends) notes.push('This is a local revision. Keep exactly these phrase ends in order: '+timing.ends.join(', ')+'. Copy unchanged Chinese actions verbatim. Keep each separate acting sentence in its original row, including all unchanged eye cues. For a change only to eyes or expression, put the complete replacement facial sentence in acting and leave the other acting sentences identical. Change only the named part of the targeted phrase and translate faithfully. Keep the other contacts, audio and framing.');
+    else notes.push('Choose the fewest phrases that make the action read, normally '+(seconds<=2?'1–2':'2–4')+', at most 8. A still or uniform action may use one. Budget time for the most telling change, including its recovery. Aim for 25–40 English words of action per phrase, less for a small gesture. One main readable change at a time. Show the path into a distinct silhouette, what stays planted or still, and what initiates the next change. Connect the phrases through the same support and momentum. When rhythm matters, contrast the durations of travel, arrival and release. For deliberate stops let only loose details coast past the stop. Respect the actual anatomy, using visible extremities, never human replacements. Develop one emotional arc. Choose the accent that reveals the character and let a reaction anticipate it. Keep a simple task simple. For dance, think like a performer: maintain a believable pulse through shifts of support even when the upper body isolates. Develop a recognizable motif with a change of direction, level or speed. Show the contrast within the style, rather than a succession of unrelated poses. Use the idiomatic English dance style name and specific technique a dancer would recognize. Make the contrast visible: if precision stops define the style, sustain a clean isolation, strike a clear angle, hold it briefly against the continuing pulse, then let a new part take the impulse. Follow the requested genre and visible anatomy. For a return to the same frame, let the final variation deliver the opening pose on its last accent. Do not spend an entire phrase just getting back to neutral.');
+  } else if (notes.length && mode!=='multi_reference') notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');
   return notes.length?'\n\n'+notes.join(' '):'';
 }
 
@@ -278,7 +348,7 @@ export function holdFraming(intent,model,display) {
   const hex=/((?:[a-z-]+ ){0,2})(#[0-9a-f]{6})\b/i.exec(model);
   const frame=['image_video','first_last'].includes(intent.h3Mode)&&Array.isArray(intent.images);
   if(!hex&&!frame)return {model,display};
-  const mobile=frame && /街舞|斗舞|舞蹈|跳舞|舞步|跑步|奔跑|冲刺|跳跃|腾空|翻滚|侧踢|跨步|走路|行走|滑步|\b(?:danc\w*|hip[- ]?hop|breaking|footwork|jump\w*|running|walking|leap\w*)\b/i.test(words)
+  const mobile=frame && /街舞|斗舞|舞蹈|跳舞|舞步|机械舞|霹雳舞|芭蕾|机器人舞|跑步|奔跑|冲刺|跳跃|腾空|翻滚|侧踢|跨步|走路|行走|滑步|\b(?:danc\w*|hip[- ]?hop|breaking|popping|footwork|jump\w*|running|walking|leap\w*)\b/i.test(words)
     && !/位置不动|位置固定|不许移动|固定位置|stay in place|fixed position/i.test(words);
   const locks=[
     ['The camera holds a static shot.', '镜头固定。'],
@@ -290,8 +360,8 @@ export function holdFraming(intent,model,display) {
   const zh=[cameraZh,hex?'整个背景从第一帧到最后一帧都保持同一种均匀的 '+hex[2]+'。':''].filter(Boolean).join('');
   // A writer can put the entire performance after "static shot as ..." or
   // "镜头固定，…". Replace only a standalone lock or our own previous wording.
-  const lockEn=/The camera holds (?:a |the )?(?:locked )?static shot\./i;
-  const lockZh=/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动|机位)?。/;
+  const lockEn=/The camera holds (?:a |the )?(?:locked )?static shot(?: and the framing stays stable)?\./i;
+  const lockZh=/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动|机位)?(?:，构图保持稳定)?。/;
   const putEn=text=>lockEn.test(text)?text.replace(lockEn,en)
     :text.replace(/(integrated_multimodal_description:[^\n]*?)(\s*\n|$)/,(m,body,end)=>body.replace(/\s*$/,'')+' '+en+end);
   const putZh=text=>lockZh.test(text)?text.replace(lockZh,zh)

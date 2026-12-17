@@ -1223,6 +1223,53 @@
   const draftModelText = new Map()
   // The page shows @参考图1 and Generate passes <Picture 1>: the key ignores how a reference is written.
   const draftKey = (mode, prompt) => normalizeMode(mode || 'multi_reference') + '\n' + stringValue(prompt).replace(/<(?:Picture|Video|Audio) \d+>|@[^\s，。；：、,.;:（）()<>]+/g, '').replace(/\s+/g, '')
+  // The online writer returns a new bilingual draft. For an explicit face-only
+  // note, patch the prior accepted sentences rather than rewriting the body,
+  // contacts, camera and soundtrack. Never match by subject name or seed.
+  const performances = new Map()
+  const facialRevision = feedback => /^(?:请|麻烦)?(?:只|仅)(?:改|调整|修改|加强|优化)(?:一下)?(?:眼神|眼睛|目光|表情)(?=[，,。！：:\s]|$)|^only (?:change|adjust) (?:the )?(?:eyes|gaze|expression)\b/i.test(stringValue(feedback).trim())
+  function reconcilePerformance(intent, draft, owner) {
+    const cues = draft?.actingCues
+    if (!owner || !Array.isArray(cues) || !cues.length || cues.length > 8 ||
+        cues.some(cue => !/^\d+(?:\.\d+)?–\d+(?:\.\d+)?$/.test(cue?.range) ||
+          ![cue.en, cue.zh].every(line => typeof line === 'string' && !/[\r\n]/.test(line))) ||
+        !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return draft
+    const key = text => JSON.stringify([owner, intent.h3Mode, intent.durationSeconds,
+      intent.references.map(ref => [ref.key, ref.sourceId]), text.trim()])
+    const previous = performances.get(key(intent.prompt))
+    const matches = previous && previous.actingCues.length === cues.length &&
+      cues.every((cue, i) => cue?.range && cue.range === previous.actingCues[i].range)
+    let accepted = draft
+    if (facialRevision(intent.requirements) && matches) {
+      const patch = {...previous, actingCues:previous.actingCues.slice()}
+      let changed = false, safe = true
+      for (let i = 0; i < cues.length; i++) {
+        const old = previous.actingCues[i], next = cues[i]
+        if (old.zh === next.zh) continue
+        for (const [lang, field, unit] of [['zh','displayPrompt','秒：'],['en','modelPrompt','s:']]) {
+          const text = patch[field], marker = old.range + unit
+          const start = text.indexOf(marker)
+          const end = text.indexOf(cues[i+1] ? cues[i+1].range + unit : '\n', start + marker.length)
+          const phrase = text.slice(start, end)
+          const index = text.indexOf(old[lang], start)
+          if (!old[lang] || !next[lang] || !draft[field].includes(next[lang]) ||
+              start < 0 || end <= start || !phrase.includes(old[lang]) ||
+              phrase.indexOf(old[lang]) !== phrase.lastIndexOf(old[lang])) {
+            safe = false
+            break
+          }
+          patch[field] = text.slice(0,index) + next[lang] + text.slice(index + old[lang].length)
+        }
+        if (!safe) break
+        patch.actingCues[i] = next
+        changed = true
+      }
+      if (safe && changed && patch.modelPrompt.length <= 12000 && patch.displayPrompt.length <= 12000) accepted = patch
+    }
+    performances.set(key(accepted.displayPrompt), accepted)
+    while (performances.size > 12) performances.delete(performances.keys().next().value)
+    return accepted
+  }
   function rememberDraft({ mode, prompt, modelText, durationSeconds } = {}) {
     if (!stringValue(prompt).trim() || !stringValue(modelText).trim()) return false
     draftModelText.set(draftKey(mode, prompt), { text: stringValue(modelText), seconds: Number(durationSeconds) || 0 })
@@ -1299,6 +1346,8 @@
   const API = {
     compileForGeneration,
     rememberDraft,
+    facialRevision,
+    reconcilePerformance,
     hasDraft,
     assertExplicitReferences,
     SNAPSHOT_VERSION,
