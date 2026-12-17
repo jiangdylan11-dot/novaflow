@@ -24,6 +24,12 @@ app.whenReady().then(async()=>{
     const proof=await media.captureFeedbackPreview('editor',source.current,{editorSource:source,measureHighlights:true});
     const dense=await media.captureFeedbackPreview('editor',source.current,{editorSource:source,measureHighlights:true,dense:true});
     const stable=before===state()&&source.unchanged();
+    const prior=JSON.stringify(api.json().animations.idle);
+    const copy=api.agentRetimeCopy({seconds:1.5});
+    const retime=[api.anim()===copy.name,api.json().animations[copy.name].bones.root.rotate[1].time,
+      JSON.stringify(api.json().animations.idle)===prior];
+    api.undo();
+    retime.push(api.anim()==='idle'&&!api.json().animations[copy.name],JSON.stringify(api.json().animations.idle)===prior);
     const audio=new AudioBuffer({length:48000,sampleRate:48000,numberOfChannels:2});
     const left=audio.getChannelData(0),right=audio.getChannelData(1);
     for(let i=0;i<left.length;i++)left[i]=right[i]=.4*Math.sin(2*Math.PI*440*i/48000);
@@ -33,8 +39,9 @@ app.whenReady().then(async()=>{
     const inverted=await report();
     left.fill(1,0,1500);
     const clipped=await report();
-    return {stable,dense:dense.motion,count:proof.count,times:proof.times,highlights:proof.highlights,clean,inverted,clipped};
+    return {retime,stable,dense:dense.motion,count:proof.count,times:proof.times,highlights:proof.highlights,clean,inverted,clipped};
   })()`);
+  assert.deepEqual(result.retime,[true,.75,true,true,true]);
   assert.equal(result.stable,true);
   assert.equal(result.count,12);
   assert.ok(result.dense.count>12);

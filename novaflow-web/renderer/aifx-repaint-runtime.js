@@ -7693,6 +7693,10 @@
       ctx.translate(-width / 2, -height / 2)
     }
 
+    drawBoard(ctx, width, height, ratio, state)
+  }
+
+  const drawBoard = (ctx, width, height, ratio, state) => {
     const pickFrame = (frames) => {
       if (!frames.length) return null
       // The two sequences can differ in length (the source is sampled for
@@ -7848,6 +7852,54 @@
       blit(innerOnly, inset, inset, boxWidth, boxHeight)
       ctx.restore()
     }
+  }
+
+  // A read-only offscreen render, using the same placement, offset and
+  // foreground layers as the visible board. Never scrub or switch the board.
+  const agentCompositeSource = () => {
+    const frames = state.resultFrames, candidate = state.candidates[state.selectedCandidate]
+    const motion = state.motion, icon = state.icon, source = state.sourceFrames
+    const under = icon?.cut || icon?.image, place = candidate?.place || (!motion && iconPlacement())
+    if (!isAifxAppOpen() || !candidate || frames.length < 2 || state.previewMode === 'template' ||
+      !place || (motion ? !source.length : !under)) return null
+    const offset = motion?.offset, origin = JSON.stringify(place)
+    const current = () => isAifxAppOpen() && !state.isGenerating && state.previewMode !== 'template' &&
+      candidate === state.candidates[state.selectedCandidate] && state.resultFrames === frames &&
+      state.sourceFrames === source && state.motion === motion && motion?.offset === offset &&
+      state.icon === icon && (icon?.cut || icon?.image) === under &&
+      JSON.stringify(candidate.place || (!motion && iconPlacement())) === origin
+    return {
+      name: '当前特效候选 ' + (state.selectedCandidate + 1) + (motion ? ' 与原视频的合成预览' : ' 与原图的合成预览'),
+      current, unchanged: current, composite: true,
+      open() {
+        if (!current()) return null
+        const canvas = document.createElement('canvas'), frame = frames[0]
+        const w = frame.naturalWidth || frame.width, h = frame.naturalHeight || frame.height
+        if (!w || !h) return null
+        const fit = 448 / Math.max(w, h)
+        canvas.width = Math.max(1, Math.round(w * fit))
+        canvas.height = Math.max(1, Math.round(h * fit))
+        const g = canvas.getContext('2d')
+        return { width: canvas.width, height: canvas.height, count: frames.length,
+          frame(i) {
+            g.fillStyle = '#16181c'; g.fillRect(0, 0, canvas.width, canvas.height)
+            drawBoard(g, canvas.width, canvas.height, 0, { ...state, playhead: i, boardView: 'overlay' })
+            return canvas
+          }
+        }
+      }
+    }
+  }
+
+  const agentShiftEffect = (step) => {
+    const frames = state.resultFrames
+    if (!isAifxAppOpen() || !state.motion || state.isGenerating || state.previewMode === 'template' ||
+      !state.candidates[state.selectedCandidate] || !frames.length) throw new Error('请先选中视频加特效的结果')
+    const from = Number(state.motion.offset) || 0
+    if (!Number.isSafeInteger(step) || Math.abs(from + step) > 30 || Math.abs(from + step) >= frames.length)
+      throw new Error('偏移会超出时间轴，请减小帧数')
+    nudgeMotion(step)
+    return { from, to: state.motion.offset, count: frames.length }
   }
 
   // --- export ------------------------------------------------------------------
@@ -8517,6 +8569,7 @@
   }
 
   window.NovaFlowAifxMvp = {
+    agentCompositeSource, agentShiftEffect,
     pipeline: PIPELINE_ID,
     source: RUNTIME_SOURCE,
     open: openApp,

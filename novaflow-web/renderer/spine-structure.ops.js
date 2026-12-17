@@ -3416,6 +3416,40 @@
     return { json: tidy(json) }
   }
 
+  // Scale timestamps in a duplicate, never splice the track. In particular,
+  // simultaneous events must survive and curves stay in segment-local space.
+  function retimeCopy(input, name, timing) {
+    if (!Object.hasOwn(input?.animations || {}, name)) fail('没有找到要调时的动作')
+    const out = duplicateAnimation(input, name)
+    const anim = out.json.animations[out.animation]
+    const tracks = keyTracks(out.json, out.animation)
+    const keys = new Set()
+    let length = 0
+    for (const { path } of tracks) {
+      for (const key of trackList(anim, path)) {
+        const time = key.time ?? 0
+        if (!Number.isFinite(time) || time < 0) fail('原动作有无法识别的时间点')
+        keys.add(key)
+        length = Math.max(length, time)
+      }
+    }
+    // Unknown timelines cannot silently remain at the previous speed.
+    const check = node => {
+      if (!node || typeof node !== 'object' || keys.has(node)) return
+      if (typeof node.time === 'number') fail('当前动作含暂不支持调时的轨道')
+      for (const value of Object.values(node)) check(value)
+    }
+    check(anim)
+    if (!length) fail('当前动作没有可调整的持续时间')
+    const seconds = timing?.seconds, speed = timing?.speed
+    if ((speed == null) === (seconds == null) || !Number.isFinite(speed ?? seconds) || (speed ?? seconds) <= 0) fail('请指定目标秒数或正数倍速')
+    const target = seconds ?? (length / speed)
+    if (target < 1 / 30 || target > 300) fail('目标时长超出了编辑器可用范围')
+    if (Math.abs(length - target) < 0.00001) fail('当前动作已经是这个时长')
+    for (const key of keys) if (key.time) key.time = (key.time / length) * target
+    return { ...out, from: length, seconds: target, keys: keys.size }
+  }
+
   function duplicateAnimation(input, name) {
     const json = prepare(input)
     const src = animationOf(json, name)
@@ -3447,7 +3481,7 @@
     // bones
     BONE_ICONS, addBone, setBoneProps, duplicateBone, renameBone, deleteBone, reparentBone, keepWorld, localFromWorld, worldFromLocal, branch, children,
     // animations
-    createAnimation, renameAnimation, deleteAnimation, duplicateAnimation,
+    createAnimation, renameAnimation, deleteAnimation, duplicateAnimation, retimeCopy,
     // slots + attachments
     addSlot, addBoneForSlot, duplicateSlot, renameSlot, compensateImages, deleteSlot, setSlotProps, moveSlot,
     addRegionAttachment, setAttachmentProps, renameAttachment, deleteAttachment, transferAttachment,

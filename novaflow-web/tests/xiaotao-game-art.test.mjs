@@ -378,3 +378,24 @@ test('the local cut tool rejects a missing corner, an open border, and large con
     assert.deepEqual(next,full);
   }
 });
+
+test('retiming a Spine copy protects simultaneous events, segment curves and unsupported timelines',()=>{
+  const editor={};
+  vm.runInNewContext(source('spine-structure.ops'),editor);
+  const ops=editor.NovaFlowSpineStructureOps;
+  const curve=[.2,0,.7,1];
+  const action={bones:{root:{rotate:[{curve},{angle:20,time:2}]}},
+    events:[{time:1,name:'hit',int:1},{time:1,name:'hit',int:2}],drawOrder:[{time:1.5,offsets:[]}]};
+  const skeleton={bones:[{name:'root'}],animations:{attack:action}};
+  const original=JSON.stringify(skeleton);
+  const copy=ops.retimeCopy(skeleton,'attack',{speed:2});
+  assert.equal(copy.seconds,1);
+  const result=copy.json.animations[copy.animation];
+  assert.equal(result.bones.root.rotate[1].time,1);
+  assert.deepEqual(Array.from(result.bones.root.rotate[0].curve),curve);
+  assert.deepEqual(Array.from(result.events,e=>[e.time,e.int]),[[.5,1],[.5,2]]);
+  assert.equal(result.drawOrder[0].time,.75);
+  assert.equal(JSON.stringify(skeleton),original);
+  action.unsupported=[{time:1}];
+  assert.throws(()=>ops.retimeCopy(skeleton,'attack',{seconds:3}),/暂不支持/);
+});

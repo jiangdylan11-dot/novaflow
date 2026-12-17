@@ -358,9 +358,63 @@
       (attempts.length>=2?'如果同一问题反复出现，也可以换模型再试。当前模型保持不变。':'');
   }
 
+  function versionEdit(text){
+    const s=String(text||'').replace(/\s/g,'').replace(/^(?:请|帮我|直接|本地|只){0,4}/,'').replace(/[吧。！!]+$/,'');
+    if(/不要|先别|不用|别给|不恢复|不修复|不还原|取消|给我看|是否|怎么|如何|[?？]/.test(s))return null;
+    const center=s.match(/^(?:给[^，。]{1,18})?(?:只)?(?:恢复|还原)上一版的?(?:中心|中间)(\d{1,3})[%％](?:的?区域)?(?:[，,]?(?:保留新边框|外框不动|边框不动|保留新版边框))?$/);
+    if(center)return {mode:'center',percent:Number(center[1])};
+    if(/^(?:给[^，。]{1,18})?(?:沿用|还原|恢复|套用)上一版的?透明(?:轮廓|边界|外形)$/.test(s))return {mode:'outline'};
+    if(/^(?:给[^，。]{1,18})?(?:把|将)?上一版的?(?:人物|主体|角色)(?:抠出|抠出来)?(?:叠回|叠到|放回|贴回|贴到)(?:当前版|这一版|新版|这版)(?:背景上?)?$/.test(s))return {mode:'subject'};
+    return null;
+  }
+
+  // Input rasters have identical dimensions here. A spatial restoration
+  // copies exact RGBA channels, including empty pixels, only inside the box.
+  function restoreRegion(old,current,w,h,edit){
+    if(current.length!==old.length||old.length!==w*h*4)return 0;
+    let changed=0;
+    if(edit.mode==='outline'){
+      let opaque=0;
+      for(let p=3;p<old.length;p+=4)if(old[p]>=128)opaque++;
+      if(opaque<w*h*.005)return 0;
+      for(let p=3;p<old.length;p+=4)if(current[p]>old[p]){current[p]=old[p];changed++;}
+    }else if(edit.mode==='center'&&edit.percent>0&&edit.percent<100){
+      const width=Math.round(w*edit.percent/100),height=Math.round(h*edit.percent/100);
+      const x=Math.floor((w-width)/2),y=Math.floor((h-height)/2);
+      for(let row=y;row<y+height;row++){
+        for(let p=4*(row*w+x),stop=p+width*4;p<stop;p+=4){
+          if(old[p]===current[p]&&old[p+1]===current[p+1]&&old[p+2]===current[p+2]&&old[p+3]===current[p+3])continue;
+          for(let k=0;k<4;k++)current[p+k]=old[p+k];
+          changed++;
+        }
+      }
+    }
+    return changed;
+  }
+
+  // Numeric edits have a precise native operation. Leave advice, compound
+  // requests, generation and ambiguous timing to the conversational path.
+  function timingEdit(text){
+    const s=String(text||'').replace(/\s/g,'').replace(/^[请]?(?:帮我)?(?:把|将|给)?/,'').replace(/[吧。！!]+$/,'');
+    const move=s.match(/^(?:当前|这段|这个|选中的)?(?:视频里的|视频上的|视频)?特效(?:层)?(?:整体)?(提前|延后|推迟|往前挪|往后挪|前移|后移)(\d{1,4})帧$/);
+    if(move)return {kind:'effect',step:Number(move[2])*(/提前|往前|前移/.test(move[1])?-1:1)};
+    const body=s.match(/^(?:当前|这段|这个|选中的)(?:骨骼|Spine)?(?:动画|动作)(?:的)?(?:整体)?(.+?)(?:[，,]?(?:保留原版|保留原动作|另存副本|不改原版))?$/i)?.[1];
+    if(!body)return null;
+    const to=body.match(/^(?:时长|速度)?(?:改为|压缩到|放慢到|加速到|延长到|设为|调成|改成|调整到|调整为|改到|调到|缩短到)(\d+(?:\.\d+)?)(秒|帧|倍速|倍|s)$/i);
+    if(to){
+      const value=Number(to[1]);
+      if(to[2]==='帧'&&!Number.isInteger(value))return null;
+      return {kind:'animation',timing:/倍/.test(to[2])?{speed:value}:{seconds:to[2]==='帧'?value/30:value}};
+    }
+    const by=body.match(/^(加快|加速|提速|减慢|放慢|减速)(\d+(?:\.\d+)?)[%％]$/);
+    if(by)return {kind:'animation',timing:{speed:1+(/加|提/.test(by[1])?1:-1)*Number(by[2])/100}};
+    return null;
+  }
+
   function commercialContext(last,focus,names){
     const brief=[last.request,focus,...names].join(' ');
     const cues=[];
+    if(last.composite)cues.push('这是编辑器同帧合成。对照主体轮廓、观察特效落点与遮挡，指出哪个取样影响了哪个可见部位。没有游戏实机信息，不能推测命中帧或玩法。');
     if(/老虎机|转轴|高奖|低奖|slot|wild|scatter/i.test(brief)){
       cues.push('先区分高奖、低奖和功能符号。高奖看主轮廓与价值焦点，低奖看简洁与陪衬，功能符号看独立识别。不同奖级不按相同华丽度排名。单件看不到其他奖级时不要声称全盘协调。');
     }
@@ -393,6 +447,7 @@
       '用户反馈 '+clip(message,500),
       ...commercialContext(last,message,names),
       ...(last.motion?['图1 '+last.motion]:[]),
+      ...(last.motion?.includes('上缘带')?['动作可读性一项需指明给出的两次取样中上、下亮部各向左还是向右。位置百分比变大即向右。亮部随形态变化，不等于物体整体移动。若画面与局部测量冲突就填null。']:[]),
       ...(last.motion||last.previousMotion?['如果亮部主轴明显偏转，检查两端位置并写出朝向可能变化，不能直接判为不旋转或朝向始终一致。画面一致性评风格和形体连续性。要求未提供或无法判断时给null。']:[]),
       ...(last.previousMotion?['图2 '+last.previousMotion]:[]),
       ...(last.style?['项目偏好（仅作风格参考，本轮要求优先）'+clip(last.style,200)]:[]),
@@ -595,5 +650,5 @@
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, buildRatingQuestion, ratingReply, readRating, cornerAlpha, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });

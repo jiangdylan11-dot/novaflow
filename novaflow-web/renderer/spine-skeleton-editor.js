@@ -4864,6 +4864,22 @@
     status(`已分别导出 ${results.length} 个工程，文件名和图集名使用工程名`, 'ok')
     return { canceled: false, projects: results }
   }
+  function agentRetimeCopy(timing) {
+    if (!communitySeekStable()) throw new Error('请暂停播放，结束拖动或编辑，再调整当前动画')
+    const name = state.anim
+    const next = Ops.retimeCopy(state.json, name, timing)
+    if (Math.abs(next.from - duration()) > 0.001) throw new Error('当前播放时长与轨道不符，未创建变速副本')
+    const frame = Math.round(state.frame * next.seconds / next.from)
+    const applied = edit('桃子调时副本 ' + next.animation, () => next, result => {
+      state.anim = result.animation
+      state.sel = { kind: 'anim', name: result.animation }
+      state.dope.keySel = []
+      state.frame = Math.min(frame, Math.round(result.seconds * FPS))
+    })
+    if (!applied) throw new Error('创建调时副本失败')
+    return { original: name, name: next.animation, from: next.from, seconds: next.seconds, keys: next.keys }
+  }
+
   // Read-only sampling uses a separate skeleton. Never seek, pause or save
   // the working project, or include other projects selected for export.
   function agentRatingSource() {
@@ -16555,7 +16571,7 @@
   }
 
   window.NovaFlowSkeletonEditorAPI = {
-    agentRatingSource, agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
+    agentRetimeCopy, agentRatingSource, agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
     agentPrepareSingleBoneRotation, agentValidateSingleBoneRotation, agentDiscardSingleBoneRotation, agentDiscardSingleBoneRotationUndo, agentCancelSingleBoneRotation, agentCommitSingleBoneRotation, agentUndoSingleBoneRotation,
     agentPrepareIdleAnimation, agentValidateIdleAnimation, agentDiscardIdleAnimation, agentCancelIdleAnimation, agentCommitIdleAnimation, agentUndoIdleAnimation,
     agentPreview: agentPreviewImage, agentAction,

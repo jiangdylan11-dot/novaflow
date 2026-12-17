@@ -2499,6 +2499,8 @@ test('rating follow-up uses actual seconds for a video and compares two independ
         scoreAnswer(['保留刀光。',4,4,4,4],['缩短白闪。',3,4,3,3]);
     }});
     const actions=traceMedia(p);
+    const draft=p.root.NovaFlowMediaAgent.captureH3TextDraft,briefs=[];
+    p.root.NovaFlowMediaAgent.captureH3TextDraft=async options=>{briefs.push(options.sourcePrompt);return draft(options);};
     let current=true;
     p.root.NovaFlowMediaAgent.captureFeedbackPreview=async id=>{
       ids.push(id);
@@ -2516,6 +2518,8 @@ test('rating follow-up uses actual seconds for a video and compares two independ
     }
     assert.equal(actions.length,1,changed.reply+changed.error);
     assert.match(JSON.stringify(p.starts),/0\.20秒/);
+    assert.match(briefs.join(' '),/斩击.*0\.20秒/s);
+    assert.doesNotMatch(briefs.join(' '),/夜空烟花/);
     assert.equal(calls.length,1);
     const comparison=await p.say('这版有提升吗？');
     assert.deepEqual(ids,['v','generate_video','v'],comparison.error+comparison.reply);
@@ -2678,5 +2682,102 @@ test('art direction restores exterior corner alpha from the correct prior icon a
   assert.equal(rt.state.results.find(x=>x.id==='im3').imageUrl,current);
   assert.equal(calls.length,1);
   assert.equal(bindings.length,1);
+  assert.equal(p.starts.length,1);
+});
+
+test('a numeric timing request operates on the open native editor only, without a generation job',async()=>{
+  const p=await probe({page:'other',chatHandler:async()=>{throw Error('unexpected chat');}});
+  const edits=[];
+  p.root.NovaFlowSkeletonEditor={active:()=>true,api:()=>({agentRetimeCopy(spec){
+    edits.push(spec.seconds);
+    return {name:'idle2',original:'idle',from:2,seconds:spec.seconds,keys:8};
+  }})};
+  assert.match((await p.say('把当前动画改成1.5秒，保留原版')).reply,/idle2/);
+  p.root.NovaFlowAifxMvp={isOpen:()=>true,agentShiftEffect(step){edits.push(step);return {from:0,to:step};}};
+  assert.match((await p.say('当前视频特效提前3帧')).reply,/提前\s*3\s*帧/);
+  const read=p.root.FoartXiaotaoIntent.timingEdit;
+  for(const msg of ['不用把当前动作改成3秒','当前特效提前3帧可以吗？','当前动画加快20%然后导出','让第二个动作加快20%','帮我做一个1秒动画'])assert.equal(read(msg),null,msg);
+  assert.equal(read('当前动画速度调成2倍').timing.speed,2);
+  assert.equal(read('当前动作加快20%').timing.speed,1.2);
+  assert.deepEqual(edits,[1.5,-3]);
+  assert.equal(p.starts.length,0);
+});
+test('a video rating never uses a silently replaced input frame even with identical filename and clip id',async()=>{
+  const task={surface:'video',mode:'image_video',baseRequest:'蓝色光环围绕宝石',outputs:[{id:'v',name:'clip.mp4'}]};
+  const p=await probe({page:'video',task,genType:'image_video',frame:{width:100,height:100},plans:[videoJob],
+    chatHandler:async()=>scoreAnswer(['缩小光环。',3,4,3,3])});
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({dataUrl:'data:image/jpeg;base64,AAAA',count:12,sameSource:async()=>true});
+  await p.say('给视频打分');
+  p.video.referenceSlots[0].sourceId='replaced';
+  assert.match((await p.say('按建议改')).error,/参考素材/);
+  assert.equal(p.starts.length,0);
+});
+test('a composite critique only uses an explicit request for the combined editor view',async()=>{
+  const scopes=[],questions=[];
+  const p=await probe({page:'other',chatHandler:async req=>{questions.push(req.message);return scoreAnswer(['收窄边缘。',3,4,3,3]);}});
+  p.root.NovaFlowAifxMvp={isOpen:()=>true};
+  p.root.NovaFlowMediaAgent.editorRatingSource=(surface,{composite})=>{
+    scopes.push(composite);
+    return {name:'效果图',current:()=>true,unchanged:()=>true,composite};
+  };
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({dataUrl:'data:image/jpeg;base64,AAAA',count:12});
+  await p.say('给当前特效打分');
+  await p.say('给当前特效的合成效果打分，看看有没有遮住图标');
+  await p.say('只看当前特效结果层打分，不看合成');
+  assert.deepEqual(scopes,[false,true,false]);
+  assert.match(questions[1],/同帧合成/);
+  assert.equal(p.starts.length,0);
+});
+test('local image edits restore the selected rectangle or contour without revising any other pixels',async()=>{
+  const p=await probe({chatHandler:async()=>scoreAnswer(['保持图案',4,4,4,4])});
+  const api=p.root.FoartXiaotaoIntent,old=new Uint8ClampedArray(8*4*4).fill(200);
+  const now=new Uint8ClampedArray(old.length).fill(100);
+  const region=api.versionEdit('请恢复上一版中心50%，保留新边框');
+  assert.equal(api.restoreRegion(old,now,8,4,region),8);
+  for(let y=0;y<4;y++)for(let x=0;x<8;x++)assert.equal(now[4*(y*8+x)],y>=1&&y<3&&x>=2&&x<6?200:100);
+  old[3]=0;old[7]=30;
+  assert.equal(api.restoreRegion(old,now,8,4,api.versionEdit('沿用上一版透明轮廓')),2);
+  assert.deepEqual([...now.slice(0,8)],[100,100,100,0,100,100,100,30]);
+  assert.equal(api.versionEdit('把上一版的角色叠回新版').mode,'subject');
+  for(const s of ['只恢复中心50%吗？','取消恢复上一版中心60%','不要沿用上一版透明轮廓'])assert.equal(api.versionEdit(s),null);
+});
+
+test('a subject from a previous version is only composited into its reviewed image while the selection is unchanged',async()=>{
+  const {p,rt}=await twinGallery([],()=>ratedIcons);
+  bindRevisionTools({p,rt});
+  const old=rt.state.results.find(x=>x.id==='im2').imageUrl;
+  await p.say('两张分别打分');
+  await p.say('按建议改第二张');
+  const latest=rt.state.results[0].imageUrl, cut='data:image/png;base64,Yw==';
+  const size=128, layers=[],published=[];
+  let data,attempt=0,chosen=rt.state.results.at(-1);
+  rt.selectedResult=()=>chosen;
+  p.root.Image=class {naturalWidth=size;naturalHeight=size;async decode(){}};
+  p.root.document={createElement:()=>({getContext:()=>({clearRect(){},drawImage(image){
+    layers.push(image.src);
+    data=new Uint8ClampedArray(size*size*4).fill(255,0,image.src===cut?size*size*2:size*size*4);
+  },getImageData:()=>({data}),putImageData(){layers.push('background');}}),toDataURL:()=>artUrl})};
+  p.root.NovaFlowSpineSplitBridge={async extractUiObject(input,{signal}){
+    assert.equal(input,old);assert.equal(signal.aborted,false);
+    if(++attempt===1)chosen=rt.state.results[0];
+    if(attempt===2){await p.c.stop();assert.ok(signal.aborted);}
+    return cut;
+  }};
+  rt.publishCornerRepair=(id,url,imageUrl,mode)=>{
+    published.push([id,url,mode]);
+    const file={id:'placed',name:'placed.png',imageUrl};
+    rt.state.results.unshift(file);return file;
+  };
+  const request='给第二张把上一版的角色叠回新版';
+  assert.match((await p.say(request)).reply,/选择已变化/);
+  assert.equal(published.length,0);
+  await p.say(request);
+  assert.equal(published.length,0);
+  assert.match(p.c.state.status,/已停止合成/);
+  const result=await p.say(request);
+  assert.match(result.reply,/已新增/);
+  assert.deepEqual(layers.slice(-2),['background',cut]);
+  assert.deepEqual(published,[['im3',latest,'subject']]);
+  assert.deepEqual(Array.from(p.c.state.activeTask.outputs,row=>row.id),['im1','placed']);
   assert.equal(p.starts.length,1);
 });

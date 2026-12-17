@@ -1138,6 +1138,23 @@
     // answering with the values of the render it came from, so the page is read through the global each time
     // (live 2.0.375: the size was set, the kept object never showed it, and the generation was stopped as "参数已变化").
     const videoPage=()=>root.NovaFlowAiSequenceGeneration?.capture?.();
+    // Compare the stable reference identities, never names or the current
+    // prompt. Changing a model alone is not a change of the input artwork.
+    const videoInputs=new WeakMap();
+    function videoInputKey(){
+      try{
+        const page=videoPage();
+        const mode=page?.genType;
+        if(!mode)return '';
+        const refs=mode==='multi_reference'?page.h3References:
+          ['first_last','image_video'].includes(mode)?page.referenceSlots:[];
+        if(!Array.isArray(refs)||refs.some(ref=>ref.occupied===false||!ref.sourceId)||
+           mode==='image_video'&&refs.length!==1||mode==='first_last'&&refs.length!==2||
+           mode==='multi_reference'&&!refs.length)return '';
+        return JSON.stringify([page.boardId,mode,...refs.map(ref=>[ref.key,ref.sourceId,ref.id])]);
+      }catch{return '';}
+    }
+
     async function setVideoSize(size){
       const page=videoPage();
       if(!size||page?.mode!=='minimax_h3_local'||typeof root.NovaFlowAiSequenceGeneration.setRequest!=='function')return false;
@@ -1312,6 +1329,7 @@
       let proofSize='',proofGrid=false,proofAssumed=false,videoSamples=0,sampleTimes,highlights,comparison,referenceName='';
       let videoSource,olderSource,previousHighlights,motion,previousMotion;
       const axisChanges=[];
+      const inputKey=rating&&task.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
       const project=jobProject(),style=direction();
       const checked=[target.image,target.referenceImage].filter(Boolean);
       const stillReviewing=()=>!retired&&!stopped&&turn===serial&&project===jobProject()&&style===direction()&&guard()===true&&modelId===state.modelId&&owner===state.activeTask&&(!task.editorSource||task.editorSource.current())&&
@@ -1408,6 +1426,7 @@
       const versions=rating&&images.length===2&&!referenceName&&!proofSize;
       if(last&&style)last.style=style;
       if(last&&target.image?.accepted?.length)last.constraints=[...(last.constraints||[]),...target.image.accepted];
+      if(last&&task.editorSource?.composite)last.composite=true;
       if(last&&motion)last.motion=motion;
       if(last&&previousMotion)last.previousMotion=previousMotion;
       if(last)last.attempts=(target.image?.attempts||videoRevisions.get(task)?.attempts||[]).slice(-3);
@@ -1461,7 +1480,7 @@
         if(task===owner&&task.surface==='video'&&videoSource&&task.outputs.length===1){
           const item=parsed.items[0];
           if(sampleTimes?.length===12)item.plan=item.plan.replace(/#(1[0-2]|[1-9])(?![0-9a-f])/gi,(label,n)=>Number.isFinite(sampleTimes[n-1])?sampleTimes[n-1].toFixed(2)+'秒':label);
-          lastRating={task,project,style,versions,items:[{...item,output:target.output,videoSource}],model:modelId,guard};
+          lastRating={task,project,style,versions,items:[{...item,output:target.output,videoSource,inputKey}],model:modelId,guard};
         }
         const [after,prior]=comparison?.current?.tones||[];
         const repair=versions&&task===owner&&rt?.publishCornerRepair&&prior?.clear>=90&&after?.clear<=10&&
@@ -1504,7 +1523,32 @@
     }
     // A rating isn't a pending operation. An explicit request to use its
     // advice can promote just one visible recommendation into an edit.
-    async function restoreCorners(message,task){
+    function nativeTimingEdit(message,edit){
+      let reply;
+      const effect=edit.kind==='effect';
+      const tool=effect?root.NovaFlowAifxMvp:root.NovaFlowSkeletonEditor;
+      if(effect?!tool?.isOpen?.():!tool?.active?.())return null;
+      try{
+        if(effect){
+          if(!edit.step||!tool.agentShiftEffect)throw Error('请选中视频加特效的结果，指定要偏移的帧数');
+          const result=tool.agentShiftEffect(edit.step);
+          reply='当前视频的特效整体'+(edit.step>0?'延后':'提前')+Math.abs(edit.step)+' 帧。相对原视频偏移从 '+result.from+' 帧调到 '+result.to+' 帧。原视频未改。';
+        }else{
+          const api=tool.api?.();
+          if(!api?.agentRetimeCopy)throw Error('动画编辑器尚未就绪');
+          const result=api.agentRetimeCopy(edit.timing);
+          reply='保留了原动作「'+result.original+'」，新建并选中「'+result.name+'」。时长从 '+Number(result.from.toFixed(3))+' 秒调到 '+Number(result.seconds.toFixed(3))+' 秒，共调整 '+result.keys+' 个关键帧的时间。可在动画编辑器里撤销。';
+        }
+      }catch(error){
+        return replyToFeedback(message,{reply:'未调时。'+String(error?.message||'请检查当前素材。').slice(0,120)});
+      }
+      lastRating=null;pendingProposal=null;pendingComparison=null;pendingResultChoice=null;plannedNext=[];
+      const result=replyToFeedback(message,{reply});
+      state.status=effect?'已更新特效偏移':'已创建动画副本';notify();
+      return result;
+    }
+    let cutoutAbort=null;
+    async function restoreImageVersion(message,task,edit={mode:'corners'}){
       const rt=root.__NovaFlowArtGenerate,evidence=reviewEvidence.get(task);
       const answer=reply=>replyToFeedback(message,{reply});
       const hits=task.outputs.filter(o=>o.deliveryLabel).map(output=>({label:output.deliveryLabel,role:output.role,output}));
@@ -1528,24 +1572,70 @@
       const valid=()=>!retired&&!stopped&&serial===token&&state.activeTask===task&&jobProject()===project&&
         guard?.()&&root.__NovaFlowArtGenerate===rt&&selected===rt.selectedResult?.()?.id&&
         feedbackImage(current)===latest&&feedbackImage(before)===first;
-      stopped=false;state.pending=true;state.status='正在读取改前的透明切角…';notify();
+      stopped=false;state.pending=true;state.status='正在对齐前后两版图片…';notify();
       try{
         const load=async url=>{const img=new root.Image();img.src=url;await img.decode();return img;};
         const [old,now]=await Promise.all([load(first),load(latest)]);
-        const size=now.naturalWidth;
-        if(!valid()||size<64||size>4096||size!==now.naturalHeight||old.naturalWidth!==old.naturalHeight)
-          throw Error();
+        const width=now.naturalWidth,height=now.naturalHeight;
+        if(!valid())throw Error();
+        if(Math.min(width,height)<64||Math.max(width,height)>4096||!old.naturalWidth||!old.naturalHeight||
+          (edit.mode==='corners'?width!==height||old.naturalWidth!==old.naturalHeight:
+            Math.abs(old.naturalWidth*height/(old.naturalHeight*width)-1)>.002))
+          return answer('两版画幅无法安全对齐，未修改原图。');
         const canvas=root.document.createElement('canvas');
-        canvas.width=canvas.height=size;
+        canvas.width=width;canvas.height=height;
         const g=canvas.getContext('2d',{willReadFrequently:true});
-        const read=img=>{g.clearRect(0,0,size,size);g.drawImage(img,0,0,size,size);return g.getImageData(0,0,size,size);};
-        const mask=read(old),pixels=read(now);
-        const changed=root.FoartXiaotaoIntent.cornerAlpha(mask.data,pixels.data,size);
-        if(!changed)return answer('上一版没有可安全借用的独立透明切角，或四角已经恢复。保留原图，未提交生成。');
-        g.putImageData(pixels,0,0);
-        const file=valid()&&rt.publishCornerRepair(id,latest,canvas.toDataURL('image/png'));
+        const read=img=>{g.clearRect(0,0,width,height);g.drawImage(img,0,0,width,height);return g.getImageData(0,0,width,height);};
+        const prior=read(old),pixels=read(now);
+        let approved,summary;
+        if(edit.mode==='subject'){
+          // Use the existing alpha when the earlier asset is already a
+          // cutout. Explicit subject placement can request the local node.
+          const coverage=data=>{
+            let count=0;
+            for(let i=3;i<data.length;i+=4)if(data[i]>24)count++;
+            return count/(width*height);
+          };
+          let foreground=old;
+          if(coverage(prior.data)>.88){
+            const bridge=root.NovaFlowSpineSplitBridge;
+            if(!bridge?.extractUiObject)return answer('上一版没有可用的透明主体，请连接算力节点后再抠图。');
+            state.status='正在提取上一版主体…';notify();
+            const original=await resolveReferenceDataUrl({dataUrl:first});
+            if(!valid())throw Error();
+            let cut;
+            const abort=new root.AbortController();
+            cutoutAbort=abort;
+            try{cut=await bridge.extractUiObject(original,{signal:abort.signal});}
+            catch(error){
+              if(!valid())throw error;
+              return answer('算力节点没有完成主体提取，未覆盖图片或改用其他模型。');
+            }finally{if(cutoutAbort===abort)cutoutAbort=null;}
+            if(!valid()||!/^data:image\//.test(cut))throw Error();
+            foreground=await load(cut);
+            if(!valid())throw Error();
+            if(foreground.naturalWidth!==old.naturalWidth||foreground.naturalHeight!==old.naturalHeight)
+              return answer('提取结果的画幅变了，无法确认主体位置，未叠加。');
+          }
+          const share=coverage(foreground===old?prior.data:read(foreground).data);
+          if(share<.005||share>.88)return answer('没有识别出独立的主体，原图未动。');
+          g.putImageData(pixels,0,0);
+          g.drawImage(foreground,0,0,width,height);
+          approved='按原位置把上一版主体叠回当前画面。';
+          summary='已将上一版主体按原位置叠到新版上。请检查边缘和位置。';
+        }else{
+          const corner=edit.mode==='corners';
+          const reader=root.FoartXiaotaoIntent;
+          const changed=corner?reader.cornerAlpha(prior.data,pixels.data,width):
+            reader.restoreRegion(prior.data,pixels.data,width,height,edit);
+          if(!changed)return answer(corner?'上一版没有可安全借用的独立透明切角，或四角已经恢复。保留原图，未提交生成。':'两版在指定范围内没有可恢复的差异，未新增图片。');
+          g.putImageData(pixels,0,0);
+          approved=corner?'只恢复上一版四角外侧的透明，保留当前版图案。':edit.mode==='center'?
+            '恢复上一版居中、宽高各占 '+edit.percent+'% 的区域，外围保持当前版。':'沿用上一版的透明轮廓，保留当前版颜色和已有透明区域。';
+          summary=corner?'按上一版切角恢复了 '+changed+' 个像素的透明度。':approved;
+        }
+        const file=valid()&&rt.publishCornerRepair(id,latest,canvas.toDataURL('image/png'),edit.mode);
         if(!file)throw Error();
-        const approved='只恢复上一版四角外侧的透明，保留当前版图案。';
         const source={id,name:current.name};
         workImages.set(source,latest);
         const replacement={...current,id:file.id,name:file.name,approved,before:source,attempts:[approved]};
@@ -1557,7 +1647,7 @@
         const peers=relatedWorks.get(task);
         if(peers){peers.set('image',next);relatedWorks.set(next,peers);}
         state.activeTask=next;lastRating=null;pendingProposal=null;pendingComparison=null;pendingResultChoice=null;
-        const done=answer('绘图结果里已新增「'+file.name+'」。按上一版切角恢复了 '+changed+' 个像素的透明度，保留了原文件，没有调用生成模型。');
+        const done=answer('绘图结果里已新增「'+file.name+'」。'+summary+'保留了原文件，没有调用生成模型。');
         state.status='已完成本地修复';return done;
       }catch{
         return retired||serial!==token?false:answer('两版图片或当前选择已变化，或无法读取原图。未提交生成。');
@@ -1613,7 +1703,7 @@
       const selected=root.__NovaFlowArtGenerate?.selectedResult?.()?.id;
       if(!item.videoSource&&selected!==review.selected&&selected!==item.output.id&&!choices.size)return choose();
       const target={output:item.output,image:item.image,multiple:review.task.outputs.length>1,
-        selectedAtReview:selected,observed:item.observed,fromRating:true,videoSource:item.videoSource};
+        selectedAtReview:selected,observed:item.observed,fromRating:true,videoSource:item.videoSource,inputKey:item.inputKey};
       const proposal={feedback:'按上次评审建议只改「'+item.name+'」，其他作品和未提及的细节保持不变。',
         plan:item.plan,target,next:[]};
       // Never treat questions, discussion or extra constraints as blanket
@@ -1633,6 +1723,9 @@
         let valid=false;
         try{valid=await proposal.target.videoSource();}catch{valid=false;}finally{if(turn===serial&&!retired){state.pending=false;notify();}}
         if(turn!==serial||retired)return false;
+        if(!proposal.target.inputKey||proposal.target.inputKey!==videoInputKey()){
+          state.error='视频的参考素材或生成模式已经变化，请恢复原素材后再改。未提交视频。';state.status='未执行修改';notify();return false;
+        }
         if(!valid||task!==state.activeTask){state.error='评分时的成片已变化，未提交修改。';state.status='未执行修改';notify();return false;}
       }
       const target=proposal.target;
@@ -3396,13 +3489,15 @@
         releaseDrawingLock=active?.release;
         return active?.submission;
       }
+      let submittedVideoInputs;
       async function dispatchTool(op,options){
         if(redirect)return null;
         const kind=savedMediaKind(op);
         if(!kind)return tools.execute(op,options);
         if(saveWanted&&!slot&&!await persistReceipts())return null;
         if(redirect)return null;
-        if(kind==='generate_video'&&intent?.ratedVideo&&(!await intent.ratedVideo()||!selectionStillCurrent()||state.activeTask!==priorTask))
+        if(kind==='generate_video')submittedVideoInputs=videoInputKey();
+        if(kind==='generate_video'&&intent?.ratedVideo&&(!await intent.ratedVideo()||!selectionStillCurrent()||state.activeTask!==priorTask||intent.inputKey!==videoInputKey()))
           fail('评分时的成片或选择已变化，未提交视频。');
         if(redirect)return null;
         if(signal.aborted||operation!==serial||retired||!selectionStillCurrent()||deliveries&&!currentJob(saveScope))
@@ -3558,7 +3653,8 @@
             if(['generate_video','optimize_video_prompt'].includes(action)){
               // A 首尾帧 video with only 首帧 filled cannot be written for or submitted (live 2.0.595: the picture went to 首帧 by the
               // page's own routing, the draft was written blind and the submit stopped on 请先上传首帧与尾帧): the end repeats the start.
-              if(!videoDraft&&root.NovaFlowAiSequenceGeneration?.capture?.()?.genType==='first_last'){
+              if(intent?.ratedVideo&&intent.inputKey!==videoInputKey())fail('视频输入已变更，未提交改稿。');
+              if(!intent?.ratedVideo&&!videoDraft&&root.NovaFlowAiSequenceGeneration?.capture?.()?.genType==='first_last'){
                 try{
                   const frames=(await root.NovaFlowAiSequenceGeneration.optimizationContext())?.resources||[];
                   const frame=frames.find(item=>item.key==='first_frame'&&item.occupied&&item.previewUrl);
@@ -3575,7 +3671,7 @@
               const h3=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow,page=root.NovaFlowAiSequenceGeneration?.capture?.();
               const pageDraft=h3?.hasDraft?.(page?.genType,page?.prompt,page?.h3?.seconds);
               const faceOnly=h3?.facialRevision?.(message);
-              if(action==='generate_video'&&pageDraft&&!faceOnly&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
+              if(!intent?.ratedVideo&&action==='generate_video'&&pageDraft&&!faceOnly&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
               const capture=root.NovaFlowMediaAgent?.captureH3TextDraft,method=api()?.promptAssistantVideoDraft;
               if(terms?.operation_video_rewrite_v3!==true||typeof capture!=='function'||typeof method!=='function')return op;
               onStatus('正在按视频框架整理提示词…');
@@ -3605,8 +3701,8 @@
               // write a new video from nothing (live 2.0.595: the idol, the light and the music were gone). It stays on the brief.
               // A planner may paraphrase an edit. Keep the exact timed page draft
               // as its source and the requested facial change in requirements.
-              const source=faceOnly&&intent?.revision&&pageDraft&&includeReferenceImages&&page.prompt.length<=1500&&/【画面与动作】[\s\S]*0–[\d.]+秒：/.test(page.prompt)?page.prompt:brief;
-              const alone=linkedWork||/【画面与动作】/.test(source)?source:message;
+              const source=!intent?.ratedVideo&&faceOnly&&intent?.revision&&pageDraft&&includeReferenceImages&&page.prompt.length<=1500&&/【画面与动作】[\s\S]*0–[\d.]+秒：/.test(page.prompt)?page.prompt:brief;
+              const alone=intent?.ratedVideo||linkedWork||/【画面与动作】/.test(source)?source:message;
               const tries=[{source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 {source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 ...(includeReferenceImages&&pictureFacts?[{source:bindMaterials(brief),images:false}]:[])];
@@ -4125,8 +4221,16 @@
               fail('评分建议只确认了当前成片的一次改稿，未执行额外操作。');
             plan={...plan,operations:plan.operations.map(op=>{
               if(op.action==='open')return op;
-              const prompt=[...new Set([priorTask.baseRequest,op.operation.prompt].filter(Boolean))].join('。').slice(0,1260);
-              return {...op,operation:{...op.operation,prompt:prompt+'。本次优先按已确认的改法调整：'+intent.approvedChange}};
+              // The planner does not see the reviewed clip. Its draft may
+              // introduce a different subject or make a new duration request.
+              const original=String(priorTask.baseRequest||'').trim();
+              if(!original)fail('缺少成片原要求，未提交新视频。');
+              const previous=videoRevisions.get(priorTask)?.attempts||[];
+              const keep=[...(priorTask.constraints||[]),...previous].filter(Boolean).slice(-4).join('。');
+              const prompt=[original.slice(0,850),keep?'已有改法和保留项，冲突时以本次为准：'+keep.slice(-340):'',
+                '只按本次确认的改法调整，其他内容不变：'+intent.approvedChange].filter(Boolean).join('\n');
+              const seconds=priorTask.outputs?.[0]?.seconds??priorTask.seconds;
+              return {...op,operation:{action:'generate_video',target:'video',prompt,...(Number.isFinite(seconds)&&seconds>0?{seconds}:{})}};
             })};
           }
           if(revision&&plan.status==='act'){
@@ -4323,6 +4427,8 @@
             const navigationOnly=receipts.every(r=>['open','skipped'].includes(r.action));
             if(receipts.length&&!navigationOnly)state.activeTask={...(intent?.revision?priorTask:{}),...(linkedWork?{sourceWork:linkedWork}:{}),...(workConstraints.length?{constraints:workConstraints}:{}),...(typeof intent?.loop==='boolean'?{loop:intent.loop}:{}),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{}),executor:'foart',surface:actualSurface||intent?.surface||priorTask?.surface||'image',mode:actualMode,baseRequest:intent?.revision?priorTask?.baseRequest||taskGoal:taskGoal,revisions:intent?.revision?[...(priorTask?.revisions||[]),message].slice(-8):[],status:done?'completed':'applied',outputs:receipts.flatMap(r=>r.outputs?.length?r.outputs:r.resources?.length?r.resources:r.result?.resources?.length?r.result.resources:r.id?[{id:r.id,name:r.name}]:r.results?.flatMap(v=>v.resources||[])||[])};
             if(done&&!navigationOnly&&(generatedMedia||actualSurface==='image'&&madeImages?.length))indexDeliveredWork(state.activeTask);
+            if(done&&submittedVideoInputs!==undefined&&generatedMedia?.action==='generate_video'&&state.activeTask?.surface==='video')
+              videoInputs.set(state.activeTask,submittedVideoInputs);
             if(done&&intent?.ratedVideo&&generatedMedia?.action==='generate_video'&&priorTask?.surface==='video'&&state.activeTask?.surface==='video'&&
               priorTask.outputs.length===1&&state.activeTask.outputs.length===1){
               videoRevisions.set(state.activeTask,{before:priorTask.outputs[0].id,after:state.activeTask.outputs[0].id,sameSource:intent.ratedVideo,attempts:[...(videoRevisions.get(priorTask)?.attempts||[]),intent.approvedChange].filter(Boolean).slice(-3),approved:intent.approvedChange});
@@ -5093,6 +5199,17 @@
         !state.staged.length&&root.NovaFlowFoartTools&&root.NovaFlowFoartToolContract&&exactNavigation(message);
       if(canNavigate()){pendingProposal=null;pendingResultChoice=null;}
       if(recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length){
+        const edit=state.provider==='api'&&!pendingIntent&&root.FoartXiaotaoIntent?.timingEdit?.(message);
+        if(edit){
+          const edited=nativeTimingEdit(message,edit);
+          if(edited!==null)return edited;
+        }
+        const region=!pendingIntent&&root.FoartXiaotaoIntent?.versionEdit?.(message);
+        if(region){
+          if(state.activeTask?.surface!=='image'||state.activeTask.status!=='completed')return replyToFeedback(message,{reply:'请先指定同一张图的前后两版，未提交生成。'});
+          if(region.mode==='center'&&!(region.percent>0&&region.percent<100))return replyToFeedback(message,{reply:'请给出 1 到 99 之间的中心区域百分比。'});
+          return restoreImageVersion(message,state.activeTask,region);
+        }
         const note=directionTurn(message);
         if(note){
           lastRating=null;pendingProposal=null;pendingComparison=null;pendingResultChoice=null;
@@ -5101,7 +5218,7 @@
       }
       if(recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length&&!pendingIntent&&state.activeTask?.surface==='image'&&
         state.activeTask.status==='completed'&&/^(?:请|帮我|直接|本地|只|按上一版|按原图){0,4}(?:给[^，。？！\s]{1,18})?(?:恢复|修复|还原)(?:上一版|原图|原来|之前)?的?(?:四角|切角|四个角)(?:外侧|外)?的?透明(?:度|切角|区域)?[吧。！!]*$/.test(message)){
-        return restoreCorners(message,state.activeTask);
+        return restoreImageVersion(message,state.activeTask);
       }
       const rating=recordMessage&&lastRating;
       if(rating&&!includeResult&&!folderItem&&!state.staged.length&&!pendingIntent&&!pendingProposal){
@@ -5158,9 +5275,12 @@
             const candidate=fx?.candidates?.[fx.selected];
             if(!candidate||!work.outputs?.some(row=>row.id===candidate.id))return replyToFeedback(message,{reply:'当前候选与上次交付不一致，暂未评分。'});
           }
-          const source=root.NovaFlowMediaAgent?.editorRatingSource?.(work.surface);
+          const composite=work.surface==='effects'&&/合成|叠加|遮挡|遮住|挡住|盖住|压住|对齐|落点/.test(message)&&
+            !/只看特效|只评特效|只看结果层|不看原|别看原|不要看原|不看合成|不要合成|不叠加/.test(message);
+          const source=root.NovaFlowMediaAgent?.editorRatingSource?.(work.surface,{composite});
+          if(composite&&!source?.composite)return replyToFeedback(message,{reply:'没有找到能与当前特效对齐的原图或原视频，暂不判断合成效果。'});
           if(!source)return replyToFeedback(message,{reply:'没有读到当前工程的动画或特效结果，暂时无法评分。'});
-          return rateWork(message,{surface:'video',editorSource:source,baseRequest:'当前'+(work.surface==='animation'?'角色动画':'特效结果层')+'，仅按当前可见内容评审，未提供制作要求。',outputs:[{id:'editor-preview',name:source.name}]});
+          return rateWork(message,{surface:'video',editorSource:source,baseRequest:'当前'+(work.surface==='animation'?'角色动画':composite?'特效与原素材的合成预览':'特效结果层')+'，仅按当前可见内容评审，未提供制作要求。',outputs:[{id:'editor-preview',name:source.name}]});
         }
         if(['image','video','audio'].includes(work.surface)&&(!requested||work.surface===requested||work.surface==='image'&&requested==='video'&&/特效图|特效原画/.test(message)))return rateWork(message,work);
         return replyToFeedback(message,{reply:'当前没有可对应的作品预览，暂时无法可靠打分。'});
@@ -5428,7 +5548,7 @@
       // A paused job is not a question. A new instruction or a new file starts its own turn.
       if(pendingIntent?.checkpoint)pendingIntent=null;
       if(acceptedPlan&&state.activeTask)task={...task,surface:state.activeTask.surface,mode:state.activeTask.mode,revision:true,discussion:false,
-        ratedVideo:acceptedPlan.target?.videoSource,fromRating:!!acceptedPlan.target?.fromRating,reviewedImage:acceptedPlan.target?.image,reviewedReference:acceptedPlan.target?.referenceImage,approvedChange:acceptedPlan.plan,
+        ratedVideo:acceptedPlan.target?.videoSource,inputKey:acceptedPlan.target?.inputKey,fromRating:!!acceptedPlan.target?.fromRating,reviewedImage:acceptedPlan.target?.image,reviewedReference:acceptedPlan.target?.referenceImage,approvedChange:acceptedPlan.plan,
         reviewedDelivery:acceptedPlan.target?.image&&acceptedPlan.target?.output?.deliveryId?acceptedPlan.target.output:
           acceptedPlan.target?.fromRating&&acceptedPlan.target.image?{...acceptedPlan.target.output,deliveryLabel:acceptedPlan.target.output.name||'本次成图'}:null};
       const continuation=!acceptedPlan&&answersQuestion(message)&&!task?.discussion&&!ownWork ? pendingIntent : null;
@@ -6227,6 +6347,10 @@
         if(job.requestId)try{await api()?.artAgentStop?.({requestId:job.requestId,provider:'api'});}catch{}
         return;
       }
+      if(cutoutAbort){
+        stopped=true;++serial;cutoutAbort.abort();cutoutAbort=null;
+        state.pending=false;state.status='已停止合成。已提交的抠图可能仍在运行，结果不会写入画廊。';notify();return;
+      }
       if(folderJob?.stage==='run')folderJob.stop=true;
       if(setTurnApi?.stage()==='run'){setTurnApi.stop();state.status='正在停止，做完手上这一项就停…';notify();return;}
       if(projectAbort){projectAbort.abort();root.NovaFlowAifxMvp?.cancel?.();state.status='正在停止…';notify();return;}
@@ -6297,7 +6421,7 @@
       if(retired)return false;
       if(activeChatBilling?.inFlight){activeChatBilling.unknown=true;publishBilling(activeChatBilling);}
       if(activeFoartBilling?.inFlight){activeFoartBilling.unknown=true;publishBilling(activeFoartBilling);}
-      pausedJobs.clear();retired=true; ++serial; ++businessModelEpoch;preparing?.release();preparing=null;
+      pausedJobs.clear();retired=true;cutoutAbort?.abort(); ++serial; ++businessModelEpoch;preparing?.release();preparing=null;
       for(const listener of businessModelListeners){try{listener();}catch{}}
       stopStatusPolling(); releaseStagedMedia();
       return true;

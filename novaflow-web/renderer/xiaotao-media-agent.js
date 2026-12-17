@@ -269,12 +269,20 @@
     gen=root.NovaFlowAiSequenceGeneration;
     const before=new Set((gen.resources() || []).map(r=>r.id));
     checkSelection();
+    // Writing a prompt or duration waits for a new render. A reference or
+    // model change during that wait must not be sent on the old approval.
+    const binding=page=>JSON.stringify([page.boardId,page.mode,page.provider,page.genType,
+      page.referenceSlots,page.h3References,page.references]);
+    const original=binding(gen.capture());
     gen.setRequest(op);
     await new Promise(r=>root.setTimeout(r,100));
     if(signal?.aborted)fail('音视操作已停止');
     gen=root.NovaFlowAiSequenceGeneration;
-    if(gen.capture().prompt!==op.prompt)fail('视频优化提示词未完整写入，未开始生成');
-    const actualMode=gen.capture().genType || videoContext.mode;
+    const applied=gen.capture();
+    if(binding(applied)!==original)fail('视频参考素材或模型已变化，未开始生成');
+    if(applied.prompt!==op.prompt)fail('视频优化提示词未完整写入，未开始生成');
+    const written=JSON.stringify(applied);
+    const actualMode=applied.genType || videoContext.mode;
     const modeLabel=({first_last:'首尾帧视频',image_video:'图生视频',text_video:'文生视频',multi_reference:'多参视频'})[actualMode] || '视频';
     preparedVideo={fingerprint:await fingerprint(capture()),optimized};
     if(op.action==='optimize_video_prompt')return {ok:true,action:op.action,mode:actualMode,modeLabel,displayPrompt:op.prompt,executedPrompt:optimized.prompt,optimization:optimized.optimization};
@@ -284,6 +292,8 @@
     const abort=()=>{void Promise.resolve(root.NovaFlowAiSequenceGeneration?.cancel?.()).catch(()=>{});};signal?.addEventListener('abort',abort,{once:true});
     try {
       checkSelection();
+      gen=root.NovaFlowAiSequenceGeneration;
+      if(signal?.aborted||JSON.stringify(gen?.capture?.())!==written)fail('视频参数或素材发生变化，未开始生成');
       await gen.submit(signal);
       for(;;) {
         if(signal?.aborted)fail('本次视频生成已停止');
@@ -370,7 +380,7 @@
       if(Math.max(...coverage)>0)return coverage;
     }catch{ /* An unavailable readback shouldn't prevent visual feedback. */ }
   }
-  function editorRatingSource(surface){
+  function editorRatingSource(surface,{composite=false}={}){
     if(surface==='animation'){
       const host=root.NovaFlowSkeletonEditor;
       const api=host?.active?.()&&host.api?.();
@@ -381,6 +391,7 @@
     if(surface!=='effects')return null;
     const tool=root.NovaFlowAifxMvp,view=tool?.isOpen?.()&&tool.getState();
     if(!view||view.isGenerating||view.finalProduct?.source!=='result')return null;
+    if(composite)return tool.agentCompositeSource?.()||null;
     const frames=view.generatedFrames,first=frames?.[0],candidate=view.candidates?.[view.selectedCandidate];
     const width=first?.naturalWidth||first?.width,height=first?.naturalHeight||first?.height;
     if(!candidate||!width||!height||frames.length<2)return null;
@@ -407,6 +418,42 @@
     xx-=x*x/n;yy-=y*y/n;xy-=x*y/n;
     if(Math.hypot(xx-yy,2*xy)<.28*(xx+yy))return null;
     return Math.round(Math.atan2(2*xy,xx-yy)*90/Math.PI+180)%180;
+  }
+  // Track upper and lower bright bands independently. Their horizontal
+  // centres can move in opposite directions even when the centroid is still.
+  function lightBands(frame){
+    const rows=new Uint16Array(48),sums=new Uint16Array(48);
+    let top=48,bottom=-1;
+    for(let i=0;i<frame.length;i+=4){
+      if(54*frame[i]+183*frame[i+1]+19*frame[i+2]<160*256)continue;
+      const y=Math.floor(i/192);
+      top=Math.min(top,y);bottom=Math.max(bottom,y);
+      rows[y]++;sums[y]+=(i>>2)%48;
+    }
+    if(bottom-top<12)return null;
+    const edge=(start,step)=>{
+      let n=0,x=0;
+      for(let i=0;i<Math.ceil((bottom-top+1)*.2);i++){
+        n+=rows[start+step*i];x+=sums[start+step*i];
+      }
+      return n>=7?Math.round((x/n+.5)*100/48):null;
+    };
+    const a=edge(top,1),b=edge(bottom,-1);
+    return a!=null&&b!=null?[a,b]:null;
+  }
+  function bandEvidence(rows){
+    const first=rows[0];
+    if(!first.bands)return '';
+    const [a,b]=first.bands;
+    let best=0,text='';
+    for(const row of rows){
+      if(!row.label||!row.bands)continue;
+      const [c,d]=row.bands,change=Math.abs(c-a)+Math.abs(d-b);
+      if(change<16||change<=best)continue;
+      best=change;
+      text='从 #1 到 #'+row.label+'，亮部上缘带的横向中心从画宽的 '+a+'% 到 '+c+'%，下缘带从 '+b+'% 到 '+d+'%（自左向右）。';
+    }
+    return text;
   }
   function axisChange(rows){
     const first=rows[0];
@@ -435,19 +482,20 @@
       return +(sum*100/(255*3*48*48)).toFixed(2);
     };
     return {
-      add(image,time){
+      add(image,time,label){
         g.fillStyle='#16181c';g.fillRect(0,0,48,48);g.drawImage(image,0,0,48,48);
         const frame=g.getImageData(0,0,48,48).data;
         if(frame.length!==48*48*4)throw Error();
         first??=frame;
-        rows.push({time:time==null?null:+time.toFixed(3),axis:lightAxis(frame,ratio),delta:prev?difference(frame,prev):0});
+        const axis=lightAxis(frame,ratio);
+        rows.push({time:time==null?null:+time.toFixed(3),axis,label,bands:label&&axis!=null?lightBands(frame):null,delta:prev?difference(frame,prev):0});
         prev=frame;
       },
       report(){
         if(rows.length<2)return null;
         const peak=rows.reduce((p,q)=>q.delta>p.delta?q:p);
         const i=Math.max(1,rows.indexOf(peak));
-        return {axis:axisChange(rows),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
+        return {axis:axisChange(rows),bands:bandEvidence(rows),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
           end:difference(first,prev),tail:rows.at(-1).delta};
       }
     };
@@ -455,7 +503,7 @@
   function motionText(m){
     if(!m||m.count<2)return '';
     const when=m.from!=null&&m.to!=null?'约 '+m.from+'–'+m.to+' 秒，':'';
-    return (m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
+    return (m.bands||'')+(m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
       '，末段 '+m.tail+'%，首尾 '+m.end+'%。变化可能来自动作、镜头或闪光，不能单独证明打击点或循环质量。';
   }
   async function sheet(scene,video,wait,valid,{timeline,measureHighlights,dense}){
@@ -486,7 +534,7 @@
         if(!valid()||!scene&&video.readyState<2)return '';
         const image=scene?scene.frame(frame):video;
         if(motion&&(!scene||lastFrame!==frame)){
-          try{motion.add(image,time);}catch{motion=null;}
+          try{motion.add(image,time,n%step?null:index+1);}catch{motion=null;}
           lastFrame=frame;
         }
         if(n%step)continue;

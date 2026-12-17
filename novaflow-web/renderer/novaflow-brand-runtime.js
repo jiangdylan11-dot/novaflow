@@ -85252,7 +85252,7 @@
   }
 
   function renderArtGenerateResultSet(result, index) {
-    const title = result.source === "local-edit" ? "透明切角修复" : `${artGenerateModeTitle(result.mode)} ${index}-1\u5c42`;
+    const title = result.source === "local-edit" ? result.editLabel || "透明切角修复" : `${artGenerateModeTitle(result.mode)} ${index}-1\u5c42`;
     const set = createArtEl("div", { style: { display: "grid", gap: "8px", padding: "0 0 2px" } });
     set.appendChild(createArtEl("div", { className: "novaflow-art-generate-set-card" }, [
       createArtEl("div", { className: "novaflow-art-generate-set-preview" }, createArtEl("img", { src: result.imageUrl, alt: title })),
@@ -87893,13 +87893,15 @@
       isReferenceSizePending: (index, dataUrl) => ART_GENERATE_REFERENCE_SIZE_PENDING.has(artGenerateReferenceSizeToken(index, dataUrl)),
       setReference: setArtGenerateReference,
       refreshReferences: refreshArtGenerateReferences,
-      publishCornerRepair(id, originalUrl, imageUrl) {
+      publishCornerRepair(id, originalUrl, imageUrl, mode='corners') {
+        const editLabel = {corners:'透明切角',center:'还原中心',outline:'透明轮廓',subject:'主体合成'}[mode];
+        if(typeof editLabel!=='string')return null;
         const state=ART_GENERATE_STATE;
         const original=state.results.find(row=>row.id===id&&row.imageUrl===originalUrl);
         if(!original||!state.active||state.running||!imageUrl?.startsWith('data:image/png;base64,')||
           window.__NovaFlowArtGenerate.captureContext().generationSurface!=='drawing')return null;
         const next={id:'artgen_'+window.crypto.randomUUID(),kind:'original',source:'local-edit',mode:'img2img',
-          name:String(original.name||'icon').replace(/\.[^.]+$/,'')+'-透明切角.png',
+          name:String(original.name||'icon').replace(/\.[^.]+$/,'')+'-'+editLabel+'.png',editLabel,
           nsfw:!!original.nsfw,imageUrl,createdAt:new Date().toISOString()};
         state.results.unshift(next);
         state.selectedResultId=next.id;
