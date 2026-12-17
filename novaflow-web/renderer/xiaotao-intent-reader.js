@@ -155,7 +155,7 @@
   // picture or video offers three next changes. One short text request: the page, the last task and the feedback.
   // previous: 桃子's last proposal ({feedback, plan}) that `message` answers. The brain judges the answer itself: any way
   // of saying yes that adds no change is a yes (Dylan 2026-12-14: 确定/好/行/改吧 all mean 可以), a new view gets a new plan.
-  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, proofSize = '', executed = '', targetName = ''} = {}) {
+  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, proofSize = '', videoSamples = 0, executed = '', targetName = ''} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
@@ -186,11 +186,16 @@
       '',
       ...(!last?.request && page ? ['【页面】' + describePage(page)] : []),
       '【上一个任务】' + describeLast(last),
-      !hasPreview ? '本轮没有成品预览，只依据用户描述和记录分析。' : medium==='video'
+      !hasPreview ? '本轮没有成品预览，只依据用户描述和记录分析。' : medium==='video' && videoSamples===12
+        ? '附图是同一条成片从开头到接近结尾的12个时间点，逐行从左到右，序号和近似秒数是取样标注。先对照用户想表达的活动和情绪。看角色时从支撑与重心、动作轻重、表情、衣饰跟随中挑与反馈最相关的一处，区分主体运动和镜头变化。observed 指出两个具体样本各自可见的姿态差异，不笼统写整段，不推断重复次数。看不清就说明。plan 用秒数定位，写出具体怎么变、如何接回、保留什么。表情修改要有随动作发展的过程。局部修改不要重编整段。不能用分镜补全看不见的动作，不能凭静帧确认节拍与声音同步、逐帧流畅度、精确转场或无缝循环。'
+        : medium==='video'
         ? '附图从左到右是上次成片在时长 10%、50%、90% 处的三个画面，比较主体、姿态和构图变化。只看到了三个静帧，未看到中间过程。只描述这三帧可见的变化，不得断言原视频用的是直接切换、渐变或其他转场，也不能声称核实了流畅度、声音或循环接缝。未要求改变的未知项直接省略。'
         : proofSize ? '图1是当前成图，图2是同一成图按比例缩到 '+proofSize+' 像素再放大观察的模拟。比较关键细节在小尺寸下的可读性，不要把像素放大产生的锯齿当作原图缺陷，也不能声称看过真实页面。'
         : paired ? '图1是当前结果，图2是同一作品修改前的版本。先找与反馈有关的可见差异，分清哪些已改善、哪些没变或变差。只针对图1提出修改。若两版不足以分辨，直接说明。'
         : '附图是上次成图缩略图，结合可见细节对照用户反馈。没有修改前的图，不能声称比较过两个版本。',
+      ...(medium==='video' && hasPreview && videoSamples===12 ? [
+        '对照实际身体结构。只动能确认存在且能活动的部位，不能默认角色有人类的嘴唇、眉毛或手指。眼神或配饰看不清时，不编造变化。用最能看出差别的两个样本定位，避免将取样序号当作视频帧号。若用户说缺少某种动作风格，说明怎样在原有动作中具体体现这种风格，仅仅缩小幅度或重复风格名称不够。',
+      ] : []),
       ...(targetName ? ['【本次反馈对象】' + clip(targetName, 100)] : []),
       ...(executed ? ['【本次实际生成描述节选，仅作记录，不能证明画面效果】' + clip(executed, 500)] : []),
       ...(kept.length ? ['【已确认保留的要求，最新反馈优先】' + JSON.stringify(kept)] : []),

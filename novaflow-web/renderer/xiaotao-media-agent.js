@@ -348,7 +348,7 @@
   }
   // Decode only the identified local result after feedback. Never use the current
   // player, a remote URL, or the reference images as evidence of the finished video.
-  async function captureFeedbackPreview(id,current){
+  async function captureFeedbackPreview(id,current,{timeline=false}={}){
     const bridge=root.NovaFlowAiSequenceAssetBridge;
     if(!id||!bridge?.resolveVideoResource||!root.document?.createElement||!current())return '';
     let video,ownedUrl,timer,expired=false;
@@ -368,20 +368,38 @@
       });
       await wait('loadeddata',()=>{video.src=url;});
       if(!valid()||!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth||!video.videoHeight)return '';
-      const scale=Math.min(1,320/Math.max(video.videoWidth,video.videoHeight));
+      const duration=video.duration;
+      const columns=timeline?(video.videoWidth>video.videoHeight?3:4):3;
+      const count=timeline?12:3;
+      const label=timeline?22:0;
+      const scale=Math.min(1,(timeline?352:320)/Math.max(video.videoWidth,video.videoHeight));
       const w=Math.max(1,Math.round(video.videoWidth*scale)),h=Math.max(1,Math.round(video.videoHeight*scale));
       const canvas=root.document.createElement('canvas');
-      canvas.width=w*3+4;canvas.height=h;
-      const g=canvas.getContext('2d');
-      for(const [index,fraction] of [0.1,0.5,0.9].entries()){
-        await wait('seeked',()=>{video.currentTime=video.duration*fraction;});
+      canvas.width=columns*(w+2)-2;canvas.height=(h+label)*(count/columns);
+      const g=canvas.getContext('2d'),times=[];
+      g.fillStyle='#16181c';g.fillRect(0,0,canvas.width,canvas.height);
+      g.font='14px monospace';g.fillStyle='#ffffff';
+      for(let index=0;index<count;index++){
+        // loadeddata already exposes the opening frame. Avoid a no-op seek
+        // and stay just inside the playable range at the other end.
+        const time=timeline?(duration-Math.min(0.001,duration/100))*index/(count-1):duration*[0.1,0.5,0.9][index];
+        if(time>0)await wait('seeked',()=>{video.currentTime=time;});
         if(!valid()||video.readyState<2)return '';
-        g.drawImage(video,index*(w+2),0,w,h);
+        const x=index%columns*(w+2),y=Math.floor(index/columns)*(h+label);
+        g.drawImage(video,x,y,w,h);
+        if(timeline){
+          times.push(Number(time.toFixed(2)));
+          g.fillText('#'+(index+1)+'  ~'+time.toFixed(2)+'s',x+4,y+h+16,Math.max(1,w-8));
+        }
       }
-      return canvas.toDataURL('image/jpeg',0.82);
+      for(const quality of [0.82,0.68,0.5]){
+        const dataUrl=canvas.toDataURL('image/jpeg',quality);
+        if(dataUrl.length<500000)return timeline?{dataUrl,count,times}:dataUrl;
+      }
+      return '';
     };
     try{
-      return await Promise.race([read(),new Promise(resolve=>{timer=root.setTimeout(()=>resolve(''),2500);})]);
+      return await Promise.race([read(),new Promise(resolve=>{timer=root.setTimeout(()=>resolve(''),timeline?5000:2500);})]);
     }catch{return '';}
     finally{
       expired=true;root.clearTimeout(timer);

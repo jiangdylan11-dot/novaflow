@@ -1203,7 +1203,7 @@
       const target=previous?.target||feedbackTarget(task,message);
       if(target.ambiguous)return {choose:true,question:'你指的是哪个结果？告诉我“第几张”或“第几条”，我再对照原要求看。'};
       const outputId=target.output?.id,evidence=reviewEvidence.get(task);
-      let proofSize='';
+      let proofSize='',videoSamples=0,sampleTimes;
       const checked=target.image?[target.image]:[];
       const stillReviewing=()=>!retired&&!stopped&&turn===serial&&guard()===true&&modelId===state.modelId&&task===state.activeTask&&
         (!outputId||task.outputs?.some(o=>o.id===outputId))&&checked.every(entry=>feedbackImage(entry))&&
@@ -1214,10 +1214,14 @@
       const compare=outputId&&pricing.operationVisionBillingV3===true&&task.status==='completed'&&!textOnly&&
         (!previous||previous.question&&bareComplaint(message)||/(?:再|重新).{0,3}(?:看图|看看|对比|检查)/.test(message));
       if(compare&&task.surface==='video'&&root.NovaFlowMediaAgent?.captureFeedbackPreview){
-        state.status='正在查看上次成片的三个时间点…';notify();
-        const thumb=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing).catch(()=>'');
-        if(/^data:image\/jpeg;base64,/i.test(thumb)&&thumb.length<500000)
-          images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的三个时间点'});
+        state.status='正在查看上次成片的动作变化…';notify();
+        const preview=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing,{timeline:true}).catch(()=>'');
+        const thumb=typeof preview==='string'?preview:preview?.dataUrl;
+        if(/^data:image\/jpeg;base64,/i.test(thumb)&&thumb.length<500000){
+          videoSamples=preview?.count===12?12:3;
+          if(videoSamples===12)sampleTimes=preview.times;
+          images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的'+videoSamples+'个时间点'});
+        }
       }
       if(compare&&task.surface==='image'){
         const current=evidence?evidence.images.find(entry=>entry.id===outputId):bindWorkImage([target.output])[0];
@@ -1263,7 +1267,7 @@
       try{
         answer=await chat({requestId,provider:'api',...selectedModelPayload(modelId),...pricing,mode:'chat',promptLanguage:'en',
           message:reader.buildChangeQuestion({message,history:state.history||[],page:task&&task.surface!==page.surface?null:page,last,wantPlan,previous,hasPreview:images.length>0,paired:images.length===2&&!proofSize,proofSize,
-            executed:evidence?.prompt,targetName:target.output?.name}),history:[],artContext:{},readingOnly:true,images,uploads:[],
+            videoSamples,executed:evidence?.prompt,targetName:target.output?.name}),history:[],artContext:{},readingOnly:true,images,uploads:[],
           ...(images.length?{imageSessionGuard:stillReviewing,confirmImageUpload:async()=>stillReviewing()}:{})});
       }catch{answer=null;}
       finally{root.clearTimeout(slow);if(activeRequest===requestId)activeRequest='';}
@@ -1271,6 +1275,11 @@
       if(!stillReviewing())return interrupted();
       if(!answer?.ok)return {failed:true};
       const parsed=reader.parseChange(answer.data?.reply);
+      // Sample labels identify approximate times, never frame numbers for H3.
+      if(parsed?.answer==='change'&&parsed.plan&&sampleTimes?.length===12){
+        parsed.plan=parsed.plan.replace(/#(1[0-2]|[1-9])(?![0-9a-f]|\s*\d+\.\d+\s*(?:s|秒))/gi,
+          (label,n)=>Number.isFinite(sampleTimes[n-1])?sampleTimes[n-1].toFixed(2)+'秒':label);
+      }
       if(parsed?.answer==='discuss')return parsed.reply?parsed:{failed:true};
       if(parsed?.answer==='agree'&&bareComplaint(message))return {failed:true};
       if(parsed?.answer==='agree'&&(/先别|不要|不行|不对|不满意|别动|不同意|不是|[?？]/.test(message)||discussionOnly(message)))
@@ -1286,7 +1295,7 @@
         return {target,question:previous?'这个建议和刚才一样。你希望保留哪部分，哪部分换个方向？':
           '上一版已经试过这个改法。是改动不够明显，还是方向本身不对？'};
       }
-      if(task?.surface==='video'&&images.length)parsed.sampledVideo=true;
+      if(task?.surface==='video'&&images.length)parsed.sampledVideo=videoSamples;
       if(images.length&&parsed.observed)target.observed=parsed.observed;
       else delete parsed.observed;
       parsed.target=target;
@@ -1296,7 +1305,7 @@
     }
     function proposeChange(message,feedback,change){
       const {target,plan,next,observed}=change;
-      const context=change.proofSize?'我对照了成图和 '+change.proofSize+' 像素的缩放模拟。':change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。':
+      const context=change.proofSize?'我对照了成图和 '+change.proofSize+' 像素的缩放模拟。':change.sampledVideo===12?'我对照了成片从开头到结尾的 12 个取样画面。':change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。':
         change.paired?'我对照了修改前后的两版。':target?.multiple?'这次讨论「'+(target.output.name||'你指定的结果')+'」。':'';
       const reason=observed&&!plan.startsWith(observed)?observed.replace(/[。.\s]*$/,'。'):'';
       const content=(context?context+'\n\n':'')+reason+plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
