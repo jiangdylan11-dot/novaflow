@@ -173,7 +173,7 @@ function requestedBeats(text) {
   let total;
   for(const match of text.matchAll(counts)) {
     const before=text.slice(0,match.index).trimEnd();
-    if(/(?:第|第[一二三四五六七八九十\d]+\s*[-–到至、]|不要|不用|别用|取消|去掉|[\d一二三四五六七八九十])$/.test(before))continue;
+    if(/(?:第|[一二三四五六七八九十\d]+\s*[-–—~～到至、]|不要|不用|别用|取消|去掉|[\d一二三四五六七八九十])$/.test(before))continue;
     const after=text.slice(match.index+match[0].length);
     if(/^\s*(?:太少|太多|不够|过多|过少)/.test(after))continue;
     const token=match[1];
@@ -181,6 +181,12 @@ function requestedBeats(text) {
       const [tens,ones]=token.split('十');
       total=(tens?digits.indexOf(tens):1)*10+(ones?digits.indexOf(ones):0);
     } else total=Number(token)||digits.indexOf(token);
+  }
+  // A finished draft may have spelled out each beat without repeating the
+  // total. Never infer a new total from a request to edit an individual beat.
+  if(total==null && /【画面与动作】|integrated_multimodal_description/.test(text)){
+    const ordinals=Array.from(text.matchAll(/第\s*(\d+)\s*拍(?!摄)|\bbeat\s+(\d+)\b/gi),m=>Number(m[1]||m[2]));
+    if(ordinals.length>=2 && ordinals.every((n,i)=>n===i+1))return ordinals.length;
   }
   return total;
 }
@@ -216,7 +222,9 @@ function performanceDirection(source,feedback,seconds,mode) {
   const revision=feedback && /【画面与动作】|integrated_multimodal_description|【镜头\s*\d+】/.test(source);
   const brief=source.split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0]+'\n'+feedback;
   const limited=/只(?:许|让|动|眨|做|能|点头|呼吸|摇头)|不(?:要|许|能)?(?:点头|低头|动头)|头(?:部)?(?:保持)?不动|全身静止|完全静止|\b(?:only|motionless|no nodding|head still)\b/i.test(brief);
-  const weakActing=/不生动|莫名其妙|没感觉|不自然|没用|没什么用|没效果|僵硬|生硬|机械感|lifeless|robotic|stiff/i.test(feedback);
+  const stiff=/生硬|僵硬|机械感|不够自然|不够生动|\bstiff\b/i.test(feedback || source)
+    || /像.{0,3}(?:木偶|提线人偶|机器人)|\b(?:robotic|puppet[- ]?like)\b/i.test(feedback);
+  const weakActing=stiff || /不生动|莫名其妙|没感觉|不自然|没用|没什么用|没效果|lifeless/i.test(feedback);
   const fixedFace=/表情不变|面无表情|固定表情|expressionless|fixed expression/i.test(brief);
   const facialEdit=!fixedFace && /眼神|眼睛|眼皮|目光|表情|更拽|再拽|\b(?:gaze|eyes?|expression|cockier)\b/i.test(feedback);
   const detailEdit=/细节|跟随|惯性|余动|\b(?:details?|follow.through)\b/i.test(feedback);
@@ -233,9 +241,12 @@ function performanceDirection(source,feedback,seconds,mode) {
     notes.push('Keep the recognizable performance and intent. Improve the continuity of effort, timing and natural follow-through within the existing action. Preserve its rhythm and scope.');
   }
   if(beats>0 && beats<=32) {
-    notes.push('Fit '+beats+' counts into '+seconds+' seconds. Each count spans '+Number((seconds/beats).toFixed(4))+' seconds. Preserve explicit cues. Land contacts or changes of direction on the pulse. Group quick counts into one gesture and its rebound.');
-    if(/街舞|斗舞|舞蹈|跳舞|舞步|\bdanc\w*|breaking|hip[- ]?hop/i.test(source+' '+feedback)) {
-      notes.push('Write exactly '+beats+' numbered dance accents in both prompts. Connect them with changes in support and flowing arcs. Vary the speed within beats. Show a short compression before a hit and let the rebound power the next count. Keep any requested holds.');
+    notes.push('Fit '+beats+' counts into '+seconds+' seconds. Each count spans '+Number((seconds/beats).toFixed(4))+' seconds. Keep the exact count and any specified cues, repetitions, tempo, holds and ordering. The counts measure time. Motion can carry through several counts.');
+    if(!preserveAction && (!revision || reviseAction || beats!==previous) && /街舞|斗舞|舞蹈|跳舞|舞步|\bdanc\w*|breaking|hip[- ]?hop/i.test(brief)) {
+      notes.push('Choreograph a continuous dance phrase. Keep the total explicit in both visual descriptions. Unless individually requested, group the counts into connected ranges instead of listing a new trick on every beat. Show the pulse within each range through evolving pressure, swing, rebounds and changes of speed. Let the dancer take time to load and absorb weight. Spend the short clip developing the most characteristic movement of the requested style. Drop optional tricks when the transitions would be rushed. Use a compact description of the actual movement, with a clear path from the opening stance back into the requested ending.');
+    }
+    if(!preserveAction && (!revision || reviseAction || beats!==previous) && /地板舞|地板动作|地面舞|地板技|\bfloorwork\b/i.test(brief)) {
+      notes.push('For floorwork, show the moving center of mass over planted supports. When this is the main request, enter it directly and spend most counts developing one distinctive low moving phrase. In the actual shot text name the loaded contact, how it bends, where the hips travel close to the ground and which contact catches the weight next. For a turn, show the changing facing and the path of the free limbs through the turn. Carry that momentum into the exit. Keep any upright setup or recovery short unless specified. Fit the mechanics to the visible anatomy, costume and space.');
     }
   }
   if(revision) {
@@ -251,7 +262,7 @@ function performanceDirection(source,feedback,seconds,mode) {
     else notes.push('Revise the existing choreography in place. Locate the subject, action and beat first. '+timing+' For a missed accent sharpen arrival and release. For sliding anchor the support until weight transfers. Apply only the relevant fix and reconnect the edited motion at both ends.');
   }
   if (revision && detailEdit) notes.push('Keep primary movement and timing intact. Update only the requested visible detail, its cause, path and response to changes of speed. Preserve attachment and material properties.');
-  if(/生硬|僵硬|机械感|不够自然|不够生动|\bstiff\b/i.test(feedback || source)) {
+  if(stiff) {
     notes.push('For stiffness, stagger the initiation, impact and recovery instead of moving every part in unison. In the requested scope only, let visible flexible details trail a reversal, overshoot and settle. For facial acting, let the gaze anticipate a change, a visible expression react to the effort, and the face relax on recovery. Respect any fixed expression or still detail, and use only features present in the reference.');
   }
   if (fixedFace && notes.length) notes.push('Keep the facial expression fixed as requested. Omit any suggested face or eye changes.');
@@ -268,12 +279,26 @@ export function holdFraming(intent,model,display) {
   if(!hex&&!frame)return {model,display};
   const mobile=frame && /街舞|斗舞|舞蹈|跳舞|舞步|跑步|奔跑|冲刺|跳跃|腾空|翻滚|侧踢|跨步|走路|行走|滑步|\b(?:danc\w*|hip[- ]?hop|breaking|footwork|jump\w*|running|walking|leap\w*)\b/i.test(words)
     && !/位置不动|位置固定|不许移动|固定位置|stay in place|fixed position/i.test(words);
-  const en=['The camera holds a static shot'+(mobile?', keeping the framing of <Picture 1> while the subject performs the requested motion within the frame':frame?', and the subject keeps the size and place it has in <Picture 1>, while the scene around it keeps its own motion':'')+'.',hex?'The whole backdrop is one flat, evenly lit '+(hex[1].replace(/\b(?:hex|of|an?|the|colou?r|backdrop|background)\b/gi,' ').trim().replace(/\s+/g,' ')||'colour')+' ('+hex[2]+', the exact colour of <Picture 1>) from the first frame to the last.':''].filter(Boolean).join(' ');
-  const zh=['镜头固定'+(mobile?'，保持参考图的取景，主体在画面内完成指定动作':frame?'，主体保持参考图中的大小和位置，周围环境照常运动':'')+'。',hex?'整个背景从第一帧到最后一帧都保持同一种均匀的 '+hex[2]+'。':''].filter(Boolean).join('');
-  const putEn=text=>/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i.test(text)?text.replace(/The camera holds (?:a |the )?(?:locked )?static shot[^.]*\./i,en)
+  const locks=[
+    ['The camera holds a static shot.', '镜头固定。'],
+    ['The camera holds a static shot, keeping the framing of <Picture 1> while the subject performs the requested motion within the frame.', '镜头固定，保持参考图的取景，主体在画面内完成指定动作。'],
+    ['The camera holds a static shot, and the subject keeps the size and place it has in <Picture 1>, while the scene around it keeps its own motion.', '镜头固定，主体保持参考图中的大小和位置，周围环境照常运动。']
+  ];
+  const [cameraEn,cameraZh]=locks[mobile?1:frame?2:0];
+  const en=[cameraEn,hex?'The whole backdrop is one flat, evenly lit '+(hex[1].replace(/\b(?:hex|of|an?|the|colou?r|backdrop|background)\b/gi,' ').trim().replace(/\s+/g,' ')||'colour')+' ('+hex[2]+', the exact colour of <Picture 1>) from the first frame to the last.':''].filter(Boolean).join(' ');
+  const zh=[cameraZh,hex?'整个背景从第一帧到最后一帧都保持同一种均匀的 '+hex[2]+'。':''].filter(Boolean).join('');
+  // A writer can put the entire performance after "static shot as ..." or
+  // "镜头固定，…". Replace only a standalone lock or our own previous wording.
+  const lockEn=/The camera holds (?:a |the )?(?:locked )?static shot\./i;
+  const lockZh=/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动|机位)?。/;
+  const putEn=text=>lockEn.test(text)?text.replace(lockEn,en)
     :text.replace(/(integrated_multimodal_description:[^\n]*?)(\s*\n|$)/,(m,body,end)=>body.replace(/\s*$/,'')+' '+en+end);
-  const putZh=text=>/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/.test(text)?text.replace(/镜头(?:保持|始终|全程)?(?:固定|静止|锁定)(?:不动)?[^。]*。/,zh)
+  const putZh=text=>lockZh.test(text)?text.replace(lockZh,zh)
     :text.replace(/(【画面与动作】\n(?:【镜头 1】)?[^\n]*?)(\n|$)/,(m,body,end)=>body+zh+end);
+  for(const [prevEn,prevZh] of locks.slice(1)){
+    model=model.replace(prevEn,locks[0][0]);
+    display=display.replace(prevZh,locks[0][1]);
+  }
   // A list of what the backdrop must not do (不压暗、不变色、无暗角 / no vignette, never darker) made the video model do it: drop it.
   const calmEn=text=>text.replace(/(\b(?:backdrop|background)\b[^.\n]*?)(?:,|;| -)\s*(?:with\s+)?(?:no|never|without|not)\b[^.\n]*\./gi,'$1.');
   const calmZh=text=>text.replace(/(背景[^。\n]*?)[，,；]\s*(?:不|没有|无)(?:压暗|变暗|变色|变灰|出现|会|要)[^。\n]*。/g,'$1。');

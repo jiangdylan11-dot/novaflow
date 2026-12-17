@@ -29,6 +29,20 @@ test('a camera request keeps the writer text unchanged',()=>{
   assert.equal(held.model,model);assert.equal(held.display,display);
 });
 
+test('a camera clause can share a sentence with the entire performance in both languages',()=>{
+  const request=intent({h3Mode:'first_last',prompt:'12拍的breaking地板舞蹈，4秒。',images:[{},{}]});
+  const action='The camera holds a static shot as the dancer bends at 0.25 seconds, sweeps low and rises on beat 12.';
+  const zh='镜头保持固定机位，小鸡在第1拍压低重心，第2-4拍右腿贴地划弧，第12拍站直。';
+  const result=holdFraming(request,model.replace('The camera holds a static shot.',action),display.replace('镜头保持固定。',zh));
+  assert.ok(result.model.includes(action));
+  assert.ok(result.display.includes(zh));
+  const again=holdFraming(request,result.model,result.display);
+  assert.equal(again.model.split('keeping the framing').length,2);
+  assert.equal(again.display.split('保持参考图的取景').length,2);
+  assert.ok(again.model.includes(action));
+  assert.ok(again.display.includes(zh));
+});
+
 test('without a camera sentence the hold is added to the end of the description and the action section',()=>{
   const held=holdFraming(intent(),model.replace(' The camera holds a static shot.',''),display.replace('镜头保持固定。',''));
   assert.match(held.model,/he lifts the idol\. The camera holds a static shot, and the subject keeps/);

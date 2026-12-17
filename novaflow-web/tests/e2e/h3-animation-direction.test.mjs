@@ -106,7 +106,8 @@ test('a dance revision uses the new total, preserves ordinal edits and directs o
   const source='【画面与动作】白鸡跳八拍街舞，循环回位'
   const {userText}=plan(source,'感觉8拍太少得12拍。，动画感觉有点生硬。不管是动作。细节。表情')
   assert.match(userText,/Fit 12 counts into 4 seconds. Each count spans 0.3333 seconds/)
-  assert.match(userText,/exactly 12 numbered dance accents/)
+  assert.match(userText,/group the counts into connected ranges/)
+  assert.doesNotMatch(userText,/numbered dance accents/)
   assert.match(userText,/Redistribute the existing moves/)
   assert.match(userText,/gaze anticipate/)
   assert.match(userText,/overshoot and settle/)
@@ -115,6 +116,26 @@ test('a dance revision uses the new total, preserves ordinal edits and directs o
   assert.match(plan(source,'只改第三至五拍').userText,/Fit 8 counts/)
   assert.match(plan(source,'第十二拍的表情').userText,/Fit 8 counts/)
   assert.doesNotMatch(plan('一只猫眨眼').userText,/dance accents|gaze anticipate/)
+})
+
+test('counts give a pulse, not a fixed number of tricks, and puppet feedback keeps the underlying task',()=>{
+  const floor=plan('做一段12拍的breaking地板舞蹈，4秒。','',4).userText
+  assert.match(floor,/Fit 12 counts into 4 seconds/)
+  assert.match(floor,/group the counts into connected ranges/)
+  assert.match(floor,/moving center of mass over planted supports/)
+  assert.doesNotMatch(floor,/numbered dance accents|windmill|headspin|baby freeze/)
+  const prior='【画面与动作】地板舞蹈。'+Array.from({length:12},(_,i)=>'第'+(i+1)+'拍，动作。').join('')
+  const revise=plan(prior,'这动作太生硬了吧。像个木偶。。',4).userText
+  assert.match(revise,/Fit 12 counts/)
+  assert.match(revise,/For stiffness/)
+  assert.match(plan(prior,'像个木偶',4).userText,/For stiffness/)
+  assert.doesNotMatch(plan(prior,'只改第5拍眼神，保留动作',4).userText,/Choreograph a continuous|For floorwork/)
+  const grouped='【画面与动作】12拍breaking，1-3拍移步，4-6拍撑地，后半段起身。'
+  assert.match(plan(grouped,'只改4–6拍眼神',4).userText,/Fit 12 counts/)
+  assert.doesNotMatch(plan('【画面与动作】第2拍抬头，第8拍抬手','只改眼神',4).userText,/Fit \d+ counts/)
+  assert.doesNotMatch(plan('地板舞海报上的木偶，缓慢推镜','',4).userText,/For stiffness/)
+  assert.doesNotMatch(plan('像个木偶一样跳舞','',4).userText,/For stiffness/)
+  assert.match(plan('街舞12拍，逐拍指定动作，保留顺序','',4).userText,/Keep the exact count and any specified cues/)
 })
 
 test('style and costume clues remain available to the model without dispatching a preset',()=>{
