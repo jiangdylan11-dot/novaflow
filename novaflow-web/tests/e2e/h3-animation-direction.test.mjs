@@ -129,13 +129,24 @@ test('counts give a pulse, not a fixed number of tricks, and puppet feedback kee
   assert.match(revise,/Fit 12 counts/)
   assert.match(revise,/For stiffness/)
   assert.match(plan(prior,'像个木偶',4).userText,/For stiffness/)
-  assert.doesNotMatch(plan(prior,'只改第5拍眼神，保留动作',4).userText,/Choreograph a continuous|For floorwork/)
+  assert.doesNotMatch(plan(prior,'只改第5拍眼神，保留动作',4).userText,/moving silhouette|For floorwork/)
   const grouped='【画面与动作】12拍breaking，1-3拍移步，4-6拍撑地，后半段起身。'
   assert.match(plan(grouped,'只改4–6拍眼神',4).userText,/Fit 12 counts/)
   assert.doesNotMatch(plan('【画面与动作】第2拍抬头，第8拍抬手','只改眼神',4).userText,/Fit \d+ counts/)
   assert.doesNotMatch(plan('地板舞海报上的木偶，缓慢推镜','',4).userText,/For stiffness/)
   assert.doesNotMatch(plan('像个木偶一样跳舞','',4).userText,/For stiffness/)
   assert.match(plan('街舞12拍，逐拍指定动作，保留顺序','',4).userText,/Keep the exact count and any specified cues/)
+})
+
+test('performance identity does not require beat numbers or a fixed vocabulary of tricks',()=>{
+  for(const prompt of ['即兴斗舞','爵士独舞','武术表演']){
+    const text=plan(prompt,'',4).userText
+    assert.match(text,/moving silhouette/)
+    assert.match(text,/weight transfer, opposing torso action/)
+    assert.doesNotMatch(text,/Fit \d+ counts|For floorwork/)
+  }
+  assert.match(plan('地板舞','',4).userText,/which way the torso faces/)
+  assert.doesNotMatch(plan('只点头','',2).userText,/moving silhouette/)
 })
 
 test('style and costume clues remain available to the model without dispatching a preset',()=>{

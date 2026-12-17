@@ -118,18 +118,6 @@ export function createComfyClient({ baseUrl, fetchImpl, logger }) {
     },
 
     async queuePrompt(graph) {
-      // Optional H3 files must not block ordinary video jobs on other workers.
-      const nodes = Object.values(graph)
-      if (nodes.some(n => n?.class_type === 'ApplyH3Corrector')) {
-        const types = ['LoadH3Corrector', 'ApplyH3Corrector']
-        const catalog = Object.assign({}, ...await Promise.all(types.map(type => json('/object_info/' + type))))
-        if (!catalog.LoadH3Corrector || !catalog.ApplyH3Corrector) {
-          throw new Error('该算力节点缺少 ComfyUI-H3-Corrector，请安装后重启视频运行环境')
-        }
-        if (!catalog.LoadH3Corrector.input?.required?.corrector?.[0]?.includes('s3_corrector.safetensors')) {
-          throw new Error('该算力节点缺少 models/h3_correctors/s3_corrector.safetensors')
-        }
-      }
       const body = await json('/prompt', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

@@ -72,7 +72,6 @@
     if (!['off', 'sage'].includes(acceleration)) throw new TypeError('Unknown H3 acceleration: ' + acceleration)
     if (bag.h3Variant != null && !['eros', 's3_raw'].includes(bag.h3Variant)) throw new Error('未知 H3 权重')
     // Legacy s3_raw requests now use the same mode-specific 10Eros weights.
-    if (bag.s3Correction != null) return factory(profile, acceleration, bag.s3Correction)
     if (acceleration === 'off') return instances.get(profile.id)
     const key = profile.id + ':' + acceleration
     if (!instances.has(key)) instances.set(key, factory(profile, acceleration))
@@ -133,7 +132,7 @@
   persist()
   if (typeof module === 'object' && module.exports) module.exports = api
   if (root && typeof root === 'object') root.NovaFlowAiSequenceMiniMaxH3Workflow = api
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (profile, acceleration, correction) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (profile, acceleration) {
   'use strict'
 
   const MODEL_ID = 'MiniMax_h3'
@@ -219,20 +218,7 @@
     audioVae: 'minimax_h3_audio_vae_fp32.safetensors',
   })
 
-  const correctorName = 's3_corrector.safetensors'
-  function correctionInputs(steps) {
-    const { strength = 1, start = 0, end = -1 } = correction
-    if (!isRecord(correction) || !Number.isFinite(strength) || strength < 0 || strength > 2 ||
-        !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > 1000 || start >= steps ||
-        (end !== -1 && (end < start || end > 1000 || end >= steps))) {
-      throw new RangeError('S3 修正强度为 0–2，步序从 0 开始且须小于采样步数，结束 -1 表示最后一步')
-    }
-    return { strength, budget_fraction: 0.5, velocity_floor: 0.001, start_step: start, end_step: end }
-  }
-
   const CORE_NODE_TYPES = new Set([
-    'LoadH3Corrector',
-    'ApplyH3Corrector',
     'NovaFlowH3SageAttention',
     'MiniMaxH3SigmaShift',
     'MiniMaxH3AddGuide',
@@ -876,14 +862,6 @@
     const mode = normalizeMode(modeValue)
     const steps = normalizeSteps(isRecord(modeValue) ? modeValue.steps : undefined, mode)
     const workflow = createBaseWorkflow(mode, steps)
-    if (correction != null) {
-      const guider = workflow['9'].inputs
-      workflow['18'] = node('LoadH3Corrector', { corrector: correctorName }, 'S3 Corrector')
-      workflow['19'] = node('ApplyH3Corrector', {
-        model: guider.model, corrector: ['18', 0], ...correctionInputs(steps)
-      }, 'S3 修正')
-      guider.model = ['19', 0]
-    }
     if (mode === 'i2v') {
       workflow['20'] = node('LoadImage', { image: 'first-frame.png' }, 'first_frame')
       workflow['5'].inputs.first_frame = ['20', 0]
@@ -1189,7 +1167,7 @@
 
   function applyUserLoras(workflow, loras, steps) {
     const [unetId] = oneByClass(workflow, 'UNETLoader')
-    const guider = oneByClass(workflow, correction != null ? 'ApplyH3Corrector' : 'BasicGuider')[1]
+    const guider = oneByClass(workflow, 'BasicGuider')[1]
     let upstreamId = profile.referenceOnly ? oneByClass(workflow, 'MiniMaxH3SigmaShift')[0] : unetId
 
     for (const descriptor of loras) {
@@ -1399,8 +1377,6 @@
     }
 
     const expectedCounts = {
-      LoadH3Corrector: correction != null ? 1 : 0,
-      ApplyH3Corrector: correction != null ? 1 : 0,
       NovaFlowH3SageAttention: SAGE_ATTENTION ? 1 : 0,
       MiniMaxH3SigmaShift: profile.referenceOnly ? 1 : 0,
       UNETLoader: 1,
@@ -1546,18 +1522,6 @@
       if (Object.keys(attention.inputs).length !== 1) throw new TypeError('Unexpected H3 attention settings')
       requireLink(attention.inputs.model, guiderModelId, 0, 'MiniMax H3 attention model')
       guiderModelId = attentionId
-    }
-    if (correction != null) {
-      const [loaderId, loader] = oneByClass(workflow, 'LoadH3Corrector')
-      const [applyId, apply] = oneByClass(workflow, 'ApplyH3Corrector')
-      const expected = correctionInputs(steps)
-      if (loader.inputs.corrector !== correctorName || Object.keys(loader.inputs).length !== 1 ||
-          Object.keys(apply.inputs).length !== 7 || Object.entries(expected).some(([k,v]) => apply.inputs[k] !== v)) {
-        throw new Error('S3 修正器设置与请求不匹配')
-      }
-      requireLink(apply.inputs.model, guiderModelId, 0, 'S3 upstream')
-      requireLink(apply.inputs.corrector, loaderId, 0, 'S3 corrector')
-      guiderModelId = applyId
     }
     requireLink(guider.inputs.model, guiderModelId, 0, 'MiniMax H3 guider model')
     const guides = entriesByClass(workflow,'MiniMaxH3AddGuide')
