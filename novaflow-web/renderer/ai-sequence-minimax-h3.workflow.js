@@ -53,6 +53,9 @@
     const defaults = { aspectRatio: '9:16', megapixels: 0.4, durationSeconds: 5, fps: 24, steps: profile.steps, acceleration: 'sage' }
     const value = { ...defaults, ...settings[profile.id] }
     value.acceleration = defaults.acceleration
+    // The panel no longer stores model or correction choices.
+    delete value.s3Settings
+    delete value.h3Variant
     try {
       if (value.resolutionMode === 'custom') Object.assign(value, core.normalizeCustomResolution(value))
       else core.calculateResolution(value)
@@ -68,11 +71,8 @@
     const acceleration = bag.acceleration || 'sage'
     if (!['off', 'sage'].includes(acceleration)) throw new TypeError('Unknown H3 acceleration: ' + acceleration)
     if (bag.h3Variant != null && !['eros', 's3_raw'].includes(bag.h3Variant)) throw new Error('未知 H3 权重')
-    if (bag.h3Variant === 's3_raw' || bag.s3Correction != null) {
-      const raw = bag.h3Variant === 's3_raw'
-      if (raw && instances.get(profile.id).normalizeMode(bag.mode) === 'r2v') throw new Error('多参考模式仅支持 10Eros Ref2VA')
-      return factory(raw ? { ...profile, checkpoint: 'Minimax_H3\\s3_raw_int8.safetensors' } : profile, acceleration, bag.s3Correction)
-    }
+    // Legacy s3_raw requests now use the same mode-specific 10Eros weights.
+    if (bag.s3Correction != null) return factory(profile, acceleration, bag.s3Correction)
     if (acceleration === 'off') return instances.get(profile.id)
     const key = profile.id + ':' + acceleration
     if (!instances.has(key)) instances.set(key, factory(profile, acceleration))

@@ -120,20 +120,14 @@ export function createComfyClient({ baseUrl, fetchImpl, logger }) {
     async queuePrompt(graph) {
       // Optional H3 files must not block ordinary video jobs on other workers.
       const nodes = Object.values(graph)
-      const raw = nodes.find(n => n?.class_type === 'UNETLoader' && /[\\/]s3_raw_int8\.safetensors$/.test(n.inputs?.unet_name))
-      const correction = nodes.some(n => n?.class_type === 'ApplyH3Corrector')
-      if (raw || correction) {
+      if (nodes.some(n => n?.class_type === 'ApplyH3Corrector')) {
         const types = ['LoadH3Corrector', 'ApplyH3Corrector']
-        if (raw) types.push('UNETLoader')
-        const catalog = Object.assign({}, ...await Promise.all((correction ? types : ['UNETLoader']).map(type => json('/object_info/' + type))))
-        if (correction && (!catalog.LoadH3Corrector || !catalog.ApplyH3Corrector)) {
-          throw new Error('该算力节点缺少 ComfyUI-H3-Corrector，请安装后重启视频运行环境，或关闭 S3 质量修正')
+        const catalog = Object.assign({}, ...await Promise.all(types.map(type => json('/object_info/' + type))))
+        if (!catalog.LoadH3Corrector || !catalog.ApplyH3Corrector) {
+          throw new Error('该算力节点缺少 ComfyUI-H3-Corrector，请安装后重启视频运行环境')
         }
-        if (correction && !catalog.LoadH3Corrector.input?.required?.corrector?.[0]?.includes('s3_corrector.safetensors')) {
+        if (!catalog.LoadH3Corrector.input?.required?.corrector?.[0]?.includes('s3_corrector.safetensors')) {
           throw new Error('该算力节点缺少 models/h3_correctors/s3_corrector.safetensors')
-        }
-        if (raw && !catalog.UNETLoader?.input?.required?.unet_name?.[0]?.includes(raw.inputs.unet_name)) {
-          throw new Error('该算力节点缺少 Minimax_H3/s3_raw_int8.safetensors，请切换到 10Eros 或安装权重')
         }
       }
       const body = await json('/prompt', {

@@ -42,6 +42,25 @@ const LOAD_FIRST = [
   'art-reference-compiler.workflow.js'
 ];
 
+// Evaluate the final animation direction after Xiaotao's edits. Music, clothing
+// and the name of the character alone aren't evidence of complex movement.
+function needsH3Correction(prompt) {
+  const text = String(prompt || '').split(/(?:overall_soundscape|non_diegetic_music)\s*:/i)[0]
+    .replace(/<d>[\s\S]*?<\/d>/gi, '')
+    .replace(/(?:不要|不做|不跳|没有|避免|\b(?:no|without|avoid|does not|do not)\b)[^，。；,.;\n]*/gi, ' ')
+    .replace(/(?:街舞|斗舞|战斗|舞蹈)(?:鸡|服装|装扮|音乐|风格|造型|场景|背景)/g, ' ')
+  const accents = [
+    /扫腿|侧踢|连踢|飞踢|\b(?:sweep(?:ing|s)? (?:his |her |the )?legs?|kicks?|kicking)\b/i,
+    /腾空|跃起|跳跃|\b(?:leap|jump|hop)(?:s|ping|ing)?\b/i,
+    /转身|旋转|转体|\b(?:spin|pivot|twist)(?:s|ning|ing)?\b/i,
+    /滑步|交叉步|脚步切换|\b(?:footwork|heel[- ]toe|cross[- ]step)\b/i,
+    /胸震|震胸|撑地|\b(?:chest pops?|freeze on one hand)\b/i
+  ]
+  if (accents.filter(pattern => pattern.test(text)).length >= 2) return true
+  if (/待机|轻轻点头|原地呼吸|\b(?:idle|idling|gentle nods?)\b/i.test(text)) return false
+  return /街舞|斗舞|跳舞|齐舞|打斗|格斗|连招|空翻|杂技|\b(?:break[- ]?danc\w*|dance battle|dance combo|dances|dancing|hip[- ]?hop dance|fight sequence|hand.to.hand combat|backflips?|somersaults?|acrobatic\w*)\b/i.test(text)
+}
+
 export async function createWorkflowHost({ rendererDir, logger, comfy, objectInfo } = {}) {
   const log = logger || (() => {});
 
@@ -242,10 +261,23 @@ export async function createWorkflowHost({ rendererDir, logger, comfy, objectInf
       // never the browser's: the browser has none, and its empty stand-in failed every NSFW run with
       // "missing required node: CheckpointLoaderSimple".
       let request = options;
+      if (module === 'NovaFlowAiSequenceMiniMaxH3Workflow' && method === 'buildWorkflow') {
+        const bag = { ...options?.params, ...options };
+        // Explicit correction parameters on historical jobs remain replayable.
+        if (bag.s3Correction == null && needsH3Correction(bag.prompt)) {
+          let info;
+          try { info = await sandbox.electronAPI.__refreshObjectInfo(); }
+          catch { /* Optional dependency: keep the original request. */ }
+          const weights = info?.LoadH3Corrector?.input?.required?.corrector?.[0];
+          const enabled = !!info?.ApplyH3Corrector && Array.isArray(weights) && weights.includes('s3_corrector.safetensors');
+          if (enabled) request = { ...options, s3Correction: { strength: 1, start: 0, end: -1 } };
+          log('H3 automatic correction', { enabled });
+        }
+      }
       if (options && typeof options === 'object' && Object.prototype.hasOwnProperty.call(options, 'runtimeInfo')) {
         let catalogue = null;
         try { catalogue = await sandbox.electronAPI.__refreshObjectInfo(); } catch (_) { catalogue = sandbox.electronAPI.__objectInfoSync(); }
-        request = Object.assign({}, options, { runtimeInfo: catalogue });
+        request = Object.assign({}, request, { runtimeInfo: catalogue });
       }
       // A builder validates its own options and throws when a panel sends
       // something it does not support. That is a task failure with a useful
