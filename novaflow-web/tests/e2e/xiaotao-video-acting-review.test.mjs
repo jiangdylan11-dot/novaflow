@@ -75,6 +75,52 @@ test('dense feedback measures intervals without claiming to detect real dance be
   assert.doesNotMatch(text,/前景外框/)
 })
 
+test('an interior pose stays visible to review despite a quiet tail and changing internal colours',async()=>{
+  const pose=(t,shift,edge=false)=>{
+    const pixels=new Uint8ClampedArray(48*48*4)
+    for(let y=10;y<37;y++)for(let x=6+shift;x<24+shift;x++){
+      pixels[(48*y+x)*4]=shift?90+Math.round(150*t%125):255
+    }
+    if(edge)pixels[4]=255
+    return pixels
+  }
+  const middle=t=>t>.44&&t<1.02
+  const f=fixture({pixels:t=>pose(t,middle(t)?10:0)})
+  const sheet=await f.run()
+  const text=f.describe(sheet.motion)
+  assert.match(text,/连续变化较小的最长取样段约 1\.09–1\.999 秒/)
+  assert.match(text,/0\.454–1 秒的 7 次取样中，前景轮廓两两重合至少 85%/)
+  assert.match(text,/图中#4、#5、#6核对是否有意定格.*不能证明/)
+  assert.doesNotMatch(JSON.stringify(sheet.motion),/mask/)
+  // Each neighbouring pair of translating boxes overlaps by 17/19.
+  // Long travel, a pose that becomes the ending, or a broken background
+  // between visible labels must not be reported as a held interior outline.
+  for(const pixels of [
+    t=>pose(t,Math.round(t*11)),
+    t=>pose(t,t>.44?10:0),
+    t=>pose(t,middle(t)?10:0,t>.63&&t<.65),
+    t=>pose(t,t>.44&&t<.65?10:0),
+  ]){
+    const other=await fixture({pixels}).run()
+    assert.doesNotMatch(f.describe(other.motion),/两两重合/)
+  }
+})
+
+test('moving opposite side does not hide a sustained screen region or imply a limb identity',async()=>{
+  for(const flip of [false,true]){
+    const f=fixture({pixels:t=>{
+      const pixels=new Uint8ClampedArray(48*48*4)
+      const middle=t>.5&&t<1.45
+      const left=middle?8:16,right=middle&&Math.round(t*11)%2?44:32
+      for(let y=12;y<36;y++)for(let x=left;x<right;x++)pixels[4*(48*y+(flip?47-x:x))]=255
+      return pixels
+    }})
+    const text=f.describe((await f.run()).motion)
+    assert.ok(text.includes('画面'+(flip?'右':'左')+'侧的前景轮廓两两重合'),text)
+    assert.doesNotMatch(text,/右手|左手|翅膀|动作错误/)
+  }
+})
+
 test('local silhouette comparisons use labelled samples only on a clean backdrop',async()=>{
   const pixels=t=>{
     const rgba=new Uint8ClampedArray(48*48*4)
@@ -152,12 +198,14 @@ test('a video feedback turn uses one identified timeline and keeps generation be
     assert.equal(current(),true)
     options=opts
     return {count:12,times:Array.from({length:12},(_,i)=>2*i/11),dataUrl:'data:image/jpeg;base64,AAAA',
-      motion:{count:23,peak:2,tail:.1,end:.3,cadence:'连续变化较小的最长取样段约 0–1 秒。'}}
+      motion:{count:23,peak:2,tail:.1,end:.3,cadence:'连续变化较小的最长取样段约 0–1 秒。',silhouette:'前景轮廓两两重合至少 85%（交集占并集）。'}}
   }
   const answer=await p.say('表情还是不自然，身体别动，你看看具体错在哪，怎么改？')
   assert.equal(options?.timeline,true)
   assert.equal(options?.dense,true)
   assert.match(submitted.message,/连续变化较小/)
+  assert.match(submitted.message,/【成片取样，仅用于核对画面】.*前景轮廓两两重合至少 85%/)
+  assert.doesNotMatch(submitted.message,/【已确认保留的要求.*轮廓两两重合/)
   assert.match(submitted.message,/支撑和重心/)
   assert.equal(submitted.images.length,1)
   assert.match(submitted.message,/12个时间点/)

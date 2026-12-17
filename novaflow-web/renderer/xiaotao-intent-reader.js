@@ -1230,7 +1230,6 @@
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
     if(last?.style)kept.push('项目偏好，本轮要求优先 '+clip(last.style,300));
     if(last?.attempts?.length)kept.push('上次已尝试 '+last.attempts.join(' / ')+'。若用户仍不满意，先判断是范围不对、改动不够还是破坏了保留项，提出不同做法，禁止擅自换模型。');
-    if(last?.motion)kept.push('时间取样参考 '+last.motion);
     const medium = last?.surface || page?.surface;
     const timeline=medium==='video'&&videoSamples===12&&hasPreview;
     // In a named comparison the user has already identified both works. Avoid
@@ -1293,6 +1292,10 @@
       ]:[]),
       ...(targetName ? ['【本次反馈对象】' + clip(targetName, 100)] : []),
       ...(executed ? ['【本次实际生成描述节选，仅作记录，不能证明画面效果】' + clip(executed, 500)] : []),
+      ...(timeline&&last?.motion?[
+        '【成片取样，仅用于核对画面】'+last.motion,
+        '若用户指出动作僵硬或发力后停住，优先对照相关区间内两个取样的同一部位，区分仍在动和维持姿势的部分。按画面左右描述，不猜角色自身左右。符合原意的定格要保留。建议写清从哪里发力、如何过渡、怎样回到保留的姿势。plan 用 # 加取样序号标位置，系统会转成秒数，不用裸数字。'
+      ]:[]),
       ...(kept.length ? ['【已确认保留的要求，最新反馈优先】' + JSON.stringify(kept)] : []),
       ...(revisions.length ? ['【近期修改】' + JSON.stringify(revisions)] : []),
       '结合原始要求、近期修改、实际回执和最新反馈。未确认的建议没执行过。反复未解决要换做法，可建议用户换模型，不能代为切换。',

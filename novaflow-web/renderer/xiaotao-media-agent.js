@@ -522,7 +522,15 @@
       top=Math.min(top,y);bottom=y;area++;
     }
     if(area<80||area>1550||bottom-top<7)return null;
-    return {height:bottom-top+1,width:right-left+1,mask,rgb:[frame[0],frame[1],frame[2]]};
+    return {height:bottom-top+1,width:right-left+1,center:Math.ceil((left+right)/2),mask,rgb:[frame[0],frame[1],frame[2]]};
+  }
+  function outlineOverlap(a,b){
+    let shared=0,total=0;
+    for(let j=0;j<a.mask.length;j++){
+      shared+=a.mask[j]&b.mask[j];
+      total+=a.mask[j]|b.mask[j];
+    }
+    return shared/total;
   }
   function compareOutlines(current,prior){
     const a=outlines.get(current),b=outlines.get(prior);
@@ -531,15 +539,60 @@
     for(let i=0;i<12;i++){
       const x=a.samples[i],y=b.samples[i];
       if(!Number.isFinite(x.time)||!Number.isFinite(y.time)||Math.abs(x.time-y.time)>.025)return '';
-      let shared=0,total=0;
-      for(let j=0;j<x.box.mask.length;j++){
-        shared+=x.box.mask[j]&y.box.mask[j];
-        total+=x.box.mask[j]|y.box.mask[j];
-      }
-      if(shared/total<.70)changed.push('#'+x.label+'('+x.time+'秒)');
+      if(outlineOverlap(x.box,y.box)<.70)changed.push('#'+x.label+'('+x.time+'秒)');
     }
     if(!changed.length)return '';
     return '两版相同时点的粗略前景轮廓重合不足七成（交集占并集）的取样有'+changed.join('、')+'。对照修改范围复查原动作、位置和取景，不能据此断定退步或其余帧未变。';
+  }
+  // The quietest colour interval may just be the loop settling. Find a
+  // sustained outline distinct from both endpoints, using the in-between
+  // samples too. Compare every pair in the window so gradual travel doesn't
+  // qualify just because successive silhouettes overlap.
+  function longestOutlineSpan(rows,boxes,minIntervals){
+    if(!boxes[0]||!boxes.at(-1))return null;
+    let start=1,best=null;
+    for(let i=1;i<rows.length-1;i++){
+      const box=boxes[i];
+      if(!box||outlineOverlap(box,boxes[0])>=.70||outlineOverlap(box,boxes.at(-1))>=.70){
+        start=i+1;
+        continue;
+      }
+      for(let j=i-1;j>=start;j--){
+        if(outlineOverlap(box,boxes[j])<.85){start=j+1;break;}
+      }
+      const duration=rows[i].time-rows[start].time;
+      if(i-start<minIntervals||duration<.3||duration<=(best?.duration??0))continue;
+      best={from:rows[start].time,to:rows[i].time,count:i-start+1,duration};
+    }
+    return best;
+  }
+  function sustainedOutline(rows){
+    if(rows.some((r,i)=>!r.box||!Number.isFinite(r.time)||i&&r.time<=rows[i-1].time))return '';
+    let span=longestOutlineSpan(rows,rows.map(r=>r.box),3),region='';
+    // Motion on one side can hide a hold on the other. Use a fixed split,
+    // not a moving crop, and require more samples for partial outlines.
+    if(!span){
+      const center=rows[0].box.center;
+      for(const left of [true,false]){
+        const halves=rows.map(({box})=>{
+          let area=0;
+          const mask=box.mask.map((v,i)=>{
+            if(!v||(i%48<center)!==left)return 0;
+            area++;
+            return 1;
+          });
+          return area>=60?{mask}:null;
+        });
+        const part=longestOutlineSpan(rows,halves,4);
+        if(part&&(!span||part.duration>span.duration)){
+          span=part;
+          region='以首帧前景外框中线为界，画面'+(left?'左':'右')+'侧的';
+        }
+      }
+    }
+    if(!span)return '';
+    const visible=rows.filter(r=>r.label&&r.time>=span.from&&r.time<=span.to).map(r=>'#'+r.label);
+    return '约 '+span.from+'–'+span.to+' 秒的 '+span.count+' 次取样中，'+region+'前景轮廓两两重合至少 85%（交集占并集），与首尾取样重合均不足七成。可对照图中'+visible.join('、')+'核对是否有意定格，轮廓相近不能证明表情或局部停住。';
   }
   function silhouetteEvidence(rows){
     const samples=rows.filter(r=>r.label);
@@ -559,7 +612,7 @@
       const mark=r=>'#'+r.label+' 约'+Math.round(r.box[key]*100/48)+'%';
       changes.push(name+'占比最小在'+mark(low)+'，最大在'+mark(high));
     }
-    return color+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
+    return color+sustainedOutline(rows)+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
   }
   // Describe runs of low change between the numbered samples. The samples
   // cannot recover individual beats, or tell a deliberate hold from a stall.
@@ -604,7 +657,7 @@
         if(frame.length!==48*48*4)throw Error();
         first??=frame;
         const axis=lightAxis(frame,ratio);
-        rows.push({time:time==null?null:+time.toFixed(3),axis,label,box:label?foregroundBox(frame):null,
+        rows.push({time:time==null?null:+time.toFixed(3),axis,label,box:foregroundBox(frame),
           bands:label&&axis!=null?lightBands(frame):null,delta:prev?difference(frame,prev):0});
         prev=frame;
       },
