@@ -342,7 +342,39 @@
     return '';
   }
 
-  function nativeSuggestion(edit,cap,plan=''){
+  // Surface particle tools only for an explicit request on a single effect.
+  // A complaint about visibility alone does not authorise a new visual motif.
+  function particleChoice(message,cap,constraints=[]){
+    if(cap?.kind!=='effect'||!cap.dynamics||cap.composite||!delegatesCopy(message))return '';
+    // “上次只调亮没感觉” describes a failed attempt, not a new restriction.
+    const request=message.replace(/(?:上次|上一版|上回|之前|刚才)(?:只是?|仅仅?)(?:调亮|提亮|压暗|调了?亮度)(?:了)?(?:还是|也)?(?:没感觉|没劲|没用|没效果|看不出变化)/g,'');
+    const text=[request,...constraints].join('。');
+    if(/(?:保留|保持|维持|锁定)[^，,。；;]{0,5}(?:原有)?(?:亮度|明暗|收尾|尾焰|尾巴|配色|颜色|节奏)|(?:不加|不增|不许|不想|别|禁止|不要|去掉|去除|减少|减弱|取消|无需|避免|不改|不动|不需要).{0,12}(?:火星|火花|粒子|碎[开散裂]|熄灭|光效|蓄力|压暗)|(?:火星|火花|粒子).{0,5}(?:太多|减少|太密|太亮|不要|不加|不动|不变|收敛)|(?:只|仅)(?:动|调|改)|局部|左侧|右侧|上方|下方/.test(text))return '';
+    const burst=/(?:加|添|补|做出|带出|溅出|迸出|炸出|喷出).{0,7}(?:火星|火花|粒子)|(?:火星|火花|粒子).{0,10}(?:迸发|迸出|飞溅|飞出|炸开|溅开|喷出)/.test(request);
+    const quench=/(?:尾[焰部迹巴]|拖尾|收尾|余[焰光辉]|末段).{0,20}(?:碎[散裂开]|熄灭|熄掉|完全消失)/.test(request);
+    if(burst===quench)return '';
+    if(quench)return 'quench';
+    return cap.protectedThrough==null&&!/(?:保留|维持|锁定|保持)[^，,。；;]{0,8}(?:起手|爆发|蓄力)/.test(text)?'burst':'';
+  }
+
+  function particleBrief(tool,cap){
+    const burst=tool==='burst';
+    const samples=[];
+    for(let sample=1;sample<=12;sample++){
+      const frame=Math.round((sample-1)*(cap.frames-1)/11),room=cap.frames-frame-1;
+      if(burst?frame>=5&&room>=11:frame>=(cap.protectedThrough??0)&&room>=3)
+        samples.push('#'+sample+'=第'+(frame+1)+'帧'+(burst?'':'(最多'+Math.min(12,room)+'帧)'));
+    }
+    return [
+      '只考虑用户指定的粒子效果。合法取样 '+(samples.join('、')||'无')+'。按可见发光边缘和反馈选取样。允许不改，不用亮度调整替代。',
+      cap.protectedThrough!=null?'已认可的起手与爆发截至第'+(cap.protectedThrough+1)+'帧，保持不变。':'',
+      burst?'burst 从选定取样的亮边发射火星，提前五帧逐渐压暗，percent 为强度40至100。next 写“先压暗蓄力，再沿亮边迸发火星”。':
+        'quench 从所选取样之后让尾焰碎散至完全熄灭。radius 填持续帧数，至少3，不超过该取样可用帧数。next 写“尾焰逐渐碎散并熄灭”。',
+      '只返回 {"works":[{"canEdit":true,"diagnosis":"点名取样号及现象","next":"改法","check":"肉眼验收标准","edit":{"tool":"'+tool+'","sample":整数,"'+(burst?'percent':'radius')+'":整数}}]}。无法落实反馈时 canEdit 为 false 且 edit 为 null。'
+    ].filter(Boolean).join('\n');
+  }
+
+  function nativeSuggestion(edit,cap,plan='',particle='',message=''){
     if(!edit||typeof edit!=='object'||!cap)return null;
     const {tool,from,to,frames,width,percent}=edit;
     const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
@@ -359,6 +391,18 @@
       const frame=Math.round((edit.sample-1)*(cap.frames-1)/11)-(cap.offset??0);
       const tail=tool==='tail';
       const zone=edit.zone==null?null:effectZones.indexOf(edit.zone)+1;
+      if([...message.matchAll(/第\s*(\d+)\s*帧/g)].some(m=>Number(m[1])!==frame+1+(cap.offset??0)))return null;
+      if(particle||tool==='burst'||tool==='quench'){
+        if(tool!==particle||cap.composite||zone!=null||!integer(frame,0,cap.frames-1))return null;
+        const burst=tool==='burst',radius=edit.radius;
+        if(burst?cap.protectedThrough!=null||!integer(percent,40,100)||radius!=null||frame<5||frame+11>=cap.frames:
+          frame<(cap.protectedThrough??0)||percent!=null||!integer(radius,3,12)||frame+radius>=cap.frames)return null;
+        if([...message.matchAll(/(\d+)\s*[%％]/g)].some(m=>Number(m[1])!==percent)||
+          [...message.matchAll(/(\d+)\s*帧(?:内|之内)/g)].some(m=>Number(m[1])!==radius))return null;
+        const label='新建特效副本，'+(burst?'先压暗蓄力，第 '+(frame+1)+' 帧沿亮边迸发火星，强度 '+percent+'%':
+          '第 '+(frame+1)+' 帧后让尾焰逐渐碎散，'+radius+' 帧内熄灭');
+        return {kind:'effect',mode:tool,frame,sample:edit.sample,...(burst?{percent}:{radius}),label};
+      }
       if(cap.protectedThrough!=null&&(!tail||frame<cap.protectedThrough))return null;
       if(!integer(frame,0,cap.frames-(tail?2:1))||zone!=null&&(tail||cap.composite||!integer(zone,1,9)))return null;
       const accent=tool==='accent'&&integer(percent,10,40)&&integer(edit.radius,2,5)&&frame>=2*edit.radius&&frame+edit.radius<cap.frames;
@@ -407,6 +451,12 @@
       if([...plan.matchAll(/#(\d+)/g)].some(m=>Number(m[1])!==edit.sample))return false;
       const up=/提亮|调亮|增亮|提升|提高|加强|增强|加亮|抬高|拉高|强化/.test(plan);
       const down=/压暗|调暗|压低|降低|削弱|减弱|衰减|淡出|收暗|减淡|减亮|减小|压下/.test(plan);
+      if(edit.mode==='burst'||edit.mode==='quench'){
+        if(/不|别|取消|无需|减少|去掉|避免|加上|改成|同时|改为|移动|旋转/.test(plan))return false;
+        return edit.mode==='burst'?/压暗.{0,16}(?:迸发|迸出|飞溅|炸开|火花|火星)/.test(plan)&&/火星|火花|粒子/.test(plan):
+          /尾|余焰|余光/.test(plan)&&/碎[散裂开]/.test(plan)&&/熄灭|熄掉|完全消失/.test(plan);
+      }
+      if(/碎[开裂散]|熄灭|火花|火星|粒子|飞溅/.test(plan))return false;
       if(edit.mode==='accent')return down&&up&&/(?:压暗|调暗|压低|降低|减弱).{0,30}(?:提亮|调亮|增亮|增强|加强|拉高|抬高)/.test(plan);
       if(edit.mode==='tail')return down&&!up&&/尾|末|结束|后半|后段|收束/.test(plan);
       return (edit.percent>0?up&&!down:down&&!up)&&/光|明暗|亮|闪|爆发|峰值/.test(plan);
@@ -652,8 +702,8 @@
     const timing=kept.some(s=>/时机|时间点|节奏|关键帧|偏移/.test(s));
     const text=[start?'保留起手':null,center?'保留主体':null,light?'保持亮度':null,end?'保留收尾':null,rim?'保留边框':null,colour?'保留原有配色与明暗':null,length?'保持总时长':null,timing?'保持原有时机和节奏':null].filter(Boolean).join('，');
     function conflicts(plan,edit){
-      if((light||colour||end)&&['pulse','tail','accent'].includes(edit?.tool))return true;
-      if(start&&edit?.tool==='accent'||edit?.tool==='contrast'&&(light||colour||center))return true;
+      if((light||colour||end)&&['pulse','tail','accent','burst','quench'].includes(edit?.tool))return true;
+      if(start&&['accent','burst'].includes(edit?.tool)||edit?.tool==='contrast'&&(light||colour||center))return true;
       if(edit?.tool==='rim'&&(rim||colour||light)||edit?.tool==='speed'&&length||timing&&['key','shift','speed'].includes(edit?.tool))return true;
       const changes=plan.split(/[，,。；;\n]/).filter(s=>!/^\s*(?:同时|并)?(?:保持|维持|保留|不改|不动|不调|不换|不变|不要|锁定)/.test(s));
       return changes.some(s=>end&&/尾|末帧/.test(s)&&/减|降低|压暗|变亮|提亮|衰减|延长|缩短|调整|淡出/.test(s)||
@@ -689,6 +739,7 @@
   const directEffect=r=>r.editor&&r.diagnostic&&r.videoSamples===12&&!r.versions&&r.names?.length===1&&
     r.capability?.kind==='effect'&&r.capability.dynamics&&!r.capability.composite&&delegatesCopy(r.message);
   function effectBrief({message,last,capability:cap,highlights},holds){
+    const particle=particleChoice(message,cap,last.constraints);
     const locked=cap.protectedThrough!=null;
     const eligible=locked?Array.from({length:11},(_,i)=>i+1).filter(n=>Math.round((n-1)*(cap.frames-1)/11)>=cap.protectedThrough):[];
     return [
@@ -696,11 +747,14 @@
       '反馈 '+clip(message,500),
       last.style?'本项目 '+clip(last.style,260):'',
       holds.text?'保留 '+holds.text:'',
+      /第\s*\d+\s*帧/.test(message)?'实际帧号不是取样号。'+Array.from({length:12},(_,i)=>'#'+(i+1)+'=第'+(Math.round(i*(cap.frames-1)/11)+1)+'帧').join('、')+'。没有匹配时不执行。':'',
       '时长 '+cap.frames+' 帧。#1 至 #12 为等距取样，sample 填 1 至 12 的取样号。亮部像素均值/亮部最多方位（满值255）'+(last.lightMap||[]).join('、')+'。亮部面积百分比 '+(highlights||[]).join('、')+'。面积不是亮度，不能推断击中时刻。',
+      ...(particle?[particleBrief(particle,cap)]:[
       locked?'已认可的部分截至结果层第 '+(cap.protectedThrough+1)+' 帧。保持这一段不动，只能用 tail，sample 必须从 ['+eligible.join(',')+'] 选一个。没有合适的起点就不改。':
         '可选工具。accent 先压暗再提亮，适合本来就亮而缺乏重音的爆发，radius 2至5，峰前需留两倍 radius，峰后留一个 radius，percent 10至40。pulse 只调局部亮度峰值，radius 1至6，percent ±5至45，正数增强负数减弱。两者可选中文方位 zone，整层则省略，非整层填左上、中上、右上、左中、中央、右中、左下、中下或右下。',
       'tail 从指定取样后整层逐渐压暗至尾帧，percent 10至85，不填 zone 和 radius。tail 的 next 写“整层收尾逐渐压暗”，只限整层，不许提到方位。用户只想局部调整时不能用 tail。所有操作都保持时长、轮廓与位置。不要选择相反效果。',
       '返回 {"works":[{"canEdit":true,"diagnosis":"点名取样号及现象","next":"改法","check":"肉眼验收标准","edit":{"tool":"工具名","sample":整数,"percent":整数}}]}。如需 radius 和 zone 写在 edit 内。next 只写方向，不写数字，含 zone 时原样写出方位。accent 必须写先压暗再提亮，tail 写收尾逐渐压暗。诊断、改法和验收各不超过32字。没有合适操作时 canEdit 为 false，edit 为 null。'
+      ])
     ].filter(Boolean).join('\n');
   }
 
@@ -896,7 +950,8 @@
         !/#(?:0|1[3-9]|[2-9]\d|\d{3})/.test(issue);
       const canEdit=w.canEdit===true&&w.next.length<=130&&(observed||w.ratings.some(row=>row[0]!==null))&&
         !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(w.next);
-      const candidate=canEdit&&i===0&&!repeated&&check&&issue?nativeSuggestion(w.edit,report.capability,w.next):null;
+      const particle=direct?particleChoice(report.message,report.capability,report.last?.constraints):'';
+      const candidate=canEdit&&i===0&&!repeated&&check&&issue?nativeSuggestion(w.edit,report.capability,w.next,particle,report.message):null;
       const edit=supportsSuggestion(w.next,candidate)?candidate:null;
       return {issue,check:retry?backupCheck:blocked?'':check,
         criterion:!retry&&!blocked&&report.last?.style&&check?note(w.criterion,80):'',edit,canEdit,holds:holds.text,invalidEdit:!!w.edit&&!edit&&!!report.capability,retry,

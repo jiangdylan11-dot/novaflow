@@ -1667,7 +1667,7 @@
         lastEffectRevision=rating.editor.key&&after?.key&&rating.editor.key!==after.key?{
           before:rating.editor.key,after:after.key,project:rating.project,guard:rating.guard,owner:rating.task,sample:edit.sample,
           approved:edit.label,check:local.check,zone:edit.zone,protectedThrough:rating.protectedThrough,
-          accentEnd:edit.mode==='accent'||edit.mode==='pulse'?edit.frame+edit.radius:rating.accentEnd
+          accentEnd:edit.mode==='burst'?edit.frame+11:edit.mode==='accent'||edit.mode==='pulse'?edit.frame+edit.radius:rating.accentEnd
         }:null;
         const note=rememberLocalCheck(rating);
         const done=replyToFeedback(message,{reply:lead+'已选中特效候选 '+made.index+'。'+edit.label+'。'+
@@ -5529,7 +5529,18 @@
       }
       if(lastEffectRevision&&(lastEffectRevision.owner!==state.activeTask||lastEffectRevision.project!==jobProject()||!lastEffectRevision.guard()))
         lastEffectRevision=null;
-      if(lastEffectRevision&&recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length&&!pendingIntent&&
+      const currentEffect=lastEffectRevision&&recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length&&!pendingIntent;
+      if(currentEffect&&!pendingProposal&&/^(?:我|还是|完全|怎么|根本|感觉|好像|几乎|这版|刚才|都|看起来)*(?:(?:没(?:有)?看[到出见]|看不[出到见]|没有|没)(?:任何|什么|明显的?|一点)?(?:变化|区别|改动|差别)|改在(?:哪儿|哪里|哪一帧)|哪[里儿]改了)[啊呀呢吗吧。？！!?\s]*$/.test(message)){
+        const source=root.NovaFlowMediaAgent?.editorRatingSource?.('effects',{revision:lastEffectRevision});
+        let diff;
+        try{if(source?.previous&&source.current())diff=root.NovaFlowAifxMvp?.agentShowEffectChange?.(source);}catch{}
+        if(!diff)return replyToFeedback(message,{reply:'无法核对刚才那两版。请选回刚改的特效副本，保留改前候选。没有发送素材或再改稿。'});
+        const reply=!diff.best?'在能预览的帧里，没测到这次修改带来的可见差异。原候选仍保留。':
+          (diff.here?'':'刚才第 '+diff.at+' 帧没测到差异。')+'已停在两版特效层差异最大的第 '+diff.best+' 帧。'+
+          (diff.subtle?'这一帧的变化也很轻，不能据此说效果改善了。':'可以切回原候选看同一帧。')+'这次只在本地对照，没再改稿。';
+        return replyToFeedback(message,{reply});
+      }
+      if(currentEffect&&
         !privateFeedback&&!textFeedbackOnly(message)&&state.provider==='api'&&asksForProgress(message)&&
         !/别传|不传|不看|只看|仅看|只评|不对比|不比较/.test(message)&&
         !/音乐|配乐|音效|音频|动画|成片|成图|图标|图片|这张|合成|叠加|原视频|原图|新任务|生成|上传|导出/.test(message)){

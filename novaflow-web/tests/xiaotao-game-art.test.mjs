@@ -550,3 +550,38 @@ test('a single delegated effect receives measured observations and a checked act
   assert.equal(read(locked,{next,edit:{...tail,sample:4}}).items[0].edit,null);
   assert.equal(read(locked,{next:'中下区域收尾逐渐压暗',edit:tail}).items[0].edit,null);
 });
+
+test('visible impact requires requested particles and frame indices, and protects the accepted burst',()=>{
+  const base={editor:true,surface:'video',diagnostic:true,videoSamples:12,names:['斩击'],last:{surface:'video'},
+    message:'这个技能特效上次几乎没看到变化，保留月牙轮廓，先压暗蓄力再让火星从亮边迸发，爆发放在第11帧，强度96%，你自己想办法优化。',capability:{kind:'effect',frames:39,dynamics:true,fps:24}};
+  const burst={tool:'burst',sample:4,percent:96};
+  const next='先压暗蓄力，再沿亮边迸发火星。';
+  const read=(report,edit=burst,plan=next)=>{
+    const work={canEdit:true,diagnosis:'#4亮度接近前后，爆发不明显。',check:'爆发清楚，月牙轮廓完整。',next:plan,edit};
+    return reader.readRating(JSON.stringify({works:[work]}),report)?.items?.[0]?.edit??null;
+  };
+  assert.match(reader.buildRatingQuestion(base),/burst .*火星/);
+  assert.match(reader.buildRatingQuestion(base),/#4=第11帧/);
+  assert.equal(read(base)?.frame,10);
+  const open={...base,message:'这版技能特效上次只调亮没感觉，想要那种刀口一甩火星迸发的劲儿，保留月牙轮廓，你自己想办法优化。'};
+  assert.equal(read(open)?.mode,'burst');
+  assert.equal(read({...open,message:open.message.replace('上次只调亮没感觉','这次只调亮') }),null);
+  assert.match(reader.buildRatingQuestion({...base,message:'这版特效刚才的爆发我认可，保留起手和爆发，后面的余焰有点拖，想让它碎开熄灭得干脆点，你自己想办法优化。'}),/quench .*尾焰/);
+  for(const change of [{zone:'中下'},{percent:83},{percent:101},{radius:3},{sample:11},{sample:3},{tool:'accent',radius:2,percent:25}])
+    assert.equal(read(base,{...burst,...change}),null);
+  for(const text of ['没看到任何变化','不要加火花','火花太密了','保留蓄力，让火花迸发','让火花迸发，保留亮度','保留起手，增加火星'])
+    assert.equal(read({...base,message:'这版特效'+text+'，你自己想办法优化。'}),null);
+  const plain={...base,message:'这版特效你自己想办法优化。'};
+  assert.equal(read(plain,{tool:'accent',sample:4,radius:2,percent:30},'先压暗再提亮迸发火星'),null);
+  assert.equal(read({...plain,message:'这版特效在第11帧做爆发，你自己想办法优化。'},
+    {tool:'accent',sample:11,radius:3,percent:35},'先压暗再提亮'),null);
+  const kept={...base,capability:{...base.capability,protectedThrough:21},message:'这版特效刚才的爆发我认可，保留起手和爆发，从第22帧后让尾焰碎开，7帧内完全熄灭，你自己想办法优化。'};
+  assert.match(reader.buildRatingQuestion(kept),/quench .*尾焰/);
+  const quench={tool:'quench',sample:7,radius:7};
+  const end='尾焰逐渐碎散并熄灭。';
+  assert.equal(read(kept,quench,end)?.frame,21);
+  assert.equal(read(kept),null);
+  for(const change of [{radius:6},{percent:50},{zone:'中央'},{radius:14},{sample:6},{sample:12}])
+    assert.equal(read(kept,{...quench,...change},end),null);
+  assert.equal(read({...kept,capability:{...kept.capability,protectedThrough:22}},quench,end),null);
+});

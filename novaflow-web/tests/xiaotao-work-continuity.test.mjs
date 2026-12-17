@@ -3100,6 +3100,17 @@ test('effect dynamics compares the same pair only after feedback and never borro
   await p.say('这个特效你自己想办法优化。');
   assert.deepEqual(reads,[0]);
   assert.equal(calls.length,1);
+  let probes=0;
+  p.root.NovaFlowAifxMvp.agentShowEffectChange=source=>{
+    assert.equal(source.previous,sources[0]);assert.equal(source.index,1);
+    probes++;
+    return {at:16,here:false,best:11,subtle:true};
+  };
+  const feedback=await p.say('没看到任何变化');
+  assert.match(feedback.reply,/第 16 帧没测到差异.*第 11 帧.*很轻/);
+  assert.equal(probes,1);
+  assert.equal(calls.length,1);
+  assert.deepEqual(reads,[0]);
   const compared=await p.say('改完有改善吗？');
   assert.deepEqual(reads,[0,1,0],compared.reply+compared.error);
   assert.equal(calls[1].images.length,2);
@@ -3107,6 +3118,8 @@ test('effect dynamics compares the same pair only after feedback and never borro
   assert.match(calls[1].message,/第 11 帧/);
   assert.match(compared.reply,/改前版/);
   selected=0;
+  assert.match((await p.say('看不出区别')).reply,/选回刚改的特效副本/);
+  assert.equal(probes,1);
   assert.match((await p.say('改完有改善吗？')).reply,/选回刚才的副本/);
   assert.equal(calls.length,2);
   assert.equal(p.starts.length,0);

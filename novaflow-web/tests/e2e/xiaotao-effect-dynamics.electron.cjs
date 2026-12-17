@@ -2,7 +2,8 @@
 // Use the actual renderer, WebCodecs and local fire clip in an isolated session.
 const {app,BrowserWindow}=require('electron'),fs=require('fs'),path=require('path'),os=require('os'),assert=require('node:assert/strict');
 app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'peach-fx-')));
-app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false}});
+app.disableHardwareAcceleration();
+app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false,offscreen:true}});
 try{
 const run=s=>w.webContents.executeJavaScript(s);
 const page=path.join(app.getPath('userData'),'test.html');
@@ -75,7 +76,12 @@ const verify=async edit=>run(`(async()=>{
    return Number((sum/n).toFixed(3))
  }
  const i=edit.frame,z=edit.zone;
- const stats=frames.map((c,j)=>[measure(c,z),measure(next[j],z),measure(decoded.frames[j],z)]);
+ // The software H.264 path can shift the entire region, even on
+ // untouched frames. Compare against the same codec without any grading.
+ const controlBytes=await NovaFlowFxMp4.encode({width:240,height:240,count:frames.length,fps:24,frameAt:j=>data(frames[j])});
+ const controlLink=URL.createObjectURL(new Blob([controlBytes],{type:'video/mp4'}));
+ const control=await decode(controlLink);URL.revokeObjectURL(controlLink);
+ const stats=frames.map((c,j)=>[measure(c,z),measure(next[j],z),measure(decoded.frames[j],z),measure(control.frames[j],z)]);
  const changes=frames.flatMap((c,j)=>c===next[j]?[]:[j]);
  const unchangedOutside=[frames[i],next[i]].map(frame=>{
    const a=data(frame);
@@ -101,9 +107,11 @@ assert.equal(check.rgba,39);
 assert.ok(check.sequence>12);
 assert.ok(check.unchanged&&check.topUntouched&&!check.same&&check.current);
 assert.equal(check.playhead,2);
-const [initial,adjusted,encoded]=check.stats[10];
-assert.ok(adjusted>initial+3&&Math.abs(encoded-adjusted)<1);
-assert.ok(Math.abs(check.stats[6][0]-check.stats[6][2])<1);
+const [initial,adjusted,encoded,control]=check.stats[10];
+assert.ok(adjusted>initial+3&&encoded>control+3);
+assert.ok(Math.abs((encoded-control)-(adjusted-initial))<1);
+assert.ok(Math.abs(check.stats[6][3]-check.stats[6][2])<1);
+assert.ok(Math.abs(encoded-adjusted)<2&&Math.abs(check.stats[6][0]-check.stats[6][2])<2);
 const end=await run(`(async()=>{
  const {fx,state}=window.sample,now=state.candidates[1];
  const tail={mode:'tail',frame:20,percent:65};
@@ -130,5 +138,54 @@ assert.equal(end.blocked,4);
 assert.ok(end.unavailable&&end.kept&&end.same&&end.ratio<0.7);
 assert.equal(end.result.index,3);
 assert.equal(end.accent,true);
+const impact=await run(`(async()=>{
+ const {fx,state,media,candidate,frames,before}=window.sample;
+ Object.assign(state,{selectedCandidate:0,result:candidate.result,resultFrames:frames,playhead:15});
+ const burst={mode:'burst',frame:10,percent:96},quench={mode:'quench',frame:21,radius:7};
+ let rejected=0;
+ for(const edit of [{...burst,frame:4},{...burst,frame:28},{...burst,percent:101},{...burst,zone:1},
+  {...quench,frame:32},{...quench,radius:2},{...quench,percent:30}]){
+   try{await fx.agentShapeEffect(edit,before.current)}catch{rejected++}
+ }
+ await fx.agentShapeEffect(burst,before.current);
+ const first=media.editorRatingSource('effects'),sparks=state.resultFrames,focus=state.playhead;
+ const pair=media.editorRatingSource('effects',{revision:{before:before.key,after:first.key}});
+ state.playhead=27;
+ const located=fx.agentShowEffectChange(pair);
+ const selected=state.playhead;
+ const select=async i=>{
+   state.refs.resourcesList.querySelectorAll('[data-res-kind="layer"]')[i].click();
+   await new Promise(resolve=>setTimeout(resolve,0));
+   if(state.selectedCandidate!==i||state.playhead!==selected)throw Error('Frame changed across revisions');
+ };
+ await select(0);await select(state.candidates.length-1);
+ const at=canvas=>canvas.getContext('2d').getImageData(0,0,240,240).data;
+ const changed=(x,y)=>{const a=at(x),b=at(y);let n=0;
+   for(let j=0;j<a.length;j+=4)if(Math.abs(a[j]-b[j])>32)n++;
+   return n;
+ };
+ const energy=c=>at(c).reduce((n,v,i)=>n+(i%4===3?0:v),0);
+ await fx.agentShapeEffect(quench,first.current);
+ const stale=fx.agentShowEffectChange(pair),output=state.resultFrames;
+ const [file]=await fx.agentFiles('video'),link=URL.createObjectURL(file.blob);
+ const decoded=await decode(link);URL.revokeObjectURL(link);
+ return {rejected,focus,selected,located,stale,tail:state.playhead,unchanged:sparks.slice(0,22).every((c,i)=>output[i]===c),
+   before:sparks[4]===frames[4]&&sparks[22]===frames[22],duration:decoded.duration,
+   dim:energy(decoded.frames[8])/energy(frames[8]),visible:changed(frames[15],decoded.frames[15]),
+   debris:changed(sparks[25],decoded.frames[25]),dark:output.slice(28).every(c=>energy(c)===0),
+   final:energy(decoded.frames[29])/energy(frames[29])};
+})()`);
+assert.equal(impact.rejected,7);
+assert.equal(impact.focus,12);
+assert.equal(impact.tail,26);
+assert.equal(impact.located.at,28);
+assert.ok(!impact.located.here&&!impact.located.subtle&&impact.located.best>=6&&impact.located.best<=22);
+assert.equal(impact.selected+1,impact.located.best);
+assert.equal(impact.stale,null);
+assert.equal(impact.duration,data.duration);
+assert.ok(impact.unchanged&&impact.before&&impact.dark&&impact.final<.03,JSON.stringify(impact));
+assert.ok(impact.visible>1500&&impact.debris>500&&impact.dim<.55,JSON.stringify(impact));
+console.log('PASS native burst and quench',impact);
+
 console.log('PASS native fire clip, bounded pulse, original, PNG, MP4 decode, stale edit and tail',initial,adjusted,encoded);
  }finally{w.destroy()} }).then(()=>app.quit(),e=>{console.log(e.stack?.slice(0,540));app.exit(1)});

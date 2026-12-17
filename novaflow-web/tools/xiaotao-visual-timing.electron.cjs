@@ -1,6 +1,9 @@
 // Run from novaflow-web with the repository Electron binary. With no --live
 // this checks local readiness only. --simple measures a non-billable edit.
 // --baseline selects the Git renderer before the targeted latency changes.
+// --series --count=2 --impact=open leaves timing and strength to the model.
+// --impact=exact uses explicit targets instead. Both check a local complaint
+// afterwards, with a hard cap of two network turns including failures.
 // All timed turns enter through the actual panel form. No account or Foart
 // settlement is exercised. The live model is contacted directly from main.
 // Use --live only for an authorised RunningHub run. Each turn may cost credits.
@@ -18,12 +21,21 @@ const args=process.argv.slice(2);
 const live=args.includes('--live'),baseline=args.includes('--baseline'),series=args.includes('--series');
 const count=Number(args.find(s=>s.startsWith('--count='))?.slice(8)||1);
 const quick=args.includes('--simple');
+const impact=args.find(s=>s.startsWith('--impact='))?.slice(9);
+if(impact!=null)assert.ok(series&&count===2&&!quick&&!baseline&&['exact','open'].includes(impact));
 const id=args.find(s=>s.startsWith('--id='))?.slice(5)||String(Date.now());
 assert.ok(!(series&&quick)&&!(quick&&live)&&Number.isSafeInteger(count)&&count>0&&count<=(series?3:5)&&/^[a-z0-9_-]{1,36}$/i.test(id));
 const model='bytedance/doubao-seed-2.1-lite',ref='6f38dbed';
 const read=name=>execFileSync('git',['show',ref+':novaflow-web/renderer/'+name],{maxBuffer:16e6,windowsHide:true});
 const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
 const msg='这个技能特效上次只提亮还是没劲，整段都很亮，斩击瞬间看不出明显的爆发，你自己想办法优化，保留月牙轮廓。';
+const revisions=impact==='open'?[
+  '这版技能特效上次只调亮没感觉，想要那种刀口一甩火星迸发的劲儿，保留月牙轮廓，你自己想办法优化。',
+  '这版特效刚才的爆发我认可，保留起手和爆发，后面的余焰有点拖，想让它碎开熄灭得干脆点，你自己想办法优化。'
+]:impact==='exact'?[
+  '这个技能特效上次几乎没看到变化，保留月牙轮廓，先压暗蓄力再让火星从亮边迸发，爆发放在第11帧，强度96%，你自己想办法优化。',
+  '这版特效刚才的爆发我认可，保留起手和爆发，从第22帧后让尾焰碎开，7帧内完全熄灭，你自己想办法优化。'
+]:[msg,'这版特效刚才的爆发我认可，保留起手和爆发，后面有点拖泥带水，你自己想办法优化。','这版特效尾巴最后那点余光还是有点抢，你自己想办法优化。'];
 const src=name=>import(pathToFileURL(path.resolve('packages/shared/src/'+name+'.mjs')).href);
 const preload=path.join(scratch,'bridge.cjs');
 fs.writeFileSync(preload,"const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('testPort',{policy:()=>ipcRenderer.invoke('timing:policy'),submit:p=>ipcRenderer.invoke('timing:chat',p)});");
@@ -42,13 +54,14 @@ async function main(){
   let paints=0;
   w.webContents.on('paint',()=>{paints++});
   const run=s=>w.webContents.executeJavaScript(s);
-  let trace,requests=0;
+  let trace,requests=0,localOnly=false;
   // Direct transport. This test has no website session, Foart balance or remote
   // project. Use the real pricing schema only to expose the selected model.
   ipcMain.handle('timing:policy',async()=>companionPricingPolicy({...cfg,configRevision:'1',
     pricingSnapshotReady:true,operationTextChatV3:true,operationVisionChatV3:true,
     creditConfig:{xiaotao_online:{enabled_models:[model]}}}));
   ipcMain.handle('timing:chat',async(e,p)=>{
+    if(localOnly){trace.called=true;throw Error('Local comparison must not call the model')}
     if(quick||!live||e.sender!==w.webContents||p.mode!=='chat'||p.modelId!==model||p.images?.length!==1||
         !p.images[0].dataUrl.startsWith('data:image/jpeg;base64,')||!trace||trace.called||++requests>count)
       throw Error('Out of benchmark scope');
@@ -86,7 +99,7 @@ async function main(){
     Object.assign(setup,{raf:frames,paints});
     console.log('ready',setup);
     if(paints<1||frames.some(n=>n>120))throw Error('Offscreen renderer not painting at the expected rate');
-    const report={id,model,ref:baseline?ref:'working renderer',baseline,series,quick,video:hash(movie),sources,startupMs:Math.round(performance.now()-boot),setup,rows:[]};
+    const report={id,model,ref:baseline?ref:'working renderer',baseline,series,quick,impact,video:hash(movie),sources,startupMs:Math.round(performance.now()-boot),setup,rows:[]};
     assert.equal(setup.model,model);
     assert.ok(setup.available&&setup.visible&&setup.encode&&setup.timing?.count===39);
     if(!live&&!quick)return;
@@ -101,7 +114,7 @@ async function main(){
     for(let i=0;i<count;i++){
       if(series&&i>0&&!report.rows.at(-1)?.exportMs)break;
       trace={order:i+1,session:i?'warm':'cold'};
-      const message=quick?'当前视频特效延后 2 帧':series?[msg,'这版特效刚才的爆发我认可，保留起手和爆发，后面有点拖泥带水，你自己想办法优化。','这版特效尾巴最后那点余光还是有点抢，你自己想办法优化。'][i]:msg;
+      const message=quick?'当前视频特效延后 2 帧':series?revisions[i]:msg;
       trace.message=message;
       const response=await run('('+measureTurn.toString()+')('+JSON.stringify(message)+','+(i>0&&!series)+','+quick+')');
       const {mp4,...data}=response;
@@ -110,6 +123,31 @@ async function main(){
       report.rows.push(trace);
       fs.writeFileSync(file,JSON.stringify(report,null,2));
       console.log(JSON.stringify({...trace,reply:undefined,proof:undefined,prompt:undefined,answer:trace.answer?.slice(0,48),firstText:trace.firstText?.slice(0,52)}));
+    }
+    if(impact){
+      const [initial,follow]=report.rows;
+      assert.equal(initial.edit?.mode,'burst');
+      assert.equal(follow?.edit?.mode,'quench');
+      assert.equal(initial.projectId,follow.projectId);
+      assert.equal(initial.proof.resultHash,follow.proof.initialHash);
+      assert.ok(initial.proof.originalRetained&&follow.proof.originalRetained);
+      assert.ok(follow.proof.pixelChanges.length&&follow.proof.pixelChanges.every(n=>n>initial.edit.frame+12));
+      if(impact==='exact'){
+        assert.deepEqual([initial.edit.frame,initial.edit.percent,follow.edit.frame,follow.edit.radius],[10,96,21,7]);
+        assert.ok(initial.proof.pixelChanges.includes(16));
+      }
+      // Simulate only the user's choice of playhead. Any attempted extra
+      // model call is refused by the existing per-turn transport guard.
+      await run('fixture.state.playhead=15');
+      trace={};localOnly=true;
+      const local=await run('('+measureTurn.toString()+')("没看到任何变化",false,false)');
+      report.local={attempted:!!trace.called,answer:local.answer,visibleMs:local.replyMs,
+        frame:await run('fixture.state.playhead+1'),candidates:local.candidates};
+      fs.writeFileSync(file,JSON.stringify(report,null,2));
+      console.log('local',report.local);
+      assert.ok(!report.local.attempted&&local.candidates===follow.candidates);
+      assert.match(local.answer,/已停在两版特效层差异最大/);
+      assert.ok(follow.proof.pixelChanges.includes(report.local.frame));
     }
   }finally{w.destroy()}
 }
