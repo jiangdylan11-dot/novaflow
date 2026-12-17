@@ -145,9 +145,91 @@ test('requests to mix, export or add effects keep planning beyond music generati
     assert.match(result.status,/等待继续/);
   }
 });
+const musicQuestion=()=>({ok:true,data:{toolPlan:{schema:'nf.foart.tool-plan.v1',status:'clarify',reply:'你想要哪种配乐？',operations:[]}}});
+const arcSound={action:'media',operation:{action:'generate_sfx',target:'audio',prompt:'光弧掠过',seconds:2}};
+test('a direct answer to a paused music question continues the same task without a keyword',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,musicQuestion,soundtrack]});
+  await p.say('做个光弧视频，然后生成配乐');
+  const answer=await p.say('轻盈弦乐，无人声');
+  assert.deepEqual(answer.ops,['generate_music']);
+  assert.match(answer.sent,/光弧视频.*轻盈弦乐.*哪种配乐/s);
+  assert.deepEqual(Array.from(p.starts[1].foartContext.workProgress.completed),['generate_video']);
+  assert.match((await p.say('任务列表')).reply,/没有可继续/);
+});
+test('an explicit request for advice in a paused job cannot start tools or send the canvas',async()=>{
+  const calls=[],store=taskStorage();
+  const p=await probe({page:'video',plans:[videoJob,musicQuestion,soundtrack],chatHandler:async input=>{
+    calls.push(input);return {ok:true,data:{reply:'用短促弦乐突出光弧。'}};
+  }});
+  p.root.localStorage=store;
+  await p.say('做个光弧视频，然后生成配乐');
+  await p.say('保存任务');
+  const before=JSON.stringify(store);
+  const advice=await p.say('继续，暂时不生成，给我想想配乐方向');
+  assert.match(advice.reply,/短促弦乐/);
+  assert.deepEqual(advice.ops,[]);
+  assert.equal(calls.length,1);
+  assert.match(calls[0].message,/光弧视频.*out.mp4.*配乐方向/s);
+  assert.equal(calls[0].images.length,0);
+  assert.equal(calls[0].uploads.length,0);
+  assert.equal(p.starts.length,1);
+  assert.equal(JSON.stringify(store),before);
+  const next=await p.say('继续，按短促弦乐来');
+  assert.deepEqual(next.ops,['generate_music']);
+  assert.equal(Object.keys(store).length,0);
+});
+test('replacing the music with one sound effect supersedes a stale plan before dispatch',async()=>{
+  const mixed=()=>({ok:true,data:{foartOperationSession:{opaque:2},toolPlan:{
+    schema:'nf.foart.tool-plan.v1',status:'act',reply:'旧方案',operations:[{action:'open',surface:'audio'},soundtrack]}}});
+  const p=await probe({page:'video',plans:[videoJob,musicQuestion,mixed,arcSound]});
+  await p.say('做个光弧视频，然后生成配乐');
+  const done=await p.say('取消配乐只做2秒光弧掠过的音效');
+  assert.deepEqual(done.ops,['generate_sfx'],done.error);
+  assert.equal(done.status,'工具执行已完成');
+  assert.equal(p.resumes.at(-1).receipt.phase,'not_executed');
+  const context=p.starts[1].foartContext;
+  assert.equal(context.workProgress.outstanding,'generate_sfx');
+  assert.deepEqual(xiaotaoSkillsFor(context,done.sent),['foart-audio']);
+  const items=xiaotaoSkillResponseFormat(context,done.sent).schema.properties.operations.items.anyOf;
+  const media=items.find(item=>item.properties.action.const==='media');
+  assert.deepEqual(media.properties.operation.anyOf.map(op=>op.properties.action.const),['generate_sfx']);
+});
+test('a withdrawn soundtrack stays withdrawn on bare resume, reload and a stale tab',async()=>{
+  const store=await savedVideo();
+  const stale=await probe({page:'audio',plans:[soundtrack]});
+  stale.root.localStorage=store;
+  await stale.say('任务列表');
+  const p=await probe({page:'audio',plans:[soundtrack]});
+  p.root.localStorage=store;
+  const pause=await p.say('继续上次的任务，取消配乐');
+  assert.match(pause.reply,/停止安排配乐/);
+  assert.deepEqual((await p.say('继续')).ops,[]);
+  assert.deepEqual((await stale.say('继续任务 1')).ops,[]);
+  const next=await probe({page:'audio',plans:[arcSound]});
+  next.root.localStorage=store;
+  assert.match((await next.say('继续上次的任务')).reply,/停止安排配乐/);
+  assert.equal(next.starts.length+p.starts.length+stale.starts.length,0);
+  const result=await next.say('继续任务 1，只做2秒光弧音效');
+  assert.deepEqual(result.ops,['generate_sfx']);
+});
+test('a repeated obsolete plan stays paused and reloading keeps the latest scope',async()=>{
+  const store=await savedVideo();
+  const p=await probe({page:'audio',plans:[soundtrack,soundtrack]});
+  p.root.localStorage=store;
+  const first=await p.say('继续上次的任务，配乐不要了，只做2秒光弧音效');
+  assert.deepEqual(first.ops,[]);
+  assert.equal(p.resumes.length,1);
+  assert.match(first.status,/等待继续/);
+  assert.match(Object.values(store)[0],/只做2秒光弧音效/);
+  const next=await probe({page:'audio',plans:[arcSound]});
+  next.root.localStorage=store;
+  const reply=await next.say('继续上次的任务');
+  assert.deepEqual(reply.ops,['generate_sfx']);
+  assert.equal(next.starts[0].foartContext.workProgress.only,'generate_sfx');
+  assert.equal(Object.keys(store).length,0);
+});
 test('a question about missing music keeps the video and accepts a new direction',async()=>{
-  const question=()=>({ok:true,data:{toolPlan:{schema:'nf.foart.tool-plan.v1',status:'clarify',reply:'你想要哪种配乐？',operations:[]}}});
-  const p=await probe({page:'video',plans:[videoJob,question,soundtrack]});
+  const p=await probe({page:'video',plans:[videoJob,musicQuestion,soundtrack]});
   const first=await p.say('生成夜空烟花视频，然后配乐');
   assert.match(first.reply,/你想要哪种配乐/);
   assert.match(first.status,/等待继续/);

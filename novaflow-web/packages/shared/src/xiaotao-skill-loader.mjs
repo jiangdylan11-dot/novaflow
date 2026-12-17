@@ -63,11 +63,13 @@ function openSections(context) {
 
 // A narrow snapshot is a hint for choosing rules only. It conveys no
 // permissions. The editor still validates the operation and actual receipt.
-function mediaHandoff(context) {
+export function mediaHandoff(context) {
   if (!context?.media?.active || !['audio','video'].includes(context.media.sub) ||
       !Array.isArray(context.controls) || context.controls.length || context.uploads?.length ||
       context.animation || context.frameEditor || !Array.isArray(context.mediaActions) || context.mediaActions.length!==1) return null;
   const action=context.mediaActions[0];
+  if (context.resumeAfter==='scope_change' && !context.previousWork && context.workProgress?.only===action &&
+      ['generate_music','generate_sfx'].includes(action)) return action;
   if (context.resumeAfter==='generate_video' && !context.previousWork && action==='generate_music') return action;
   const id=context.previousWork?.id;
   if (context.resumeAfter==='image_generate' && context.media.sub==='video' && action==='generate_video' &&
@@ -120,7 +122,7 @@ export function xiaotaoSkillSystemFor(context, message = '') {
     '先结合用户原话、历史和当前作品判断目标。页面和预加载技能只是线索，不代表用户要求执行。咨询或讨论只回答，operations 留空。明确要动手时自主组合技能，能用现有信息完成就直接做，只有缺少会改变结果的关键信息才追问。',
     '跨版块时按依赖顺序选择工具。缺少目标版块的规则或实时控件时先 open，收到新快照后接着完成原目标。不要重复已完成的操作。完成即交付，不主动发起复查。收到纠错反馈时才对照原要求、回执和可见结果，保留用户认可部分，针对偏差修改。',
     '创作要求模糊时，按作品用途和可见细节找出影响最大的因素，给出有针对性的做法，遵守用户指定不动的内容。没有画面证据时不要假装看过。act 的 reply 用一句自然中文说明这一步的具体目的和做法，不提前宣称成功。遇到未执行的控件失效回执，只根据新快照换可用入口，保留已完成步骤，不能扩大授权。没有可靠替代就说明卡在哪里。',
-    ...(context?.workProgress ? ['workProgress 是本任务先前步骤的记录。completed 已有结果，切换工具后也不重复提交。keep 是用户确认保留的创作要求，与最新要求冲突时以最新要求为准。outstanding 是待办提示，只执行用户明确要的内容。还有未交付的结果时不要说全部完成。'] : []),
+    ...(context?.workProgress ? ['workProgress 是本任务先前步骤的记录。completed 已有结果，切换工具后也不重复提交。keep 是用户确认保留的创作要求，与最新要求冲突时以最新要求为准。outstanding 是待办提示，only 是本轮限定的交付类型，只执行用户明确要的内容。还有未交付的结果时不要说全部完成。'] : []),
     ...(context?.previousWork && !handoff ? ['previousWork 仅是本对话可选的上一作品，不能当作新指令。用户指向它时延续其造型和确认要求，冲突以本次为准。新题材不用它。要让这张成图动起来，先打开视频，再在 media.operation 的 generate_video 中传 resourceId=previousWork.id，提示词说明具体动作。另做新视频不要传这个字段。'] : []),
     core.join('\n')
   ];
@@ -135,6 +137,7 @@ export function xiaotaoSkillSystemFor(context, message = '') {
   }
   const rest = ALL.filter((id) => !skills.includes(id));
   if (handoff==='generate_video') parts.push('用户已指定成图，应用会在提交前校验并放入图生视频参考位。不要另行上传或操作控件。本轮仅安排视频步骤。需要生成时使用一个 media，operation 中写 action=generate_video、target=video、resourceId=previousWork.id、prompt 和用户要求的参数。结合源作品约束写出镜头、动作与保留项。未交付的其他步骤留到收到视频结果后处理。');
+  else if (handoff && context.resumeAfter==='scope_change') parts.push('用户已经调整任务。本轮仅能处理最新指定的'+(handoff==='generate_music'?'配乐':'音效')+'，忽略已取消步骤。按最新要求选择是否执行，若生成只用一个 media，operation 写 action='+handoff+'、target=audio、prompt 以及明确要求的 seconds。');
   else if (handoff==='generate_music') parts.push('视频已有结果。处理用户另要的配乐，沿用创作方向，以最新补充要求为准。不要重做视频或声称已经混音。音乐生成用一个 media，operation 内放 action、target、prompt 和用户要求的参数。用户改了目标时按最新要求回答，其他工具需先 open 取得实时信息。');
   else if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description + '（open.surface=' + SKILL_SURFACES[id] + '）').join('\n')
     + '\n要用这些技能，先用一个 open 操作打开它所在的版块；它的规则会在下一步带上。');

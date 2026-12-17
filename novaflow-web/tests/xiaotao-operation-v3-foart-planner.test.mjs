@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {postRunningHubResponses} from '../packages/shared/src/runninghub-llm.mjs';
 import assert from 'node:assert/strict';
 import {createXiaotaoV3FoartPlanner as create} from '../packages/shared/src/xiaotao-operation-v3-foart-planner.mjs';
 import {ceilXiaotaoLedgerCredit} from '../packages/shared/src/xiaotao-decimal-usage.mjs';
@@ -68,6 +69,48 @@ async function fixture(plans=[planOpen(),planDone()],initialContext=context(),op
   const prepared=await service.prepare({...shared,nonce,model:selectedModel});
   return {db,service,shared,prepared,get providerCalls(){return providerCalls;}};
 }
+test('a scoped media plan waits for a complete RunningHub response and final usage before releasing actions',async()=>{
+  const originalIntent={...intent(),skillRules:true,message:'取消配乐，只做2秒光弧音效'};
+  const initialContext={schema,controls:[],media:{active:true,sub:'audio'},mediaActions:['generate_sfx'],
+    resumeAfter:'scope_change',workProgress:{completed:['generate_video'],only:'generate_sfx',outstanding:'generate_sfx'}};
+  const plan={schema,status:'act',reply:'补音效。',operations:[{action:'media',operation:{action:'generate_sfx',target:'audio',prompt:'光弧掠过',seconds:2}}]};
+  for(const outcome of ['complete','truncated','missing usage','json']){
+    const db=ledger(),sent=[],started=Promise.withResolvers();
+    let writer;
+    const fetchImpl=async(url,options)=>{
+      sent.push(JSON.parse(options.body));
+      if(outcome==='json')return Response.json({model,choices:[{message:{content:JSON.stringify(plan)},finish_reason:'stop'}],
+        usage:{prompt_tokens:80,completion_tokens:20,total_tokens:100}});
+      return new Response(new ReadableStream({start(controller){writer=controller;started.resolve();}}),
+        {headers:{'content-type':'text/event-stream'}});
+    };
+    const service=create({enabled:true,foartGeneralEnabled:true,secret,loadProvider:async()=>provider(),rpc:db.rpc,
+      infer:request=>postRunningHubResponses({...request,fetchImpl,config:{apiKey:'fixture',baseUrl:'https://llm.runninghub.ai/v1',model}})});
+    const shared={actor,originalIntent,initialContext,isCurrent:async()=>true};
+    const prepared=await service.prepare({...shared,nonce,model});
+    const running=service.start({...shared,operationToken:prepared.token});
+    if(outcome!=='json'){
+      await started.promise;
+      const send=chunk=>writer.enqueue(new TextEncoder().encode('data: '+JSON.stringify({model,...chunk})+'\n\n'));
+      const text=JSON.stringify(plan);
+      send({choices:[{delta:{content:text.slice(0,40)}}]});
+      send({choices:[{delta:{content:text.slice(40)},finish_reason:'stop'}]});
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.ok(!db.calls.some(c=>c.name==='record_xiaotao_foart_plan_v3'));
+      if(outcome!=='missing usage')send({choices:[],usage:{prompt_tokens:80,completion_tokens:20,total_tokens:100}});
+      if(outcome!=='truncated')writer.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+      writer.close();
+    }
+    const reply=await running;
+    assert.equal(sent.length,1);
+    assert.equal(sent[0].stream,true);
+    assert.equal(sent[0].stream_options.include_usage,true);
+    const valid=outcome==='complete'||outcome==='json';
+    assert.equal(reply.ok,valid,outcome);
+    assert.equal(db.calls.filter(c=>c.name==='record_xiaotao_foart_plan_v3').length,valid?1:0);
+    if(!valid)assert.equal(reply.receipt.charged,0);
+  }
+});
 test('operation planner remains closed without trusted server assembly',async()=>{
   await assert.rejects(create().prepare({}),e=>e.code==='operation-billing-disabled');
 });
