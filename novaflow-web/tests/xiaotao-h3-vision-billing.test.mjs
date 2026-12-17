@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createXiaotaoOperationV3Prepare} from '../packages/shared/src/xiaotao-operation-v3-prepare.mjs';
 import {createXiaotaoOperationV3Chat} from '../packages/shared/src/xiaotao-operation-v3-chat.mjs';
+import {canonicalizeXiaotaoV3VideoIntent} from '../packages/shared/src/xiaotao-video-framework-v3.mjs';
+import {companionPricingPolicy} from '../packages/shared/src/companion-pricing.mjs';
+import {estimateXiaotaoOnlineCredits} from '../packages/shared/src/feature-credits.mjs';
 
 const model='xai/grok-4.7',secret=Buffer.alloc(32,7),user={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},sessionId='test-session';
 const p='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aS0AAAAASUVORK5CYII=';
@@ -18,7 +21,17 @@ test('first-last vision quote reserves both images under decimal policy, submits
   const q=await prep({...common,payload:{nonce:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',model,intent:source}});
   const textOnly={...source};delete textOnly.images;
   const qText=await prep({...common,payload:{nonce:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',model,intent:textOnly}});
-  assert.ok(q.estimatedCredits>qText.estimatedCredits);assert.ok(q.estimatedCredits<1);
+  // Compare image counts at fixed text. The text-only film guide is longer
+  // than the short vision brief, so their total estimates need not be ordered.
+  const {config}=await companionPricingPolicy(provider());
+  const estimate=(request,count)=>{
+    const {compiled}=canonicalizeXiaotaoV3VideoIntent(request,{visionEnabled:true});
+    return estimateXiaotaoOnlineCredits({config,model,amountPolicy:'decimal-v1',system:compiled.systemText,
+      text:compiled.userText,outputTokens:compiled.outputTokens,files:Array.from({length:count},()=>({kind:'image'}))}).credits;
+  };
+  assert.equal(qText.estimatedCredits,estimate(textOnly,0));
+  assert.equal(q.estimatedCredits,estimate(source,2));
+  assert.ok(q.estimatedCredits>estimate(source,1));assert.ok(q.estimatedCredits<1);
   let calls=0;const run=createXiaotaoOperationV3Chat({...options,infer:async({body})=>{calls++;assert.equal(body.model,model);assert.equal(body.input.at(-1).content.filter(x=>x.type==='input_image').length,2);return {data:{model,status:'completed',finish_reason:'stop',usage:{billing_token_usage_invalid:false,input_tokens:80,output_tokens:20,total_tokens:100,input_tokens_details:{cached_tokens:0}},output:[{type:'message',role:'assistant',content:[{type:'output_text',text:answer()}]}]}};}});
   await assert.rejects(run({...common,payload:{operationToken:q.token,intent:{...source,images:[source.images[1],{...source.images[0],dataUrl:'data:image/png;base64,aGVsbG8='}]}}}));
   assert.equal(calls,0);

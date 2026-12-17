@@ -7,9 +7,10 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false) {
     : ['integrated_multimodal_description','overall_soundscape','non_diegetic_music'];
   const half=description=>({type:'object',additionalProperties:false,required:fields,
     properties:Object.fromEntries(fields.map(key=>[key,{type:'string',description}]))});
-  const properties={modelPrompt:half('English prose for H3. Preserve literal dialogue, quoted on-screen text and resource markers.'),
+  const timed=timedPerformance && (mode==='image_video' || mode==='first_last');
+  const properties=timed?{}:{modelPrompt:half('English prose for H3. Preserve literal dialogue, quoted on-screen text and resource markers.'),
     displayPrompt:half('Faithful Simplified Chinese translation of modelPrompt. Preserve identical dialogue, shot markers, timing and resource markers.')};
-  if (timedPerformance && (mode==='image_video' || mode==='first_last')) {
+  if (timed) {
     // A single clock for both languages. These rows are folded into one H3
     // shot before the existing language, reference and timeline checks.
     const bilingual=description=>({type:'object',additionalProperties:false,required:['en','zh'],
@@ -21,10 +22,12 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false) {
       acting:bilingual('Brief visible reaction revealing the character’s intention. Time gaze or expression relative to the action. Empty when the face is fixed, unavailable or already covered.'),
       response:bilingual('One short delayed physical consequence in a visible detail of the reference. Give its direction relative to the driving motion. Empty when irrelevant.')
     };
+    properties.style=bilingual('The visible rendering medium only, e.g. 3D CG. No shot markers.');
+    properties.silhouette=bilingual('One short sentence preserving the defining costume contour in motion. For fitted headwear keep its outer surface smooth and intact. Empty for an uncostumed subject.');
+    properties.performance=bilingual('One active sentence naming the exact performance and signature movement. Contrast opening and peak shapes. Include how the two sides of the body move for a dance. Identify by role or pronoun. Omit labels, shot markers and times.');
     properties.phrases={type:'array',items:{type:'object',additionalProperties:false,required:Object.keys(row),properties:row}};
-    for (const name of ['modelPrompt','displayPrompt']) {
-      properties[name].properties.integrated_multimodal_description.description += ' Only the [Shot 1] opening sentence. Use the professional style term, an attitude grounded in the image, and a concise description of the signature action from start to finish. Name the visible outfit feature essential to the silhouette and keep it fitted. Put the continuous performance in phrases.';
-    }
+    properties.overall_soundscape=bilingual('One sentence of plausible sounds of this action and its surroundings. Use N/A for requested silence.');
+    properties.non_diegetic_music=bilingual('A specific musical pulse and instrumentation serving the performance. Use N/A for requested silence.');
   }
   if(reference)properties.editPolicy={type:'object',additionalProperties:false,
     required:['preserveBackground','preserveMotion','sameShapeAppearanceOnly'],

@@ -59,7 +59,9 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // Source is untrusted user input, so do not put it inside system text.
     const suffix='Source prompt:\n'+prepared.prompt;
     if(!prepared.requirements.endsWith(suffix))invalid();
-    const systemText=prepared.requirements.slice(0,-suffix.length).trim()+
+    const timing=performanceTiming(intent);
+    const instructions=prepared.requirements.slice(0,-suffix.length).trim();
+    const systemText=performanceSystem(instructions,timing)+
       '\n'+CHARACTER_DIRECTION+(images?
       (images.length===2?'\nThe first supplied image is the first frame and the second is the last frame. Preserve their distinct roles.':'\nThe supplied image is the opening frame.')+' Describe only visible details; do not claim to hear audio. Check the silhouette, gaze, joints and actual contact points before choosing motion. Do not mistake eyelids, facial markings or shadows for accessories. Omit uncertain costume details. Infer attitude from posture and expression unless the user specifies it. Express that attitude through timing and a visible gesture.' :
       '\nReference labels identify slots only; no reference media has been analysed. Never invent unseen visual or audio facts.');
@@ -67,14 +69,13 @@ export function createServerOwnedH3Intent({workflow}={}) {
     try {additional=workflow.toModelReferences(requirements,prepared.protocol.references);} catch {invalid();}
     // Live 2.0.370, DeepSeek: 3 of 7 drafts came back with Chinese prose in modelPrompt and were rejected, twice in a row
     // on one request. The schema's field notes alone did not hold it; the contract is now the last thing the model reads.
-    const LANGUAGE_CONTRACT='Output contract: modelPrompt is written entirely in ENGLISH prose, even though the source prompt and requirements are Chinese; only literal dialogue, quoted on-screen text and proper names keep their original wording. displayPrompt is the faithful Simplified Chinese translation of modelPrompt. Use quotation marks only for spoken lines and on-screen text, never for emphasis.';
+    const LANGUAGE_CONTRACT=timing?'Output contract: Each en field used for modelPrompt is written entirely in ENGLISH prose. Each zh must be the faithful Simplified Chinese translation of that same field. Use quotation marks only for spoken lines and on-screen text, never for emphasis.':'Output contract: modelPrompt is written entirely in ENGLISH prose, even though the source prompt and requirements are Chinese; only literal dialogue, quoted on-screen text and proper names keep their original wording. displayPrompt is the faithful Simplified Chinese translation of modelPrompt. Use quotation marks only for spoken lines and on-screen text, never for emphasis.';
     // 动作再大一点 came back as the same motions with 猛/深/大幅 added: say next to the words what a resize is.
     const resize=/(?:动作|幅度|动静)?(?:再|更|要)?(?:大|夸张|激烈)(?:一点|一些|点|些)|幅度(?:再|更)?大|更夸张|bigger|larger/i.test(additional)?'\nBigger means only the targeted action becomes a larger movement of the body. Increase its actual range within the existing support, outfit, space and requested action. A stronger adverb on the same motion (猛, 深, 大幅) is not bigger.'
       :/(?:动作|幅度)?(?:再|更|要)?(?:小|收敛|轻)(?:一点|一些|点|些)|幅度(?:再|更)?小|smaller|subtler/i.test(additional)?'\nSmaller means only the targeted action becomes a smaller movement of the body. Reduce its excursion while preserving the action, contacts, style and rhythm.':'';
     // Live 602: the paddle and the water went opposite ways because nothing said which way the boat heads. Any travel, push, throw or flow
     // gets its directions said next to the words, in frame terms.
     const row=DIRECTED_MOTION.test(prepared.prompt+'\n'+additional)?'\n\nDirections: look at the picture and write in both prompts, in frame terms (向左 / 向右 / 向上 / 向下), which way each moving thing heads, which way its action pushes (a stroke, kick or step drives the opposite way), and which way the water, dust, hair, cloth, smoke or bubbles react; all of them agree.':'';
-    const timing=performanceTiming(intent);
     const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing)+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
@@ -231,13 +232,35 @@ function firstTakeIssue(brief,model,display) {
 
 const restageRequested = feedback => /动作.{0,6}(?:丰富|单一|不合理|重复|无聊|太少|太小)|上下蹲|只会蹲|重做动作|只有点头|重新编舞|repetitive|only squats/i.test(feedback);
 
+// The general film guide includes examples of cuts, camera moves and dialogue.
+// A short locked character shot has its own output schema and needs none of those
+// examples. Keep the server's resource bindings and leave other protocols alone.
+function performanceSystem(instructions,timing) {
+  const protocol=instructions.lastIndexOf('H3 response format: bilingual-v1');
+  if (!timing || protocol<0 || !instructions.startsWith('SHORT CHARACTER ANIMATION')) return instructions;
+  return [
+    instructions.slice(protocol),
+    'Direct a single continuous game animation based on the supplied images. Follow explicit user actions, counts, order, negative constraints, requested pauses and loop. New corrections override the source only within their scope. Never add an event merely to fill time. Express exclusions through the desired positive action. Keep literal text intact.',
+    'Build the performance from the visible pose and the requested activity. For characters, use the performing role and visible costume to maintain identity. Preserve contacts, fitted silhouettes and facial markings. Keep any visible headwear intact, and limb names and motion faithful to the reference. For scenery, objects and effects, describe only their real materials, forces and changes. Leave facial acting empty.',
+    'Choose an expressive reversal when appropriate. Let a visible, free gaze anticipate it, then let the resting attitude return. Show the direction and timing of the details that make it readable. Give each limb a distinct job for a skilled action. For gentle stationary motion anchor the original support points throughout, driving the pulse locally above them. Keep individual gestures legible even at small size.',
+    'Start in the exact opening pose. Maintain camera, scale, full framing and original setting unless specifically directed otherwise. Preserve a solid key background as its exact flat color throughout. Keep requested scene motion and forces consistent. When a last frame is supplied land on <Picture 2> at the end of the last phrase. Join matching poses with matching momentum. Respect differing endpoints.',
+    'Return the paired JSON schema. Each en is English and each zh its natural Simplified Chinese translation. Write a specific music track and soundscape by default. Use N/A only when explicitly requested. Preserve existing sound and music on unrelated edits. Never describe an unheard input soundtrack as observed.',
+    'Write filmable action, not directions to a crew. No time codes outside phrases. Both languages must have identical resource tags, camera, actions, cues, order, names and counts. Avoid invented props or offscreen partners.'
+  ].join('\n');
+}
+
 // Only frame-guided single shots use the shared clock. Keep authored cuts,
 // dialogue, long shots, multi-reference edits and untimed legacy drafts intact.
 function performanceTiming(intent) {
   const {images,durationSeconds:seconds,prompt,requirements}=intent;
-  if (!images?.length || seconds>8 || /分镜|转场|切镜|切到|镜头\s*2|\[Shot 2\]|<d>|台词|对白|\b(?:cuts? to|montage|dialogue)\b/i.test(prompt+'\n'+requirements)) return null;
-  const draft=/【画面与动作】|integrated_multimodal_description/.test(prompt);
-  const visual=prompt.split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0];
+  // Validation feedback can itself mention dialogue or shot labels. It is
+  // diagnostic context for the writer, not an instruction to change formats.
+  const source=prompt.replace(/\n上一稿被退回的原因：[^\n]*。这次必须改正。$/,'');
+  const brief=source+'\n'+requirements;
+  if (!images?.length || seconds>8 || !createH3Format().liveCameraLocked({intent:brief}) ||
+      /分镜|转场|切镜|切到|镜头\s*2|\[Shot 2\]|<d>|台词|对白|旁白|配音|说(?:道|出|着)?\s*[：:“「"]|\b(?:cuts? to|montage|dialogue|says?|speaks?|voice[- ]?over)\b/i.test(brief)) return null;
+  const draft=/【画面与动作】|integrated_multimodal_description/.test(source);
+  const visual=source.split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0];
   const spans=Array.from(visual.matchAll(/(\d+(?:\.\d+)?)\s*–\s*(\d+(?:\.\d+)?)\s*(?:秒|s)\s*[:：]/g));
   if (draft && !spans.length) return null;
   const retime=restageRequested(requirements) || /重新编|换动作|重新设计|加速|减速|改节奏|重新分配|retime|restage/i.test(requirements) || requestedBeats(requirements)!=null;
@@ -246,10 +269,36 @@ function performanceTiming(intent) {
   return {seconds,ends:keep?ends:null};
 }
 
+function validateLine(part,required) {
+  if (!plain(part) || Object.keys(part).some(k=>!['en','zh'].includes(k)) ||
+      ![part.en,part.zh].every(v=>typeof v==='string' && !/[\r\n]|\[Shot\s*\d+\]/i.test(v)) ||
+      !!part.en.trim()!==!!part.zh.trim() || (required && !part.en.trim())) invalid();
+}
+
 function composePerformance(pair,{seconds,ends}) {
   const rows=pair.phrases;
   if (!Array.isArray(rows) || !rows.length || rows.length>8 || (ends && ends.length!==rows.length)) invalidBecause('动作分段数量无效，局部修改请保持原来的分段。');
   const field='integrated_multimodal_description';
+  // Pair each line at the point of writing. A separate translation pass can
+  // repeat the English opening or drift from the action the user approves.
+  if (Object.hasOwn(pair,'performance')) {
+    const keys=['style','silhouette','performance','overall_soundscape','non_diegetic_music'];
+    if (Object.keys(pair).length!==keys.length+1) invalid();
+    for (const key of keys) validateLine(pair[key],key!=='silhouette');
+    for (const lang of ['en','zh']) {
+      const en=lang==='en';
+      const style=pair.style[lang].trim().replace(/[，,。.]+$/,'');
+      const action=pair.performance[lang].trim();
+      const intro=en?', from <Picture 1>, ':'，从 <Picture 1> 的姿态开始，';
+      if (!style || /<Picture/i.test(style+action+pair.silhouette[lang])) invalid();
+      pair[en?'modelPrompt':'displayPrompt']={
+        [field]:'[Shot 1] '+style+intro+[en?action.replace(/^The /,'the '):action,pair.silhouette[lang].trim()].filter(Boolean).join(en?' ':''),
+        overall_soundscape:pair.overall_soundscape[lang].trim(),
+        non_diegetic_music:pair.non_diegetic_music[lang].trim()
+      };
+    }
+    for (const key of keys) delete pair[key];
+  }
   for (const key of ['modelPrompt','displayPrompt']) {
     if (!plain(pair[key]) || typeof pair[key][field]!=='string') invalid();
   }
@@ -258,12 +307,7 @@ function composePerformance(pair,{seconds,ends}) {
   for (const [i,row] of rows.entries()) {
     const parts=['movement','accent','acting','response'];
     if (!plain(row) || Object.keys(row).some(k=>k!=='endSeconds' && !parts.includes(k)) || !Number.isFinite(row.endSeconds)) invalid();
-    for (const key of parts) {
-      const part=row[key];
-      if (!plain(part) || Object.keys(part).some(k=>!['en','zh'].includes(k)) ||
-          ![part.en,part.zh].every(v=>typeof v==='string' && !/[\r\n]|\[Shot\s*\d+\]/i.test(v)) ||
-          !!part.en.trim()!==!!part.zh.trim() || (key==='movement' && !part.en.trim())) invalid();
-    }
+    for (const key of parts) validateLine(row[key],key==='movement');
     const end=ends?.[i] ?? row.endSeconds;
     if (end<=start || end>seconds || (i===rows.length-1 && end!==seconds)) invalidBecause('各动作的结束秒数必须递增，最后一段结束在所选时长。');
     const range=start+'–'+end;
@@ -331,12 +375,13 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
   if (fixedFace && notes.length) notes.push('Keep the facial expression fixed as requested. Omit any suggested face or eye changes.');
   if (timing) {
     if (/机械舞/.test(brief)) notes.push('Translate the dance name 机械舞 as robot dance (popping), keeping 机械舞 in Chinese. The dancer and their appearance remain unchanged.');
-    if (!revision || reviseAction) notes.push('For dance, the opening sentence itself must show the signature technique in motion, including the most readable change of shape. Imagine that the video model repeats ONLY that sentence for the whole clip. Would it look like the requested dance? An attitude or style label alone is insufficient. Describe a dancer in costume by their performing role. Choose technique-specific performing joints and concrete paths relative to the body. Distinguish a limb bending at a joint from the whole limb simply spreading out. Give the opposing side a different clear job at the same instant. A locked camera does not pin the performer. Unless limited by the request or pose, give the lower body its own alternating rhythm to drive the performance. For intentional stops, move the accent between different joints with visibly different shapes.');
-    notes.push('Keep visible anatomy and fitted items consistent with the first frame. Read facial markings as part of the face unless an accessory is clearly visible. Keep headwear seated. For stylized movement, use a recognizable performance name and technique. Ask what common action the model might confuse with the requested skill. Choose a silhouette and support pattern that rules out that reading. A nonhuman dancer uses its own anatomy to perform the skill. In a full-body dance carry a rhythmic foundation through every phrase and vary the silhouette above it. Reserve symmetry for deliberate accents.');
-    if (!revision || reviseAction) notes.push('Distinguish an idle with a groove from a dance. For subtle idles keep existing support contacts in the action sentence unless asked to move them. Convey weight through a small change of pressure in place. Let one small impulse travel through the body, with a lighter delayed echo. For music, show a strong and a softer accent with different recoveries. Keep the character engaged with a specific focus even between accents. If eyes are visible, favor a motivated change of focus and return over repeated squinting. Respect requested stillness, closed eyes and facial constraints.');
-    notes.push('Stage one continuous take. Return modelPrompt and displayPrompt with the usual three fields, plus one shared phrases array. Each integrated_multimodal_description contains ONLY [Shot 1], the style, subject reference and a short active premise. The server appends the timed actions. Each row has endSeconds and four en/zh pairs: movement, accent, acting and response. Write connected physical sentences. Describe a single event across the fields, at most one extra short sentence per secondary field. Keep secondary fields short; leave both strings empty if inapplicable. No time labels or shot markers inside a row. Finish at '+seconds+' seconds. Keep the reference endpoint in the last action when supplied.');
+    notes.push('Write six fields: style, silhouette, performance, phrases, overall_soundscape, non_diegetic_music. Each text is an en/zh pair. The server supplies [Shot 1] and <Picture 1> before the action. Supply no resource labels in the opening fields. Make the activity readable in silhouette. Keep the opening under 40 words. Show the change of attention in the timed acting field.');
+    notes.push('For a costumed figure, use the performing role plus visible costume instead of repeating a species name in the prompts. Preserve the exact outer head contour. A fitted item covering the head stays smooth, intact and snug through movement. Use the reference for anatomy. Give the viewer an unmistakable action in the opening sentence, including its change of shape.');
+    if (!revision || reviseAction) notes.push('Make the character act on something: show where attention goes just before the accent and how it changes after. Read the mood from this pose and setting. Keep fitted parts attached. Let only a visible loose part trail the strongest reversal. Keep facial limits and stillness as requested.');
+    if (!revision || reviseAction) notes.push('For idle keep existing support contacts in the opening sentence. Express groove above the support, with small overlapping impulses of different sizes, a catch and an easy release. Keep the base settled throughout unless steps are requested. Omit foot-to-foot weight shifts for a quiet idle. For actual dance, choose a specific recognizable technique in that genre. Show two contrasting shapes connected through the same pulse. Use the joints of a trained performer in this costume. On an accent give opposing limbs different tasks, with one crossing or bending relative to the body as appropriate. Show exactly which part starts, brakes, holds while another continues, and passes the impulse on. Preserve the requested scale.');
+    notes.push('Stage one continuous take. Use one shared phrases array for both languages. The server appends the timed actions. Each row has endSeconds and four en/zh pairs: movement, accent, acting and response. Write connected physical sentences. Describe a single event across the fields, at most one extra short sentence per secondary field. Keep secondary fields short; leave both strings empty if inapplicable. No time labels or shot markers inside a row. Finish at '+seconds+' seconds. Keep the reference endpoint in the last action when supplied.');
     if (timing.ends) notes.push('This is a local revision. Keep exactly these phrase ends in order: '+timing.ends.join(', ')+'. Copy unchanged Chinese actions verbatim. Keep each separate acting sentence in its original row, including all unchanged eye cues. For a change only to eyes or expression, put the complete replacement facial sentence in acting and leave the other acting sentences identical. Change only the named part of the targeted phrase and translate faithfully. Keep the other contacts, audio and framing.');
-    else notes.push('Choose the fewest phrases that make the action read, normally '+(seconds<=2?'1–2':'2–4')+', at most 8. A still or uniform action may use one. Budget time for the most telling change, including its recovery. Aim for 25–40 English words of action per phrase, less for a small gesture. One main readable change at a time. Show the path into a distinct silhouette, what stays planted or still, and what initiates the next change. Connect the phrases through the same support and momentum. When rhythm matters, contrast the durations of travel, arrival and release. For deliberate stops let only loose details coast past the stop. Respect the actual anatomy, using visible extremities, never human replacements. Develop one emotional arc. Choose the accent that reveals the character and let a reaction anticipate it. Keep a simple task simple. For dance, think like a performer: maintain a believable pulse through shifts of support even when the upper body isolates. Develop a recognizable motif with a change of direction, level or speed. Show the contrast within the style, rather than a succession of unrelated poses. Use the idiomatic English dance style name and specific technique a dancer would recognize. Make the contrast visible: if precision stops define the style, sustain a clean isolation, strike a clear angle, hold it briefly against the continuing pulse, then let a new part take the impulse. Follow the requested genre and visible anatomy. For a return to the same frame, let the final variation deliver the opening pose on its last accent. Do not spend an entire phrase just getting back to neutral.');
+    else notes.push('Place the most expressive accent first on your timeline, then budget its anticipation and release. Group the movement into the fewest connected phrases, typically '+(seconds<=2?'1–2':'2–4')+', at most 8. Contrast their lengths when appropriate. Aim for 15–35 English words per phrase. Spend the final accent arriving at the requested end pose. Keep the rhythm moving through the join for loops.');
   } else if (notes.length && mode!=='multi_reference') notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');
   return notes.length?'\n\n'+notes.join(' '):'';
 }

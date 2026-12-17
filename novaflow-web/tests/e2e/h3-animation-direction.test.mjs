@@ -214,6 +214,33 @@ function danceReply(){
   }
 }
 const readDance=({intent,intentHash},reply)=>inspectXiaotaoV3VideoReply({intent,intentHash,reply:JSON.stringify(reply)})
+test('paired acting lines become one bilingual shot with the original contacts, outfit, audio and timing',()=>{
+  const take=animation()
+  const line=(en,zh)=>({en,zh})
+  const takeFormat=xiaotaoVideoResponseFormat(take.intent.h3Mode,take.compiled.timedPerformance).schema
+  const pair={
+    style:line('3D CG','三维动画'),
+    silhouette:line('The fitted cap follows the turn.','贴合的帽子随身体一起转动。'),
+    performance:line('The dancer snaps into a robot dance and releases.','舞者突然进入机械舞动作再放松。'),
+    phrases:danceReply().phrases,
+    overall_soundscape:line('Light fabric rustles.','衣料轻响。'),
+    non_diegetic_music:line('A syncopated bass line.','切分节奏的贝斯。')
+  }
+  assert.deepEqual(takeFormat.required,Object.keys(pair))
+  const draft=readDance(take,pair)
+  assert.match(draft.modelPrompt,/\[Shot 1\] 3D CG, from Picture 1, the dancer snaps.*fitted cap.*0–1.5s:/)
+  assert.match(draft.displayPrompt,/从 @首帧 的姿态开始，舞者.*帽子.*1.5–4秒：/)
+  assert.ok(draft.displayPrompt.includes('衣料轻响。')&&draft.modelPrompt.includes('A syncopated bass line.'))
+  assert.equal(draft.actingCues[0].en,'The eyes narrow.')
+  assert.throws(()=>readDance(take,{...pair,style:line('3D CG','')}))
+  assert.throws(()=>readDance(take,{...pair,performance:line('Cut to [Shot 2]','切换镜头')}))
+  assert.throws(()=>readDance(take,{...pair,modelPrompt:danceReply().modelPrompt}))
+  assert.throws(()=>readDance(take,{...pair,style:line('<Picture 2>','三维动画')}))
+  assert.ok(!animation('角色说“你好”').compiled.timedPerformance)
+  assert.ok(!animation('女孩缓慢转身，镜头拉近').compiled.timedPerformance)
+  assert.ok(animation('听音乐待机\n上一稿被退回的原因：保留原台词和媒体标签。这次必须改正。').compiled.timedPerformance)
+})
+
 test('short image performances share one validated clock without pinning a dancer to the frame',()=>{
   const take=animation()
   assert.ok(take.compiled.timedPerformance)
