@@ -1,14 +1,56 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {canonicalizeXiaotaoV3VideoIntent,holdFraming} from '../../packages/shared/src/xiaotao-video-framework-v3.mjs'
+import {canonicalizeXiaotaoV3VideoIntent,inspectXiaotaoV3VideoReply,holdFraming} from '../../packages/shared/src/xiaotao-video-framework-v3.mjs'
 import '../../renderer/h3-prompt-format.js'
 import '../../renderer/ai-sequence-minimax-h3-prompt.workflow.js'
 
 const workflow=globalThis.NovaFlowAiSequenceMiniMaxH3PromptWorkflow
+test('first takes choose a playable character gesture within the available time and physical limits',()=>{
+  const short=plan('做个2秒待机，让角色有点听音乐的感觉','',2)
+  assert.match(short.systemText,/limits travel and amplitude/)
+  assert.doesNotMatch(short.systemText,/idle.*is not a performance/)
+  assert.match(short.userText,/silently compare two ways/)
+  assert.match(short.userText,/single clear change of pose/)
+  assert.match(short.userText,/concrete destination/)
+  assert.match(plan('沉稳的老拳手克制地庆祝胜利').userText,/Connect the poses/)
+  assert.doesNotMatch(plan('害羞的学生坐在椅子上双手端着热茶，听音乐待机').userText,/sternum/)
+  for(const prompt of ['只眨眼待机','听歌待机，只点头','火焰粒子特效','【画面与动作】角色庆祝']){
+    assert.doesNotMatch(plan(prompt).userText,/silently compare two ways/)
+  }
+})
 function plan(prompt,requirements='',durationSeconds=4) {
   const request={mode:'video-rewrite',requestId:'animation-616',h3Mode:'text_video',durationSeconds,prompt,requirements,references:[]}
   return canonicalizeXiaotaoV3VideoIntent(request).compiled
 }
+test('review the actual visual track once, ignoring accents described only in music',()=>{
+  function inspect(prompt,motion,requirements=''){
+    const raw={mode:'video-rewrite',requestId:'take-review',h3Mode:'text_video',durationSeconds:2,prompt,requirements,references:[]}
+    const {intent,intentHash}=canonicalizeXiaotaoV3VideoIntent(raw)
+    const fields=(action,sound,music)=>({integrated_multimodal_description:action,overall_soundscape:sound,non_diegetic_music:music})
+    const reply=JSON.stringify({
+      modelPrompt:fields('[Shot 1] 3D CG, a student sways the torso left and right. '+motion+' The camera holds a static shot.','Soft rustling.','Quick accents and sharp off-beat pauses.'),
+      displayPrompt:fields('[Shot 1] 3D CG，学生躯干左右摆动，镜头固定。','轻柔摩擦声。','鼓点轻快，弱拍短暂停顿。')
+    })
+    return inspectXiaotaoV3VideoReply({intent,intentHash,reply})
+  }
+  const brief='学生听音乐待机，有点律动'
+  assert.throws(()=>inspect(brief,''),/快慢对比/)
+  assert.throws(()=>inspect('学生庆祝，眼神有变化','The shoulders snap back.'),/指定的表情/)
+  assert.throws(()=>inspect('克制地庆祝','The shoulders rise in a controlled nod.'),/发力部位/)
+  assert.ok(inspect('克制地庆祝','The head nods once as the shoulders relax.'))
+  assert.ok(inspect(brief,'The eyes narrow as one shoulder rises.'))
+  assert.ok(inspect(brief,'The shoulders catch the beat, then release.'))
+  const sway='The arms hang at the sides. The head tilts, eyes briefly narrowing.'
+  assert.throws(()=>inspect(brief,sway),/起点和落点/)
+  assert.throws(()=>inspect(brief,'Against a green screen, '+sway),/起点和落点/)
+  assert.ok(inspect('角色听歌时点头','The head nods.'))
+  assert.ok(inspect(brief,'The hand sweeps across the chest as the eyes narrow.'))
+  assert.ok(inspect(brief,'Seated, holding a mug in both hands. '+sway))
+  assert.ok(inspect(brief+'，只是轻轻摇摆',sway))
+  assert.ok(inspect(brief+'，只要轻微摇摆',''))
+  assert.ok(inspect(brief+'\n上一稿被退回的原因：需要对比。',''))
+  assert.ok(inspect('【画面与动作】学生听音乐待机，有点律动','','只改配乐'))
+})
 test('short briefs receive character acting and an explicit pulse without forcing an action on idle clips',()=>{
   const dance=plan('白鸡街舞，八拍，循环')
   assert.match(dance.userText,/8 counts into 4 seconds.*0.5 seconds/)
