@@ -48,7 +48,7 @@ for (const mode of ['t2v','i2v','fl2v','r2v']) {
    }
  }
 }
-api.saveProfileSettings('beta5_int8',{resolutionMode:'custom',width:1000,height:550});
+api.saveProfileSettings(api.getSelectedProfile(),{resolutionMode:'custom',width:1000,height:550});
 const restored=load().getProfileSettings();
 assert.equal(restored.resolutionMode,'custom');
 assert.equal(restored.width,1000); assert.equal(restored.height,550);

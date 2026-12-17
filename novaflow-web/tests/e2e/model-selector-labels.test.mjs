@@ -1,5 +1,5 @@
 // Image generation offers Qwen locally and four RunningHub lines in the cloud (GPT Image 2.5 first).
-// The video panel's local option is MiniMaxH3(本地).
+// Local H3 profiles share a picker and keep distinct labels.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -59,17 +59,17 @@ test('image generation selectors are Qwen（本地）, GPT Image 2.5 and the thr
   assert.equal(models.cloudImageModelFor({ provider: 'local', cloudImageModel: 'nano-banana-2.1' }), '');
 });
 
-test('the video panel local option is MiniMaxH3(本地)', () => {
+test('the video panel distinguishes both local H3 profiles', () => {
   const resource = load('ai-sequence-minimax-h3.resource.js');
   assert.equal(resource.MODEL.label, 'MiniMaxH3(本地)');
   const workflow = load('ai-sequence-minimax-h3.workflow.js');
-  assert.equal(workflow.PROFILES[0].label, 'MiniMaxH3(本地)');
-  assert.equal(workflow.PROFILES[0].id, 'beta5_int8');
+  assert.deepEqual(Array.from(workflow.PROFILES, p => p.label), ['H3 · 原版', 'H3 · 10Eros']);
+  assert.equal(workflow.PROFILES[0].id, 'h3_original');
   const brand = readFileSync(new URL('novaflow-brand-runtime.js', renderer), 'utf8');
-  assert.match(brand, /option\.textContent = "MiniMaxH3\(本地\)"/);
+  assert.match(brand, /option\.value === "minimax_h3_local" && option\.textContent/);
   const bundle = readFileSync(new URL('assets/index-BbIa-2NM.js', renderer), 'utf8');
   assert.match(bundle, /label:`MiniMaxH3\(本地\)`/);
-  assert.match(bundle, /value:`beta5_int8`,children:`MiniMaxH3\(本地\)`/);
+  assert.match(bundle, /NovaFlowAiSequenceMiniMaxH3Workflow\?\.PROFILES.*value:e\.id,children:e\.label/);
 });
 
 test('retired selector names are not the image or video option labels', () => {

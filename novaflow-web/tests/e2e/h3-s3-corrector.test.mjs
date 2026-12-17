@@ -26,7 +26,7 @@ test('retired options have no effect on the model chain or queue dependencies',a
   }})
   for(const acceleration of ['off','sage']){
     const graph=api.buildWorkflow({...raw,acceleration})
-    assert.deepEqual(graph,api.buildWorkflow({...base,acceleration}))
+    assert.deepEqual(graph,api.buildWorkflow({...base,profile:'beta5_int8',acceleration}))
     assert.equal(graph[find(graph,'BasicGuider').inputs.model[0]].class_type,acceleration==='off'?'UNETLoader':'NovaFlowH3SageAttention')
     assert.equal(await client.queuePrompt(graph),'ok')
   }

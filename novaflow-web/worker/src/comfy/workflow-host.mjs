@@ -103,26 +103,47 @@ export async function createWorkflowHost({ rendererDir, logger, comfy, objectInf
     builders: builderCount
   });
 
-  // Keep explicit choices, user LoRAs and Ref2VA on their requested model.
-  // The original checkpoint and its separate Turbo adapter are optional.
+  const lookupH3Node = async name => {
+    const path = '/object_info/' + name;
+    const info = comfy ? await comfy.requestJson('', path) : sandbox.electronAPI.__objectInfoSync();
+    return info?.[name]?.input?.required;
+  };
+  const listsH3File = (input, file) => Array.isArray(input?.[0]) && input[0].includes(file);
+
+  async function checkOriginalH3(graph) {
+    // The original weights are optional on existing nodes. Do not silently
+    // run a different checkpoint when the picker explicitly requests them.
+    const nodes = Object.values(graph);
+    const [id, unet] = Object.entries(graph).find(([, n]) => n.class_type === 'UNETLoader');
+    const name = unet.inputs.unet_name;
+    const turbo = nodes.find(n => n.class_type === 'MiniMaxH3TurboLoRA' ||
+      (n.class_type === 'LoraLoaderModelOnly' && n.inputs.model[0] === id));
+    if (!turbo) throw new Error('H3 原版缺少加速节点');
+    const [loader, adapter] = await Promise.all(['UNETLoader',turbo.class_type].map(lookupH3Node));
+    const missing = [];
+    if (!listsH3File(loader?.unet_name, name)) missing.push(name);
+    if (!adapter?.lora_name) missing.push(turbo.class_type);
+    else if (!listsH3File(adapter.lora_name, turbo.inputs.lora_name)) missing.push(turbo.inputs.lora_name);
+    if (missing.length) throw new Error('当前算力节点缺少 H3 原版依赖 ' + missing.join('、') + '，请补齐并重启算力节点，或选择 10Eros。');
+  }
+
+  // Automatic fallback is reserved for older clients without a model picker.
   async function selectH3Options(options) {
     const bag = { ...options?.params, ...options };
-    if (bag.h3Variant != null || bag.loras?.length || !['t2v','i2v','fl2v'].includes(bag.mode) ||
+    if (bag.profile != null || bag.h3Variant != null) return options;
+    // Old clients did not send a selection. Preserve their fallback on machines
+    // without the full model and keep old multi-reference jobs on 10Eros.
+    options = { ...options, profile:'beta5_int8' };
+    if (bag.loras?.length || !['t2v','i2v','fl2v'].includes(bag.mode) ||
         (bag.acceleration && bag.acceleration !== 'sage') ||
         (bag.steps != null && (Number(bag.steps) < 4 || Number(bag.steps) > 8))) return options;
-    const lookup = async name => {
-      const path = '/object_info/' + name;
-      const info = comfy ? await comfy.requestJson('', path) : sandbox.electronAPI.__objectInfoSync();
-      return info?.[name]?.input?.required;
-    };
-    const lists = (input, file) => Array.isArray(input?.[0]) && input[0].includes(file);
     try {
-      const turbo = await lookup('MiniMaxH3TurboLoRA');
-      if (!turbo?.low_vram || !lists(turbo.lora_name, 'minimax_h3_turbo_4step.safetensors')) return options;
-      const [loader, shift, sage] = await Promise.all(['UNETLoader','MiniMaxH3SigmaShift','NovaFlowH3SageAttention'].map(lookup));
-      if (!lists(loader?.unet_name, 'minimax_h3_fl2va_int8_convrot.safetensors') ||
+      const turbo = await lookupH3Node('MiniMaxH3TurboLoRA');
+      if (!turbo?.low_vram || !listsH3File(turbo.lora_name, 'minimax_h3_turbo_4step.safetensors')) return options;
+      const [loader, shift, sage] = await Promise.all(['UNETLoader','MiniMaxH3SigmaShift','NovaFlowH3SageAttention'].map(lookupH3Node));
+      if (!listsH3File(loader?.unet_name, 'minimax_h3_fl2va_int8_convrot.safetensors') ||
           !shift?.shift_video || !shift?.shift_audio || !sage?.model) return options;
-      return { ...options, h3Variant:'original' };
+      return { ...options, profile:'h3_original' };
     } catch {
       return options;
     }
@@ -285,7 +306,10 @@ export async function createWorkflowHost({ rendererDir, logger, comfy, objectInf
         throw new Error(module + '.' + method + ' refused these options: ' +
           String(error && error.message ? error.message : error));
       }
-      return asPrompt(result, module + '.' + method);
+      const graph = asPrompt(result, module + '.' + method);
+      if (comfy && module === 'NovaFlowAiSequenceMiniMaxH3Workflow' && method === 'buildWorkflow' &&
+          (options?.profile ?? options?.params?.profile) === 'h3_original') await checkOriginalH3(graph);
+      return graph;
     },
 
     callHelper({ module, method, args = [] }) {

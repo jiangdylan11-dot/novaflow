@@ -21,7 +21,7 @@ const host=await createWorkflowHost({rendererDir:process.env.NOVAFLOW_H3_PACKAGE
 const temp=await mkdtemp(join(tmpdir(),'novaflow-h3-transport-'));
 try {
  let tasks=await createLocalTasks(temp);
- for(const profile of ['beta5_int8']) {
+ for(const profile of ['h3_original','beta5_int8']) {
   const options={profile,mode:'r2v',prompt:allPrompt,steps:profile==='beta6_int8'?8:4,width:256,height:256,durationSeconds:1,fps:24,seed:55,resourceBindings:bindings,
    referenceImages:bindings.filter(x=>x.kind==='image').map(x=>x.uploadedName),referenceVideos:bindings.filter(x=>x.kind==='video').map(x=>x.uploadedName),referenceAudios:bindings.filter(x=>x.kind==='audio').map(x=>x.uploadedName)};
   const references=bindings.map(x=>({name:x.uploadedName,kind:x.kind,bytes:100}));
@@ -34,7 +34,7 @@ try {
   const condition=Object.values(graph).find(x=>x.class_type==='MiniMaxH3ReferenceToVideo');
   assert.equal(condition._meta.h3_bindings.length,15);
   assert.equal(JSON.stringify(condition._meta.h3_bindings.map(x=>x.sourceId)),JSON.stringify(bindings.map(x=>x.sourceId)));
-  assert.match(Object.values(graph).find(x=>x.class_type==='UNETLoader').inputs.unet_name,/10Eros_Max_8stepTurbo_v1\.0_ref2va_orthfix_int8\.safetensors$/);
+  assert.match(Object.values(graph).find(x=>x.class_type==='UNETLoader').inputs.unet_name,profile==='h3_original'?/^minimax_h3_ref2va_int8_convrot\.safetensors$/:/10Eros_Max_8stepTurbo_v1\.0_ref2va_orthfix_int8\.safetensors$/);
   assert.equal(workflowModelId(task.workflow.module,options),profile==='beta6_int8'?'minimax-h3-beta6':'minimax-h3');
   for(const mode of ['t2v','i2v','fl2v','r2v'])assert.doesNotThrow(()=>ctx.NovaFlowAiSequenceMiniMaxH3Workflow.getWorkflowJson({profile,mode}));
   console.log('PASS',profile,'15-file queue serialize/remap/private-worker graph, profile dispatch and all mode templates');

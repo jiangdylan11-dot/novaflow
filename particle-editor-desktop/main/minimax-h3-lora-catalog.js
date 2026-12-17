@@ -26,10 +26,14 @@ const DTYPE_BYTES = Object.freeze({
   I32: 4, U32: 4, F32: 4,
   I64: 8, U64: 8, F64: 8,
 });
-// LoRAs are checked against the H3 model the animation panel loads in every mode (the renderer's
-// ai-sequence-minimax-h3.workflow.js MODELS and worker/workflows/h3_i2v.json use this file), under
-// the models root. Keep the two in step if the panel moves to another H3 build.
-const H3_BASE_MODEL = Object.freeze(["diffusion_models", "Minimax_H3", "10Eros_Max_h3_TURBO-hybrid_beta5_int8.safetensors"]);
+// FL2VA and Ref2VA have different targets. Inspect the selected family's
+// checkpoint, including for catalog reports from a node with only 10Eros.
+function h3BaseModels(mode, profile) {
+  const ref = mode === "r2v";
+  const full = ["diffusion_models", ref ? "minimax_h3_ref2va_int8_convrot.safetensors" : "minimax_h3_fl2va_int8_convrot.safetensors"];
+  const eros = ["diffusion_models", "Minimax_H3", ref ? "10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors" : "10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors"];
+  return profile === "h3_original" ? [full] : profile === "beta5_int8" ? [eros] : [full, eros];
+}
 // ComfyUI's LoRAAdapter pair spellings (down, up).
 const PAIR_SUFFIXES = Object.freeze([
   [".lora_down.weight", ".lora_up.weight"],
@@ -280,7 +284,7 @@ function classifyKind(metadata, name, supportedSteps) {
 function isManagedTurbo(metadata, name) {
   const managed = String(metadata.novaflow_managed || metadata.ss_h3_lora_managed || "").trim().toLowerCase();
   if (["1", "true", "yes", "managed"].includes(managed)) return true;
-  return /(?:^|[\\/])minimax_h3_fl2v_lightx2v_turbo_4step_v0\.1_comfy\.safetensors$/i.test(String(name || ""));
+  return /(?:^|[\\/])minimax_h3_(?:fl2v_lightx2v_turbo_4step_v0\.1_comfy|turbo_4step|ref2v_turbo_4step_v0\.1_comfyui_bf16)\.safetensors$/i.test(String(name || ""));
 }
 
 function supportsMode(modelFamily, mode) {
@@ -307,7 +311,6 @@ function createMiniMaxH3LoraCatalog(options = {}) {
   const readConfig = options.readConfig;
   const listRuntimeLoraNames = options.listRuntimeLoraNames;
   const expectedModelsPath = options.expectedModelsPath;
-  const baseModelParts = Array.isArray(options.baseModel) ? options.baseModel : H3_BASE_MODEL;
   let baseCache = null;
   if (typeof readConfig !== "function") throw new TypeError("readConfig must be a function");
   if (typeof listRuntimeLoraNames !== "function") throw new TypeError("listRuntimeLoraNames must be a function");
@@ -315,7 +318,7 @@ function createMiniMaxH3LoraCatalog(options = {}) {
     throw new TypeError("expectedModelsPath must be a function");
   }
 
-  async function resolveContext() {
+  async function resolveContext(mode, profile) {
     let config;
     try {
       config = await Promise.resolve(readConfig());
@@ -353,7 +356,10 @@ function createMiniMaxH3LoraCatalog(options = {}) {
     // Without the model the panel loads there is nothing to check against: an empty list.
     let targets;
     try {
-      const baseReal = realpath(fsApi, pathApi.join(modelsRootReal, ...baseModelParts));
+      const candidates = Array.isArray(options.baseModel) ? [options.baseModel] : h3BaseModels(mode, profile);
+      const basePath = candidates.map(parts => pathApi.join(modelsRootReal, ...parts)).find(file => fsApi.existsSync(file));
+      if (!basePath) return null;
+      const baseReal = realpath(fsApi, basePath);
       if (!isSameOrInside(pathApi, baseReal, modelsRootReal)) return null;
       const baseStat = fsApi.statSync(baseReal);
       if (!baseStat.isFile()) return null;
@@ -471,7 +477,7 @@ function createMiniMaxH3LoraCatalog(options = {}) {
     const mode = normalizeMode(input.mode);
     const steps = normalizeSteps(input.steps);
     if (!mode || !steps) return Object.freeze([]);
-    const context = await resolveContext();
+    const context = await resolveContext(mode, input.profile);
     if (!context) return Object.freeze([]);
     const items = scanFiles(context)
       .map((file) => inspectFile(file, mode, steps, context.targets))
@@ -495,7 +501,7 @@ function createMiniMaxH3LoraCatalog(options = {}) {
       return Object.freeze({ ok: false, error: "invalid_strength" });
     }
 
-    const items = await catalog({ mode, steps });
+    const items = await catalog({ mode, steps, profile: input.profile });
     const item = items.find((entry) => runtimeNameKey(entry.name) === key);
     if (!item) return Object.freeze({ ok: false, error: "lora_not_available" });
     if (item.fingerprint !== fingerprint) return Object.freeze({ ok: false, error: "fingerprint_mismatch" });

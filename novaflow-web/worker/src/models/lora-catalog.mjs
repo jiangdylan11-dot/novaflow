@@ -60,7 +60,7 @@ export function createWorkerLoraCatalog({ modelsRoot, image, video }) {
     }
     for (const item of parameters.loras || []) {
       if (item.enabled === false) continue;
-      const result = await h3.validate({ ...item, strength: item.strength ?? item.weight, mode: parameters.mode || 'i2v', steps: parameters.steps || 4 });
+      const result = await h3.validate({ ...item, profile: parameters.profile, strength: item.strength ?? item.weight, mode: parameters.mode || 'i2v', steps: parameters.steps || 4 });
       if (!result.ok) throw new Error('H3 LoRA 已变化或不兼容：' + result.error);
     }
   }

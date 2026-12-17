@@ -31,12 +31,24 @@ test('original H3 keeps the 24 fps timeline and applies the shift to sampling an
   const build = options => ready.buildGraph({module:moduleName,method:'buildWorkflow',options})
   const auto = {...base,h3Variant:undefined}
   const graph = await build(auto)
+  assert.match(find(await build({...auto,profile:'beta5_int8'}),'UNETLoader').inputs.unet_name,/10Eros/)
+  assert.match(find(await build({...auto,profile:'h3_original',steps:12}),'UNETLoader').inputs.unet_name,/minimax_h3_fl2va/)
   assert.ok(find(graph,'MiniMaxH3TurboLoRA'))
   assert.equal(find(graph,'BasicScheduler').inputs.steps,6)
   assert.equal(find(await build({...auto,steps:8}),'BasicScheduler').inputs.steps,8)
   assert.match(find(await build({...auto,h3Variant:'eros'}),'UNETLoader').inputs.unet_name,/10Eros/)
   assert.match(find(await build({...auto,mode:'r2v',images:[],referenceImages:['ref.png']}),'UNETLoader').inputs.unet_name,/ref2va/)
+  const online = await createWorkflowHost({rendererDir,comfy:{requestJson:async()=>catalogue}})
+  const submit = options => online.buildGraph({module:moduleName,method:'buildWorkflow',options})
+  const ref = {...auto,profile:'h3_original',mode:'r2v',images:[],referenceImages:['ref.png']}
+  await assert.rejects(submit(ref),/minimax_h3_ref2va.*LoraLoaderModelOnly/)
+  catalogue.UNETLoader.input.required.unet_name[0].push('minimax_h3_ref2va_int8_convrot.safetensors')
+  catalogue.LoraLoaderModelOnly={input:{required:{lora_name:[['minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors']]}}}
+  assert.equal(find(await submit(ref),'BasicScheduler').inputs.steps,4)
+  assert.equal(find(await submit({...auto,profile:'h3_original'}),'BasicScheduler').inputs.steps,6)
   delete catalogue.MiniMaxH3TurboLoRA
+  await assert.rejects(submit({...auto,profile:'h3_original'}),/MiniMaxH3TurboLoRA/)
+  assert.match(find(await submit({...auto,profile:'beta5_int8'}),'UNETLoader').inputs.unet_name,/10Eros/)
   assert.match(find(await build(auto),'UNETLoader').inputs.unet_name,/10Eros/)
   for (const acceleration of ['off','sage']) {
     const options = {...base, acceleration}
@@ -81,10 +93,73 @@ test('original profile validates the acceleration chain and keeps 10Eros separat
     find(copy,type).inputs[key] = value
     assert.throws(()=>api.validateWorkflow(copy,options))
   }
-  assert.throws(()=>api.buildWorkflow({...base,mode:'r2v',images:[],referenceImages:['r.png']}),/FL2VA/)
+  assert.equal(find(api.buildWorkflow({...base,mode:'r2v',images:[],referenceImages:['r.png']}),'MiniMaxH3TurboLoRA'),undefined)
   assert.throws(()=>api.buildWorkflow({...options,acceleration:'sol'}),/acceleration/)
   const legacy = api.buildWorkflow({...base,h3Variant:'eros'})
   assert.match(find(legacy,'UNETLoader').inputs.unet_name,/10Eros/)
   assert.equal(find(legacy,'MiniMaxH3TurboLoRA'),undefined)
   assert.equal(find(legacy,'BasicScheduler').inputs.steps,8)
+})
+
+test('reference Turbo is the first adapter, cannot be bypassed or stacked twice', () => {
+  const descriptor = {name:'minimax_h3/motion.safetensors',modelFamily:'ref2va',kind:'standard',
+    fingerprint:'v1:1:1:'+'a'.repeat(64),strength:0.65}
+  const options = {mode:'multi_reference', profile:'h3_original', referenceImages:['a.png'],prompt:'Dance.',loras:[descriptor]}
+  for (const acceleration of ['off','sage']) {
+    const request = {...options, acceleration}
+    const graph = api.buildWorkflow(request)
+    const scheduler = find(graph,'BasicScheduler')
+    assert.equal(scheduler.inputs.steps,4)
+    assert.equal(scheduler.inputs.scheduler,'simple')
+    assert.equal(find(graph,'KSamplerSelect').inputs.sampler_name,'res_multistep')
+    assert.equal(find(graph,'MiniMaxH3SigmaShift'),undefined)
+    const parent = node => graph[node.inputs.model[0]]
+    const user = parent(find(graph,'NovaFlowH3SageAttention') || find(graph,'BasicGuider'))
+    const turbo = parent(user)
+    assert.equal(user.inputs.lora_name,descriptor.name)
+    assert.equal(turbo.inputs.lora_name,'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors')
+    assert.equal(turbo.inputs.strength_model,1)
+    assert.equal(parent(turbo).inputs.unet_name,'minimax_h3_ref2va_int8_convrot.safetensors')
+    assert.throws(()=>api.buildWorkflow({...request,loras:[{...descriptor,name:turbo.inputs.lora_name}]}),/internal Turbo/)
+    assert.throws(()=>api.validateWorkflow(graph,{...request,loras:[]}),/LoRA/)
+    turbo.inputs.strength_model = 0
+    assert.throws(()=>api.validateWorkflow(graph,request),/strength/)
+  }
+})
+
+test('web picker migrates the single-option panel once and submits the selected mode and steps', () => {
+  const key = 'novaflow-h3-beta5-profiles-v1'
+  const storage = new Map([[key,JSON.stringify({selected:'beta5_int8',uiVersion:4,defaultsVersion:3,
+    settings:{beta5_int8:{steps:8,resolutionMode:'custom',width:1024,height:1024,durationSeconds:4}}})]])
+  const load = () => {
+    const page = {localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
+      NovaFlowWebRuntime:{serverOnly(module,method,args){
+        assert.equal(module,moduleName)
+        assert.equal(method,'buildWorkflow')
+        return args[0]
+      }}}
+    runInNewContext(readFileSync(new URL('../../web-dist/ai-sequence-minimax-h3.workflow.js',import.meta.url),'utf8'),page)
+    return page[moduleName]
+  }
+  let web=load()
+  assert.equal(web.getSelectedProfile(),'h3_original')
+  assert.equal(web.getProfileSettings().width,1024)
+  assert.equal(web.getProfileSettings().durationSeconds,4)
+  assert.equal(web.stepsFor(undefined,'first_last'),6)
+  assert.equal(web.stepsFor(undefined,'multi_reference'),4)
+  web.saveProfileSettings('h3_original',{steps:7,referenceSteps:5})
+  web.setSelectedProfile('beta5_int8')
+  web=load()
+  assert.equal(web.getSelectedProfile(),'beta5_int8')
+  assert.equal(web.stepsFor(undefined,'multi_reference'),8)
+  for (const profile of ['beta5_int8','h3_original']) {
+    web.setSelectedProfile(profile)
+    const options=web.buildWorkflow({mode:'r2v',referenceImages:['rooster.png'],prompt:'Dance.'})
+    assert.equal(options.profile,profile)
+    assert.equal(options.steps,profile==='h3_original'?5:8)
+    const graph=api.buildWorkflow(options)
+    assert.equal(find(graph,'BasicScheduler').inputs.steps,options.steps)
+    assert.equal(find(graph,'UNETLoader').inputs.unet_name.includes('10Eros'),profile==='beta5_int8')
+  }
+  assert.equal(load().stepsFor(undefined,'image_video'),7)
 })

@@ -1,16 +1,18 @@
 (function (root, factory) {
   const profiles = Object.freeze([
-    Object.freeze({ id: 'beta5_int8', label: 'MiniMaxH3(本地)', steps: 8, checkpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors', referenceCheckpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors' }),
+    Object.freeze({ id: 'h3_original', label: 'H3 · 原版', steps: 6, referenceSteps: 4, checkpoint: 'minimax_h3_fl2va_int8_convrot.safetensors', referenceCheckpoint: 'minimax_h3_ref2va_int8_convrot.safetensors' }),
+    Object.freeze({ id: 'beta5_int8', label: 'H3 · 10Eros', steps: 8, checkpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors', referenceCheckpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors' }),
   ])
-  const instances = new Map(profiles.map(profile => [profile.id, factory(profile)]))
+  const instances = new Map(profiles.map(profile => [profile.id, factory(profile, 'off', false)]))
   const storageKey = 'novaflow-h3-beta5-profiles-v1'
   const isRetiredProfile = id => ['beta6_int8', 'minimax-h3-beta6'].includes(String(id || ''))
   const retiredProfileError = () => Object.assign(new Error('beta6 已下线，请在模型方式中选择本地 beta5 后重新生成；未自动替换模型。'), { code: 'H3_PROFILE_RETIRED' })
-  let selected = 'beta5_int8'
+  let selected = 'h3_original'
   const settings = {}
   try {
     const saved = JSON.parse(root.localStorage.getItem(storageKey) || '{}')
-    if (profiles.some(p => p.id === saved.selected) || isRetiredProfile(saved.selected)) selected = saved.selected
+    // The previous single-option picker persisted 10Eros even without a user choice.
+    if (isRetiredProfile(saved.selected) || (saved.uiVersion >= 5 && profiles.some(p => p.id === saved.selected))) selected = saved.selected
     if (saved.settings && typeof saved.settings === 'object') {
       for (const profile of profiles) {
         if (saved.settings[profile.id]) settings[profile.id] = saved.settings[profile.id]
@@ -22,7 +24,7 @@
     }
     // Repair the previously shipped 20-step default once; keep other custom
     // values, and allow users to explicitly save 20 again after this revision.
-    if (saved.defaultsVersion !== 2) {
+    if (!(saved.defaultsVersion >= 2)) {
       for (const { id } of profiles) {
         if (Number(settings[id]?.steps) === 20) settings[id] = { ...settings[id], steps: 4 }
       }
@@ -34,6 +36,9 @@
         if (Number(settings[id]?.steps) === 4) settings[id] = { ...settings[id], steps: 8 }
       }
     }
+    if (!(saved.uiVersion >= 5) && settings.beta5_int8) {
+      settings.h3_original = { ...settings.beta5_int8, steps: 6, referenceSteps: 4 }
+    }
   } catch (_) {}
   const profileFor = id => {
     if (isRetiredProfile(id)) throw retiredProfileError()
@@ -44,7 +49,7 @@
     return profile
   }
   const persist = () => {
-    try { root.localStorage.setItem(storageKey, JSON.stringify({ selected, settings, defaultsVersion: 3, uiVersion: 4 })) } catch (_) {}
+    try { root.localStorage.setItem(storageKey, JSON.stringify({ selected, settings, defaultsVersion: 3, uiVersion: 5 })) } catch (_) {}
   }
   const getProfileSettings = (id = selected) => {
     // Restore retired selections for display only; generation still rejects them.
@@ -53,7 +58,11 @@
     const defaults = { aspectRatio: '9:16', megapixels: 0.4, durationSeconds: 5, fps: 24, steps: profile.steps, acceleration: 'sage' }
     const value = { ...defaults, ...settings[profile.id] }
     value.acceleration = defaults.acceleration
-    // The panel no longer stores model or correction choices.
+    if (profile.referenceSteps) {
+      const steps = Number(value.referenceSteps)
+      value.referenceSteps = Number.isInteger(steps) && steps >= 1 && steps <= 10000 ? steps : profile.referenceSteps
+      defaults.referenceSteps = profile.referenceSteps
+    } else delete value.referenceSteps
     delete value.s3Settings
     delete value.h3Variant
     try {
@@ -68,21 +77,25 @@
   const pick = options => {
     const bag = options && typeof options === 'object' ? { ...options.params, ...options } : {}
     const profile = profileFor(bag.profile)
-    const original = bag.h3Variant === 'original'
+    const reference = profile.id === 'h3_original' && bag.mode != null && instances.get(profile.id).normalizeMode(bag.mode) === 'r2v'
     const acceleration = bag.acceleration || 'sage'
     if (!['off', 'sage'].includes(acceleration)) throw new TypeError('Unknown H3 acceleration: ' + acceleration)
-    if (bag.h3Variant != null && !original && !['eros', 's3_raw'].includes(bag.h3Variant)) throw new Error('未知 H3 权重')
-    // Legacy s3_raw requests now use the same mode-specific 10Eros weights.
-    if (acceleration === 'off' && !original) return instances.get(profile.id)
-    const key = profile.id + ':' + acceleration + (original ? ':original' : '')
-    if (!instances.has(key)) instances.set(key, factory(profile, acceleration, original))
+    const key = profile.id + ':' + acceleration + (reference ? ':ref' : '')
+    if (!instances.has(key)) instances.set(key, factory(profile, acceleration, reference))
     return instances.get(key)
   }
-  const prepareOptions = (input, inspection = false) => {
+  const stepsFor = (id = selected, mode) => {
+    const value = getProfileSettings(id)
+    return value.referenceSteps && mode && instances.get(id).normalizeMode(mode) === 'r2v' ? value.referenceSteps : value.steps
+  }
+  const prepareOptions = (input, inspection = false, existing = null) => {
     const bag = typeof input === 'string' ? {mode:input} : {...input?.params, ...input}
-    const profile = profileFor(bag.profile || selected)
+    if (bag.h3Variant != null && !['original','eros','s3_raw'].includes(bag.h3Variant)) throw new Error('未知 H3 权重')
+    const legacy = bag.h3Variant == null ? null : bag.h3Variant === 'original' ? 'h3_original' : 'beta5_int8'
+    const profile = profileFor(bag.profile || legacy || selected)
     bag.profile = profile.id
-    if (bag.steps == null) bag.steps = bag.h3Variant === 'original' ? 6 : getProfileSettings(profile.id).steps
+    if (existing && !bag.mode) bag.mode = instances.get(profile.id).inferMode(existing.prompt || existing)
+    if (!existing && bag.steps == null) bag.steps = stepsFor(profile.id, bag.mode)
     if (!profile.referenceOnly) return bag
     const aliases = {text_video:'t2v',image_video:'i2v',first_last:'fl2v',multi_reference:'r2v'}
     const mode = aliases[bag.mode] || bag.mode || 't2v'
@@ -106,12 +119,13 @@
     return bag
   }
   const api = Object.freeze({
-    ...instances.get('beta5_int8'),
+    ...instances.get('h3_original'),
     PROFILES: profiles,
     getSelectedProfile: () => selected,
     assertProfileActive: (id = selected) => profileFor(id).id,
     setSelectedProfile: id => { selected = profileFor(id).id; persist(); return selected },
     getProfileSettings,
+    stepsFor,
     saveProfileSettings: (id, value) => {
       if (isRetiredProfile(id)) return getProfileSettings(id)
       const key = profileFor(id).id
@@ -125,15 +139,27 @@
       const core = instances.get(profileFor(id).id)
       try { core.normalizeSteps(4, mode); return true } catch (_) { return false }
     },
-    getWorkflowJson: options => pick(prepareOptions(options,true)).getWorkflowJson(prepareOptions(options,true)),
-    buildWorkflow: options => pick(prepareOptions(options)).buildWorkflow(prepareOptions(options)),
-    patchWorkflow: (workflow, options) => pick(prepareOptions(options)).patchWorkflow(workflow, prepareOptions(options)),
-    validateWorkflow: (workflow, options) => pick(prepareOptions(options,true)).validateWorkflow(workflow, prepareOptions(options,true)),
+    getWorkflowJson: options => {
+      const bag = prepareOptions(options, true)
+      return pick(bag).getWorkflowJson(bag)
+    },
+    buildWorkflow: options => {
+      const bag = prepareOptions(options)
+      return pick(bag).buildWorkflow(bag)
+    },
+    patchWorkflow: (workflow, options) => {
+      const bag = prepareOptions(options, false, workflow)
+      return pick(bag).patchWorkflow(workflow, bag)
+    },
+    validateWorkflow: (workflow, options) => {
+      const bag = prepareOptions(options, true, workflow)
+      return pick(bag).validateWorkflow(workflow, bag)
+    },
   })
   persist()
   if (typeof module === 'object' && module.exports) module.exports = api
   if (root && typeof root === 'object') root.NovaFlowAiSequenceMiniMaxH3Workflow = api
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (profile, acceleration, original) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (profile, acceleration, referenceTurbo) {
   'use strict'
 
   const MODEL_ID = 'MiniMax_h3'
@@ -143,18 +169,18 @@
   const FPS_OPTIONS = Object.freeze([16, 24])
   const DEFAULT_STEPS = profile.steps
   const SAGE_ATTENTION = acceleration === 'sage'
+  const flTurbo = profile.id === 'h3_original' && !referenceTurbo
+  const REF_TURBO = 'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors'
   const TURBO = 'minimax_h3_turbo_4step.safetensors'
-  const SCHEDULER = original ? 'beta' : 'simple'
-  const SAMPLER = original ? 'euler' : 'res_multistep'
-  const SHIFTED = original || profile.referenceOnly
-  const SHIFT = original ? 34 : 10
+  const SCHEDULER = flTurbo ? 'beta' : 'simple'
+  const SAMPLER = flTurbo ? 'euler' : 'res_multistep'
+  const SHIFTED = flTurbo || profile.referenceOnly
+  const SHIFT = flTurbo ? 34 : 10
   const OUTPUT_STEPS = DEFAULT_STEPS
   const STEP_OPTIONS = Object.freeze([4, 20])
   const MIN_STEPS = 1
   const MAX_STEPS = 10000
-  // Kept as a compatibility alias for older callers. R2V now shares the
-  // editable default and the same 1..10000 step range as every H3 mode.
-  const R2V_STEPS = DEFAULT_STEPS
+  const R2V_STEPS = profile.referenceSteps || DEFAULT_STEPS
   const RESOLUTION_MULTIPLE = 32
   const MIN_MEGAPIXELS = 0.2
   const MAX_MEGAPIXELS = 2
@@ -217,7 +243,7 @@
   })
 
   const MODELS = Object.freeze({
-    fl2va: original ? 'minimax_h3_fl2va_int8_convrot.safetensors' : profile.checkpoint,
+    fl2va: profile.checkpoint,
     ref2va: profile.referenceCheckpoint,
     clip: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',
     videoVae: 'minimax_h3_video_vae_fp16.safetensors',
@@ -406,8 +432,8 @@
   }
 
   function normalizeSteps(value, modeValue) {
-    normalizeMode(modeValue)
-    const parsed = value == null || value === '' ? DEFAULT_STEPS : Number(value)
+    const defaultSteps = normalizeMode(modeValue) === 'r2v' ? R2V_STEPS : DEFAULT_STEPS
+    const parsed = value == null || value === '' ? defaultSteps : Number(value)
     if (!Number.isInteger(parsed) || parsed < MIN_STEPS || parsed > MAX_STEPS) {
       throw new RangeError(
         'MiniMax H3 steps must be an integer between ' + MIN_STEPS + ' and ' + MAX_STEPS,
@@ -482,7 +508,7 @@
       const name = normalizeLoraName(descriptor.name)
       const fingerprint = normalizeLoraFingerprint(descriptor.fingerprint)
       const identity = loraIdentity(name)
-      if (identity === internalTurboIdentity || identity.split('\\').pop() === TURBO) {
+      if (identity === internalTurboIdentity || [TURBO, REF_TURBO].includes(identity.split('\\').pop())) {
         throw new TypeError('MiniMax H3 internal Turbo LoRA cannot be added as a user LoRA')
       }
       if (seenNames.has(identity)) {
@@ -776,7 +802,6 @@
   }
 
   function createBaseWorkflow(mode, stepsValue) {
-    if (original && mode === 'r2v') throw new Error('原版 FL2VA 不支持多参考模式')
     const steps = normalizeSteps(stepsValue, mode)
     const conditioningClass = mode === 'r2v'
       ? 'MiniMaxH3ReferenceToVideo'
@@ -857,18 +882,24 @@
     }
 
 
-    if (original) {
+    if (referenceTurbo) {
+      workflow['15'] = node('LoraLoaderModelOnly', {
+        model: ['1', 0], lora_name: REF_TURBO, strength_model: 1,
+      }, 'H3 Ref2VA Turbo')
+      workflow['9'].inputs.model = ['15', 0]
+    }
+    if (flTurbo) {
       workflow['15'] = node('MiniMaxH3TurboLoRA', {
         model:['1',0], lora_name:TURBO, strength:2, low_vram:true,
       }, 'H3 FL2VA Turbo')
     }
     if (SHIFTED) {
-      workflow['17'] = node('MiniMaxH3SigmaShift', {model:[original ? '15' : '1',0],shift_video:SHIFT,shift_audio:3}, 'H3 video/audio shift')
+      workflow['17'] = node('MiniMaxH3SigmaShift', {model:[flTurbo ? '15' : '1',0],shift_video:SHIFT,shift_audio:3}, 'H3 video/audio shift')
       workflow['6'].inputs.model = ['17',0]
       workflow['9'].inputs.model = ['17',0]
     }
     if (SAGE_ATTENTION) {
-      workflow['16'] = node('NovaFlowH3SageAttention', { model: [SHIFTED ? '17' : '1', 0] }, 'H3 SageAttention 加速')
+      workflow['16'] = node('NovaFlowH3SageAttention', { model: workflow['9'].inputs.model.slice() }, 'H3 SageAttention 加速')
       workflow['9'].inputs.model = ['16', 0]
     }
     return workflow
@@ -1190,6 +1221,11 @@
     const guider = oneByClass(workflow, 'BasicGuider')[1]
     let upstreamId = SHIFTED ? oneByClass(workflow, 'MiniMaxH3SigmaShift')[0] : unetId
 
+    if (referenceTurbo) {
+      const loaders = entriesByClass(workflow, 'LoraLoaderModelOnly').filter(([, n]) => n.inputs.lora_name === REF_TURBO)
+      if (loaders.length !== 1) throw new TypeError('Missing H3 Ref2VA Turbo')
+      upstreamId = loaders[0][0]
+    }
     for (const descriptor of loras) {
       const id = nextNodeId(workflow, 30)
       workflow[id] = node('LoraLoaderModelOnly', {
@@ -1397,7 +1433,7 @@
 
     const expectedCounts = {
       NovaFlowH3SageAttention: SAGE_ATTENTION ? 1 : 0,
-      MiniMaxH3TurboLoRA: original ? 1 : 0,
+      MiniMaxH3TurboLoRA: flTurbo ? 1 : 0,
       MiniMaxH3SigmaShift: SHIFTED ? 1 : 0,
       UNETLoader: 1,
       CLIPLoader: 1,
@@ -1434,7 +1470,7 @@
     }
 
     let shiftSource = unetId
-    if (original) {
+    if (flTurbo) {
       if (mode === 'r2v') throw new TypeError('原版 FL2VA 不支持多参考模式')
       const [turboId, turbo] = oneByClass(workflow, 'MiniMaxH3TurboLoRA')
       requireLink(turbo.inputs.model, unetId, 0, 'H3 original Turbo model')
@@ -1491,7 +1527,7 @@
       ? normalizeLoras(options.loras, mode, steps)
       : []
     const loraLoaders = entriesByClass(workflow, 'LoraLoaderModelOnly')
-    const expectedLoaderCount = expectedUserLoras.length
+    const expectedLoaderCount = expectedUserLoras.length + Number(referenceTurbo)
     if (loraLoaders.length !== expectedLoaderCount) {
       if (!hasDeclaredLoras && loraLoaders.length > 0) {
         throw new TypeError('MiniMax H3 workflow contains an undeclared user LoRA')
@@ -1530,6 +1566,11 @@
     }
 
     let guiderModelId = SHIFTED ? oneByClass(workflow, 'MiniMaxH3SigmaShift')[0] : unetId
+    if (referenceTurbo) {
+      const [id, loader] = takeNextLoader(guiderModelId, 'H3 Ref2VA Turbo')
+      requireLoraInputs(loader, REF_TURBO, 1, 'H3 Ref2VA Turbo')
+      guiderModelId = id
+    }
     for (let index = 0; index < expectedUserLoras.length; index += 1) {
       const descriptor = expectedUserLoras[index]
       const [loraId, loraNode] = takeNextLoader(
@@ -1733,6 +1774,7 @@
     normalizeCustomResolution,
     generationPlan,
     normalizeMode,
+    inferMode,
     normalizeSteps,
     normalizeFps,
     normalizeLoras,
