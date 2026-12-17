@@ -439,6 +439,10 @@
     let video,ownedUrl,timer,expired=false;
     const valid=()=>!expired&&current();
     const read=async()=>{
+      // The web resolver can materialize a fresh File from a URL on every
+      // read. Track the actual gallery row before decoding and avoid
+      // re-downloading the video on every validity check.
+      const identity=timeline&&bridge.videoResourceIdentity?.(id);
       const file=await bridge.resolveVideoResource(id);
       if(!valid()||file?.resourceId!==id)return '';
       const blob=file.blob||file.file||root.NovaFlowWebRuntime?.fileForToken?.(file.localPath);
@@ -453,7 +457,27 @@
       });
       await wait('loadeddata',()=>{video.src=url;});
       if(!valid()||!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth||!video.videoHeight)return '';
-      return sheet(null,video,wait,valid,{timeline,measureHighlights});
+      const preview=await sheet(null,video,wait,valid,{timeline,measureHighlights});
+      if(!preview||!timeline)return preview;
+      // The asset bridge owns the file. A weak reference lets the gallery
+      // release large removed media even if the review stays in the chat.
+      const original=identity?new WeakRef(identity):blob instanceof root.Blob?new WeakRef(blob):null;
+      const tracked=!!identity;
+      const externalUrl=file.objectUrl;
+      return {...preview,sameSource:async()=>{
+        try{
+          const currentBridge=root.NovaFlowAiSequenceAssetBridge;
+          if(tracked){
+            const source=original.deref();
+            return !!source&&currentBridge?.videoResourceIdentity?.(id)===source;
+          }
+          if(currentBridge!==bridge)return false;
+          const now=await bridge.resolveVideoResource(id);
+          if(now?.resourceId!==id)return false;
+          const value=now.blob||now.file||root.NovaFlowWebRuntime?.fileForToken?.(now.localPath);
+          return original?!!value&&original.deref()===value:!value&&now.objectUrl===externalUrl;
+        }catch{return false;}
+      }};
     };
     try{
       return await Promise.race([read(),new Promise(resolve=>{timer=root.setTimeout(()=>resolve(''),timeline?5000:2500);})]);

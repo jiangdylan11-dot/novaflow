@@ -130,6 +130,17 @@ test('screen-space highlights ignore bright labels and gutters across rows',asyn
   vm.runInNewContext(source('xiaotao-media-agent'),root);
   const out=await root.NovaFlowMediaAgent.captureFeedbackPreview('v',()=>true,{timeline:true,measureHighlights:true});
   assert.deepEqual([...out.highlights],[0,25,50,75,100,0,25,50,75,100,0,25]);
+  assert.equal(await out.sameSource(),true);
+  // Generated videos can be rematerialized as a different File per read.
+  const et={current:[{id:'v',objectUrl:'blob:local'}]};
+  const member=source('assets/index-BbIa-2NM').match(/videoResourceIdentity:id=>{[^}]+},/)[0];
+  const identity=vm.runInNewContext('({'+member+'})',{et});
+  Object.assign(root.NovaFlowAiSequenceAssetBridge,identity);
+  const fresh=await root.NovaFlowMediaAgent.captureFeedbackPreview('v',()=>true,{timeline:true});
+  root.NovaFlowAiSequenceAssetBridge={...identity,resolveVideoResource(){throw Error('unexpected repeat download');}};
+  assert.equal(await fresh.sameSource(),true);
+  et.current[0]={id:'v',objectUrl:'blob:replaced'};
+  assert.equal(await fresh.sameSource(),false);
 });
 
 test('a real feedback turn sends just one simulation and displays its estimated size without starting a drawing',async()=>{
@@ -238,6 +249,7 @@ test('audio ratings use the exact local buffer, guard removal and never send the
   const rated=await p.say('这段音乐打个分，缺点和优化空间呢？');
   assert.match(rated.reply,/波形技术分 100/);
   assert.match(rated.reply,/未试听/);
+  assert.match((await p.say('按刚才建议改')).reply,/只分析了音频波形/);
   pcm.fill(1,1000,1200);
   assert.match((await p.say('再给音乐打分')).reply,/检查过载/);
   pcm.fill(0);

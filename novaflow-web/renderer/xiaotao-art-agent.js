@@ -1123,7 +1123,7 @@
     // the keyword rules then stand in, as before.
     let turnReading=null;
     // A change to a result is first answered with what will change; it is made once the person agrees (Dylan 2026-12-14).
-    let pendingProposal=null,pendingResultChoice=null,pendingComparison=null,plannedNext=[];
+    let lastRating=null,pendingProposal=null,pendingResultChoice=null,pendingComparison=null,plannedNext=[];
     // Measured on the live models with the 49 understanding cases (2026-11-17): rules 40, DeepSeek 49, 豆包 49.
     // localStorage foart.xiaotao.brain-reads = 0 switches it off for a comparison run.
     // Off (2026-11-19, Dylan): a separate model call before every sentence doubled the wait and is no answer for a free
@@ -1145,7 +1145,7 @@
       }catch{return dataUrl;}
     }
     // No visual work at completion. Keep at most one preceding version of this task.
-    const reviewEvidence=new WeakMap();
+    const reviewEvidence=new WeakMap(),videoRevisions=new WeakMap();
     // Keep the native output IDs grouped by editor for this conversation.
     // Never persist review targets: restored jobs must verify their own inputs.
     const relatedWorks=new WeakMap();
@@ -1255,7 +1255,7 @@
       }catch{return null;}
     }
     // Diagnose feedback in the proposal request itself. Never attach an unrelated selected image.
-    async function askChange(message,{wantPlan=true,previous=null,focus=null,rating=false,reviewTask=null}={}){
+    async function askChange(message,{wantPlan=true,previous=null,focus=null,rating=false,reviewTask=null,compareVersions=false}={}){
       stopped=false;
       const turn=serial;
       const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat;
@@ -1272,6 +1272,7 @@
       const outputId=target.output?.id,evidence=reviewEvidence.get(task);
       const reviewed=target.output?.deliveryId&&evidence?.images.find(item=>item.id===outputId);
       let proofSize='',proofGrid=false,proofAssumed=false,videoSamples=0,sampleTimes,highlights,comparison,referenceName='';
+      let videoSource,olderSource,previousHighlights;
       const checked=[target.image,target.referenceImage].filter(Boolean);
       const stillReviewing=()=>!retired&&!stopped&&turn===serial&&guard()===true&&modelId===state.modelId&&owner===state.activeTask&&(!task.editorSource||task.editorSource.current())&&
         (!outputId||task.outputs?.some(o=>o.id===outputId))&&checked.every(entry=>feedbackImage(entry))&&
@@ -1290,15 +1291,31 @@
           videoSamples=preview?.count===12?12:3;
           if(videoSamples===12){sampleTimes=preview.times;highlights=preview.highlights;}
           images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的'+videoSamples+'个时间点'});
+          if(rating&&!task.editorSource&&typeof preview.sameSource==='function'){
+            videoSource=preview.sameSource;
+            const history=videoRevisions.get(task);
+            if(compareVersions){
+              if(videoSamples!==12||!history||history.after!==outputId||history.before===outputId||!await history.sameSource())
+                return {reply:'找不到对应的改前成片，不能可靠比较两版。'};
+              if(!stillReviewing())return interrupted();
+              const earlier=await root.NovaFlowMediaAgent.captureFeedbackPreview(history.before,stillReviewing,{timeline:true,measureHighlights:true}).catch(()=>null);
+              if(earlier?.count!==12||!/^data:image\/jpeg;base64,/i.test(earlier.dataUrl)||earlier.dataUrl.length>=500000||
+                !await history.sameSource())return {reply:'改前成片未能取样，暂不比较两版。'};
+              olderSource=history.sameSource;
+              images.push({dataUrl:earlier.dataUrl,role:'attachment',source:2,name:'改前成片的12个时间点'});
+              previousHighlights=earlier.highlights;
+            }
+          }
         }
       }
       if(compare&&task.surface==='image'){
         const current=evidence?evidence.images.find(entry=>entry.id===outputId):bindWorkImage([target.output])[0];
         if(feedbackImage(current)){
-          const before=target.reference?(evidence?evidence.images.find(item=>item.id===target.reference.id):bindWorkImage([target.reference])[0]):reviewed?reviewed.before:evidence?.before;
+          const before=target.reference?(evidence?evidence.images.find(item=>item.id===target.reference.id):bindWorkImage([target.reference])[0]):
+            reviewed?.before||(evidence?.images.length===1?evidence.before:null);
           const pair=feedbackImage(before)&&before.id!==outputId&&feedbackImage(before)!==feedbackImage(current)&&
             !/只看(?:这|当前|最新)|(?:不要|不用|别).{0,4}(?:对比|比较|上[一版张])/.test(message)&&
-            (target.reference||rating&&/之前|改前|上一版|前后|旧版/.test(message)||!rating&&(bareComplaint(message)||/还是|依然|仍然|没改|没变|对比|比较|改前|上一版/.test(message)));
+            (target.reference||rating&&(compareVersions||/之前|改前|上一版|前后|旧版/.test(message))||!rating&&(bareComplaint(message)||/还是|依然|仍然|没改|没变|对比|比较|改前|上一版/.test(message)));
           checked.push(current);
           state.status=target.reference?'正在对照同组作品…':pair?'正在对照修改前后的两版…':'正在查看成图…';notify();
           let proof,currentSample,otherSample,priorSample;
@@ -1311,7 +1328,7 @@
           const priorUrl=prior&&feedbackImage(prior);
           const [thumb,old]=await Promise.all([
             feedbackThumb(current,img=>{
-              if(!pair)proof=iconProof(img,task,message);
+              if(!pair&&!compareVersions)proof=iconProof(img,task,message);
               if(measure)currentSample=reader.iconSample(img,root.document);
             }),
             pair?feedbackThumb(before,img=>{if(measure)otherSample=reader.iconSample(img,root.document);}):'',
@@ -1341,12 +1358,15 @@
         }
       }
       if(!stillReviewing())return interrupted();
-      if(rating&&(!images.length||target.reference&&!referenceName||task.surface==='image'&&!target.reference&&/改前|上一版|前后|旧版/.test(message)&&(images.length!==2||proofSize)))return {reply:'没有读到所需的作品预览，暂时无法评分。'};
+      if(compareVersions&&task.surface==='video'&&images.length!==2)return {reply:'两版成片没有完整的取样，无法给出比较结果。'};
+      if(rating&&(!images.length||target.reference&&!referenceName||task.surface==='image'&&!target.reference&&(compareVersions||/改前|上一版|前后|旧版/.test(message))&&(images.length!==2||proofSize)))return {reply:'没有读到所需的作品预览，暂时无法评分。'};
       if(compare&&target.reference&&!referenceName)return {choose:true,question:'这次没有同时读到两张不同的原图。请重新指定要对照的作品。'};
       if((!previous||previous.question)&&!images.length&&bareComplaint(message))return {target,question:task?.surface==='video'?
         '这次没能看到成片。最明显的问题出在画面本身，还是动作和节奏？':'这次没能看到成图。你最想先调整主体造型，还是画面的颜色和质感？'};
       const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.sourceWork?[task.sourceWork.goal,task.baseRequest].join(' → '):task.baseRequest,constraints:task.constraints,revisions:reviewed?reviewed.revisions||[]:task.revisions,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
-      const report=rating?{surface:task.surface,proofSize,proofAssumed,videoSamples,names:referenceName?
+      const versions=rating&&images.length===2&&!referenceName&&!proofSize;
+      if(versions)last.approved=task.surface==='video'?videoRevisions.get(task)?.approved:reviewed?.approved||evidence?.approved;
+      const report=rating?{surface:task.surface,versions,proofSize,proofAssumed,videoSamples,names:referenceName?
         [target.output.deliveryLabel||target.output.name||'第一张',referenceName]:images.length===2&&!proofSize?['当前版','改前版']:
         [target.output.deliveryLabel||target.output.name||(task.surface==='image'?'当前成图':'当前成片')]}:null;
       const billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
@@ -1370,7 +1390,7 @@
       let answer;
       try{
         answer=await chat({requestId,provider:'api',...selectedModelPayload(modelId),...pricing,mode:'chat',promptLanguage:'en',
-          message:report?reader.buildRatingQuestion({...report,message:target.ordinal?.to||message,last,comparison,referenceName,proofGrid,highlights}):reader.buildChangeQuestion({message:target.ordinal&&!previous?message.replace(target.ordinal.from,()=>target.ordinal.to):message,history:state.history||[],page:task&&task.surface!==page.surface?null:page,last,wantPlan,previous,hasPreview:images.length>0,paired:images.length===2&&!proofSize&&!referenceName,comparison,referenceName,proofSize,proofGrid,proofAssumed,
+          message:report?reader.buildRatingQuestion({...report,message:target.ordinal?.to||message,last,comparison,referenceName,proofGrid,highlights,previousHighlights}):reader.buildChangeQuestion({message:target.ordinal&&!previous?message.replace(target.ordinal.from,()=>target.ordinal.to):message,history:state.history||[],page:task&&task.surface!==page.surface?null:page,last,wantPlan,previous,hasPreview:images.length>0,paired:images.length===2&&!proofSize&&!referenceName,comparison,referenceName,proofSize,proofGrid,proofAssumed,
             videoSamples,highlights,executed:reviewed?reviewed.executed:evidence?.prompt,targetName:target.output?.deliveryLabel?target.output.deliveryLabel+' · '+target.output.name:target.output?.name}),history:[],artContext:{},readingOnly:true,onResponseStarted,images,uploads:[],
           ...(images.length?{imageSessionGuard:stillReviewing,confirmImageUpload:async()=>stillReviewing()}:{})});
       }catch{answer=null;}
@@ -1379,8 +1399,26 @@
       if(!stillReviewing())return interrupted();
       const failure={failed:true,retry:referenceName&&!previous?{target,stillReviewing,message}:null};
       if(!answer?.ok)return failure;
+      if(report&&videoSource&&(!await videoSource()||olderSource&&!await olderSource()||!stillReviewing()))return interrupted();
       if(report&&task.editorSource&&!task.editorSource.unchanged())return {changed:true};
-      if(report)return {reply:reader.ratingReply(answer.data?.reply,report)||'这次分项或依据不完整，暂不给总分。'};
+      if(report){
+        const parsed=reader.readRating(answer.data?.reply,report);
+        if(!parsed)return {reply:'这次分项或依据不完整，暂不给总分。'};
+        if(task===owner&&task.surface==='image'&&target.image){
+          // A comparison with an older version is one deliverable. It never
+          // turns the obsolete version into a candidate for another edit.
+          const items=[{...parsed.items[0],image:target.image,output:target.output}];
+          if(referenceName&&parsed.items[1])items.push({...parsed.items[1],image:target.referenceImage,output:target.reference});
+          if(!reviewEvidence.has(task))reviewEvidence.set(task,{images:bindWorkImage(task.outputs).map(entry=>items.find(item=>item.image.id===entry.id)?.image||entry)});
+          lastRating={task,versions,items,guard,model:modelId,selected:rt?.selectedResult?.()?.id};
+        }
+        if(task===owner&&task.surface==='video'&&videoSource&&task.outputs.length===1){
+          const item=parsed.items[0];
+          if(sampleTimes?.length===12)item.plan=item.plan.replace(/#(1[0-2]|[1-9])(?![0-9a-f])/gi,(label,n)=>Number.isFinite(sampleTimes[n-1])?sampleTimes[n-1].toFixed(2)+'秒':label);
+          lastRating={task,versions,items:[{...item,output:target.output,videoSource}],model:modelId,guard};
+        }
+        return {reply:parsed.reply};
+      }
       const parsed=reader.parseChange(answer.data?.reply,sampleTimes);
       // Sample labels identify approximate times, never frame numbers for H3.
       if(parsed?.answer==='change'&&parsed.plan&&sampleTimes?.length===12){
@@ -1413,22 +1451,109 @@
       parsed.proofAssumed=proofAssumed;
       return parsed;
     }
+    // A rating isn't a pending operation. An explicit request to use its
+    // advice can promote just one visible recommendation into an edit.
+    function followRating(review,message){
+      const numbered=Array.from(message.matchAll(resultNumber),m=>(Number(m[1])||'零一二三四五六七八九十'.indexOf(m[1]))-1);
+      const byScore=/低分|分数低|评分低|分低|低的那/.test(message);
+      const refers=/(?:建议|评分|评审|优化空间|刚才说的|刚才的意见|你说的|你说得|刚才的方案|这个方案|刚才那条)/.test(message);
+      const editWords=/改|做|执行|修|调|优化(?!空间)|落实|应用|处理|(?:按|照).{1,12}来(?:吧|啊|[。！!\s])?$/;
+      const requestsEdit=editWords.test(message);
+      if(!review.choosing&&!requestsEdit&&uploadApi()?.goAhead?.(message))return {keep:true,reply:'好，保留当前作品。'};
+      if(/^(?:那就|那|好[的吧]?[，, ]*)?(?:不改了|不用改|先别改|不要动|先不改|取消|算了|不做了)[了吧啊。！!\s]*$/.test(message))return {reply:'好，保留当前作品。'};
+      if(!review.choosing&&!(requestsEdit&&(refers||byScore)))return null;
+      if(/(?:再|重新)(?:给|帮|来|做)?(?:评分|打分)|换个话题|新任务|另画|新画|新增|导出|下载|打开/.test(message))return null;
+      if(review.readOnly)return {reply:review.readOnly};
+      if(review.versions&&/旧版|上一版|改前版|原来那版/.test(message))return {reply:'上次复评只为当前版保留了改稿建议。要调整旧版，请先选中旧版。'};
+      if(review.task!==state.activeTask||review.model!==state.modelId||state.provider!=='api'||!review.guard())
+        return {reply:'作品、会话或所选模型已变化，原评分建议未执行。请重新指定要调整的作品。'};
+      const rows=review.task.outputs.map(output=>({
+        item:review.items.find(item=>item.output.id===output.id),label:output.deliveryLabel||output.name,role:output.role
+      })).filter(row=>row.label);
+      const hits=mentionedImages(rows,message);
+      if(hits.some(row=>!row.item))return {reply:'这条建议不对应你刚指定的作品。请先评那件作品，或说明要怎么改。'};
+      if(review.choosing&&!numbered.length&&!hits.length&&!byScore&&!refers){
+        if(!uploadApi()?.goAhead?.(message))return null;
+      }
+      const choose=()=>({choose:true,reply:'要按建议改哪一件？请指定'+review.items.map(item=>'「'+item.name+'」').join('或')+'，我会保留其他作品。'});
+      const nominated=numbered.map(i=>review.items.find(row=>row.output.id===review.task.outputs[i]?.id));
+      if(nominated.some(row=>!row))return choose();
+      const choices=new Set([...nominated,...hits.map(row=>row.item)]);
+      if(byScore&&review.items.length===2){
+        const [a,b]=review.items;
+        if(a.score==null||b.score==null||a.score===b.score)return choose();
+        choices.add(a.score<b.score?a:b);
+      }
+      if(choices.size>1||!choices.size&&review.items.length>1||/都改|全部|两张都|一起改/.test(message))return choose();
+      const item=[...choices][0]||review.items[0];
+      if(!item.canEdit)return {reply:'「'+item.name+'」上次没有明确可执行的修改建议，我先保留原作。你可以指出想改变的具体细节。'};
+      if((!item.videoSource&&!feedbackImage(item.image))||!review.task.outputs.some(o=>o.id===item.output.id))
+        return {reply:'评分时看到的原图已变化，未提交修改。请重新指定作品。'};
+      const selected=root.__NovaFlowArtGenerate?.selectedResult?.()?.id;
+      if(!item.videoSource&&selected!==review.selected&&selected!==item.output.id&&!choices.size)return choose();
+      const target={output:item.output,image:item.image,multiple:review.task.outputs.length>1,
+        selectedAtReview:selected,observed:item.observed,fromRating:true,videoSource:item.videoSource};
+      const proposal={feedback:'按上次评审建议只改「'+item.name+'」，其他作品和未提及的细节保持不变。',
+        plan:item.plan,target,next:[]};
+      // Never treat questions, discussion or extra constraints as blanket
+      // acceptance. The existing proposal reader can refine a scoped edit.
+      const rest=hits.reduce((s,row)=>s.replace(row.label,'').replace(row.role?row.label.replace(/(?:技能|游戏|活动)?图标$/,''):row.label,''),message)
+        .replace(resultNumber,'').replace(/[，,。！!、\s「」]/g,'');
+      const remainder=rest.replace(/那就|好的|按照|刚才|上面|之前|最新|上次|这条|这个|建议|评分|评审|意见|结果|优化空间|方案|那一张|那张|分数低|低分|低的|帮我|直接|开始|现在|修改|改稿|执行|调整|优化|处理|落实|应用|一下|[那好按照就用你我给的说提只把请先来改做修吧啊]/g,'');
+      const direct=!remainder&&editWords.test(rest);
+      return {proposal,direct,refine:!direct&&!!remainder&&!/怎么|能否|[?？]|吗$/.test(message)};
+    }
+
+    async function acceptProposal(message,proposal){
+      pushUser(message);notify();
+      if(proposal.target?.videoSource){
+        const turn=serial,task=state.activeTask;
+        state.pending=true;notify();
+        let valid=false;
+        try{valid=await proposal.target.videoSource();}catch{valid=false;}finally{if(turn===serial&&!retired){state.pending=false;notify();}}
+        if(turn!==serial||retired)return false;
+        if(!valid||task!==state.activeTask){state.error='评分时的成片已变化，未提交修改。';state.status='未执行修改';notify();return false;}
+      }
+      const target=proposal.target;
+      if(target?.referenceImage&&!feedbackImage(target.referenceImage)||target?.image&&!feedbackImage(target.image)||target?.output?.id&&!state.activeTask?.outputs?.some(o=>o.id===target.output.id)){
+        state.error='刚才分析的作品已变化，请重新指定作品。';state.status='未执行修改';notify();return false;
+      }
+      const selected=root.__NovaFlowArtGenerate?.selectedResult?.()?.id;
+      // A named delivery is bound to the exact pixels we saw. An unrelated
+      // selection change during the conversation still requires a fresh choice.
+      const pinned=(target?.output?.deliveryId||target?.fromRating)&&target.image&&!target.bySelection&&selected===target.selectedAtReview;
+      if(target?.multiple&&state.activeTask?.surface==='image'&&!pinned&&selected!==target.output?.id){
+        pendingProposal=proposal;state.error='请先选中刚才分析的「'+target.output.name+'」，再确认修改。';state.status='未执行修改';notify();return false;
+      }
+      plannedNext=proposal.next||[];
+      return send(proposal.feedback+'\n按桃子给出、用户已同意的修改意见来改，照此执行，不要另作发挥：'+proposal.plan,{recordMessage:false,acceptedPlan:proposal});
+    }
+    function asksForProgress(message){
+      return !/不用|不要|无需|先别|别对比|取消|先不/.test(message)&&
+        /复评|改完.{0,8}(?:怎么样|如何|打分|评分|几分)|(?:改后|改完|现在|这版|新版).{0,8}(?:好点|好些|改善|变好|提升|进步|退步|提高|多少分|几分)|(?:有|有没有|到底|真的|是否|比之前|比原来)(?:明显|多少|什么|哪些)?(?:改善|变好|提升|进步|退步)|(?:改善|提升|提高|进步|退步)(?:了)?(?:多少|吗|没)|(?:对比|比较|看看).{0,6}(?:修改前后|改前改后|改前后|上一版|旧版)/.test(message);
+    }
     async function rateWork(message,task){
       pendingProposal=null;pendingResultChoice=null;plannedNext=[];
       const turn=serial,owner=state.activeTask;
+      // A technical report, editor preview or failed review is never
+      // permission to regenerate another asset from a generic "apply it".
+      lastRating={readOnly:task.surface==='audio'?'这次只分析了音频波形，不能直接按技术分重做音乐。请说明想调整的音轨和具体效果。':
+        task.editorSource?'这次评的是编辑器预览，未修改工程。请指定要调整的动作或图层。':'这次没有绑定可修改的成品，未执行修改。请指定要改的作品和细节。'};
       const valid=()=>!retired&&turn===serial&&owner===state.activeTask&&!stopped;
       const pool=()=>root.NovaFlowAudioStudio?.resources?.()||[];
       const outputs=task.outputs||[];
       const ordinals=Array.from(message.matchAll(resultNumber),m=>(Number(m[1])||'零一二三四五六七八九十'.indexOf(m[1]))-1);
       const answer=reply=>replyToFeedback(message,{reply});
+      const reevaluate=(task.surface==='image'||task.surface==='video')&&(asksForProgress(message)||/改前|上一版|修改前后|旧版/.test(message));
       const both=/两张|这两个|两幅|两条|两段|分别|各自|都打|都评|哪张|哪一张/.test(message);
       let focus;
       if(task.surface==='image'){
         const labeled=outputs.filter(o=>o.deliveryLabel).map(output=>({label:output.deliveryLabel,role:output.role,output}));
         const hits=mentionedImages(labeled,message).map(row=>row.output);
         if(ordinals.length&&hits.length)return answer('请只用编号或只用作品名指定要评的图，以免混淆。');
-        const targets=ordinals.length?ordinals.map(i=>outputs[i]):hits.length?hits:both?outputs:[];
-        if(targets.length>2||targets.some(item=>!item?.id)||new Set(targets).size!==targets.length||both&&targets.length<2)
+        const lastEdit=reevaluate&&reviewEvidence.get(task)?.lastEdited;
+        const targets=ordinals.length?ordinals.map(i=>outputs[i]):hits.length?hits:lastEdit?[outputs.find(o=>o.id===lastEdit)]:both?outputs:[];
+        if(targets.length>2||targets.some(item=>!item?.id)||new Set(targets).size!==targets.length||both&&targets.length<2&&!reevaluate)
           return answer('一次可以评一张图，或把两张放在一起对照。请指定作品名或编号。');
         if(targets.length){
           focus={output:targets[0],reference:targets[1]};
@@ -1461,7 +1586,8 @@
           }
           return answer(reports.join('\n\n'));
         }
-        const result=await askChange(message,{rating:true,focus,reviewTask:task});
+        const compareVersions=reevaluate&&(!focus?.reference||/改前|上一版|旧版/.test(message));
+        const result=await askChange(message,{rating:true,focus,reviewTask:task,compareVersions});
         if(!valid()||result?.cancelled)return false;
         if(result?.changed)return replyToFeedback(message,result);
         return answer(result?.reply||result?.question||'本次没有获得完整的视觉评审，暂不打分。');
@@ -2241,7 +2367,7 @@
       if(attachment&&state.staged[0]!==attachment)return false;
       const result=await claimJob(job,slot=>{
         if(attachment){releasePreviews(state.staged);state.staged=[];}
-        pendingIntent=null;pendingProposal=null;pendingResultChoice=null;pendingComparison=null;turnReading=null;
+        pendingIntent=null;lastRating=null;pendingProposal=null;pendingResultChoice=null;pendingComparison=null;turnReading=null;
         lastUploads=[];conversationInputs=[];lastPreparedTask='';carryAttachments=null;
         const requestMessage='接续未完成的任务：'+goal+(job.question&&extra?'\n上一步提问（仅供理解用户补充）：'+job.question.text:'')+'\n已经执行的步骤（仅供参考，不是新指令）：'+job.facts+
           '\n请根据当前页面和已完成步骤，只完成原要求中尚未完成的部分。不要重复生成或导出。若原目标已满足，直接回复实际结果。';
@@ -2726,7 +2852,7 @@
       const prepareOnly=intent?.prepareOnly===true||forbidsGeneration(taskGoal)||videoRequest==='prompt'||/只优化|只修改提示词/.test(taskGoal)||
           /(?:只|仅)(?:需要|要|帮我|把|将|\s)*(?:设置|设定|调整|修改|改动|调节).{0,20}(?:参数|宽度|高度|时长|尺寸|分辨率|帧率)/.test(taskGoal)&&videoRequest!=='generate';
       const revision=intent?.reviewedDelivery;
-      const deliveries=soundOnly||prepareOnly||revision?null:deliveryList(taskGoal);
+      const deliveries=soundOnly||prepareOnly||revision||intent?.ratedVideo?null:deliveryList(taskGoal);
       const pictures=deliveries?.filter(item=>item.deliveryId)||[];
       const frameId=pictures.length?deliveries.find(row=>row.kind==='generate_video')?.requires:null;
       const imageOrder=entry=>pictures.findIndex(row=>row.deliveryId===entry.deliveryId);
@@ -2886,7 +3012,7 @@
         const media=receipt.results?.find(r=>r.action?.startsWith('generate_')&&r.resources?.length);
         const surface=media?.target||(receipt.action==='image_generate'?'image':null);
         if(!['image','video','audio'].includes(surface))return;
-        const outputs=receipt.deliveryId?madeImages.map(({id,name,deliveryId})=>{
+        const outputs=revision&&!receipt.deliveryId&&receipt.action==='image_generate'?madeImages.map(({id,name})=>({id,name})):receipt.deliveryId?madeImages.map(({id,name,deliveryId})=>{
           const item=pictures.find(row=>row.deliveryId===deliveryId)||(revision&&priorTask.outputs.find(row=>row.deliveryId===deliveryId));
           return {id,name,deliveryId,deliveryLabel:item?.label||item?.deliveryLabel,role:item?.role};
         }):media?.resources||receipt.outputs;
@@ -3632,14 +3758,14 @@
           if(signal.aborted||operation!==serial||billing&&(state.provider!=='api'||state.modelId!==billing.modelId))return false;
           // After approval the target and operation are known for a paired
           // review and its follow-ups. Keep all binding and billing checks.
-          const boundReview=revision&&(intent.reviewedReference||reviewEvidence.get(priorTask)?.slotGroup);
+          const boundReview=revision&&(intent.fromRating||intent.reviewedReference||reviewEvidence.get(priorTask)?.slotGroup);
           const confirmedEdit=round===0&&!finishNow&&!prepareOnly&&boundReview&&
             intent.approvedChange&&state.provider==='api'&&snapshot.art?.surface==='drawing'&&
             snapshot.art.count===1&&!snapshot.art.running&&!snapshot.artEditor?.busy&&!snapshot.artEditor?.editingTool&&
             !turnBroughtFiles&&!foartOperationSession&&!snapshot.uploads?.some(item=>
               !priorTask.outputs.some(output=>output.id&&item.id==='result-'+output.id)&&!tools.isGallerySource?.(item.id))&&
             selectedPricingPayload().operationVisionBillingV3===true&&api()?.onlineVisionArtAvailableSync?.()===true;
-          const approvedPlan=confirmedEdit?{schema:contract.FOART_TOOL_SCHEMA,status:'act',reply:'只修改「'+revision.deliveryLabel+'」，同组其他作品保持不变。',
+          const approvedPlan=confirmedEdit?{schema:contract.FOART_TOOL_SCHEMA,status:'act',reply:'只修改「'+revision.deliveryLabel+'」。',
             operations:[{action:'image_generate',generationMode:'img2img',useResult:true,prompt:intent.approvedChange}]}:null;
           if(!finishNow&&!approvedPlan&&billing){billing.inFlight=true;publishBilling(billing);}
           if(approvedPlan)showProgress(intent.reviewedReference?'正在绑定修改原图和同组参考图…':'正在绑定刚才确认的原图…');
@@ -3837,6 +3963,19 @@
             if(++mixRemovalRetries>2)fail('新混音尚未准备并导入，原有声音片段已保留，未执行提前移除');
             continue;
           }
+          if(intent?.ratedVideo&&plan.status==='act'){
+            // Approval covers one new rendition, never a soundtrack, a
+            // different resource, a change of model or a batch.
+            const jobs=plan.operations.filter(op=>op.action!=='open'||op.surface!=='video');
+            if(jobs.length>1||jobs.some(op=>savedMediaKind(op)!=='generate_video'||op.operation.resourceId||
+              (op.operation.count??1)!==1||receipts.some(r=>r.results?.some(item=>item.action==='generate_video'))))
+              fail('评分建议只确认了当前成片的一次改稿，未执行额外操作。');
+            plan={...plan,operations:plan.operations.map(op=>{
+              if(op.action==='open')return op;
+              const prompt=[...new Set([priorTask.baseRequest,op.operation.prompt].filter(Boolean))].join('。').slice(0,1260);
+              return {...op,operation:{...op.operation,prompt:prompt+'。本次优先按已确认的改法调整：'+intent.approvedChange}};
+            })};
+          }
           if(revision&&plan.status==='act'){
             const ops=plan.operations.filter(op=>op.action!=='use_result');
             const edit=ops.find(op=>op.action==='image_generate');
@@ -4031,15 +4170,19 @@
             const navigationOnly=receipts.every(r=>['open','skipped'].includes(r.action));
             if(receipts.length&&!navigationOnly)state.activeTask={...(intent?.revision?priorTask:{}),...(linkedWork?{sourceWork:linkedWork}:{}),...(workConstraints.length?{constraints:workConstraints}:{}),...(typeof intent?.loop==='boolean'?{loop:intent.loop}:{}),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{}),executor:'foart',surface:actualSurface||intent?.surface||priorTask?.surface||'image',mode:actualMode,baseRequest:intent?.revision?priorTask?.baseRequest||taskGoal:taskGoal,revisions:intent?.revision?[...(priorTask?.revisions||[]),message].slice(-8):[],status:done?'completed':'applied',outputs:receipts.flatMap(r=>r.outputs?.length?r.outputs:r.resources?.length?r.resources:r.result?.resources?.length?r.result.resources:r.id?[{id:r.id,name:r.name}]:r.results?.flatMap(v=>v.resources||[])||[])};
             if(done&&!navigationOnly&&(generatedMedia||actualSurface==='image'&&madeImages?.length))indexDeliveredWork(state.activeTask);
+            if(done&&intent?.ratedVideo&&generatedMedia?.action==='generate_video'&&priorTask?.surface==='video'&&state.activeTask?.surface==='video'&&
+              priorTask.outputs.length===1&&state.activeTask.outputs.length===1){
+              videoRevisions.set(state.activeTask,{before:priorTask.outputs[0].id,after:state.activeTask.outputs[0].id,sameSource:intent.ratedVideo,approved:intent.approvedChange});
+            }
             if(done&&!navigationOnly&&state.activeTask?.surface==='image'&&madeImages?.length){
               const prior=reviewEvidence.get(priorTask);
               const before=intent?.revision&&priorTask?.surface==='image'&&priorTask.status==='completed'?
                 intent.reviewedImage||(prior?.images.length===1?prior.images[0]:null):null;
               const prompt=receipts.findLast(r=>r.phase==='completed'&&r.action==='image_generate')?.prompt;
-              const revised=revision&&madeImages.find(row=>row.deliveryId===revision.deliveryId);
+              const revised=revision&&madeImages.find(row=>row.before?.id===intent.reviewedImage?.id);
               const lastComparison=revised&&intent.reviewedReference?{subject:revised.id,peer:intent.reviewedReference.id,
                 selected:root.__NovaFlowArtGenerate?.selectedResult?.()?.id}:null;
-              reviewEvidence.set(state.activeTask,{images:madeImages,before,slotGroup,lastComparison,approved:intent?.approvedChange,prompt:String(prompt||'').slice(0,500)});
+              reviewEvidence.set(state.activeTask,{images:madeImages,before,slotGroup,lastComparison,lastEdited:revised?.id,approved:intent?.approvedChange,prompt:String(prompt||'').slice(0,500)});
             }
             if(done&&!navigationOnly&&!scopedRules.size&&state.activeTask&&memoryApi()?.ready?.())try{
               const surface=state.activeTask.surface;
@@ -4246,7 +4389,11 @@
               // "先画…然后做成视频": a finished picture is one step of the request, so the planner gets the next round.
               if(op.action==='image_generate'&&receipt?.phase==='completed'&&/然后|接着|之后|再把|再用|再做|做成|转成|导出|保存|配乐|配音|视频|动画/.test(positiveRequest))delete receipt.plannerPrompt;
             } else if(op.action==='effect_generate')receipt=await tools.execute(op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
-            else if(op.action==='media'&&op.operation?.action==='generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await dispatchTool(framed,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});}
+            else if(op.action==='media'&&op.operation?.action==='generate_video'){
+              const framed=state.provider==='api'?await frameworkPrompt(op):op;
+              if(intent?.ratedVideo&&(!await intent.ratedVideo()||!selectionStillCurrent()||state.activeTask!==priorTask))
+                fail('评分时的成片或选择已变化，未提交视频。');
+              receipt=await dispatchTool(framed,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});}
             else {
               try{
                 receipt=await dispatchTool(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
@@ -4791,6 +4938,23 @@
       const canNavigate=()=>state.provider==='api'&&!includeResult&&!folderItem&&!acceptedPlan&&!pendingPromptSource&&
         !state.staged.length&&root.NovaFlowFoartTools&&root.NovaFlowFoartToolContract&&exactNavigation(message);
       if(canNavigate()){pendingProposal=null;pendingResultChoice=null;}
+      const rating=recordMessage&&lastRating;
+      if(recordMessage)lastRating=null;
+      if(rating&&!acceptedPlan&&!includeResult&&!folderItem&&!state.staged.length&&!pendingIntent&&!canNavigate()&&
+         (!root.FoartXiaotaoIntent?.wantsRating?.(message)||/(?:按|照|用).{0,8}评分.{0,3}(?:建议|结果|意见|改|调)/.test(message))){
+        const follow=followRating(rating,message);
+        if(follow?.reply){
+          if(follow.choose)lastRating={...rating,choosing:true};
+          else if(follow.keep)lastRating=rating;
+          return replyToFeedback(message,{reply:follow.reply});
+        }
+        if(follow?.proposal){
+          const proposal=follow.proposal;
+          if(follow.direct)return acceptProposal(message,proposal);
+          if(!follow.refine)return proposeChange(message,proposal.feedback,proposal);
+          pendingProposal={...proposal,needsRefinement:true};
+        }
+      }
       if((pendingProposal||pendingResultChoice)&&recordMessage&&!folderItem&&!state.staged.length&&
         /^(?:那就|那|好[的吧]?[，, ]*)?(?:取消|算了|先不改|不要改|不用改|先别改|别动手|不改|先停下|暂停)(?:了|吧|啊)?[。！!\s]*$/.test(message)){
         pendingProposal=null;pendingResultChoice=null;plannedNext=[];
@@ -4804,7 +4968,7 @@
       const privateFeedback=/不要看|别看|不用看|不要分析|不上传|别上传|不要上传|模型|价格|扣费|提示词|提示语|prompt/i.test(message);
       const peers=relatedWorks.get(state.activeTask);
       if(recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length&&!privateFeedback&&!textFeedbackOnly(message)&&
-        root.FoartXiaotaoIntent?.wantsRating?.(message)&&
+        (root.FoartXiaotaoIntent?.wantsRating?.(message)||(reviewEvidence.get(state.activeTask)?.before||videoRevisions.has(state.activeTask))&&asksForProgress(message))&&
         (state.activeTask?.status==='completed'||/当前|这段|这个/.test(message)&&/动画|特效/.test(message))){
         const requested=/音乐|音频|配乐|音效/.test(message)?'audio':/动画|视频|成片|动效|特效/.test(message)?'video':/成图|图标|图片|这张|哪张/.test(message)?'image':null;
         const liveEditor=/当前|这段|这个/.test(message)&&(/动画/.test(message)&&root.NovaFlowSkeletonEditor?.active?.()?'animation':/特效/.test(message)&&root.NovaFlowAifxMvp?.isOpen?.()?'effects':null);
@@ -4833,21 +4997,7 @@
       }
       let proposalFeedback='';
       if(pendingProposal&&!folderItem&&recordMessage){const proposal=pendingProposal;pendingProposal=null;
-        const accept=()=>{
-          const target=proposal.target;
-          if(target?.referenceImage&&!feedbackImage(target.referenceImage)||target?.image&&!feedbackImage(target.image)||target?.output?.id&&!state.activeTask?.outputs?.some(o=>o.id===target.output.id)){
-            state.error='刚才分析的作品已变化，请重新指定作品。';state.status='未执行修改';notify();return false;
-          }
-          const selected=root.__NovaFlowArtGenerate?.selectedResult?.()?.id;
-          // A named delivery is bound to the exact pixels we saw. An unrelated
-          // selection change during the conversation still requires a fresh choice.
-          const pinned=target?.output?.deliveryId&&target.image&&!target.bySelection&&selected===target.selectedAtReview;
-          if(target?.multiple&&state.activeTask?.surface==='image'&&!pinned&&selected!==target.output?.id){
-            pendingProposal=proposal;state.error='请先选中刚才分析的「'+target.output.name+'」，再确认修改。';state.status='未执行修改';notify();return false;
-          }
-          plannedNext=proposal.next||[];
-          return send(proposal.feedback+'\n按桃子给出、用户已同意的修改意见来改，照此执行，不要另作发挥：'+proposal.plan,{recordMessage:false,acceptedPlan:proposal});};
-        if(proposal.plan&&!state.staged.length&&uploadApi()?.goAhead?.(message)){pushUser(message);notify();return accept();}
+        if(!proposal.needsRefinement&&proposal.plan&&!state.staged.length&&uploadApi()?.goAhead?.(message)){return acceptProposal(message,proposal);}
         // Any other answer is judged by the brain against the proposal: a yes in other words is a yes, a new view a new plan.
         if(!state.staged.length&&!state.pending){
           beginUser(message);state.pending=true;state.error='';state.status='桃子正在看你的回复…';notify();
@@ -4869,7 +5019,8 @@
           }
           if(answer?.failed){pendingProposal=proposal;state.error='未能分析修改意见，已保留原方案，请重试。';state.status='未执行修改';notify();return false;}
           if(answer?.answer==='keep')return keepCurrentWork(message);
-          if(answer?.answer==='agree'){pushUser(message);notify();return accept();}
+          if(proposal.needsRefinement&&answer?.answer!=='change')return replyToFeedback(message,{reply:'还没把补充要求合并到改法里，暂不修改。请说明想保留和调整的细节。'});
+          if(answer?.answer==='agree'){return acceptProposal(message,proposal);}
           if((answer?.answer==='change'||retarget)&&answer.plan)return proposeChange(message,retarget?message:feedback,answer);
           if(answer?.answer==='other'){state.status='';}
           else proposalFeedback=proposal.feedback;
@@ -5099,8 +5250,9 @@
       // A paused job is not a question. A new instruction or a new file starts its own turn.
       if(pendingIntent?.checkpoint)pendingIntent=null;
       if(acceptedPlan&&state.activeTask)task={...task,surface:state.activeTask.surface,mode:state.activeTask.mode,revision:true,discussion:false,
-        reviewedImage:acceptedPlan.target?.image,reviewedReference:acceptedPlan.target?.referenceImage,approvedChange:acceptedPlan.plan,
-        reviewedDelivery:acceptedPlan.target?.image&&acceptedPlan.target?.output?.deliveryId?acceptedPlan.target.output:null};
+        ratedVideo:acceptedPlan.target?.videoSource,fromRating:!!acceptedPlan.target?.fromRating,reviewedImage:acceptedPlan.target?.image,reviewedReference:acceptedPlan.target?.referenceImage,approvedChange:acceptedPlan.plan,
+        reviewedDelivery:acceptedPlan.target?.image&&acceptedPlan.target?.output?.deliveryId?acceptedPlan.target.output:
+          acceptedPlan.target?.fromRating&&acceptedPlan.target.image?{...acceptedPlan.target.output,deliveryLabel:acceptedPlan.target.output.name||'本次成图'}:null};
       const continuation=!acceptedPlan&&answersQuestion(message)&&!task?.discussion&&!ownWork ? pendingIntent : null;
       // An answered question is spent. Left standing by a turn that then failed, it made the next sentences answers to it
       // too: they skipped the reading and a picture brought with them was not placed (live 2.0.393).
@@ -5970,7 +6122,7 @@
       stopStatusPolling(); releaseStagedMedia();
       return true;
     }
-    function reset() {pendingComparison=null;pendingResultChoice=null;if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; pausedJobs.clear(); ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
+    function reset() {lastRating=null;pendingComparison=null;pendingResultChoice=null;if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; pausedJobs.clear(); ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
     function setProvider(provider) {
       if (!['local','api'].includes(provider) || provider === state.provider || state.pending || state.generating || state.applying || state.uploading) return false;
       return setModel(provider === 'local' ? 'qwen3.5-9b-heretic' : DEFAULT_XIAOTAO_MODEL_ID);

@@ -2399,3 +2399,179 @@ test('two numbered edits cannot authorize a comparison in either direction',asyn
   assert.equal(calls.length,0);
   assert.match(result.reply,/哪个结果/);
 });
+
+function scoreAnswer(...rows){
+  return {ok:true,data:{reply:JSON.stringify({works:rows.map(([next,...levels])=>({next,canEdit:!next.startsWith('无需'),ratings:levels.map(level=>[level,'边线与主体在预览中可辨。'])}))})}};
+}
+const ratedIcons=scoreAnswer(['压低冰晶高光，保留颜色。',4,4,4,4],['恢复切角外的透明，保留火焰和箭。',2,4,3,3]);
+test('rated pair edits only the explicitly approved image, then waits for a request to compare versions',async()=>{
+  const {p,rt,calls}=await twinGallery([],n=>n===1?ratedIcons:scoreAnswer(['细化箭尾。',4,4,2,4],['恢复透明。',2,4,3,3]));
+  const {bindings,refs}=bindRevisionTools({p,rt});
+  const old=rt.state.results.find(x=>x.id==='im2').imageUrl;
+  const score=await p.say('两张分别打分，给出优化空间');
+  assert.match(score.reply,/恢复切角外的透明/);
+  assert.equal(bindings.length,0);
+  const result=await p.say('火焰箭就按刚才的建议改');
+  assert.equal(result.error,'',result.error+result.reply);
+  assert.equal(bindings.length,1,result.reply);
+  assert.equal(bindings[0].id,'im2');
+  assert.equal(bindings[0].reference,null);
+  assert.equal(refs.length,1);
+  assert.equal(refs[0].dataUrl,old);
+  assert.equal(calls.length,1);
+  assert.equal(p.starts.length,1);
+  assert.deepEqual(Array.from(p.c.state.activeTask.outputs,o=>o.id),['im1','im3']);
+  const compared=await p.say('改完有改善吗？');
+  assert.equal(calls.length,2,compared.reply+compared.error);
+  assert.match(calls[1].message,/恢复切角外的透明/);
+  assert.deepEqual(Array.from(calls[1].images,i=>i.dataUrl),[rt.state.results[0].imageUrl,old]);
+  assert.match(compared.reply,/需求符合度 2→4/);
+  assert.match(compared.reply,/画面层次 3→2/);
+  assert.equal(bindings.length,1);
+  const next=await p.say('就按你说的来');
+  assert.equal(bindings[1]?.id,'im3',next.error+next.reply);
+  assert.equal(calls.length,2);
+});
+test('rated pair needs a choice when the approval leaves the target open',async()=>{
+  const {p,rt,calls}=await twinGallery([],()=>ratedIcons);
+  const {bindings}=bindRevisionTools({p,rt});
+  await p.say('这两张分别打分');
+  assert.match((await p.say('按建议改吧')).reply,/改哪一件/);
+  assert.equal(bindings.length,0);
+  const plan=await p.say('第2张');
+  assert.match(plan.reply,/恢复切角外的透明/);
+  assert.match(plan.reply,/要按这个方向改吗/);
+  assert.equal(calls.length,1);
+  assert.equal(bindings.length,0);
+  const done=await p.say('可以');
+  assert.equal(bindings[0]?.id,'im2',done.reply+done.error);
+});
+test('a replaced rated image cannot dispatch or switch to the remaining image',async()=>{
+  const {p,rt,calls}=await twinGallery([],()=>ratedIcons);
+  const {bindings}=bindRevisionTools({p,rt});
+  await p.say('两张分别评分');
+  rt.state.results.find(x=>x.id==='im2').imageUrl=artUrl;
+  const result=await p.say('按建议修改第二张');
+  assert.match(result.reply,/已变化/);
+  assert.equal(calls.length,1);
+  assert.equal(bindings.length,0);
+});
+test('a non-actionable score and a question about a proposed edit cannot trigger drawing',async()=>{
+  for(const [reply,request] of [[scoreAnswer(['无需修改。',5,5,5,5]),'按刚才的建议改'],[scoreAnswer(['收窄边框。',3,4,3,3]),'按建议改好吗？']]){
+    const {p,rt}=await twinGallery([],()=>reply);
+    const {bindings}=bindRevisionTools({p,rt});
+    await p.say('第二张打个分');
+    const result=await p.say(request);
+    assert.match(result.reply,/没有明确可执行|要按这个方向改吗/);
+    assert.equal(bindings.length,0);
+  }
+});
+
+test('rating follow-up keeps the single original for the next on-demand comparison',async()=>{
+  const calls=[];
+  const {p,rt}=await campaignPipeline([iconStep],{visionArt:true,chatHandler:async payload=>{
+    calls.push(payload);
+    return calls.length===1?scoreAnswer(['收窄边框，无需调整主体。',3,4,3,3]):
+      scoreAnswer(['恢复原色。',3,4,4,4],['收窄边框。',3,4,3,3]);
+  }});
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{await run();rt.state.results[0].imageUrl='data:image/png;base64,'+Buffer.from(rt.state.results[0].id).toString('base64');};
+  rt.selectedResult=()=>rt.state.results[0];
+  await p.say('画一张绿色技能图标');
+  const {bindings}=bindRevisionTools({p,rt});
+  const rated=await p.say('给这张打分');
+  assert.match(rated.reply,/收窄边框/);
+  const changed=await p.say('按建议改一下');
+  assert.equal(bindings[0]?.id,'im1',changed.error+changed.reply);
+  assert.equal(calls.length,1);
+  const compared=await p.say('改完有提升吗？');
+  assert.equal(calls[1]?.images.length,2,compared.reply+compared.error);
+  assert.match(compared.reply,/画面层次 3→4/);
+});
+test('rating follow-up uses actual seconds for a video and compares two independent timelines only on request',async()=>{
+  for(const stale of [false,true]){
+    const calls=[],ids=[];
+    const task={surface:'video',mode:'text_video',baseRequest:'游戏技能斩击特效',outputs:[{id:'v',name:'prev.mp4'}]};
+    const p=await probe({page:'video',task,plans:[videoJob],chatHandler:async payload=>{
+      calls.push(payload);
+      return calls.length===1?scoreAnswer(['缩短#3附近的白闪，保留刀光。',3,4,3,3]):
+        scoreAnswer(['保留刀光。',4,4,4,4],['缩短白闪。',3,4,3,3]);
+    }});
+    const actions=traceMedia(p);
+    let current=true;
+    p.root.NovaFlowMediaAgent.captureFeedbackPreview=async id=>{
+      ids.push(id);
+      return {dataUrl:'data:image/jpeg;base64,'+(id==='v'?'AAAA':'BBBB'),count:12,times:Array.from({length:12},(_,i)=>i/10),
+        highlights:Array(12).fill(id==='v'?44:11),sameSource:async()=>current};
+    };
+    const rated=await p.say('给特效打分');
+    assert.match(rated.reply,/缩短/);
+    current=!stale;
+    const changed=await p.say('按建议改一下');
+    if(stale){
+      assert.equal(actions.length,0);
+      assert.match(changed.error,/成片已变化/);
+      continue;
+    }
+    assert.equal(actions.length,1,changed.reply+changed.error);
+    assert.match(JSON.stringify(p.starts),/0\.20秒/);
+    assert.equal(calls.length,1);
+    const comparison=await p.say('这版有提升吗？');
+    assert.deepEqual(ids,['v','generate_video','v'],comparison.error+comparison.reply);
+    assert.match(calls[1].message,/图2各取样亮部占比（%）44/);
+    assert.deepEqual(Array.from(calls[1].images,i=>i.dataUrl.slice(-4)),['BBBB','AAAA']);
+    assert.match(comparison.reply,/3→4/);
+    assert.equal(actions.length,1);
+  }
+});
+
+test('rating follow-up never mistakes agreement, an unreviewed sibling or additional constraints for approval',async()=>{
+  for(const msg of ['好的','按建议改冰霜箭','按建议改，但背景别动']){
+    const {p,rt,calls}=await twinGallery([],n=>n===1?scoreAnswer(['收窄金框。',3,4,3,3]):{ok:true,data:{reply:'{"answer":"agree"}'}});
+    const {bindings}=bindRevisionTools({p,rt});
+    await p.say('第二张打个分');
+    const result=await p.say(msg);
+    assert.equal(bindings.length,0,msg+result.reply);
+    assert.equal(p.starts.length,1,msg);
+    if(msg.includes('冰霜'))assert.match(result.reply,/不对应/);
+    if(msg.includes('背景')){
+      assert.equal(calls.length,2);
+      assert.match(calls[1].message,/背景别动/);
+      assert.equal(calls[1].images.length,0);
+    }
+  }
+});
+test('rating follow-up accepts a lower-scored target and never breaks ties arbitrarily',async()=>{
+  for(const tie of [true,false]){
+    const {p,rt,calls}=await twinGallery([],()=>tie?scoreAnswer(['缩小边框。',4,3,3,3],['降低高光。',4,3,3,3]):ratedIcons);
+    const {bindings}=bindRevisionTools({p,rt});
+    await p.say('两张都打分');
+    const result=await p.say('按评分建议改低分那张');
+    assert.equal(calls.length,1,result.reply);
+    if(tie){
+      assert.match(result.reply,/改哪一件/);
+      assert.equal(bindings.length,0);
+    }else assert.equal(bindings[0]?.id,'im2',result.reply+result.error);
+  }
+});
+
+test('rating follow-up cannot add another tool or dispatch a video replaced during planning',async()=>{
+  for(const extra of [false,true]){
+    let current=true;
+    const task={surface:'video',mode:'text_video',baseRequest:'冰霜斩击',outputs:[{id:'v',name:'prev.mp4'}]};
+    const p=await probe({page:'video',task,plans:[request=>{
+      if(!extra)current=false;
+      return artPlan(extra?[soundtrack]:[videoJob])(request);
+    }],chatHandler:async()=>scoreAnswer(['减弱开头闪光。',3,4,3,3])});
+    const actions=traceMedia(p);
+    p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({
+      dataUrl:'data:image/jpeg;base64,AAAA',count:12,sameSource:async()=>current
+    });
+    await p.say('给特效打分');
+    const blocked=await p.say('按建议改');
+    assert.equal(p.starts.length,1);
+    assert.equal(actions.length,0,JSON.stringify(actions));
+    assert.match(blocked.error+blocked.reply,extra?/只确认了当前成片/:/成片或选择已变化/);
+  }
+});

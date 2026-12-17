@@ -302,24 +302,40 @@
     image:['需求符合度','主体辨识','画面层次','细节完成度'],
     video:['需求符合度','动作可读性','节奏与强弱','画面一致性']
   };
-  function buildRatingQuestion({message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights}){
+  function buildRatingQuestion({message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights,previousHighlights}){
     const video=last.surface==='video';
     return [
       '你是 Foart 的桃子。用户主动要求美术评审。只评附图，不执行任何操作。只输出一个 JSON。',
       '原要求（仅作背景）'+clip(last.request,360),
       '用户反馈 '+clip(message,500),
+      ...(last.approved?['上次同意的改法（仅作目标，不能证明已实现）'+clip(last.approved,160)+'。从两版实图判断目标达成情况和应保留部分有无退步，不为新版预设更高分。']:[]),
       ...(last.constraints?.length?['保留项 '+JSON.stringify(last.constraints.slice(-5).map(x=>clip(x,100)))]:[]),
       names.map((name,i)=>'图'+(i+1)+'是「'+clip(name,90)+'」').join('。')+'。按附图顺序给出'+names.length+'份独立评审。',
       ...(names.length===2?[referenceName?'同组两件作品，比较共同目标，不因题材和固有配色不同扣分。':'图1当前版，图2改前版。使用相同标准，允许持平或退步。',...iconEvidence(comparison,referenceName)]:[]),
       ...(proofSize?['图2仅为图1按'+(proofAssumed?'假设的':'')+proofSize+'像素'+(proofGrid?'重复排列':'缩小')+'的模拟，只评图1，不当作实机证据。']:[]),
       ...(comparison?.tone?['最外四角局部实测近透明比例'+comparison.tone.clear+'%，仅代表角点。']:[]),
-      ...(video?['附图为成片按时间排列的'+videoSamples+'个取样。依据具体取样位置描述，区分斩击轮廓旋转与整体位移。不能用取样断言全程没有某种动作。不凭静帧判断逐帧流畅、精确同步或无缝循环。',...(highlights?['各取样亮部占比（%）'+highlights.join('，')+'，不能当作判定或命中时刻。']:[])]:[]),
+      ...(video?['附图为成片按时间排列的'+videoSamples+'个取样。依据具体取样位置描述，区分斩击轮廓旋转与整体位移。不能用取样断言全程没有某种动作。不凭静帧判断逐帧流畅、精确同步或无缝循环。',...(names.length===2?['每版各自按图中秒数定位，取样编号相同不代表时间相同。']:[]),...(highlights?['图1各取样亮部占比（%）'+highlights.join('，')+'，不能当作判定或命中时刻。']:[]),...(previousHighlights?['图2各取样亮部占比（%）'+previousHighlights.join('，')]:[])]:[]),
       '每件按顺序评四项：'+ratingAxes[last.surface].join('、')+'。每项为[整数等级或null,"具体可见证据及其影响"]。1无法使用，2主要障碍，3基本可用但有明显不足，4达标仅局部可改，5表现突出。证据不足用null并解释原因。不猜原图分辨率、透明通道或未见细节。',
-      '从证据出发，不迎合用户预设分数，不凑缺点。保留优点，next写最值得解决的一个缺点、具体改法和预期收益，没必要改就写明理由。每条证据最多35字，next最多65字。低于4分须有扣分原因。不写总分或排名。',
-      'JSON 结构示意，按附图中作品数量在 works 内逐件填写，next 放在 ratings 前。证据可见时把 null 换成等级。\n{"works":[{"next":"优先改法和收益","ratings":[[null,"依据一"],[null,"依据二"],[null,"依据三"],[null,"依据四"]]}]}'
+      '从证据出发，不迎合用户预设分数，不凑缺点。next 写成一句可独立执行的局部改法，明确改哪里、预期收益、哪些优点不动。不能用图号代替具体特征，不要给出工具操作。无需改动或看不清时 canEdit=false，next 只写原因。每条证据最多35字，next最多65字。低于4分须有扣分原因。不写总分或排名。',
+      'JSON 结构示意，按附图中作品数量在 works 内逐件填写，next 放在 ratings 前。证据可见时把 null 换成等级。\n{"works":[{"canEdit":true,"next":"优先改法和收益","ratings":[[null,"依据一"],[null,"依据二"],[null,"依据三"],[null,"依据四"]]}]}'
     ].join('\n');
   }
-  function ratingReply(raw,{surface,names,proofSize,proofAssumed,videoSamples}){
+  // Scores from separate calls are noisy. Compare the exact two versions
+  // in one request, using only dimensions both versions could be rated on.
+  function ratingDelta(works,axes,common){
+    const improved=[],declined=[];
+    for(const i of common){
+      const after=works[0].ratings[i][0],before=works[1].ratings[i][0];
+      if(before!==after)(after>before?improved:declined).push(axes[i]+' '+before+'→'+after);
+    }
+    if(!common.length)return '两版没有共同可评项，无法判断改动效果。';
+    if(!improved.length&&!declined.length)return '可比维度分数持平，请看具体细节是否更符合你的要求。';
+    return [improved.length?'改善了'+improved.join('、')+'。':'',declined.length?'需要留意下降项，'+declined.join('、')+'。':''].join('');
+  }
+  function ratingReply(raw,report){
+    return readRating(raw,report)?.reply||'';
+  }
+  function readRating(raw,{surface,names,proofSize,proofAssumed,videoSamples,versions=false}){
     const text=String(raw||'');
     let works;
     const json=text.slice(text.indexOf('{'),text.lastIndexOf('}')+1);
@@ -339,7 +355,8 @@
     const common=axes.map((_,i)=>i).filter(i=>works.every(w=>w.ratings[i][0]!==null));
     const scores=works.map(w=>common.length<3?null:Math.round(common.reduce((sum,i)=>sum+w.ratings[i][0],0)*20/common.length));
     const lines=[];
-    if(works.length===2&&scores[0]!==null){
+    if(versions&&works.length===2)lines.push(ratingDelta(works,axes,common));
+    else if(works.length===2&&scores[0]!==null){
       const lead=scores[0]>scores[1]?0:1;
       const gap=Math.abs(scores[0]-scores[1]);
       lines.push(!gap?'两件作品在可评项上持平。':gap<=5?'两件作品评分接近，优先看哪一件更符合用途。':'按共同可评项，「'+clip(names[lead],70)+'」高 '+gap+' 分。');
@@ -351,7 +368,11 @@
     }
     lines.push((videoSamples?'基于 '+videoSamples+' 个时间点的取样，无法确认逐帧流畅度和音画同步。':proofSize?'含'+(proofAssumed?'假设的 ':' ')+proofSize+' 像素模拟。':'基于成图预览。')+
       (common.length>=3?'总分按'+(works.length===2?'共同':'')+common.length+'项等权折算，仅供选稿参考。':'可比较项少于三项。'));
-    return lines.join('\n');
+    return {reply:lines.join('\n'),items:works.map((work,i)=>({
+      name:clip(names[i],70),score:scores[i],plan:clip(work.next,130),canEdit:(work.canEdit===true||work.canEdit===undefined)&&work.ratings.some(row=>row[0]!==null)&&
+        !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(work.next),
+      observed:work.ratings.flatMap(([score,reason],index)=>score===null?[]:[axes[index]+' '+clip(reason,44)]).join('。')
+    }))};
   }
 
   function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, comparison, referenceName = '', proofSize = '', proofGrid = false, proofAssumed = false, videoSamples = 0, highlights, executed = '', targetName = ''} = {}) {
@@ -452,5 +473,5 @@
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, buildRatingQuestion, ratingReply, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, buildRatingQuestion, ratingReply, readRating, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });
