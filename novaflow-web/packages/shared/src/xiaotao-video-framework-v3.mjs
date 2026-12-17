@@ -73,12 +73,14 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // Live 602: the paddle and the water went opposite ways because nothing said which way the boat heads. Any travel, push, throw or flow
     // gets its directions said next to the words, in frame terms.
     const row=DIRECTED_MOTION.test(prepared.prompt+'\n'+additional)?'\n\nDirections: look at the picture and write in both prompts, in frame terms (向左 / 向右 / 向上 / 向下), which way each moving thing heads, which way its action pushes (a stroke, kick or step drives the opposite way), and which way the water, dust, hair, cloth, smoke or bubbles react; all of them agree.':'';
-    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode)+'\n\n'+LANGUAGE_CONTRACT;
+    const timedPerformance=!!images && !additional && !/【画面与动作】|integrated_multimodal_description|【镜头\s*\d+】/.test(prompt);
+    const userText='Source prompt:\n'+prepared.prompt+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timedPerformance)+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
     ]:[])];
-    const compiled={input:[{role:'system',content:[{type:'input_text',text:systemText}]},
+    if(timedPerformance)userContent.push({type:'input_text',text:'Use the schema for both visual tracks. Each integrated_multimodal_description is an object with opening, phrases and ending. Write final concise prose. The fields are concatenated directly. Never restate a line or add a heading. Translate each field faithfully. Keep all limits and stillness. Each accent is a visible event INSIDE the movement, with an exact time or count and a contrasting release. Aim for one emotional throughline. Do not infer props or clothing from the genre. Limit facial acting to clearly visible anatomy, using gaze and lids when the mouth is rigid. Leave irrelevant fields empty.'});
+    const compiled={timedPerformance,input:[{role:'system',content:[{type:'input_text',text:systemText}]},
       {role:'user',content:userContent}],imageCount:images?images.length:0,textOnly:!images,systemText,userText,
       // A draft is written twice (English and Chinese); 1200 tokens cut wordier models off and it failed its checks.
       outputTokens:3000};
@@ -100,11 +102,37 @@ export function createServerOwnedH3Intent({workflow}={}) {
     let pair;try{pair=JSON.parse(content);}catch{invalidBecause('模型输出不是完整的 JSON');}
     if(!plain(pair)||!Object.hasOwn(pair,'modelPrompt')||!Object.hasOwn(pair,'displayPrompt')||
       Object.keys(pair).some(key=>!['modelPrompt','displayPrompt','editPolicy'].includes(key)))invalid();
+    // Compile the actual performance once. An extra prose rewrite used to lose
+    // expressions and reactions. Old flat replies still take the original path.
+    const visual='integrated_multimodal_description';
+    const halves=[pair.modelPrompt,pair.displayPrompt];
+    const structured=halves.some(half=>plain(half?.[visual]));
+    if(structured){
+      if(!trusted.compiled.timedPerformance)invalid();
+      let count;
+      for(const half of halves){
+        const shot=half?.[visual];
+        if(!plain(shot)||Object.keys(shot).length!==3||!Array.isArray(shot.phrases)||!shot.phrases.length||
+          (count!=null && count!==shot.phrases.length))invalidBecause('中英文动作分段必须逐段对应');
+        count=shot.phrases.length;
+        const line=(value,optional=false)=>{
+          if(typeof value!=='string'||(!optional&&!value.trim())||/[\r\n]/.test(value))invalidBecause('动作分段必须使用单行完整描述');
+          return value.trim();
+        };
+        const parts=[line(shot.opening)];
+        for(const part of shot.phrases){
+          if(!plain(part)||Object.keys(part).length!==4)invalid();
+          parts.push(line(part.movement),line(part.accent,true),line(part.expression,true),line(part.response,true));
+        }
+        parts.push(line(shot.ending,true));
+        half[visual]=parts.filter(Boolean).join(' ');
+      }
+    }
     // Field names, media labels and shot marks are English in both halves; the language is read from the prose between them.
     const prose=value=>JSON.stringify(value).replace(/[a-z]+(?:_[a-z]+)+|<[^<>\n]{1,24}>|\[Shot \d+\]|\bAt [\d:.]+|N\/A|\\n/g,' ');
     const han=value=>(prose(value).match(/[\u3400-\u9fff]/g)||[]).length,latin=value=>(prose(value).match(/[A-Za-z]/g)||[]).length;
     const swapped=han(pair.modelPrompt)>latin(pair.modelPrompt)&&latin(pair.displayPrompt)>han(pair.displayPrompt)*4;
-    const answer=swapped?JSON.stringify({...pair,modelPrompt:pair.displayPrompt,displayPrompt:pair.modelPrompt}):content;
+    const answer=swapped?JSON.stringify({...pair,modelPrompt:pair.displayPrompt,displayPrompt:pair.modelPrompt}):structured?JSON.stringify(pair):content;
     try {return workflow.validateAndRestore({text:answer,context:trusted.validation.context,current:trusted.validation.current});} catch(error) {invalidBecause(error?.message);}
   }
   return Object.freeze({canonicalize,validateResult});
@@ -214,7 +242,7 @@ function firstTakeIssue(brief,model,display) {
   return '';
 }
 
-function performanceDirection(source,feedback,seconds,mode) {
+function performanceDirection(source,feedback,seconds,mode,timedPerformance) {
   const previous=requestedBeats(source);
   const beats=requestedBeats(feedback)??previous;
   const notes=[];
@@ -266,7 +294,7 @@ function performanceDirection(source,feedback,seconds,mode) {
     notes.push('For stiffness, stagger the initiation, impact and recovery instead of moving every part in unison. In the requested scope only, let visible flexible details trail a reversal, overshoot and settle. For facial acting, let the gaze anticipate a change, a visible expression react to the effort, and the face relax on recovery. Respect any fixed expression or still detail, and use only features present in the reference.');
   }
   if (fixedFace && notes.length) notes.push('Keep the facial expression fixed as requested. Omit any suggested face or eye changes.');
-  if (notes.length && mode!=='multi_reference') notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');
+  if (notes.length && mode!=='multi_reference' && !timedPerformance) notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');
   return notes.length?'\n\n'+notes.join(' '):'';
 }
 

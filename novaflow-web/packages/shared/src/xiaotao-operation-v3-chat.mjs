@@ -151,7 +151,7 @@ export function createXiaotaoOperationV3Chat({enabled=false,visionEnabled=false,
     if(signal?.aborted || await isCurrent(actor)!==true)fail('operation-status-unknown',503);
     let posted;
     try {posted=await infer({body:{model,input:compiled.input,temperature:audioRewrite?.5:.4,reasoning:{effort:'low'},max_output_tokens:outputTokens,
-      ...(videoRewrite?{text:{format:xiaotaoVideoResponseFormat(intent.h3Mode)}}:{})},
+      ...(videoRewrite?{text:{format:xiaotaoVideoResponseFormat(intent.h3Mode,compiled.timedPerformance)}}:{})},
       model,signal,maxRetries:0,includeBillingIntegrity:true,
       ...(intent.mode==='chat' && typeof onDelta==='function' ? {onDelta} : {}),
       ...(styleAnalysis&&['ui-layers','rig-layers'].includes(intent.kind)?{long:true}:styleAnalysis&&intent.kind==='ui-inventory'?{slow:true}:{})});}

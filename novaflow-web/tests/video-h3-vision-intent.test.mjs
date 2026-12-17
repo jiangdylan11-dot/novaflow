@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canonicalizeXiaotaoV3VideoIntent, inspectXiaotaoV3VideoReply } from '../packages/shared/src/xiaotao-video-framework-v3.mjs';
 import { responsesToChatCompletions } from '../packages/shared/src/runninghub-llm.mjs';
+import { xiaotaoVideoResponseFormat } from '../packages/shared/src/xiaotao-video-response-format.mjs';
 
 const one='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aS0AAAAASUVORK5CYII=';
 const two='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==';
@@ -40,6 +41,32 @@ test('reject missing, duplicate, invalid or unsupported reference media before a
   for(const mutate of [r=>r.images.pop(),r=>r.images[1].key='first_frame',r=>r.images[0].dataUrl='https://example.test/private.png',r=>r.h3Mode='text_video',r=>r.images[0].dataUrl='data:image/png;base64,aGVsbG8=']) {
     const r=input();mutate(r);assert.throws(()=>canonicalizeXiaotaoV3VideoIntent(r,{visionEnabled:true}));
   }
+});
+test('bilingual timed motion, expression and follow-through reach the shot in order',()=>{
+  const r=input();r.prompt='角色跟随音乐点头';
+  const {intent,intentHash,compiled}=canonicalizeXiaotaoV3VideoIntent(r,{visionEnabled:true});
+  const schema=xiaotaoVideoResponseFormat(r.h3Mode,compiled.timedPerformance).schema;
+  const visual='integrated_multimodal_description';
+  assert.deepEqual(schema.properties.modelPrompt.properties[visual].properties.phrases.items.required,['movement','accent','expression','response']);
+  const half=(opening,movement,expression,response,ending)=>({[visual]:{opening,phrases:[{movement,accent:'',expression,response}],ending},overall_soundscape:'N/A',non_diegetic_music:'N/A'});
+  const pair={
+    modelPrompt:half('[Shot 1] 3D CG, the girl in <Picture 1> listens.','She nods to the beat.','Her eyes narrow.','Her ribbon trails.','She returns to the pose in <Picture 2>.'),
+    displayPrompt:half('[Shot 1] 三维 CG，<Picture 1> 中的女孩倾听音乐。','她跟着节奏点头。','双眼微眯。','发带随后落下。','她回到 <Picture 2> 的姿势。')
+  };
+  pair.modelPrompt[visual].phrases[0].accent='Her chin rebounds.';
+  pair.displayPrompt[visual].phrases[0].accent='下巴回弹。';
+  const inspect=()=>inspectXiaotaoV3VideoReply({intent,intentHash,reply:JSON.stringify(pair)});
+  const result=inspect();
+  assert.match(result.modelPrompt,/nods to the beat.*chin rebounds.*eyes narrow.*ribbon trails/);
+  assert.match(result.displayPrompt,/点头.*下巴回弹.*微眯.*发带随后落下/);
+  assert.doesNotMatch(result.modelPrompt,/phrases|movement":/);
+  const phrase=pair.displayPrompt[visual].phrases[0];
+  pair.displayPrompt[visual].phrases.push(phrase);
+  assert.throws(inspect,/逐段对应/);
+  pair.displayPrompt[visual].phrases.pop();
+  phrase.response={};
+  assert.throws(inspect,/单行完整描述/);
+  assert.equal(canonicalizeXiaotaoV3VideoIntent({...r,requirements:'只改眼神'},{visionEnabled:true}).compiled.timedPerformance,false);
 });
 test('vision reply still must pass the original H3 structured bilingual validator',()=>{
   const r=input();r.prompt='<Picture 1> 中的女孩睁开眼睛，最后停在 <Picture 2>';
