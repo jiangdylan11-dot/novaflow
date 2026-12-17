@@ -1,6 +1,6 @@
 (function (root, factory) {
   const profiles = Object.freeze([
-    Object.freeze({ id: 'beta5_int8', label: 'MiniMaxH3(本地)', steps: 8, checkpoint: 'Minimax_H3\\10Eros_Max_h3_TURBO-hybrid_beta5_int8.safetensors' }),
+    Object.freeze({ id: 'beta5_int8', label: 'MiniMaxH3(本地)', steps: 8, checkpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors', referenceCheckpoint: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors' }),
   ])
   const instances = new Map(profiles.map(profile => [profile.id, factory(profile)]))
   const storageKey = 'novaflow-h3-beta5-profiles-v1'
@@ -207,7 +207,7 @@
 
   const MODELS = Object.freeze({
     fl2va: profile.checkpoint,
-    ref2va: profile.checkpoint,
+    ref2va: profile.referenceCheckpoint,
     clip: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',
     videoVae: 'minimax_h3_video_vae_fp16.safetensors',
     audioVae: 'minimax_h3_audio_vae_fp32.safetensors',

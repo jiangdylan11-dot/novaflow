@@ -15,7 +15,7 @@ export const MODEL_MANIFEST = Object.freeze([
   {
     model_id: 'minimax-h3',
     display_name: 'MiniMax H3 (image to video)',
-    version: '0.31.1',
+    version: '0.31.2',
     runtime: 'video',
     // The shipped H3 weights are int8/nvfp4 quantised; the reference runtime
     // serves them on a 16 GB card, so the floor is set from what actually
@@ -24,8 +24,13 @@ export const MODEL_MANIFEST = Object.freeze([
     compatible_workflows: ['h3_i2v.json'],
     required_files: [
       {
-        path: 'diffusion_models/Minimax_H3/10Eros_Max_h3_TURBO-hybrid_beta5_int8.safetensors',
-        min_bytes: 5_000_000_000,
+        path: 'diffusion_models/Minimax_H3/10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors',
+        min_bytes: 22_893_198_448,
+        sha256: null
+      },
+      {
+        path: 'diffusion_models/Minimax_H3/10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors',
+        min_bytes: 20_197_375_632,
         sha256: null
       },
       {

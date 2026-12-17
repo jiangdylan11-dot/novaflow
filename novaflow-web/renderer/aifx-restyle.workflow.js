@@ -25,7 +25,8 @@
   // each other and 0.70 was the compromise; see 风格强度 below.
 
   const MODELS = Object.freeze({
-    unet: 'Minimax_H3\\10Eros_Max_h3_TURBO-hybrid_beta5_int8.safetensors',
+    unet: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors',
+    referenceUnet: 'Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors',
     clip: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',
     videoVae: 'minimax_h3_video_vae_fp16.safetensors',
     audioVae: 'minimax_h3_audio_vae_fp32.safetensors',
@@ -1130,7 +1131,7 @@
     }
 
     const workflow = {
-      1: node('UNETLoader', { unet_name: MODELS.unet, weight_dtype: 'default' }, 'H3 UNet'),
+      1: node('UNETLoader', { unet_name: usesReferences ? MODELS.referenceUnet : MODELS.unet, weight_dtype: 'default' }, 'H3 UNet'),
       2: node('CLIPLoader', { clip_name: MODELS.clip, type: 'minimax', device: 'default' }, 'H3 文本编码器'),
       3: node('VAELoader', { vae_name: MODELS.videoVae }, 'H3 视频 VAE'),
       4: node('VAELoader', { vae_name: MODELS.audioVae }, 'H3 音频 VAE'),

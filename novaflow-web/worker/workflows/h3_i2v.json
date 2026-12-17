@@ -16,7 +16,7 @@
   "graph": {
     "1": {
       "class_type": "UNETLoader",
-      "inputs": { "unet_name": "Minimax_H3\\10Eros_Max_h3_TURBO-hybrid_beta5_int8.safetensors", "weight_dtype": "default" },
+      "inputs": { "unet_name": "Minimax_H3\\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors", "weight_dtype": "default" },
       "_meta": { "title": "MiniMax H3 UNet" }
     },
     "2": {
