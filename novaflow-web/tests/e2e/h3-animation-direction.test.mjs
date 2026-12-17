@@ -535,7 +535,13 @@ test('dance staging keeps the movement distinct from idle and from a scoped edit
   assert.match(breaking,/low crossing steps/)
   assert.match(breaking,/TWO acting entries/)
   assert.doesNotMatch(directions('4秒breaking地板舞蹈'),/low crossing steps/)
-  assert.match(directions('4秒poping舞蹈'),/one visible ripple/)
+  const popping=directions('4秒poping舞蹈')
+  assert.match(popping,/one visible ripple/)
+  assert.match(popping,/same base/)
+  assert.doesNotMatch(popping,/when each foot lands|weight transfer, opposing torso|Repeated knee lifts/)
+  for(const prompt of ['4秒Popping配合滑步移动','4秒popping和breaking组合','4秒Popping加抬膝','Popping with travelling footwork']){
+    assert.doesNotMatch(directions(prompt),/stationary Popping solo|keep all actions above the waist/,prompt)
+  }
   assert.doesNotMatch(directions('街舞造型的角色听着音乐待机'),/low crossing steps|TWO acting entries/)
   assert.doesNotMatch(animation(readDance(animation(),danceReply()).displayPrompt,'只改第一段，抬手').compiled.userText,/TWO acting entries/)
 })
