@@ -25,6 +25,10 @@ app.whenReady().then(async()=>{
     const dense=await media.captureFeedbackPreview('editor',source.current,{editorSource:source,measureHighlights:true,dense:true});
     const stable=before===state()&&source.unchanged();
     const prior=JSON.stringify(api.json().animations.idle);
+    const segmented=api.agentRetimeCopy({anchor:.5,at:.4});
+    const keys=api.json().animations[segmented.name].bones.root.rotate;
+    const timing=[source.timing.keys.includes(15),keys[1].time,keys.at(-1).time,JSON.stringify(api.json().animations.idle)===prior];
+    api.undo();
     const copy=api.agentRetimeCopy({seconds:1.5});
     const retime=[api.anim()===copy.name,api.json().animations[copy.name].bones.root.rotate[1].time,
       JSON.stringify(api.json().animations.idle)===prior];
@@ -39,9 +43,10 @@ app.whenReady().then(async()=>{
     const inverted=await report();
     left.fill(1,0,1500);
     const clipped=await report();
-    return {retime,stable,dense:dense.motion,count:proof.count,times:proof.times,highlights:proof.highlights,clean,inverted,clipped};
+    return {timing,retime,stable,dense:dense.motion,count:proof.count,times:proof.times,highlights:proof.highlights,clean,inverted,clipped};
   })()`);
   assert.deepEqual(result.retime,[true,.75,true,true,true]);
+  assert.deepEqual(result.timing,[true,.4,1,true]);
   assert.equal(result.stable,true);
   assert.equal(result.count,12);
   assert.ok(result.dense.count>12);

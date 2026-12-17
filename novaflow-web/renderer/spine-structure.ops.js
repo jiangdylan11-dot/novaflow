@@ -3442,6 +3442,23 @@
     check(anim)
     if (!length) fail('当前动作没有可调整的持续时间')
     const seconds = timing?.seconds, speed = timing?.speed
+    // Redistribute lead-in and follow-through around an authored key.
+    // The two intervals stay monotone, including simultaneous event tracks.
+    if (timing?.anchor != null || timing?.at != null) {
+      const { anchor, at } = timing
+      if (seconds != null || speed != null || !Number.isFinite(anchor) || !Number.isFinite(at) ||
+        at < 1 / 30 || at > length - 1 / 30 + 1e-6 || Math.abs(at - anchor) < 1e-5)
+        fail('请选择首尾之间两个不同的时间点')
+      const hit = Array.from(keys).find(k => Math.abs(k.time - anchor) < .0001)?.time
+      if (!(hit > 0 && hit < length)) fail('原时间点没有可用于分段调时的中间关键帧')
+      const mapTime = t => t <= hit ? t / hit * at : at + (t - hit) / (length - hit) * (length - at)
+      let moved = 0
+      for (const key of keys) if (key.time && key.time < length) {
+        key.time = mapTime(key.time)
+        moved++
+      }
+      return { ...out, from: length, seconds: length, keys: moved, mapTime }
+    }
     if ((speed == null) === (seconds == null) || !Number.isFinite(speed ?? seconds) || (speed ?? seconds) <= 0) fail('请指定目标秒数或正数倍速')
     const target = seconds ?? (length / speed)
     if (target < 1 / 30 || target > 300) fail('目标时长超出了编辑器可用范围')

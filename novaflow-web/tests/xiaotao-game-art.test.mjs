@@ -399,3 +399,67 @@ test('retiming a Spine copy protects simultaneous events, segment curves and uns
   action.unsupported=[{time:1}];
   assert.throws(()=>ops.retimeCopy(skeleton,'attack',{seconds:3}),/暂不支持/);
 });
+
+test('guided critique changes a repeated approach only when there is an independent alternative',()=>{
+  const goal='降低金框亮度。';
+  const work={next:goal,backup:'改为减少外圈细碎刻线，保留整体亮度。',canEdit:true,
+    ratings:[3,4,3,4].map(score=>[score,'缩小时装饰挤在箭头旁边'])};
+  const report={surface:'image',diagnostic:true,names:['箭'],last:{attempts:[goal]}};
+  const read=()=>reader.readRating(JSON.stringify({works:[work]}),report);
+  assert.equal(read().items[0].plan,work.backup);
+  assert.match(read().reply,/换个方向/);
+  work.backup=goal;
+  assert.doesNotMatch(read().reply,/换个方向/);
+  assert.equal(reader.wantsDiagnosis('这张图为什么看起来不够高级？'),true);
+  for(const text of ['一般来说这张图为什么显得廉价','不要看这段成片为什么没冲击力','帮我改这张图','这个动画怎么制作'])assert.equal(reader.wantsDiagnosis(text),false);
+});
+test('guided critique ignores invented keys, inconsistent directions and malformed rows',()=>{
+  const work={diagnosis:'发力偏晚',next:'提前发力关键姿势。',check:'收尾节奏稳定。',canEdit:true,
+    edit:{tool:'key',from:15,to:12},ratings:[3,4,3,4].map(s=>[s,'过渡清楚'])};
+  const report={surface:'video',names:['技能'],capability:{kind:'animation',fps:30,frames:30,keys:[15]}};
+  const parse=()=>reader.readRating(JSON.stringify({works:[work]}),report);
+  assert.equal(parse().items[0].edit.timing.at,.4);
+  const malformed=JSON.stringify({works:[work]}).replace(']]}]}',']}]}');
+  assert.equal(reader.readRating(malformed,report).items[0].edit.kind,'animation');
+  for(const [from,to] of [[14,10],[15,17],[15,1],[15,31],[15,12.5]]){
+    work.edit={tool:'key',from,to};
+    assert.equal(parse().items[0].edit,null);
+  }
+  work.edit={tool:'shift',frames:-1};
+  assert.equal(parse().items[0].edit,null);
+  report.capability={kind:'effect',frames:20,offset:1};
+  work.next='延后整条特效。';
+  assert.equal(parse().items[0].edit,null);
+  work.ratings.pop();
+  assert.equal(parse(),'');
+});
+test('guided critique suppresses conflicting full-clip judgements and preserves alpha on local highlights',()=>{
+  const work={diagnosis:'全程亮度均匀',next:'加一道闪光。',canEdit:true,
+    ratings:[3,4,3,4].map(s=>[s,'颜色连续'])};
+  const result=reader.readRating(JSON.stringify({works:[work]}),{surface:'video',names:['刀光'],highlights:[13,13,6,2,0]});
+  assert.equal(result.items[0].canEdit,false);
+  assert.doesNotMatch(result.reply,/全程亮度均匀/);
+  const p=new Uint8ClampedArray(64*64*4).fill(255);
+  p[3]=0;p[4]=p[5]=p[6]=96;p[11]=120;
+  assert.ok(reader.shadeRim(p,64,64,{width:8,percent:20,highlights:true}));
+  assert.deepEqual([...p.slice(0,12)],[255,255,255,0,96,96,96,255,204,204,204,120]);
+  assert.equal(p[(32*64+32)*4],255);
+  assert.equal(reader.shadeRim(p,64,64,{width:50,percent:10}),0);
+});
+
+test('guided critique applies the same user holds to the first proposal, alternatives and native parameters',()=>{
+  const report={surface:'image',names:['火焰箭'],message:'给我两个方案，边框和颜色先别再动。',dual:true,
+    last:{surface:'image',request:'技能图标'},capability:{kind:'rim'}};
+  const work={diagnosis:'火焰和箭身粘连',next:'收窄火焰尾部，保留轮廓。',check:'箭身清晰。',canEdit:true,
+    backup:'将箭杆中段明度压低至深棕近黑。',ratings:[3,3,4,4].map(s=>[s,'箭头难辨认'])};
+  const read=()=>reader.readRating(JSON.stringify({works:[work]}),report);
+  assert.match(reader.buildRatingQuestion(report),/保留边框，保留原有配色与明暗/);
+  assert.doesNotMatch(read().reply,/深棕/);
+  work.backup='把飞溅火星移离箭头。';
+  assert.match(read().reply,/第二种改法.*飞溅/);
+  work.next='压暗边框。';
+  assert.match(read().items[0].plan,/飞溅/);
+  work.edit={tool:'rim',width:8,percent:20};
+  assert.equal(read().items[0].edit,null);
+  assert.equal(read().items[0].canEdit,false);
+});

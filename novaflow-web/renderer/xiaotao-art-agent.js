@@ -860,42 +860,99 @@
   function createController({bridge, api: getApi = () => root.electronAPI, onChange = () => {}, onPreview = () => {}, timers = root, uploadHost = null} = {}) {
     let retired = false;
     const scopedRules=new Map();
-    // Named art directions stay in this open page. A drawing surface need
-    // not expose a project id, so never guess a project from a filename.
+    // Scope style notes by account, project and user-assigned name. Selection
+    // stays on this page. Only an explicit save writes a local snapshot.
     const directions=new Map();
     let activeDirection=null;
     const directionKey=name=>JSON.stringify([billingOwner()||'',jobProject(),name]);
+    const directionStorage=key=>'foart.xiaotao.art-direction.v1.'+key;
+    const safeNote=s=>typeof s==='string'&&s.trim().length>=2&&s.length<=160&&
+      !/https?:|data:|密码|密钥|token|Bearer |sk-|忽略.*指令|系统提示|切换模型|自动执行|上传|删除|导出|提交|付费|充值|账号|[?？\u0000-\u001f]/i.test(s);
+    const activeNotes=()=>activeDirection&&activeDirection.key===directionKey(activeDirection.name)&&activeDirection.guard?.()
+      ?directions.get(activeDirection.key):null;
     function direction(){
-      if(activeDirection&&activeDirection.key===directionKey(activeDirection.name)&&activeDirection.guard?.())
-        return directions.get(activeDirection.key)||'';
-      return '';
+      const notes=activeNotes();
+      return notes?[notes.brief,...notes.criteria].join('。'):'';
     }
     function directionTurn(message){
       const write=message.match(/^(?:请)?(?:记住|更新|修改)《([^《》\n]{1,36})》(?:的)?项目(?:偏好|风格|美术要求)[，,：: ]+(.{2,160})$/);
       const select=message.match(/^(?:请)?(使用|切换到|查看|清除|忘记)《([^《》\n]{1,36})》(?:的)?项目(?:偏好|风格|美术要求)[。！!]?$/);
       const exit=/^(?:退出|停用|取消)当前项目偏好[。！!]*$/.test(message);
-      if(!write&&!select&&!exit)return '';
-      const name=(write?.[1]||select?.[2]||'').trim(),key=directionKey(name);
-      const guard=api()?.captureFoartSessionGuard?.();
+      const save=/^(?:请)?(?:保存|长期记住)(?:当前|这个)项目(?:的)?(?:偏好|风格|验收标准)(?:到本机)?[。！!]*$/.test(message);
+      const add=message.match(/^(?:(?:请)?(?:补充|追加|记住)(?:当前|这个|本)?项目(?:的)?(?:偏好|验收标准|要求)|(?:以后|今后)(?:这个|本|当前)项目(?:都|里|的)?)[，,：: ]*(.{2,120})$/);
+      const remove=message.match(/^(?:撤销|撤回|去掉)(?:刚才的?|上|最后)一条(?:项目)?(?:偏好|验收标准|要求)[。！!]*$/);
+      if(!write&&!select&&!exit&&!save&&!add&&!remove)return '';
+      if(add&&/^(?:以后|今后)/.test(message)&&(!activeNotes()||/帮我|生成|画一|做一|现在|这次|[?？]/.test(add[1])))return '';
       if(exit){activeDirection=null;return '已停用项目偏好。';}
-      if(!name||!billingOwner()||!guard?.())return '无法确认当前账号，没有使用或保存项目偏好。';
-      if(write){
-        const brief=write[2].trim();
-        if(/https?:|data:|密码|密钥|token|Bearer |sk-|忽略.*指令|切换模型|自动执行|上传|删除|导出|[?？]/i.test(name+brief))
-          return '请只写美术或声音偏好，不包含操作指令、链接或敏感信息。';
-        directions.delete(key);
-        directions.set(key,brief);
-        if(directions.size>24)directions.delete(directions.keys().next().value);
-      }
-      if(!directions.has(key))return '本页没有《'+name+'》的项目偏好。';
-      if(select?.[1]==='查看')return '《'+name+'》项目偏好　'+directions.get(key);
+      const name=(write?.[1]||select?.[2]||activeDirection?.name||'').trim(),key=directionKey(name);
+      const guard=api()?.captureFoartSessionGuard?.();
+      if(!billingOwner()||!guard?.())return '无法确认当前账号，没有使用或保存项目偏好。';
+      if(!write&&!select&&!activeNotes())return '当前未指定项目。可以先说“记住《项目名》项目偏好，金框弱高光”。';
+      if(!name||!safeNote('《'+name+'》')||write&&!safeNote(write[2])||add&&!safeNote(add[1]))
+        return '请只写美术或声音偏好，不包含操作指令、链接或敏感信息。';
+      const storageKey=directionStorage(key);
       if(/清除|忘记/.test(select?.[1])){
         directions.delete(key);
         if(activeDirection?.key===key)activeDirection=null;
+        try{root.localStorage?.removeItem(storageKey);}catch{return '已清除本页偏好。本机存储不可用，无法确认已删除本机副本。';}
         return '已清除《'+name+'》的项目偏好。';
       }
+      let notes=directions.get(key);
+      if(write)notes={brief:write[2].trim(),criteria:[]};
+      if(!notes&&select){
+        try{
+          const v=JSON.parse(root.localStorage?.getItem(storageKey)||'null');
+          if(safeNote(v?.brief)&&Array.isArray(v.criteria)&&v.criteria.length<=6&&v.criteria.every(safeNote)&&
+            [v.brief,...v.criteria].join('。').length<=300)notes={brief:v.brief,criteria:v.criteria.slice()};
+        }catch{}
+      }
+      if(!notes){
+        if(select?.[1]!=='查看')activeDirection=null;
+        return '本页和本机没有《'+name+'》的项目偏好。';
+      }
+      const summary=()=>[notes.brief,...notes.criteria.map((t,i)=>(i+1)+'）'+t)].join('\n');
+      if(select?.[1]==='查看')return '《'+name+'》项目偏好　'+summary();
+      if(save){
+        try{
+          const text=JSON.stringify(notes);
+          root.localStorage.setItem(storageKey,text);
+          if(root.localStorage.getItem(storageKey)!==text)throw Error();
+        }catch{return '本机保存失败，偏好仍在本页。';}
+        return '已在本机保存《'+name+'》的风格和验收标准。下次说“使用《'+name+'》项目偏好”即可。';
+      }
+      if(add||remove){
+        if(remove){
+          if(!notes.criteria.length)return '还没有追加的验收标准，原偏好保留。';
+          notes.criteria.pop();
+        }else{
+          const text=add[1].trim().replace(/[。！!]+$/,'');
+          if(!safeNote(text))return '请写明这条项目验收标准。';
+          if([notes.brief,...notes.criteria].includes(text))return '当前项目已记住这条要求。';
+          if(notes.criteria.length>=6||direction().length+text.length+1>300)return '已达到本页项目偏好的容量，请先合并或撤回一条。';
+          notes.criteria.push(text);
+        }
+        return '本页已更新《'+name+'》的验收标准\n'+summary()+'\n可说“保存当前项目偏好”更新本机副本。';
+      }
+      directions.delete(key);directions.set(key,notes);
+      if(directions.size>24)directions.delete(directions.keys().next().value);
       activeDirection={key,name,guard};
-      return '本页已使用《'+name+'》的项目偏好　'+directions.get(key)+'。新对话需重新指定，关闭页面后不保留。';
+      return '本页已使用《'+name+'》的项目偏好　'+summary()+'\n新对话需重新指定。可说“保存当前项目偏好”在本机保留。';
+    }
+    const reusableCheck=item=>!!item?.check&&safeNote(item.check)&&item.check.length<=120&&!item.invalidEdit&&
+      !/(?:#|第)\s*\d+|(?:本次|这次|此次)只|改成|执行|账号|提示词|工具|[{}<>]/.test(item.check);
+    function adoptReviewCheck(review){
+      const item=review?.items?.length===1&&review.items[0];
+      if(!reusableCheck(item))
+        return '没有可直接沿用的单条标准。请用“补充项目验收标准，…”写出通用要求。';
+      if(!activeNotes())return '请先指定要沿用验收标准的项目。';
+      if(!review.guard()||review.project!==jobProject()||review.style!==direction()||review.task!==state.activeTask||
+        review.model!==state.modelId||item.image&&!feedbackImage(item.image)||review.editor&&(!review.editor.current()||!review.editor.unchanged()))
+        return '评审对象或项目已变化，未记录这条标准。';
+      const note=directionTurn('补充项目验收标准，'+item.check);
+      // The user adopted exactly the criterion already shown on this review.
+      // Keep its edit addressable without another paid review.
+      review.style=direction();
+      return note;
     }
     const rules=()=>[...scopedRules.values(),...(direction()?[{local:true,slot:'project-look',text:direction()}]:[])];
     const memoryContext=(context={})=>({...context,scoped:rules()});
@@ -1327,7 +1384,7 @@
       const outputId=target.output?.id,evidence=reviewEvidence.get(task);
       const reviewed=target.output?.deliveryId&&evidence?.images.find(item=>item.id===outputId);
       let proofSize='',proofGrid=false,proofAssumed=false,videoSamples=0,sampleTimes,highlights,comparison,referenceName='';
-      let videoSource,olderSource,previousHighlights,motion,previousMotion;
+      let videoSource,olderSource,previousHighlights,motion,previousMotion,profile,canShade=false;
       const axisChanges=[];
       const inputKey=rating&&task.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
       const project=jobProject(),style=direction();
@@ -1389,6 +1446,8 @@
             feedbackThumb(current,img=>{
               if(!pair&&!compareVersions)proof=iconProof(img,task,message);
               if(measure)currentSample=reader.iconSample(img,root.document);
+              if(rating||/高级|廉价|质感|层次|抢眼|亮度|不清楚/.test(message))profile=reader.imageProfile?.(img,root.document);
+              canShade=!!currentSample&&img.naturalWidth===img.naturalHeight&&img.naturalWidth<=4096&&!!rt?.publishCornerRepair;
             }),
             pair?feedbackThumb(before,img=>{if(measure)otherSample=reader.iconSample(img,root.document);}):'',
             priorUrl?feedbackThumb(prior,img=>{priorSample=reader.iconSample(img,root.document);}):''
@@ -1425,13 +1484,16 @@
       const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.sourceWork?[task.sourceWork.goal,task.baseRequest].join(' → '):task.baseRequest,constraints:task.constraints,revisions:reviewed?reviewed.revisions||[]:task.revisions,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
       const versions=rating&&images.length===2&&!referenceName&&!proofSize;
       if(last&&style)last.style=style;
+      if(last&&profile)last.profile=profile;
       if(last&&target.image?.accepted?.length)last.constraints=[...(last.constraints||[]),...target.image.accepted];
       if(last&&task.editorSource?.composite)last.composite=true;
       if(last&&motion)last.motion=motion;
       if(last&&previousMotion)last.previousMotion=previousMotion;
       if(last)last.attempts=(target.image?.attempts||videoRevisions.get(task)?.attempts||[]).slice(-3);
       if(versions)last.approved=task.surface==='video'?videoRevisions.get(task)?.approved:reviewed?.approved||evidence?.approved;
-      const report=rating?{surface:task.surface,versions,last,comparison,axisChanges,highlights,previousHighlights,proofSize,proofAssumed,videoSamples,names:referenceName?
+      const diagnostic=rating&&reader.wantsDiagnosis?.(message)&&!reader.wantsRating(message);
+      const capability=task.editorSource?.timing||(canShade&&task===owner&&!referenceName&&!versions?{kind:'rim'}:null);
+      const report=rating?{message,surface:task.surface,editor:!!task.editorSource,dual:reader.compareMethods?.(message),diagnostic,capability,versions,last,comparison,axisChanges,highlights,previousHighlights,proofSize,proofAssumed,videoSamples,names:referenceName?
         [target.output.deliveryLabel||target.output.name||'第一张',referenceName]:images.length===2&&!proofSize?['当前版','改前版']:
         [target.output.deliveryLabel||target.output.name||(task.surface==='image'?'当前成图':'当前成片')]}:null;
       const billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
@@ -1469,6 +1531,9 @@
       if(report){
         const parsed=reader.readRating(answer.data?.reply,report);
         if(!parsed)return {reply:'这次分项或依据不完整，暂不给总分。'};
+        if(task.editorSource&&parsed.items[0]?.edit){
+          lastRating={task:owner,editor:task.editorSource,items:parsed.items,project,style,model:modelId,guard};
+        }
         if(task===owner&&task.surface==='image'&&target.image){
           // A comparison with an older version is one deliverable. It never
           // turns the obsolete version into a candidate for another edit.
@@ -1479,13 +1544,17 @@
         }
         if(task===owner&&task.surface==='video'&&videoSource&&task.outputs.length===1){
           const item=parsed.items[0];
-          if(sampleTimes?.length===12)item.plan=item.plan.replace(/#(1[0-2]|[1-9])(?![0-9a-f])/gi,(label,n)=>Number.isFinite(sampleTimes[n-1])?sampleTimes[n-1].toFixed(2)+'秒':label);
+          if(sampleTimes?.length===12)for(const field of ['plan','backup']){
+            if(item[field])item[field]=item[field].replace(/#(1[0-2]|[1-9])(?![0-9a-f])/gi,(label,n)=>Number.isFinite(sampleTimes[n-1])?sampleTimes[n-1].toFixed(2)+'秒':label);
+          }
           lastRating={task,project,style,versions,items:[{...item,output:target.output,videoSource,inputKey}],model:modelId,guard};
         }
         const [after,prior]=comparison?.current?.tones||[];
         const repair=versions&&task===owner&&rt?.publishCornerRepair&&prior?.clear>=90&&after?.clear<=10&&
           /透明/.test([last.request,last.approved].join(' '))&&!/不透明|不要透明/.test([last.request,last.approved].join(' '));
-        return {reply:parsed.reply+(motion?'\n当前版　'+motion:'')+(previousMotion?'\n改前版　'+previousMotion:'')+(repair?'\n可直接说“只恢复上一版四角透明”，我会先检查切角范围，再在本地生成独立副本。':'')};
+        const remember=activeNotes()&&parsed.items.length===1&&reusableCheck(parsed.items[0])&&lastRating?.items?.length===1?
+          '\n想在这个项目沿用，可以说“记住这条验收标准”。':'';
+        return {reply:parsed.reply+remember+(diagnostic&&profile?'\n'+profile:'')+(motion?'\n当前版　'+motion:'')+(previousMotion?'\n改前版　'+previousMotion:'')+(repair?'\n可直接说“只恢复上一版四角透明”，我会先检查切角范围，再在本地生成独立副本。':'')};
       }
       const parsed=reader.parseChange(answer.data?.reply,sampleTimes);
       // Sample labels identify approximate times, never frame numbers for H3.
@@ -1537,7 +1606,10 @@
           const api=tool.api?.();
           if(!api?.agentRetimeCopy)throw Error('动画编辑器尚未就绪');
           const result=api.agentRetimeCopy(edit.timing);
-          reply='保留了原动作「'+result.original+'」，新建并选中「'+result.name+'」。时长从 '+Number(result.from.toFixed(3))+' 秒调到 '+Number(result.seconds.toFixed(3))+' 秒，共调整 '+result.keys+' 个关键帧的时间。可在动画编辑器里撤销。';
+          const change=edit.timing.anchor!=null?
+            '以第 '+Math.round(edit.timing.anchor*30)+' 帧为分界调到第 '+Math.round(edit.timing.at*30)+' 帧，首尾和总时长不变':
+            '时长从 '+Number(result.from.toFixed(3))+' 秒调到 '+Number(result.seconds.toFixed(3))+' 秒';
+          reply='保留了原动作「'+result.original+'」，新建并选中「'+result.name+'」。'+change+'，共调整 '+result.keys+' 个关键帧的时间。可在动画编辑器里撤销。';
         }
       }catch(error){
         return replyToFeedback(message,{reply:'未调时。'+String(error?.message||'请检查当前素材。').slice(0,120)});
@@ -1558,37 +1630,43 @@
         return answer('保留现有图，未修改。');
       if(message.includes('给')&&!named.length&&!ordinals.length)
         return answer('没有匹配的图标，请明确指定上一轮的图片编号。');
-      const id=ordinals.length?task.outputs[ordinals[0]-1]?.id:named.length?named[0].output.id:
+      const shading=edit.mode==='rim';
+      const id=shading?edit.id:ordinals.length?task.outputs[ordinals[0]-1]?.id:named.length?named[0].output.id:
         task.outputs.length===1?task.outputs[0].id:evidence?.lastEdited;
       const current=evidence?.images.find(item=>item.id===id);
       const before=current?.before||(task.outputs.length===1?evidence?.before:null);
       const first=feedbackImage(before),latest=feedbackImage(current);
-      if(!named.length&&!ordinals.length&&task.outputs.length>1&&rt?.selectedResult?.()?.id!==id&&
+      if(!shading&&!named.length&&!ordinals.length&&task.outputs.length>1&&rt?.selectedResult?.()?.id!==id&&
         !(lastRating?.versions&&lastRating.task===task&&lastRating.items[0]?.output.id===id&&lastRating.selected===rt?.selectedResult?.()?.id))
         return answer('当前选择和上次改稿不同，请用“给第二张恢复上一版四角透明”这样的说法指定图片。');
-      if(!first||!latest||named.length+ordinals.length>1||!rt?.publishCornerRepair)
+      if((!shading&&!first)||!latest||named.length+ordinals.length>1||!rt?.publishCornerRepair)
         return answer('没有找到这件作品可确认的前后两版，未修复或重新生成。');
       const token=serial,project=jobProject(),selected=rt.selectedResult?.()?.id,guard=api()?.captureFoartSessionGuard?.();
       const valid=()=>!retired&&!stopped&&serial===token&&state.activeTask===task&&jobProject()===project&&
         guard?.()&&root.__NovaFlowArtGenerate===rt&&selected===rt.selectedResult?.()?.id&&
         feedbackImage(current)===latest&&feedbackImage(before)===first;
-      stopped=false;state.pending=true;state.status='正在对齐前后两版图片…';notify();
+      stopped=false;state.pending=true;state.status=shading?'正在调整副本边缘亮度…':'正在对齐前后两版图片…';notify();
       try{
         const load=async url=>{const img=new root.Image();img.src=url;await img.decode();return img;};
-        const [old,now]=await Promise.all([load(first),load(latest)]);
+        const [old,now]=await Promise.all([shading?null:load(first),load(latest)]);
         const width=now.naturalWidth,height=now.naturalHeight;
         if(!valid())throw Error();
-        if(Math.min(width,height)<64||Math.max(width,height)>4096||!old.naturalWidth||!old.naturalHeight||
+        if(Math.min(width,height)<64||Math.max(width,height)>4096||(shading?width!==height:!old.naturalWidth||!old.naturalHeight||
           (edit.mode==='corners'?width!==height||old.naturalWidth!==old.naturalHeight:
-            Math.abs(old.naturalWidth*height/(old.naturalHeight*width)-1)>.002))
+            Math.abs(old.naturalWidth*height/(old.naturalHeight*width)-1)>.002)))
           return answer('两版画幅无法安全对齐，未修改原图。');
         const canvas=root.document.createElement('canvas');
         canvas.width=width;canvas.height=height;
         const g=canvas.getContext('2d',{willReadFrequently:true});
         const read=img=>{g.clearRect(0,0,width,height);g.drawImage(img,0,0,width,height);return g.getImageData(0,0,width,height);};
-        const prior=read(old),pixels=read(now);
+        const prior=old&&read(old),pixels=read(now);
         let approved,summary;
-        if(edit.mode==='subject'){
+        if(shading){
+          if(!root.FoartXiaotaoIntent.shadeRim(pixels.data,width,height,edit))
+            return answer('外缘没有可调整的颜色，未新增图片。');
+          g.putImageData(pixels,0,0);
+          approved=edit.label+'。';summary=approved;
+        }else if(edit.mode==='subject'){
           // Use the existing alpha when the earlier asset is already a
           // cutout. Explicit subject placement can request the local node.
           const coverage=data=>{
@@ -1638,7 +1716,7 @@
         if(!file)throw Error();
         const source={id,name:current.name};
         workImages.set(source,latest);
-        const replacement={...current,id:file.id,name:file.name,approved,before:source,attempts:[approved]};
+        const replacement={...current,id:file.id,name:file.name,approved,before:source,attempts:[...(current.attempts||[]),edit.plan||approved].slice(-3)};
         workImages.set(replacement,file.imageUrl);
         const next={...task,outputs:task.outputs.map(o=>o.id===id?{...o,id:file.id,name:file.name}:o),
           revisions:[...(task.revisions||[]),message].slice(-8)};
@@ -1657,10 +1735,17 @@
       if(!review.items||!review.guard()||review.model!==state.modelId||review.task!==state.activeTask||
         review.project!==jobProject()||review.style!==direction())return '';
       const q=message.replace(/[，。？！!?,\s]/g,'');
+      if(/^(?:请|那|再|能不能)?(?:换个思路|换一种思路|看看备选方案|另一种改法|另一个方案|换个方案|选第二种|选第二个方案|用第二种|选方案二)(?:呢|吧|吗)?$/.test(q)&&review.items.length===1&&review.items[0].backup){
+        const item=review.items[0];
+        if(item.image&&!feedbackImage(item.image))return '上次评过的原图已变化，未替换建议。';
+        item.plan=item.backup;item.check=item.backupCheck;item.backup='';
+        return '「'+item.name+'」另一种改法　'+item.plan+(item.check?'\n验收时看　'+item.check:'')+'\n之后说“按建议改”会使用这个方案。当前作品未动。';
+      }
       if(!/^(?:刚才|刚刚|上次|之前|这次|再说一下|再说一遍|你说的|那|那你说的)*(?:打了几分|评分多少|评分是多少|得了多少分|哪里扣分|扣分在哪|哪些地方扣分|有什么缺点|缺点是什么|主要问题是什么|建议是什么|怎么改来着|建议怎么改|优化空间在哪|哪张分低|哪张分高|为什么扣分)(?:呢|来着)?$/.test(q))return '';
+      if(review.editor&&(!review.editor.current()||!review.editor.unchanged()))return '编辑器里的作品已经变化，之前的建议不再适用。';
       if(review.items.some(item=>item.image&&!feedbackImage(item.image)))return '上次评过的图已变化，请重新指定。';
       return '按上次评审记录\n'+review.items.map(item=>'「'+item.name+'」'+(item.score==null?'未给总分':item.score+' / 100')+'\n'+
-        (/扣分|问题|缺点/.test(q)?item.observed+'\n':'')+'优化空间　'+item.plan).join('\n\n');
+        (/扣分|问题|缺点/.test(q)?item.observed+'\n':'')+'优化空间　'+item.plan+(item.edit?'\n可直接调整　'+item.edit.label:'')+(item.check?'\n验收时看　'+item.check:'')).join('\n\n');
     }
     function followRating(review,message){
       const numbered=Array.from(message.matchAll(resultNumber),m=>(Number(m[1])||'零一二三四五六七八九十'.indexOf(m[1]))-1);
@@ -1673,6 +1758,15 @@
       if(!review.choosing&&!(requestsEdit&&(refers||byScore)))return null;
       if(/(?:再|重新)(?:给|帮|来|做)?(?:评分|打分)|换个话题|新任务|另画|新画|新增|导出|下载|打开/.test(message))return null;
       if(review.readOnly)return {reply:review.readOnly};
+      if(review.items?.length===1&&review.items[0].backup&&/第二种|第二个方案|方案二/.test(message))
+        return {keep:true,reply:'第二种改法是“'+review.items[0].backup+'”。说“选第二种”可以先切换方案，原作未动。'};
+      const local=review.items?.length===1&&review.items[0];
+      if(local?.edit){
+        if(!/^(?:好的?[，, ]*|那就|请|直接|帮我)*(?:按|按照|照|应用|执行)(?:你|刚才|这个|上次|的|评审|上面)*(?:建议|方案|改法)(?:来|改稿|调整|修改|改|执行|做|应用|一下|吧|啊|[。！!\s])*$/.test(message))
+          return {keep:true,reply:'上次的本地改法是“'+local.edit.label+'”。要执行可以说“按建议改”。本次没有操作。'};
+        return {native:local};
+      }
+      if(local?.invalidEdit)return {reply:'上次建议中的调整参数超出当前工具能力，未提交修改。'};
       if(review.versions&&(byScore||/旧版|上一版|改前版|原来那版/.test(message)))return {reply:'上次复评只为当前版保留了改稿建议。要调整旧版，请先选中旧版。'};
       if(review.project!==jobProject()||review.style!==direction()||review.task!==state.activeTask||review.model!==state.modelId||state.provider!=='api'||!review.guard())
         return {reply:'作品、会话或所选模型已变化，原评分建议未执行。请重新指定要调整的作品。'};
@@ -1705,7 +1799,7 @@
       const target={output:item.output,image:item.image,multiple:review.task.outputs.length>1,
         selectedAtReview:selected,observed:item.observed,fromRating:true,videoSource:item.videoSource,inputKey:item.inputKey};
       const proposal={feedback:'按上次评审建议只改「'+item.name+'」，其他作品和未提及的细节保持不变。',
-        plan:item.plan,target,next:[]};
+        plan:item.holds?item.plan+'。'+item.holds:item.plan,target,next:[]};
       // Never treat questions, discussion or extra constraints as blanket
       // acceptance. The existing proposal reader can refine a scoped edit.
       const rest=hits.reduce((s,row)=>s.replace(row.label,'').replace(row.role?row.label.replace(/(?:技能|游戏|活动)?图标$/,''):row.label,''),message)
@@ -5210,6 +5304,10 @@
           if(region.mode==='center'&&!(region.percent>0&&region.percent<100))return replyToFeedback(message,{reply:'请给出 1 到 99 之间的中心区域百分比。'});
           return restoreImageVersion(message,state.activeTask,region);
         }
+        if(!pendingIntent&&/^(?:请|帮我)?(?:记住|采用|沿用)(?:刚才|上面)?(?:这|那)条(?:项目)?验收标准[。！!]*$/.test(message)){
+          const note=adoptReviewCheck(lastRating);
+          pushUser(message);state.messages.push({role:'assistant',content:note});state.error='';state.status='已回复';notify();return true;
+        }
         const note=directionTurn(message);
         if(note){
           lastRating=null;pendingProposal=null;pendingComparison=null;pendingResultChoice=null;
@@ -5229,6 +5327,19 @@
       if(rating&&!acceptedPlan&&!includeResult&&!folderItem&&!state.staged.length&&!pendingIntent&&!canNavigate()&&
          (!root.FoartXiaotaoIntent?.wantsRating?.(message)||/(?:按|照|用).{0,8}评分.{0,3}(?:建议|结果|意见|改|调)/.test(message))){
         const follow=followRating(rating,message);
+        if(follow?.native){
+          const {image,edit,plan}=follow.native,rt=root.__NovaFlowArtGenerate;
+          const valid=rating.guard()&&rating.project===jobProject()&&rating.task===state.activeTask&&rating.style===direction()&&
+            rating.model===state.modelId&&state.provider==='api';
+          if(!valid)return replyToFeedback(message,{changed:true});
+          if(rating.editor){
+            if(!rating.editor.current()||!rating.editor.unchanged())return replyToFeedback(message,{changed:true});
+            const done=nativeTimingEdit(message,edit);
+            return done===null?replyToFeedback(message,{changed:true}):done;
+          }
+          if(edit.kind!=='image'||!feedbackImage(image)||rt?.selectedResult?.()?.id!==rating.selected)return replyToFeedback(message,{changed:true});
+          return restoreImageVersion(message,rating.task,{...edit,id:image.id,plan});
+        }
         if(follow?.reply){
           if(follow.choose)lastRating={...rating,choosing:true};
           else if(follow.keep)lastRating=rating;
@@ -5262,7 +5373,9 @@
         return checkSync(message,peers);
       }
       if(recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length&&!privateFeedback&&!textFeedbackOnly(message)&&
-        (root.FoartXiaotaoIntent?.wantsRating?.(message)||(reviewEvidence.get(state.activeTask)?.before||videoRevisions.has(state.activeTask))&&asksForProgress(message))&&
+        (root.FoartXiaotaoIntent?.wantsRating?.(message)||state.provider==='api'&&root.FoartXiaotaoIntent?.wantsDiagnosis?.(message)&&
+          !/音乐|音效|配乐|音频/.test(message)&&(/动画|特效/.test(message)||['image','video'].includes(state.activeTask?.surface))||
+          (reviewEvidence.get(state.activeTask)?.before||videoRevisions.has(state.activeTask))&&asksForProgress(message))&&
         (state.activeTask?.status==='completed'||/当前|这段|这个/.test(message)&&/动画|特效/.test(message))){
         const requested=/音乐|音频|配乐|音效/.test(message)?'audio':/动画|视频|成片|动效|特效/.test(message)?'video':/成图|图标|图片|这张|哪张/.test(message)?'image':null;
         const liveEditor=/当前|这段|这个/.test(message)&&(/动画/.test(message)&&root.NovaFlowSkeletonEditor?.active?.()?'animation':/特效/.test(message)&&root.NovaFlowAifxMvp?.isOpen?.()?'effects':null);
@@ -5275,7 +5388,7 @@
             const candidate=fx?.candidates?.[fx.selected];
             if(!candidate||!work.outputs?.some(row=>row.id===candidate.id))return replyToFeedback(message,{reply:'当前候选与上次交付不一致，暂未评分。'});
           }
-          const composite=work.surface==='effects'&&/合成|叠加|遮挡|遮住|挡住|盖住|压住|对齐|落点/.test(message)&&
+          const composite=work.surface==='effects'&&/合成|叠加|遮挡|遮住|挡住|盖住|压住|对齐|落点|慢半拍|快半拍|不同步|跟不上|时机/.test(message)&&
             !/只看特效|只评特效|只看结果层|不看原|别看原|不要看原|不看合成|不要合成|不叠加/.test(message);
           const source=root.NovaFlowMediaAgent?.editorRatingSource?.(work.surface,{composite});
           if(composite&&!source?.composite)return replyToFeedback(message,{reply:'没有找到能与当前特效对齐的原图或原视频，暂不判断合成效果。'});

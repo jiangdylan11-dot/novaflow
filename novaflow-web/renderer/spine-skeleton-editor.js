@@ -4869,7 +4869,7 @@
     const name = state.anim
     const next = Ops.retimeCopy(state.json, name, timing)
     if (Math.abs(next.from - duration()) > 0.001) throw new Error('当前播放时长与轨道不符，未创建变速副本')
-    const frame = Math.round(state.frame * next.seconds / next.from)
+    const frame = Math.round(next.mapTime ? next.mapTime(state.frame / FPS) * FPS : state.frame * next.seconds / next.from)
     const applied = edit('桃子调时副本 ' + next.animation, () => next, result => {
       state.anim = result.animation
       state.sel = { kind: 'anim', name: result.animation }
@@ -4889,8 +4889,14 @@
     const fingerprint = JSON.stringify(source)
     const current = () => state.json === json && state.anim === anim && state.skin === skin &&
       state.atlasText === atlasText && state.images === images && board === artboard
+    const end = duration() * FPS
+    const keyFrames = [...new Set(Ops.keyTracks(json, anim).flatMap(track => track.times)
+      .map(time => time * FPS).filter(n => n > .5 && n < end - .5 && Math.abs(n - Math.round(n)) < .003)
+      .map(Math.round))].sort((a, b) => a - b)
     return {
       name: anim, current,
+      timing: { kind: 'animation', fps: FPS, frames: Math.round(end),
+        keys: keyFrames.length <= 32 ? keyFrames : Array.from({ length: 32 }, (_, i) => keyFrames[Math.round(i * (keyFrames.length - 1) / 31)]) },
       unchanged: () => current() && JSON.stringify(Ops.exportable(state.json)) === fingerprint,
       open() {
         if (!current()) return null

@@ -35,7 +35,7 @@ app.whenReady().then(async()=>{
     state.motion=null;state.icon={image:blue,w:96,h:96};
     const icon=pick(),overlay=sample(icon,5);
     state.icon={image:red,w:96,h:96};
-    return {start,a,b,overlay,delta,playback,blocked,old:before.current(),stable:after.current(),icon:icon.current(),count:proof.count};
+    return {start,a,b,overlay,delta,peak:proof.motion.overlay,playback,blocked,old:before.current(),stable:after.current(),icon:icon.current(),count:proof.count};
   })()`);
   assert.deepEqual(result.start,[96,0,64,255]);
   assert.deepEqual(result.a,[0,0,64,255]);
@@ -46,6 +46,8 @@ app.whenReady().then(async()=>{
   assert.equal(result.blocked,true);
   assert.equal(result.old||result.stable||result.icon,false);
   assert.equal(result.count,12);
+  assert.equal(result.peak.frame,7);
+  assert.equal(result.peak.middle,100);
   // Keep the same local movie used for the commercial direction review.
   const movie=fs.readFileSync('renderer/aifx-styles/fire.mp4','base64');
   const motion=await run(`(async()=>{

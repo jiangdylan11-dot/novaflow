@@ -7696,7 +7696,7 @@
     drawBoard(ctx, width, height, ratio, state)
   }
 
-  const drawBoard = (ctx, width, height, ratio, state) => {
+  const drawBoard = (ctx, width, height, ratio, state, sourceOnly = false) => {
     const pickFrame = (frames) => {
       if (!frames.length) return null
       // The two sequences can differ in length (the source is sampled for
@@ -7763,6 +7763,7 @@
           ctx.drawImage(under, left + made.place.x * drawWidth, top + made.place.y * drawHeight, made.place.w * drawWidth, made.place.h * drawHeight)
           ctx.restore()
         }
+        if (sourceOnly) { ctx.restore(); return }
         // 实心的（正常混合）按遮盖抠好直接盖上去，和交出去的一样；光是相加
         const solidLayer = made.blend === 'normal' && state.boardView !== 'effect' && layer ? keySolidFrame(layer) : null
         ctx.save()
@@ -7813,6 +7814,10 @@
         const scale = Math.min(boxWidth / frameWidth, boxHeight / frameHeight)
         const drawWidth = frameWidth * scale, drawHeight = frameHeight * scale
         const left = inset + (boxWidth - drawWidth) / 2, top = inset + (boxHeight - drawHeight) / 2
+        if (sourceOnly) {
+          ctx.drawImage(state.icon.cut || state.icon.image, left + place.x * drawWidth, top + place.y * drawHeight, place.w * drawWidth, place.h * drawHeight)
+          return
+        }
         // 摆明在图下面的特效：先画特效，再把图盖在上面（特效是完整的一层，没有挖空）
         // 实心的（正常混合）按遮盖抠好直接盖，和交出去的一样；光是相加
         const sampleSolid = shown && shown.blend === 'normal' ? keySolidFrame(sample) : null
@@ -7862,15 +7867,18 @@
     const under = icon?.cut || icon?.image, place = candidate?.place || (!motion && iconPlacement())
     if (!isAifxAppOpen() || !candidate || frames.length < 2 || state.previewMode === 'template' ||
       !place || (motion ? !source.length : !under)) return null
-    const offset = motion?.offset, origin = JSON.stringify(place)
+    const offset = motion?.offset, origin = JSON.stringify(place), view = JSON.stringify(candidate.view)
+    const resource = state.activeResource
     const current = () => isAifxAppOpen() && !state.isGenerating && state.previewMode !== 'template' &&
       candidate === state.candidates[state.selectedCandidate] && state.resultFrames === frames &&
+      state.activeResource === resource && JSON.stringify(candidate.view) === view &&
       state.sourceFrames === source && state.motion === motion && motion?.offset === offset &&
       state.icon === icon && (icon?.cut || icon?.image) === under &&
       JSON.stringify(candidate.place || (!motion && iconPlacement())) === origin
     return {
       name: '当前特效候选 ' + (state.selectedCandidate + 1) + (motion ? ' 与原视频的合成预览' : ' 与原图的合成预览'),
       current, unchanged: current, composite: true,
+      timing: motion ? { kind: 'effect', frames: frames.length, offset: Number(offset) || 0 } : null,
       open() {
         if (!current()) return null
         const canvas = document.createElement('canvas'), frame = frames[0]
@@ -7880,13 +7888,15 @@
         canvas.width = Math.max(1, Math.round(w * fit))
         canvas.height = Math.max(1, Math.round(h * fit))
         const g = canvas.getContext('2d')
-        return { width: canvas.width, height: canvas.height, count: frames.length,
-          frame(i) {
-            g.fillStyle = '#16181c'; g.fillRect(0, 0, canvas.width, canvas.height)
-            drawBoard(g, canvas.width, canvas.height, 0, { ...state, playhead: i, boardView: 'overlay' })
-            return canvas
-          }
+        const render = (i, sourceOnly) => {
+          g.fillStyle = '#16181c'; g.fillRect(0, 0, canvas.width, canvas.height)
+          drawBoard(g, canvas.width, canvas.height, 0, { ...state, playhead: i, boardView: 'overlay' }, sourceOnly)
+          return canvas
         }
+        // Both views share the same canvas and framing. The sampler reads
+        // the flattened composite before requesting the original frame.
+        return { width: canvas.width, height: canvas.height, count: frames.length,
+          frame: i => render(i, false), original: i => render(i, true) }
       }
     }
   }

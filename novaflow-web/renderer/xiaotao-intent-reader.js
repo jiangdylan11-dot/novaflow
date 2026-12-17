@@ -264,6 +264,125 @@
     ];
   }
 
+  // Compare lighting and local detail before speculating about an asset's
+  // material. Ignore the interface backing colour and alpha boundaries.
+  function imageProfile(img,document){
+    const w=img?.naturalWidth,h=img?.naturalHeight;
+    if(!(w>=48&&h>=48))return '';
+    try{
+      const scale=Math.min(1,112/Math.max(w,h)),c=document.createElement('canvas');
+      const width=c.width=Math.round(w*scale),height=c.height=Math.round(h*scale);
+      if(Math.min(width,height)<24)return '';
+      const ctx=c.getContext('2d');
+      ctx.drawImage(img,0,0,width,height);
+      const data=ctx.getImageData(0,0,width,height).data;
+      const light=i=>(54*data[i]+183*data[i+1]+19*data[i+2])/256;
+      const bins=Array.from({length:2},()=>({count:0,hot:0,edge:0}));
+      const zones=Array.from({length:9},()=>({count:0,hot:0}));
+      for(let y=1;y<height;y++)for(let x=1;x<width;x++){
+        const p=(y*width+x)*4;
+        if(data[p+3]<192)continue;
+        const v=light(p),hot=v>=210;
+        const zone=zones[Math.floor(y*3/height)*3+Math.floor(x*3/width)];
+        zone.count++;if(hot)zone.hot++;
+        if(data[p-1]<192||data[p-width*4+3]<192)continue;
+        const d=Math.min(x/width,y/height,(width-1-x)/width,(height-1-y)/height);
+        if(d>.12&&d<.25)continue;
+        const bin=bins[d>=.25?0:1];
+        bin.count++;
+        if(hot)bin.hot++;
+        if(Math.max(Math.abs(v-light(p-4)),Math.abs(v-light(p-width*4)))>=36)bin.edge++;
+      }
+      const summary=bins.map((b,i)=>b.count<60?'':(i?'外侧12%':'中央半宽半高')+'亮区 '+Math.round(100*b.hot/b.count)+'%，强明暗边缘 '+Math.round(100*b.edge/b.count)+'%').filter(Boolean);
+      const peak=zones.reduce((a,b)=>b.hot>a.hot?b:a);
+      const total=zones.reduce((n,b)=>n+b.hot,0);
+      if(total>=24&&peak.hot/total>=.28)summary.push('亮区最集中在九宫格'+['左上','中上','右上','左中','中央','右中','左下','中下','右下'][zones.indexOf(peak)]+'，占全部亮区 '+Math.round(100*peak.hot/total)+'%');
+      return summary.length?'本地缩略图实色采样（亮度至少210，邻点明暗差至少36，满值255）'+summary.join('，')+'。区位不等于主体或边框，不能凭比例推断材质。':'';
+    }catch{return '';}
+  }
+
+  const compareMethods=text=>/(?:两|2)(?:个|套|种)(?:不同的?)?(?:处理)?(?:改法|方案|办法|思路)/.test(text);
+  function wantsDiagnosis(text){
+    const s=String(text||'');
+    if(/耗时|响应|报错|打不开|出错|导出|上传|保存失败|不上传|别传|不要看|不用分析|不需要分析|别分析|只看文字|不看图|教程|一般来说|通常|如果|假设|先别看|生成|帮我改|直接改|修改一下|怎么用|怎么制作|画一张|按建议/.test(s))return false;
+    if(compareMethods(s)&&/改法|改这|优化这|这张图|这段视频|这段动画|当前特效/.test(s))return true;
+    return /这张|这幅|这段|这个|这版|当前|刚做|刚才|成图|成片/.test(s)&&
+      /诊断|点评|挑[个一]?毛病|帮我挑|分析.{0,8}(?:一下|原因|问题)|哪里(?:出|有)问题|问题(?:出)?在哪|差在哪|为什么|为啥|怎么.{0,8}(?:显得|看着|看起来|感觉)/.test(s)&&
+      /诊断|点评|毛病|分析|哪里.*问题|问题.*哪|差在哪|高级|廉价|塑料|质感|主次|不协调|不舒服|不对劲|不自然|僵|没劲|生硬|别扭|冲击|力度|轻飘|打击感|拖沓|没力|发飘|慢半拍|遮挡|挡住|太抢|看不清|层次|跳帧|卡顿|节奏|穿帮|乱|糊|不像|不够|太平|单薄/.test(s);
+  }
+
+  // Only expose capabilities backed by a live editor or an identified image.
+  // The response describes a possible follow-up, never executable code.
+  function reviewTools(cap){
+    if(cap?.kind==='animation')return '当前动画每秒 '+cap.fps+' 帧，共 '+cap.frames+' 帧。分段调时可选的关键帧（从0计）'+JSON.stringify(cap.keys)+'。可把一个中间关键帧从 from 移到 to，两边分别等比缩放，首尾不动，格式 {"tool":"key","from":整数,"to":整数}。如整体调速更合适，用 {"tool":"speed","percent":速度增减百分数}，范围 -30 到 30。两种都只改副本。';
+    if(cap?.kind==='effect')return '当前视频特效长 '+cap.frames+' 帧，已偏移 '+cap.offset+' 帧。只有当合成里能看出时机问题时，才可建议整体平移，格式 {"tool":"shift","frames":整数}，负数提前、正数延后，最多 8 帧。不能用平移解决遮挡面积、亮度或拖尾长度。';
+    if(cap?.kind==='rim')return '若只有图标外边缘过亮，可在新副本压暗四边一圈，格式 {"tool":"rim","width":边带宽度占短边的整数百分比,"percent":压暗的整数百分比}。宽 2 到 12，压暗 5 到 35，向内渐变。默认影响边带内所有颜色，若 next 明确只压高光则仅处理亮部。需要选中特定材质或改轮廓时不适用。';
+    return '';
+  }
+
+  function nativeSuggestion(edit,cap,plan=''){
+    if(!edit||typeof edit!=='object'||!cap)return null;
+    const {tool,from,to,frames,width,percent}=edit;
+    const integer=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
+    if(cap.kind==='animation'&&cap.fps===30){
+      if(tool==='key'&&integer(from,1,cap.frames-1)&&cap.keys.includes(from)&&integer(to,1,cap.frames-1)&&from!==to&&
+        Math.max(from/to,to/from,(cap.frames-from)/(cap.frames-to),(cap.frames-to)/(cap.frames-from))<=2)
+        return {kind:'animation',timing:{anchor:from/30,at:to/30},label:'新建动作副本，将第 '+from+' 帧的关键姿势移至第 '+to+' 帧，两段分别缩放，首尾不动'};
+      if(tool==='speed'&&integer(percent,-30,30)&&percent!==0)
+        return {kind:'animation',timing:{speed:1+percent/100},label:'新建动作副本，整体'+(percent>0?'加速':'减速')+Math.abs(percent)+'%'};
+    }
+    if(cap.kind==='effect'&&tool==='shift'&&integer(frames,-8,8)&&frames&&Math.abs(cap.offset+frames)<=30&&Math.abs(cap.offset+frames)<cap.frames)
+      return {kind:'effect',step:frames,label:'当前视频的整条特效'+(frames>0?'延后':'提前')+Math.abs(frames)+' 帧，偏移到 '+(cap.offset+frames)+' 帧，超出首尾的部分不显示'};
+    if(cap.kind==='rim'&&tool==='rim'&&integer(width,2,12)&&integer(percent,5,35)){
+      const highlights=/高光|亮部|亮边|亮带|反光/.test(plan.split(/[，,。]/)[0]);
+      return {kind:'image',mode:'rim',width,percent,highlights,label:'新建图片副本，四周宽 '+width+'% 的边带'+(highlights?'仅亮部':'全部颜色')+'最多压暗 '+percent+'%，向内渐变，保留中心和透明度'};
+    }
+    return null;
+  }
+
+  function supportsSuggestion(plan,edit){
+    if(!edit||/重绘|重新生成|新增|再加|同时改|更换|叠加|不调整|不移动|无需|不建议/.test(plan))return false;
+    const values=(unit)=>Array.from(plan.matchAll(new RegExp('(-?\\d+(?:\\.\\d+)?)\\s*'+unit,'g')),m=>Number(m[1]));
+    const percent=values('[%％]'),frames=values('帧');
+    if(edit.kind==='image'){
+      return /外[框围侧缘圈]|金框|边框|边带|四周|边缘/.test(plan)&&/调暗|压[低暗]|减[弱少]|降低|暗[一些点]|削弱/.test(plan)&&
+        !/提亮|只[调改动]|色相|饱和度|描边宽|单独/.test(plan)&&
+        (percent.length===0||percent.length===1&&percent[0]===edit.percent);
+    }
+    if(edit.kind==='effect')return (edit.step>0?/延后|后移|推迟|往后/.test(plan)&&!/提前|前移/.test(plan):
+      /提前|前移|往前/.test(plan)&&!/延后|后移/.test(plan))&&
+      !/速度|缩短|延长|调亮|压暗|淡出|减弱|加强/.test(plan)&&frames.every(n=>n===Math.abs(edit.step));
+    if(edit.timing.anchor!=null){
+      const from=Math.round(edit.timing.anchor*30),to=Math.round(edit.timing.at*30);
+      return /关键|节点|姿势|发力|落点|触地|重心/.test(plan)&&!(/提前|前移/.test(plan)&&from<to||/后移|延后/.test(plan)&&from>to)&&
+        (!frames.length||frames.length===2&&frames[0]===from&&frames[1]===to||frames.length===1&&frames[0]===Math.abs(to-from));
+    }
+    const speed=edit.timing.speed;
+    return /整体|整段|全程/.test(plan)&&(speed>1?/加速|加快|提速/.test(plan):/放慢|减速|减慢/.test(plan))&&
+      percent.every(n=>n===Math.round(100*Math.abs(speed-1)));
+  }
+
+  function shadeRim(pixels,w,h,edit){
+    if(!nativeSuggestion({tool:'rim',width:edit.width,percent:edit.percent},{kind:'rim'})||pixels.length!==w*h*4)return 0;
+    const band=Math.max(1,Math.round(Math.min(w,h)*edit.width/100));
+    let changed=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const p=(y*w+x)*4;
+      if(!pixels[p+3])continue;
+      const d=Math.min(x,w-x-1,y,h-y-1);
+      if(d>=band)continue;
+      const strength=Math.min(1,2*(band-d)/(band+1));
+      const light=(54*pixels[p]+183*pixels[p+1]+19*pixels[p+2])/256;
+      const mask=edit.highlights?Math.max(0,Math.min(1,(light-155)/55)):1;
+      const k=1-edit.percent/100*strength*mask;
+      for(let i=p;i<p+3;i++){
+        const next=Math.round(k*pixels[i]);
+        if(next!==pixels[i]){changed++;pixels[i]=next;}
+      }
+    }
+    return changed;
+  }
+
   function artworkCritique(task,message){
     if(!task||/另做|另画|新做|再画|重新生成|另外一|新任务|(?:新建|帮我画|生成|设计|制作)(?:一|两|个|张|条|新)|新项目|一般来说|通常|如果|假如|教程|参数怎么|不需要分析|不要分析|不改了|先别改|取消|暂停/.test(message))return false;
     if(task.surface==='image'){
@@ -280,7 +399,7 @@
     const description=[message,...(task.constraints||[]),task.baseRequest].join('\n');
     const asset=/图标|按钮|头像|棋子|消除块|道具图|(?:转轴|盘面|高奖|低奖|特殊|slot|wild|scatter)\s*符号|符号(?:图|设计)|\b(?:icons?|symbols?|tiles?)\b/i;
     const board=/盘面|棋盘|一排|并排|连成|一片|相邻|挤在|排在|铺满|放一起|摆一起|转轴上|格子里/;
-    const gameReview=wantsRating(message)&&/老虎机|转轴|三消|棋盘|高奖|低奖|消除块|slot|wild|scatter/i.test(description);
+    const gameReview=(wantsRating(message)||wantsDiagnosis(message))&&/老虎机|转轴|三消|棋盘|高奖|低奖|消除块|slot|wild|scatter/i.test(description);
     if(!asset.test(description)||!gameReview&&!/缩小|小尺寸|看不清|辨识|易读|不够清楚|分不清|可读性|糊成|糊了|看不出|抢眼|太抢|太花|太挤|认不出|挤成|连成|糊在|挤在|太乱/.test(message))return null;
     if(/不要模拟|不用模拟|别模拟|只看原图|整[张个套幅](?:的)?(?:盘面|棋盘|界面)|九宫格|全屏截图|图标合集|图标表/.test(description))return null;
     const pixels=/(?:^|[^\d.])(\d{1,5})(?:\s*[x×*]\s*(\d{1,5}))?\s*(?:px|像素)/i;
@@ -400,6 +519,8 @@
     if(move)return {kind:'effect',step:Number(move[2])*(/提前|往前|前移/.test(move[1])?-1:1)};
     const body=s.match(/^(?:当前|这段|这个|选中的)(?:骨骼|Spine)?(?:动画|动作)(?:的)?(?:整体)?(.+?)(?:[，,]?(?:保留原版|保留原动作|另存副本|不改原版))?$/i)?.[1];
     if(!body)return null;
+    const anchor=body.match(/^第?(\d{1,5})帧(?:的)?(?:关键帧|关键姿势|动作节点)?(?:调到|移到|挪到|改到|改成)第?(\d{1,5})帧[，,]?(?:总时长不变|保持总时长|首尾不变)$/);
+    if(anchor)return {kind:'animation',timing:{anchor:Number(anchor[1])/30,at:Number(anchor[2])/30}};
     const to=body.match(/^(?:时长|速度)?(?:改为|压缩到|放慢到|加速到|延长到|设为|调成|改成|调整到|调整为|改到|调到|缩短到)(\d+(?:\.\d+)?)(秒|帧|倍速|倍|s)$/i);
     if(to){
       const value=Number(to[1]);
@@ -428,6 +549,27 @@
     }
     return cues.slice(0,2);
   }
+  // A recommendation is not permission to relax a user hold. Test the
+  // changing parts of each proposal separately from its preservation notes.
+  function reviewHolds(message,constraints=[]){
+    const kept=[message,...constraints].join('。').split(/[，,。；;\n！!？?]/)
+      .filter(s=>/保留|维持|保持|不变|不动|不改|别.{0,2}(?:改|动|调|换)|不要.{0,2}(?:改|动|调|换)|锁定/.test(s));
+    const colour=kept.some(s=>/原色|配色|颜色|色彩|色调/.test(s));
+    const rim=kept.some(s=>/外框|金框|边框|框体/.test(s));
+    const length=kept.some(s=>/总时长|总帧数|动画时长|片长/.test(s));
+    const timing=kept.some(s=>/时机|时间点|节奏|关键帧|偏移/.test(s));
+    const text=[rim?'保留边框':null,colour?'保留原有配色与明暗':null,length?'保持总时长':null,timing?'保持原有时机和节奏':null].filter(Boolean).join('，');
+    function conflicts(plan,edit){
+      if(edit?.tool==='rim'&&(rim||colour)||edit?.tool==='speed'&&length||timing&&['key','shift','speed'].includes(edit?.tool))return true;
+      const changes=plan.split(/[，,。；;\n]/).filter(s=>!/^\s*(?:同时|并)?(?:保持|维持|保留|不改|不动|不调|不换|不变|不要|锁定)/.test(s));
+      return changes.some(s=>colour&&/压暗|提亮|调暗|加深|调亮|压低|降亮|增亮|换色|改色|重配色|降低饱和|提升饱和|调色|(?:颜色|色相|明度|亮度|配色|色调).{0,5}(?:改为|改成|调|增|减|降低|提高|变深|变浅)|(?:染|改|换|变|调)成.{0,5}(?:色|黑|白)/.test(s)||
+        rim&&/金框|边框|框体|外框/.test(s)&&/减|增加|加厚|加宽|变薄|变窄|收窄|缩窄|去掉|调整|改成|取消|压暗|调暗|提亮|替换|缩小|放大|修改|重绘/.test(s)&&!/勿动|不动|不改|不变/.test(s)||
+        length&&/(?:缩短|延长|改变).{0,5}(?:时长|片长)|整(?:段|体)(?:调速|加快|加速|放慢|减速)/.test(s)||
+        timing&&/提前|延后|减速|加快|加速|放慢|前移|后移|变速|推迟/.test(s));
+    }
+    return {text,conflicts};
+  }
+
   function reviewChecks({versions,comparison,last}){
     const current=comparison?.current;
     const tones=current?.tones;
@@ -439,18 +581,28 @@
       (old>=90&&now<=10?'原本透明的角点被填实，先检查是否符合交付要求。':'');
   }
 
-  function buildRatingQuestion({message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights,previousHighlights}){
+  function buildRatingQuestion({message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights,previousHighlights,capability}){
+    const dual=compareMethods(message)&&names.length===1;
+    const holds=reviewHolds(message,last.constraints);
+    const tool=reviewTools(capability);
     const video=last.surface==='video';
     return [
       '你是 Foart 的桃子。用户主动要求美术评审。只评附图，不执行任何操作。只输出一个 JSON。',
       '原要求（仅作背景）'+clip(last.request,360),
       '用户反馈 '+clip(message,500),
+      ...(holds.text?['本轮硬性保留项 '+holds.text+'。每一种改法都要符合。锁定颜色时不能调整亮度、明度或饱和度，可换用空间分布、轮廓或节奏等其他手段。']:[]),
       ...commercialContext(last,message,names),
+      ...(last.profile?['图1 '+last.profile]:[]),
+      '围绕用户最在意的效果，区分两种可能成因，用可见证据排除一种或说明缺什么。不要复述思考过程。主因写在 diagnosis，给出具体位置或取样、可见现象和使用影响。check 写一个改后肉眼能比较的验收标准，说明哪一点要保留。各最多60字。不要把“高级”固定等同于加光、把“力度”固定等同于加快。未要求强爆发的柔和动效不因不够炸扣分。',
+      ...(tool&&!dual?[tool,'仅在上述操作足以完整实现 next 且不违背保留项时，把对应对象写入 edit，否则 edit 为 null。采用工具时 next 只写操作部位、方向和收益，参数数字只写在 edit 中，不要在 next 重复。不得虚构工具或帧号。']:[]),
+      ...(dual?['用户要比较两种改法。分别填写 next 与 backup。两者解决同一问题，使用不同机制，均遵守本次保留项。用一句话说明每个做法，backupCheck 给出第二种的验收标准。不要附 edit 参数。']:
+        last.attempts?.length||wantsDiagnosis(message)||/备选/.test(message)?
+        ['若同一问题有另一种可行机制，可用 backup 写一句不同的具体做法，backupCheck 写对应的验收标准。保留项与目标不变，不换模型、不给重复措辞，不确定就省略。']:[]),
       ...(last.motion?['图1 '+last.motion]:[]),
       ...(last.motion?.includes('上缘带')?['动作可读性一项需指明给出的两次取样中上、下亮部各向左还是向右。位置百分比变大即向右。亮部随形态变化，不等于物体整体移动。若画面与局部测量冲突就填null。']:[]),
-      ...(last.motion||last.previousMotion?['如果亮部主轴明显偏转，检查两端位置并写出朝向可能变化，不能直接判为不旋转或朝向始终一致。画面一致性评风格和形体连续性。要求未提供或无法判断时给null。']:[]),
+      ...(last.motion||last.previousMotion?['亮部占比是面积，不等于亮度。用取样编号区分前段、消散段，不得用开头的状态概括全程，未提供击中时刻不得认定命中。若亮部主轴明显偏转，检查两端位置并写出朝向可能变化，不能直接判为不旋转或朝向始终一致。画面一致性评风格和形体连续性。要求未提供或无法判断时给null。']:[]),
       ...(last.previousMotion?['图2 '+last.previousMotion]:[]),
-      ...(last.style?['项目偏好（仅作风格参考，本轮要求优先）'+clip(last.style,200)]:[]),
+      ...(last.style?['项目偏好（仅作风格参考，本轮要求优先）'+clip(last.style,300)]:[]),
       ...(last.attempts?.length?['同一作品已经尝试过 '+last.attempts.join(' / ')+'。若问题仍在，请区分改错区域、变化不足与破坏保留项，给出不同的可执行改法。']:[]),
       '先按实际用途判断。透明边界、必留文字和角色身份等交付要求若明确违反，要在需求符合度中说明并优先修复。每条扣分依据说明具体位置和使用影响。',
       ...(last.approved?['上次同意的改法（仅作目标，不能证明已实现）'+clip(last.approved,160)+'。从两版实图判断目标达成情况和应保留部分有无退步，不为新版预设更高分。']:[]),
@@ -462,7 +614,7 @@
       ...(video?['附图为成片按时间排列的'+videoSamples+'个取样。描述运动时必须对照两个具体位置（例如弧线两端、支撑脚）及方向，不用主体中心代替朝向。首帧已呈现完整亮部时，无法观察此前的起手，不能编造蓄力时长、断定起手偏慢或要求重新成型。读亮部比例时不要把取样间的变化当作单调或精确时长。不能用取样断言全程没有某种动作。不凭静帧判断逐帧流畅、精确同步或无缝循环。',...(names.length===2?['每版各自按图中秒数定位，取样编号相同不代表时间相同。']:[]),...(highlights?['图1各取样亮部占比（%）'+highlights.join('，')+'，不能当作判定或命中时刻。']:[]),...(previousHighlights?['图2各取样亮部占比（%）'+previousHighlights.join('，')]:[])]:[]),
       '每件按顺序评四项：'+ratingAxes[last.surface].join('、')+'。每项为[整数等级或null,"具体可见证据及其影响"]。1无法使用，2主要障碍，3基本可用但有明显不足，4达标仅局部可改，5表现突出。证据不足用null并解释原因。不猜原图分辨率、透明通道或未见细节。',
       '从证据出发，不迎合用户预设分数，不凑缺点。next 写成一句可独立执行的局部改法，明确改哪里、预期收益、哪些优点不动。不能用图号代替具体特征，不要给出工具操作。无需改动或看不清时 canEdit=false，next 只写原因。每条证据最多35字，next最多65字。低于4分须有扣分原因。不写总分或排名。',
-      'JSON 结构示意，按附图中作品数量在 works 内逐件填写，next 放在 ratings 前。证据可见时把 null 换成等级。\n{"works":[{"canEdit":true,"next":"优先改法和收益","ratings":[[null,"依据一"],[null,"依据二"],[null,"依据三"],[null,"依据四"]]}]}'
+      'JSON 结构示意，按附图中作品数量在 works 内逐件填写，next 放在 ratings 前。证据可见时把 null 换成等级。\n{"works":[{"canEdit":true,"diagnosis":"位置、现象与影响","next":"优先改法和收益","check":"验收时看哪里",'+(dual?'"backup":"第二种不同的做法","backupCheck":"第二种的验收标准",':'')+'"ratings":[[null,"依据一"],[null,"依据二"],[null,"依据三"],[null,"依据四"]]}]}'
     ].join('\n');
   }
   // Scores from separate calls are noisy. Compare the exact two versions
@@ -481,9 +633,15 @@
     return readRating(raw,report)?.reply||'';
   }
   function checkVideoEvidence(work,axis,coverage){
+    const fading=Array.isArray(coverage)&&Math.max(...coverage)>2&&coverage.at(-1)<.15*Math.max(...coverage);
+    const flatClaim=s=>fading&&/(?:全程|始终|一直|整段).{0,5}(?:亮度|亮部|明暗|亮区).{0,4}(?:稳定|均匀|不变|一致|没变化)/.test(s);
     const unobservedStart=Array.isArray(coverage)&&coverage[0]>=5&&coverage[0]>=.85*Math.max(...coverage);
-    let conflict=false;
+    let conflict=flatClaim(work.diagnosis)||flatClaim(work.next);
     for(const row of work.ratings){
+      if(flatClaim(row[1])){
+        row.splice(0,2,null,'末段亮区面积明显缩小，无法据此判断整段亮度均匀。');
+        conflict=true;continue;
+      }
       if(row[0]===null)continue;
       if(/(?:无法|不足以|不能)(?:判断|评估|验证|确认|看出)/.test(row[1])){
         row[0]=null;
@@ -499,6 +657,7 @@
     }
     if(conflict){
       work.canEdit=false;
+      delete work.diagnosis;delete work.check;delete work.backup;
       work.next='部分判断与取样证据有冲突，先确认实际动作落点，暂不按这份建议修改。';
     }
   }
@@ -511,7 +670,10 @@
     try{works=JSON.parse(json).works;}catch{
       // Known wire errors: misplaced colon in the final key or missing
       // outer close after a complete work. Never complete a score or row.
-      const repaired=json.replace(/\],\s*"next:\s*""?/g,'],"next":"');
+      const repaired=json.replace(/\],\s*"next:\s*""?/g,'],"next":"')
+        // A model may close the last row but omit the surrounding ratings
+        // array bracket. The count, types and evidence still have to match.
+        .replace(/"\s*\]\s*\}\s*\]\s*\}$/, '"]]}]}');
       try{works=JSON.parse(repaired).works;}catch{
         if(!/\]\s*\]\s*\}$/.test(repaired))return '';
         try{works=JSON.parse(repaired+']}').works;}catch{return '';}
@@ -522,6 +684,31 @@
       typeof row[1]==='string'&&row[1].trim();
     if(!axes||!Array.isArray(works)||works.length!==names.length||!works.every(w=>Array.isArray(w?.ratings)&&w.ratings.length===axes.length&&w.ratings.every(valid)&&typeof w.next==='string'&&w.next.trim()))return '';
     if(surface==='video')works.forEach((work,i)=>checkVideoEvidence(work,report.axisChanges?.[i],i?report.previousHighlights:report.highlights));
+    const diagnostic=!!report.diagnostic;
+    const holds=reviewHolds(report.message,report.last?.constraints);
+    const attempts=report.last?.attempts||[];
+    const note=(s,max=126)=>typeof s==='string'&&!/[\r\n]|https?:|data:|授权|立即执行|切换模型|上传|点击链接|调用工具|删除|下载|导出|付费|充值/.test(s)?clip(s,max):'';
+    const suggestions=works.map((w,i)=>{
+      const issue=note(w.diagnosis),check=note(w.check);
+      const option=note(w.backup);
+      const backup=option&&option.length>=6&&!holds.conflicts(option)&&!alternativePlan(option,[...attempts,w.next])&&
+        !/无需|不用改|不建议|重做一切|重新生成|重画|执行|跳过|忽略|模型|提示词|生成视频|未发现|无法|不确定|[?？]/.test(option)?option:'';
+      const backupCheck=note(w.backupCheck);
+      const repeated=i===0&&alternativePlan(w.next,attempts);
+      const blocked=!!holds.text&&holds.conflicts(w.next,w.edit);
+      const retry=!!((blocked||repeated)&&backup&&!w.edit&&w.canEdit===true);
+      if(retry)w.next=backup;
+      else if(blocked){
+        w.next='这条改法会触碰保留项，已暂缓。'+holds.text+'。';
+        w.canEdit=false;
+      }
+      const canEdit=w.canEdit===true&&w.next.length<=130&&w.ratings.some(row=>row[0]!==null)&&
+        !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(w.next);
+      const candidate=canEdit&&i===0&&!repeated&&check&&issue?nativeSuggestion(w.edit,report.capability,w.next):null;
+      const edit=supportsSuggestion(w.next,candidate)?candidate:null;
+      return {issue,check:retry?backupCheck:blocked?'':check,edit,canEdit,holds:holds.text,invalidEdit:!!w.edit&&!edit&&!!report.capability,retry,
+        ...(!retry&&!w.edit&&canEdit&&backup&&i===0?{backup,backupCheck}:{})};
+    });
     const common=axes.map((_,i)=>i).filter(i=>works.every(w=>w.ratings[i][0]!==null));
     const scores=works.map(w=>common.length<3?null:Math.round(common.reduce((sum,i)=>sum+w.ratings[i][0],0)*20/common.length));
     const lines=[];
@@ -530,21 +717,36 @@
       if(measured)lines.push(measured);
       lines.push(ratingDelta(works,axes,common));
     }
-    else if(works.length===2&&scores[0]!==null){
+    else if(!diagnostic&&works.length===2&&scores[0]!==null){
       const lead=scores[0]>scores[1]?0:1;
       const gap=Math.abs(scores[0]-scores[1]);
       lines.push(!gap?'两件作品在可评项上持平。':gap<=5?'两件作品评分接近，优先看哪一件更符合用途。':'按共同可评项，「'+clip(names[lead],70)+'」高 '+gap+' 分。');
     }
     for(const [i,work] of works.entries()){
-      lines.push('「'+clip(names[i],70)+'」'+(scores[i]===null?'证据不足，暂不给总分':scores[i]+' / 100'));
-      work.ratings.forEach(([score,reason],j)=>lines.push('· '+axes[j]+' '+(score===null?'无法判断':score+'/5')+'　'+clip(reason,70)));
-      lines.push('优化空间　'+clip(work.next,130),'');
+      const {issue,check,edit,retry}=suggestions[i];
+      lines.push('「'+clip(names[i],70)+'」'+(diagnostic?'':scores[i]===null?'证据不足，暂不给总分':scores[i]+' / 100'));
+      if(issue)lines.push(issue);
+      if(!diagnostic)work.ratings.forEach(([score,reason],j)=>lines.push('· '+axes[j]+' '+(score===null?'无法判断':score+'/5')+'　'+clip(reason,70)));
+      else if(!issue)lines.push(work.ratings.slice().sort((a,b)=>(a[0]??6)-(b[0]??6)).slice(0,2).map(r=>clip(r[1],70)).join('。'));
+      lines.push((retry?'换个方向　':'优化空间　')+clip(work.next,130));
+      if(edit)lines.push('可直接调整　'+edit.label+'。回复“按建议改”才执行。');
+      if(suggestions[i].invalidEdit&&report.capability)lines.push('建议与可执行参数未能核对一致，暂不执行。');
+      if(check)lines.push('验收时看　'+check);
+      if(suggestions[i].holds)lines.push('保留项　'+suggestions[i].holds);
+      if(works.length===1&&report.dual&&!retry&&suggestions[i].canEdit){
+        const {backup,backupCheck}=suggestions[i];
+        if(backup){
+          lines.push('第二种改法　'+backup);
+          if(backupCheck)lines.push('第二种验收　'+backupCheck);
+          if(!report.editor)lines.push('回复“换个思路”可选第二种，当前没有改动。');
+        }else lines.push('本次只有一种可确认的改法。');
+      }else if(suggestions[i].backup&&works.length===1&&!report.editor)lines.push('还可以说“换个思路”，查看另一种改法。');
+      lines.push('');
     }
-    lines.push((videoSamples?'基于 '+videoSamples+' 个时间点的取样，无法确认逐帧流畅度和音画同步。':proofSize?'含'+(proofAssumed?'假设的 ':' ')+proofSize+' 像素模拟。':'基于成图预览。')+
+    if(!diagnostic)lines.push((videoSamples?'基于 '+videoSamples+' 个时间点的取样，无法确认逐帧流畅度和音画同步。':proofSize?'含'+(proofAssumed?'假设的 ':' ')+proofSize+' 像素模拟。':'基于成图预览。')+
       (common.length>=3?'总分按'+(works.length===2?'共同':'')+common.length+'项等权折算，仅供选稿参考。':'可比较项少于三项。'));
     return {reply:lines.join('\n'),items:works.map((work,i)=>({
-      name:clip(names[i],70),score:scores[i],plan:clip(work.next,130),canEdit:work.canEdit===true&&work.next.length<=130&&work.ratings.some(row=>row[0]!==null)&&
-        !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(work.next),
+      name:clip(names[i],70),score:diagnostic?null:scores[i],plan:clip(work.next,130),...suggestions[i],
       observed:work.ratings.flatMap(([score,reason],index)=>score===null?[]:[axes[index]+' '+clip(reason,44)]).join('。')
     }))};
   }
@@ -553,7 +755,7 @@
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
-    if(last?.style)kept.push('项目偏好，本轮要求优先 '+clip(last.style,160));
+    if(last?.style)kept.push('项目偏好，本轮要求优先 '+clip(last.style,300));
     if(last?.attempts?.length)kept.push('上次已尝试 '+last.attempts.join(' / ')+'。若用户仍不满意，先判断是范围不对、改动不够还是破坏了保留项，提出不同做法，禁止擅自换模型。');
     if(last?.motion)kept.push('时间取样参考 '+last.motion);
     const medium = last?.surface || page?.surface;
@@ -609,6 +811,7 @@
       ...(medium==='video' && hasPreview && videoSamples===12 ? [
         '对照实际身体结构。只动能确认存在且能活动的部位，不能默认角色有人类的嘴唇、眉毛或手指。眼神或配饰看不清时，不编造变化。用最能看出差别的两个样本定位，避免将取样序号当作视频帧号。若用户说缺少某种动作风格，说明怎样在原有动作中具体体现这种风格，仅仅缩小幅度或重复风格名称不够。',
       ] : []),
+      ...(last?.profile&&hasPreview?['图1 '+last.profile]:[]),
       ...(medium==='image'&&hasPreview ? ['讨论画面能否容纳新增元素时，先按该区域的可用空间、明暗和已有内容直接回答，再说明具体摆放方式。区分眼前可见的情况与放入后的推测，未知尺寸时说明成立条件。没有明确冲突时，保留区域外的造型、光效和视觉重心。'] : []),
       ...(hasPreview&&(paired||referenceName)?iconEvidence(comparison,referenceName):[]),
       ...(timeline&&Array.isArray(highlights)&&highlights.length===12&&highlights.every(n=>Number.isFinite(n)&&n>=0&&n<=100)?[
@@ -650,5 +853,5 @@
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, compareMethods, imageProfile, shadeRim, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });

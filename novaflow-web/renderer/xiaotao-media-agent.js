@@ -475,7 +475,7 @@
     const g=canvas.getContext('2d',{willReadFrequently:true});
     if(!g?.getImageData)return null;
     const rows=[];
-    let first,prev;
+    let first,prev,overlay;
     const difference=(a,b)=>{
       let sum=0;
       for(let i=0;i<a.length;i+=4)sum+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);
@@ -491,11 +491,25 @@
         rows.push({time:time==null?null:+time.toFixed(3),axis,label,bands:label&&axis!=null?lightBands(frame):null,delta:prev?difference(frame,prev):0});
         prev=frame;
       },
+      compareOriginal(image,frame,label){
+        if(!prev)return;
+        g.fillStyle='#16181c';g.fillRect(0,0,48,48);g.drawImage(image,0,0,48,48);
+        const original=g.getImageData(0,0,48,48).data;
+        let middle=0,outside=0;
+        for(let p=0;p<prev.length;p+=4){
+          const diff=Math.max(Math.abs(prev[p]-original[p]),Math.abs(prev[p+1]-original[p+1]),Math.abs(prev[p+2]-original[p+2]));
+          if(diff<32)continue;
+          const x=(p>>2)%48,y=Math.floor(p/192);
+          if(x>=12&&x<36&&y>=12&&y<36)middle++;else outside++;
+        }
+        if(!overlay||middle+outside>overlay.total)overlay={frame,label,total:middle+outside,
+          middle:Math.round(middle/576*100),outside:Math.round(outside/1728*100)};
+      },
       report(){
         if(rows.length<2)return null;
         const peak=rows.reduce((p,q)=>q.delta>p.delta?q:p);
         const i=Math.max(1,rows.indexOf(peak));
-        return {axis:axisChange(rows),bands:bandEvidence(rows),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
+        return {axis:axisChange(rows),bands:bandEvidence(rows),...(overlay?{overlay}:{}),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
           end:difference(first,prev),tail:rows.at(-1).delta};
       }
     };
@@ -503,7 +517,10 @@
   function motionText(m){
     if(!m||m.count<2)return '';
     const when=m.from!=null&&m.to!=null?'约 '+m.from+'–'+m.to+' 秒，':'';
-    return (m.bands||'')+(m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
+    const v=m.overlay;
+    const overlap=!v?'':!v.total?'对照同帧原素材，取样中未见达到阈值的像素变化。':
+      '同帧合成前后差异面积最大在'+(v.label?' #'+v.label:'两次标记取样之间')+'（时间轴第 '+(v.frame+1)+' 帧，从 1 开始）。中心半宽半高区域有 '+v.middle+'% 的像素明显变化，外围为 '+v.outside+'%（任一色道差值至少 32/255）。变化面积不能当作遮挡率。';
+    return overlap+(m.bands||'')+(m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
       '，末段 '+m.tail+'%，首尾 '+m.end+'%。变化可能来自动作、镜头或闪光，不能单独证明打击点或循环质量。';
   }
   async function sheet(scene,video,wait,valid,{timeline,measureHighlights,dense}){
@@ -537,9 +554,12 @@
           try{motion.add(image,time,n%step?null:index+1);}catch{motion=null;}
           lastFrame=frame;
         }
-        if(n%step)continue;
         const x=index%columns*(w+2),y=Math.floor(index/columns)*(h+label);
-        g.drawImage(image,x,y,w,h);
+        if(!(n%step))g.drawImage(image,x,y,w,h);
+        if(motion&&scene?.original){
+          try{motion.compareOriginal(scene.original(frame),frame,n%step?null:index+1);}catch{ /* preview remains usable */ }
+        }
+        if(n%step)continue;
         if(timeline){
           times.push(scene&&!scene.time?null:Number(time.toFixed(2)));
           g.fillText('#'+(index+1)+(time==null?'  frame '+(frame+1):'  ~'+time.toFixed(2)+'s'),x+4,y+h+16,Math.max(1,w-8));

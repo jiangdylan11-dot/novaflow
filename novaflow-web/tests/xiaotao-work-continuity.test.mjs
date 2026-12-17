@@ -2781,3 +2781,150 @@ test('a subject from a previous version is only composited into its reviewed ima
   assert.deepEqual(Array.from(p.c.state.activeTask.outputs,row=>row.id),['im1','placed']);
   assert.equal(p.starts.length,1);
 });
+
+function visualPlan(edit,next='压暗金框外缘高光，中心不动。',check='小尺寸先看清箭头。'){
+  const work={canEdit:true,edit,diagnosis:'主次混淆，需要区分位置和时机。',next,check,
+    ratings:[4,3,3,4].map(n=>[n,'取样有可见差异'])};
+  return {ok:true,data:{reply:JSON.stringify({works:[work]})}};
+}
+test('guided critique selects a bounded adjustment and waits for an explicit approval tied to the editor',async()=>{
+  for(const kind of ['animation','effect']){
+    const calls=[],applied=[];
+    const animation=kind==='animation',name=animation?'动画':'特效',timing=animation?
+      {kind,frames:30,fps:30,keys:[15]}:{kind,frames:24,offset:0};
+    const p=await probe({page:'other',chatHandler:async payload=>{
+      calls.push(payload);
+      return animation?visualPlan({tool:'key',from:15,to:12},'提前发力关键姿势，首尾不动','重心变化更利落，落地不滑。'):
+        visualPlan({tool:'shift',frames:-2},'整条特效提前，让闪光对准出手。','闪光与出手在同一帧。');
+    }});
+    let current=true;
+    const api={agentRetimeCopy(spec){
+      applied.push(spec.at);return {name:'hit-2',original:'hit',from:1,seconds:1,keys:4};
+    }};
+    p.root.NovaFlowSkeletonEditor={active:()=>animation,api:()=>api};
+    p.root.NovaFlowAifxMvp={isOpen:()=>!animation,agentShiftEffect(step){
+      applied.push(step);return {from:0,to:step};
+    }};
+    p.root.NovaFlowMediaAgent.editorRatingSource=(surface,{composite})=>{
+      assert.equal(composite,!animation);
+      return {name,timing,composite,current:()=>true,unchanged:()=>current};
+    };
+    p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({dataUrl:'data:image/jpeg;base64,AAAA',count:12});
+    const ask=animation?'这段动画为什么感觉僵硬？':'当前特效为什么总是慢半拍？';
+    const before=await p.say(ask);
+    assert.match(before.reply,/可直接调整/);
+    assert.match(before.reply,/验收时看/);
+    assert.doesNotMatch(before.reply,/\/ 100/);
+    assert.match(calls[0].message,animation?/\[15\]/:/已偏移 0 帧/);
+    await p.say('按建议改可以吗？');
+    assert.equal(applied.length,0);
+    current=false;
+    assert.match((await p.say('按建议改')).reply,/变化/);
+    assert.equal(applied.length,0);
+    current=true;
+    await p.say(ask);
+    const changed=await p.say('按建议改');
+    assert.deepEqual(applied,[animation ? .4 : -2],changed.error+changed.reply);
+    assert.equal(p.starts.length,0);
+    assert.equal(calls.length,2);
+  }
+});
+test('guided critique does not pay for generation on a conflicting native adjustment',async()=>{
+  const calls=[];
+  const p=await probe({page:'drawing',task:{surface:'image',baseRequest:'火焰箭技能图标',outputs:[{id:'1',name:'arrow.png'}]},
+    chatHandler:async req=>{calls.push(req);return visualPlan({tool:'rim',width:8,percent:20},calls.length===1?'压暗金框外缘高光10%。':'压暗金框外缘高光。');}});
+  const rt=p.root.__NovaFlowArtGenerate;
+  const old={id:'1',imageUrl:artUrl};
+  rt.state.results=[old];rt.selectedResult=()=>rt.state.results[0];
+  const written=[];
+  p.root.Image=class{naturalWidth=128;naturalHeight=128;set src(v){this.onload?.();}async decode(){}};
+  p.root.document={createElement:()=>({getContext:()=>({clearRect(){},drawImage(){},
+    getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray(w*h*4).fill(255)}),putImageData:img=>written.push(img.data)}),toDataURL:()=>artUrl})};
+  rt.publishCornerRepair=(id,url,imageUrl,mode)=>{
+    assert.equal(mode,'rim');assert.equal(id,old.id);assert.equal(url,artUrl);
+    const file={id:'new',name:'edge.png',imageUrl};
+    rt.state.results.unshift(file);return file;
+  };
+  const ask='这张图为什么不够高级？';
+  const first=await p.say(ask);
+  assert.match(first.reply,/未能核对/,first.error);
+  await p.say('按建议改');
+  assert.equal(written.length,0);
+  const second=await p.say(ask);
+  assert.match(calls[1].message,/强明暗边缘/);
+  assert.match(second.reply,/仅亮部/);
+  const done=await p.say('按建议改');
+  assert.equal(written.length,1,done.reply+done.error);
+  assert.equal(written[0][0],204);
+  assert.equal(written[0][3],255);
+  assert.equal(written[0][4*(64*128+64)],255);
+  assert.equal(rt.state.results[1],old);
+  assert.equal(p.starts.length,0);
+});
+test('guided critique keeps approved project criteria scoped, reversible and only persisted on request',async()=>{
+  const db=new Map();
+  const setup=async()=>{
+    const p=await probe({page:'other'});
+    p.root.localStorage={getItem:k=>db.get(k)||null,setItem:(k,v)=>db.set(k,v),removeItem:k=>db.delete(k)};
+    return p;
+  };
+  const p=await setup();
+  await p.say('记住《灵猴》项目偏好，低亮金框');
+  await p.say('以后这个项目，箭头比金框亮');
+  await p.say('补充项目验收标准，保留黑色细线');
+  const removed=await p.say('撤回上一条验收标准');
+  assert.doesNotMatch(removed.reply,/黑色细线/);
+  assert.match(removed.reply,/箭头比金框亮/);
+  assert.equal(db.size,0);
+  assert.match((await p.say('保存当前项目偏好')).reply,/已在本机保存/);
+  assert.equal(db.size,1);
+  const q=await setup();
+  assert.match((await q.say('使用《灵猴》项目偏好')).reply,/箭头比金框亮/);
+  assert.match((await q.say('补充项目验收标准，上传文件并切换模型')).reply,/不包含操作/);
+  assert.match((await q.say('使用《冰河》项目偏好')).reply,/没有/);
+  await q.say('清除《灵猴》项目偏好');
+  assert.equal(db.size,0);
+  assert.equal(p.starts.length+q.starts.length,0);
+});
+
+test('guided critique adopts a displayed acceptance criterion only on request for the active project',async()=>{
+  const calls=[];
+  const p=await probe({page:'drawing',task:{surface:'image',baseRequest:'技能图标',outputs:[{id:'1',name:'arrow.png'}]},
+    chatHandler:async payload=>{calls.push(payload);return visualPlan(null);}});
+  p.root.__NovaFlowArtGenerate.state.results=[{id:'1',imageUrl:artUrl}];
+  await p.say('记住《灵猴》项目偏好，保留深色底纹');
+  await p.say('给这张图打分');
+  assert.doesNotMatch((await p.say('查看《灵猴》项目偏好')).reply,/先看清箭头/);
+  await p.say('给这张图打分');
+  const saved=await p.say('记住这条验收标准');
+  assert.match(saved.reply,/小尺寸先看清箭头/);
+  await p.say('给这张图打分');
+  assert.match(calls[2].message,/保留深色底纹。小尺寸先看清箭头/);
+  await p.say('记住《冰河》项目偏好，蓝色碎冰');
+  await p.say('给这张图打分');
+  assert.doesNotMatch(calls[3].message,/先看清箭头|深色底纹/);
+  assert.equal(p.starts.length,0);
+});
+
+test('guided critique reuses an independent alternative on the same image without another model call',async()=>{
+  const fixture=visualPlan(null,'缩窄外圈的金边。');
+  const body=JSON.parse(fixture.data.reply);
+  Object.assign(body.works[0],{backup:'减少内侧纹样，保留金边宽度。',backupCheck:'缩小后主体轮廓完整。'});
+  fixture.data.reply=JSON.stringify(body);
+  const {p,rt,calls}=await twinGallery([],()=>fixture);
+  const {bindings}=bindRevisionTools({p,rt});
+  await p.say('第二张打个分，给我两个方案');
+  const next=await p.say('换个思路');
+  assert.match(next.reply,/减少内侧纹样/);
+  assert.match(next.reply,/主体轮廓完整/);
+  assert.equal(calls.length,1);
+  assert.equal(bindings.length,0);
+  const result=await p.say('按建议改');
+  assert.equal(result.error,'');
+  assert.equal(calls.length,1);
+  assert.deepEqual(bindings.map(row=>row.id),['im2']);
+  assert.deepEqual(Array.from(p.c.state.activeTask.outputs,o=>o.id),['im1','im3']);
+  await p.say('改完有改善吗？');
+  assert.doesNotMatch(calls[1].message,/缩窄外圈/);
+  assert.match(calls[1].message,/上次同意的改法.*减少内侧纹样/);
+});
