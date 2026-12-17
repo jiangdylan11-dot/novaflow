@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
 import {probe} from '../helpers/xiaotao-route-probe.mjs'
 const media=readFileSync(new URL('../../renderer/xiaotao-media-agent.js',import.meta.url),'utf8')
-function fixture({abortAt=Infinity,remote=false,oversize=false}={}){
+function fixture({abortAt=Infinity,remote=false,oversize=false,pixels}={}){
   const times=[],labels=[],released=[],qualities=[]
   const video={
     set src(url){this.onloadeddata()},set currentTime(value){this.t=value;this.onseeked()},
@@ -19,14 +19,41 @@ function fixture({abortAt=Infinity,remote=false,oversize=false}={}){
   }
   const root={
     Blob,setTimeout,clearTimeout,
-    document:{createElement:name=>name==='video'?video:canvas},
+    document:{createElement:name=>name==='video'?video:!pixels?canvas:{
+      ...canvas,getContext:()=>({...canvas.getContext(),getImageData:()=>({data:pixels(video.t||0)})})
+    }},
     URL:{createObjectURL:()=>'blob:local',revokeObjectURL:url=>released.push(url)},
     NovaFlowAiSequenceAssetBridge:{resolveVideoResource:async()=>({resourceId:'exact',...(
       remote?{objectUrl:'https://example.invalid/clip.mp4'}:{blob:new Blob(['source'])})})}
   }
   vm.runInNewContext(media,root)
-  return {times,labels,released,qualities,run:(id='exact')=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true})}
+  return {times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,run:(id='exact')=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels})}
 }
+
+test('dense feedback measures intervals without claiming to detect real dance beats from frame differences',async()=>{
+  const f=fixture({pixels:t=>new Uint8ClampedArray(48*48*4).fill(t<1?40:Math.round(40+200*(t-1)))})
+  const sheet=await f.run()
+  assert.equal(sheet.count,12)
+  assert.equal(sheet.motion.count,23)
+  const text=f.describe(sheet.motion)
+  assert.match(text,/前中后三段相邻取样平均色差分别为 0.00%/)
+  assert.match(text,/连续变化较小的最长取样段约 0–1 秒/)
+  assert.match(text,/色差不能判断节拍/)
+  assert.doesNotMatch(text,/前景外框/)
+})
+
+test('local silhouette comparisons use labelled samples only on a clean backdrop',async()=>{
+  const pixels=t=>{
+    const rgba=new Uint8ClampedArray(48*48*4)
+    for(let y=8;y<40;y++)for(let x=16;x<26+Math.floor(t*6);x++)rgba[4*(48*y+x)]=255
+    return rgba
+  }
+  const clean=await fixture({pixels}).run()
+  assert.match(clean.motion.silhouette,/宽度占比最小在#1 .*最大在#12 /)
+  assert.doesNotMatch(clean.motion.silhouette,/高度占比/)
+  const busy=await fixture({pixels:t=>{const row=pixels(t);row[4]=255;return row}}).run()
+  assert.equal(busy.motion.silhouette,'')
+})
 
 test('feedback sheet shows the opening, ordered interior samples and near-end within the upload budget',async()=>{
   const f=fixture({oversize:true}),sheet=await f.run()
@@ -48,6 +75,27 @@ test('a cancelled, different or remote result cannot supply evidence',async()=>{
   assert.equal(await fixture().run('different'),'')
   assert.equal(await fixture({remote:true}).run(),'')
 })
+test('an approved review uses the submitted shot even if the page prompt has since been edited',async()=>{
+  const prompt='【画面与动作】\n【镜头 1】从 @首帧 开始跳舞。0–2秒：交叉步。2–4秒：撑地扫腿回到 @尾帧。'
+  const next='只改第二段，扫腿后立即弹起。'
+  const job={action:'media',operation:{action:'generate_video',target:'video',prompt:'规划转述',seconds:4}}
+  const p=await probe({page:'video',genType:'first_last',frame:{width:384,height:384},visionVideo:true,prompt,plans:[job,job],
+    chatHandler:async()=>({ok:true,data:{reply:JSON.stringify({works:[{next,canEdit:true,ratings:[3,3,4,4].map(level=>[level,'扫腿过后保持低位。'])}]})}})})
+  p.video.referenceSlots.push({key:'last_frame',sourceId:'f2',occupied:true,name:'last.png'})
+  p.video.h3.seconds=4
+  const media=p.root.NovaFlowMediaAgent,capture=media.captureH3TextDraft,requests=[]
+  media.captureH3TextDraft=req=>{requests.push(req);return capture(req)}
+  media.captureFeedbackPreview=async()=>({count:12,dataUrl:'data:image/jpeg;base64,AAAA',sameSource:async()=>true})
+  const generated=await p.say('按当前提示词直接生成视频')
+  assert.ok(generated.ops.includes('generate_video'),JSON.stringify(generated))
+  assert.ok(generated.prompts.includes(prompt),JSON.stringify(generated.prompts))
+  p.video.prompt='后来编辑的无关草稿'
+  const rated=await p.say('给刚才的舞蹈视频打分')
+  assert.match(rated.reply,/扫腿后立即弹起/)
+  const revised=await p.say('按建议改一下')
+  assert.equal(requests.at(-1)?.sourcePrompt,prompt,revised.error+revised.reply)
+  assert.match(requests.at(-1)?.requirements,/扫腿后立即弹起/)
+})
 test('a video feedback turn uses one identified timeline and keeps generation behind confirmation',async()=>{
   let submitted,options
   const task={surface:'video',mode:'first_last',baseRequest:'两秒听音乐待机',outputs:[{id:'exact',name:'idle.mp4'}]}
@@ -55,14 +103,19 @@ test('a video feedback turn uses one identified timeline and keeps generation be
     submitted=payload
     return {ok:true,data:{reply:JSON.stringify({answer:'change',observed:'第4格低头，第6格抬头。',plan:'只在#4到#6放松眼皮，保留身体律动。'})}}
   }})
+  p.root.NovaFlowMediaAgent.motionText=fixture().describe
   p.root.NovaFlowMediaAgent.captureFeedbackPreview=async(id,current,opts)=>{
     assert.equal(id,'exact')
     assert.equal(current(),true)
     options=opts
-    return {count:12,times:Array.from({length:12},(_,i)=>2*i/11),dataUrl:'data:image/jpeg;base64,AAAA'}
+    return {count:12,times:Array.from({length:12},(_,i)=>2*i/11),dataUrl:'data:image/jpeg;base64,AAAA',
+      motion:{count:23,peak:2,tail:.1,end:.3,cadence:'连续变化较小的最长取样段约 0–1 秒。'}}
   }
   const answer=await p.say('表情还是不自然，身体别动，你看看具体错在哪，怎么改？')
   assert.equal(options?.timeline,true)
+  assert.equal(options?.dense,true)
+  assert.match(submitted.message,/连续变化较小/)
+  assert.match(submitted.message,/支撑和重心/)
   assert.equal(submitted.images.length,1)
   assert.match(submitted.message,/12个时间点/)
   assert.match(submitted.message,/不能凭静帧/)

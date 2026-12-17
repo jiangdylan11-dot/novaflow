@@ -581,6 +581,14 @@
       (old>=90&&now<=10?'原本透明的角点被填实，先检查是否符合交付要求。':'');
   }
 
+  function performanceReview(last,message){
+    const brief=[last?.request,message].join(' ');
+    if(!/角色|表情|眼神|律动|街舞|跳舞|舞蹈|舞步|机械舞|待机|点头|挑衅|重心|脚步|蹲|四肢|翅膀|\b(?:dance|dancing|idle|hip[ -]?hop|breaking|popp?ing|groove|toprock)\b/i.test(brief))return [];
+    return [
+      '评表演先看静音也能读出的意图。按可见取样找准备、发力与承接，检查支撑和重心能否衔接、头脸反应和服饰跟随是否符合角色。在意力度和节奏时区分有意停顿与长时间只换姿势。取样看不清的细节不能当作做到了或没做到。',
+      '若是舞蹈，用能辨认舞种的动作和节奏变化举证，不能用移动量、换姿势次数或文案证明踩拍。待机看小幅变化里是否有性格、是否误做成走步。对照两稿先看点名的改动是否可见，再核对原本好的动作有没有退步。改法写成具体部位怎样接续上一动作，保留未点名的好段落。'
+    ];
+  }
   function buildRatingQuestion({message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights,previousHighlights,capability}){
     const dual=compareMethods(message)&&names.length===1;
     const holds=reviewHolds(message,last.constraints);
@@ -599,6 +607,7 @@
         last.attempts?.length||wantsDiagnosis(message)||/备选/.test(message)?
         ['若同一问题有另一种可行机制，可用 backup 写一句不同的具体做法，backupCheck 写对应的验收标准。保留项与目标不变，不换模型、不给重复措辞，不确定就省略。']:[]),
       ...(last.motion?['图1 '+last.motion]:[]),
+      ...(video&&videoSamples===12?performanceReview(last,message):[]),
       ...(last.motion?.includes('上缘带')?['动作可读性一项需指明给出的两次取样中上、下亮部各向左还是向右。位置百分比变大即向右。亮部随形态变化，不等于物体整体移动。若画面与局部测量冲突就填null。']:[]),
       ...(last.motion||last.previousMotion?['亮部占比是面积，不等于亮度。用取样编号区分前段、消散段，不得用开头的状态概括全程，未提供击中时刻不得认定命中。若亮部主轴明显偏转，检查两端位置并写出朝向可能变化，不能直接判为不旋转或朝向始终一致。画面一致性评风格和形体连续性。要求未提供或无法判断时给null。']:[]),
       ...(last.previousMotion?['图2 '+last.previousMotion]:[]),
@@ -809,6 +818,7 @@
         : paired ? '图1是当前结果，图2是同一作品修改前的版本。先找与反馈有关的可见差异，分清哪些已改善、哪些没变或变差。只针对图1提出修改。若两版不足以分辨，直接说明。'
         : '附图是上次成图缩略图，结合可见细节对照用户反馈。没有修改前的图，不能声称比较过两个版本。',
       ...(medium==='video' && hasPreview && videoSamples===12 ? [
+        ...performanceReview(last,message),
         '对照实际身体结构。只动能确认存在且能活动的部位，不能默认角色有人类的嘴唇、眉毛或手指。眼神或配饰看不清时，不编造变化。用最能看出差别的两个样本定位，避免将取样序号当作视频帧号。若用户说缺少某种动作风格，说明怎样在原有动作中具体体现这种风格，仅仅缩小幅度或重复风格名称不够。',
       ] : []),
       ...(last?.profile&&hasPreview?['图1 '+last.profile]:[]),

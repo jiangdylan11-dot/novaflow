@@ -1228,6 +1228,36 @@
   // contacts, camera and soundtrack. Never match by subject name or seed.
   const performances = new Map()
   const facialRevision = feedback => /^(?:请|麻烦)?(?:只|仅)(?:改|调整|修改|加强|优化)(?:一下)?(?:眼神|眼睛|目光|表情)(?=[，,。！：:\s]|$)|^only (?:change|adjust) (?:the )?(?:eyes|gaze|expression)\b/i.test(stringValue(feedback).trim())
+  // A numbered phrase is the interval displayed in the bilingual timeline,
+  // not a beat number. Never infer a phrase from a beat or from a new scene.
+  function phraseRevision(feedback) {
+    const text=stringValue(feedback).trim().split(/\r?\n/,1)[0]
+    const hit=/^(?:请|麻烦)?(?:只|仅)(?:改|修改|调整|优化)(?:一下)?第\s*([1-8一二三四五六七八])\s*段(?=[，,。！：:\s]|$)/.exec(text)
+    if (!hit || /第.{1,4}(?:拍|段)|音乐|配乐|音效|音频|运镜|时长|时间码|变速|加速|减速/.test(text.slice(hit[0].length))) return -1
+    return (Number(hit[1]) || '〇一二三四五六七八'.indexOf(hit[1]))-1
+  }
+  function replacePhrase(previous, next, cues, index, unit) {
+    const marker=cues[index].range+unit
+    const stop=cues[index+1]?.range
+    const bounds=text=>{
+      const at=text.indexOf(marker)
+      if (at<0 || at!==text.lastIndexOf(marker)) return null
+      const start=at+marker.length
+      let end=text.indexOf(stop ? stop+unit : '\n',start)
+      if (end<0 && !stop) end=text.length
+      if (end<=start) return null
+      if (!stop) {
+        const tail=text.slice(start,end).search(/，最终落定在|。结束时平滑|。镜头固定|, settling into the pose|\. The camera holds/i)
+        if (tail>=0) end=start+tail
+      }
+      return [start,end]
+    }
+    const a=bounds(previous),b=bounds(next)
+    if (!a || !b) return null
+    const replacement=next.slice(...b).trim(), original=previous.slice(...a)
+    if (!replacement || /[\r\n]|<Picture|@(?:首帧|尾帧)/i.test(replacement+original)) return null
+    return previous.slice(0,a[0])+original.replace(/\S(?:.*\S)?/,()=>replacement)+previous.slice(a[1])
+  }
   function reconcilePerformance(intent, draft, owner) {
     const cues = draft?.actingCues
     if (!owner || !Array.isArray(cues) || !cues.length || cues.length > 8 ||
@@ -1236,11 +1266,22 @@
         !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return draft
     const key = text => JSON.stringify([owner, intent.h3Mode, intent.durationSeconds,
       intent.references.map(ref => [ref.key, ref.sourceId]), text.trim()])
-    const previous = performances.get(key(intent.prompt))
+    // A retry can carry a validation message after the actual source draft.
+    const source=intent.prompt.replace(/\n上一稿被退回的原因：[^\n]*。这次必须改正。$/,'')
+    const previous = performances.get(key(source))
     const matches = previous && previous.actingCues.length === cues.length &&
       cues.every((cue, i) => cue?.range && cue.range === previous.actingCues[i].range)
     let accepted = draft
-    if (facialRevision(intent.requirements) && matches) {
+    const target=phraseRevision(intent.requirements)
+    if (matches && target>=0 && target<cues.length) {
+      const displayPrompt=replacePhrase(previous.displayPrompt,draft.displayPrompt,cues,target,'秒：')
+      const modelPrompt=replacePhrase(previous.modelPrompt,draft.modelPrompt,cues,target,'s:')
+      if (displayPrompt && modelPrompt && displayPrompt.length<=12000 && modelPrompt.length<=12000) {
+        const actingCues=previous.actingCues.slice()
+        actingCues[target]=cues[target]
+        accepted={...previous,displayPrompt,modelPrompt,actingCues}
+      }
+    } else if (facialRevision(intent.requirements) && matches) {
       const patch = {...previous, actingCues:previous.actingCues.slice()}
       let changed = false, safe = true
       for (let i = 0; i < cues.length; i++) {
@@ -1347,6 +1388,7 @@
     compileForGeneration,
     rememberDraft,
     facialRevision,
+    phraseRevision,
     reconcilePerformance,
     hasDraft,
     assertExplicitReferences,

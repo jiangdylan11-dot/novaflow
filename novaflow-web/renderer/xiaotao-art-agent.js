@@ -1197,7 +1197,7 @@
     const videoPage=()=>root.NovaFlowAiSequenceGeneration?.capture?.();
     // Compare the stable reference identities, never names or the current
     // prompt. Changing a model alone is not a change of the input artwork.
-    const videoInputs=new WeakMap();
+    const videoInputs=new WeakMap(),videoDirections=new WeakMap();
     function videoInputKey(){
       try{
         const page=videoPage();
@@ -1400,7 +1400,7 @@
       if(compare&&task.surface==='video'&&root.NovaFlowMediaAgent?.captureFeedbackPreview){
         state.status='正在查看上次成片的动作变化…';notify();
         const measureHighlights=rating||/特效|打击感|光效|发光|闪光|亮度|太亮|太暗|爆点|粒子|拖尾|vfx/i.test([task.baseRequest,message].join(' '));
-        const preview=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing,{timeline:true,measureHighlights,dense:rating||measureHighlights,...(task.editorSource?{editorSource:task.editorSource}:{})}).catch(()=>'');
+        const preview=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing,{timeline:true,measureHighlights,dense:true,...(task.editorSource?{editorSource:task.editorSource}:{})}).catch(()=>'');
         const thumb=typeof preview==='string'?preview:preview?.dataUrl;
         if(/^data:image\/jpeg;base64,/i.test(thumb)&&thumb.length<500000){
           videoSamples=preview?.count===12?12:3;
@@ -3583,14 +3583,18 @@
         releaseDrawingLock=active?.release;
         return active?.submission;
       }
-      let submittedVideoInputs;
+      let submittedVideoInputs,submittedDirection;
       async function dispatchTool(op,options){
         if(redirect)return null;
         const kind=savedMediaKind(op);
         if(!kind)return tools.execute(op,options);
         if(saveWanted&&!slot&&!await persistReceipts())return null;
         if(redirect)return null;
-        if(kind==='generate_video')submittedVideoInputs=videoInputKey();
+        if(kind==='generate_video'){
+          submittedVideoInputs=videoInputKey();
+          const prompt=String(op.operation?.prompt||'').trim();
+          submittedDirection=prompt.length<=1500&&/【画面与动作】[\s\S]*0–[\d.]+秒：/.test(prompt)?prompt:'';
+        }
         if(kind==='generate_video'&&intent?.ratedVideo&&(!await intent.ratedVideo()||!selectionStillCurrent()||state.activeTask!==priorTask||intent.inputKey!==videoInputKey()))
           fail('评分时的成片或选择已变化，未提交视频。');
         if(redirect)return null;
@@ -3764,11 +3768,12 @@
               // "好的，开始生成" changes nothing: the finished draft on the page goes out as it is.
               const h3=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow,page=root.NovaFlowAiSequenceGeneration?.capture?.();
               const pageDraft=h3?.hasDraft?.(page?.genType,page?.prompt,page?.h3?.seconds);
-              const faceOnly=h3?.facialRevision?.(message);
-              if(!intent?.ratedVideo&&action==='generate_video'&&pageDraft&&!faceOnly&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
+              const change=intent?.approvedChange||message;
+              const scopedEdit=h3?.facialRevision?.(change)||h3?.phraseRevision?.(change)>=0;
+              if(!intent?.ratedVideo&&action==='generate_video'&&pageDraft&&!scopedEdit&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
               const capture=root.NovaFlowMediaAgent?.captureH3TextDraft,method=api()?.promptAssistantVideoDraft;
               if(terms?.operation_video_rewrite_v3!==true||typeof capture!=='function'||typeof method!=='function')return op;
-              onStatus('正在按视频框架整理提示词…');
+              onStatus(scopedEdit&&action==='generate_video'?'正在局部调整动作稿。H3 会重新生成整段，其他画面也可能变化。':'正在按视频框架整理提示词…');
               if(root.NovaFlowAudioStudio?.isOpen?.()!==true||root.NovaFlowAudioStudio?.sub?.()!=='video')await tools.execute({action:'open',surface:'video'},{signal});
               // A mode the user names wins over the one the page was left on.
               if(intent?.mode&&/文生|图生|首尾帧|多参/.test(positiveRequest)&&root.NovaFlowAiSequenceGeneration?.capture?.()?.genType!==intent.mode){
@@ -3794,8 +3799,15 @@
               // A revision's brief is the finished prompt with the change in it: a retry from the bare sentence (动作再大一点) would
               // write a new video from nothing (live 2.0.595: the idol, the light and the music were gone). It stays on the brief.
               // A planner may paraphrase an edit. Keep the exact timed page draft
-              // as its source and the requested facial change in requirements.
-              const source=!intent?.ratedVideo&&faceOnly&&intent?.revision&&pageDraft&&includeReferenceImages&&page.prompt.length<=1500&&/【画面与动作】[\s\S]*0–[\d.]+秒：/.test(page.prompt)?page.prompt:brief;
+              // as its source, keeping fresh frame evidence and feedback separate.
+              const sameDraft=pageDraft&&includeReferenceImages&&page.genType===root.NovaFlowAiSequenceGeneration?.capture?.()?.genType&&page.prompt.length<=1500&&/【画面与动作】[\s\S]*0–[\d.]+秒：/.test(page.prompt);
+              // A review belongs to the actual submitted shot, which may no
+              // longer be in the prompt box. "按建议改" isn't the change itself.
+              const issued=priorTask&&videoDirections.get(priorTask);
+              const reviewed=intent?.approvedChange&&issued&&includeReferenceImages&&videoInputs.get(priorTask)===videoInputKey()&&
+                h3?.hasDraft?.(page?.genType,issued,page?.h3?.seconds);
+              const editPage=!intent?.ratedVideo&&!intent?.approvedChange&&sameDraft&&(scopedEdit||intent?.revision&&!linkedWork);
+              const source=reviewed?issued:editPage?page.prompt:brief;
               const alone=intent?.ratedVideo||linkedWork||/【画面与动作】/.test(source)?source:message;
               const tries=[{source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 {source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
@@ -3807,7 +3819,7 @@
                   const sourcePrompt=draftIssue?(attempt.source+'\n上一稿被退回的原因：'+draftIssue+'。这次必须改正。').slice(0,1500):attempt.source;
                   // 多参 checks its result against the requirement text word by word; the brief already carries everything.
                   const multi=root.NovaFlowAiSequenceGeneration?.capture?.()?.genType==='multi_reference';
-                  const snapshot=await capture({requestId:root.crypto.randomUUID(),requirements:multi?'':(message+(pictureFacts?'\n'+pictureFacts:'')).slice(0,1000),sourcePrompt,includeReferenceImages:attempt.images});
+                  const snapshot=await capture({requestId:root.crypto.randomUUID(),requirements:multi?'':(change+(pictureFacts?'\n'+pictureFacts:'')).slice(0,1000),sourcePrompt,includeReferenceImages:attempt.images});
                   // The draft belongs to this mode, this length and these materials. Anything else on the page may move while
                   // the model writes (a frame still settling after its upload, the size, the board's own counters); the whole-page
                   // comparison would throw a finished draft away for those.
@@ -4521,8 +4533,11 @@
             const navigationOnly=receipts.every(r=>['open','skipped'].includes(r.action));
             if(receipts.length&&!navigationOnly)state.activeTask={...(intent?.revision?priorTask:{}),...(linkedWork?{sourceWork:linkedWork}:{}),...(workConstraints.length?{constraints:workConstraints}:{}),...(typeof intent?.loop==='boolean'?{loop:intent.loop}:{}),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{}),executor:'foart',surface:actualSurface||intent?.surface||priorTask?.surface||'image',mode:actualMode,baseRequest:intent?.revision?priorTask?.baseRequest||taskGoal:taskGoal,revisions:intent?.revision?[...(priorTask?.revisions||[]),message].slice(-8):[],status:done?'completed':'applied',outputs:receipts.flatMap(r=>r.outputs?.length?r.outputs:r.resources?.length?r.resources:r.result?.resources?.length?r.result.resources:r.id?[{id:r.id,name:r.name}]:r.results?.flatMap(v=>v.resources||[])||[])};
             if(done&&!navigationOnly&&(generatedMedia||actualSurface==='image'&&madeImages?.length))indexDeliveredWork(state.activeTask);
-            if(done&&submittedVideoInputs!==undefined&&generatedMedia?.action==='generate_video'&&state.activeTask?.surface==='video')
+            if(done&&submittedVideoInputs!==undefined&&generatedMedia?.action==='generate_video'&&state.activeTask?.surface==='video'){
               videoInputs.set(state.activeTask,submittedVideoInputs);
+              if(submittedVideoInputs&&submittedDirection&&state.activeTask.outputs?.length===1)videoDirections.set(state.activeTask,submittedDirection);
+              else videoDirections.delete(state.activeTask);
+            }
             if(done&&intent?.ratedVideo&&generatedMedia?.action==='generate_video'&&priorTask?.surface==='video'&&state.activeTask?.surface==='video'&&
               priorTask.outputs.length===1&&state.activeTask.outputs.length===1){
               videoRevisions.set(state.activeTask,{before:priorTask.outputs[0].id,after:state.activeTask.outputs[0].id,sameSource:intent.ratedVideo,attempts:[...(videoRevisions.get(priorTask)?.attempts||[]),intent.approvedChange].filter(Boolean).slice(-3),approved:intent.approvedChange});

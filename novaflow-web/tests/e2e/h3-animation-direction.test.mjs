@@ -334,6 +334,21 @@ test('both H3 tracks share the pair clock and reject missing second actions',()=
   assert.throws(()=>readDance(take,reply),/第4组双拍/)
 })
 
+test('the open dance check catches alternating the very same step while permitting an authored drill or a repeated accent',()=>{
+  const reply=danceReply()
+  reply.phrases=Array.from({length:6},(_,i)=>{
+    const row=structuredClone(reply.phrases[0])
+    row.movement=i%2?{en:'Steps right foot across left.',zh:'右脚交叉到左脚前。'}:{en:'Crosses left foot diagonally.',zh:'左脚斜向交叉。'}
+    return row
+  })
+  assert.throws(()=>readDance(animation('4秒breaking'),reply),/同一类脚步/)
+  assert.ok(readDance(animation('4秒breaking\n上一稿被退回的原因：动作重复。这次必须改正。'),reply))
+  assert.ok(readDance(animation('4秒12拍breaking，重复交叉步练习'),reply))
+  reply.phrases[2].movement={en:'Pivots and ducks down.',zh:'拧胯压低身体。'}
+  reply.phrases[3].movement={en:'Slides out sideways.',zh:'侧滑打开。'}
+  assert.ok(readDance(animation('4秒breaking'),reply))
+})
+
 test('a copied accent on a retained row is emitted once in each language',()=>{
   const prior=readDance(animation(),danceReply()).displayPrompt
   const reply=danceReply()
@@ -418,11 +433,21 @@ test('short image performances share one validated clock without pinning a dance
   assert.throws(()=>readDance(take,incomplete))
 })
 
+test('a reaction carries motion across its accent unless a hold is requested',()=>{
+  assert.match(animation('先打量对手再挑衅','',3).compiled.userText,/Play through the accent/)
+  for(const text of ['挑衅后定格','做个待机动作','角色依次摆三个姿势，每次停顿半秒','跳机械舞']){
+    assert.doesNotMatch(animation(text,'',3).compiled.userText,/Play through the accent/)
+  }
+})
 test('a relaxed listening idle can change balance without forcing steps on constrained poses',()=>{
   const cue=/slow, small side-to-side weight shift/
   const {compiled}=animation('让角色听着音乐有点律动，做个2秒待机','',2)
   assert.match(compiled.userText,cue)
   assert.match(compiled.userText,/Vary the attack and recovery/)
+  assert.match(compiled.userText,/pelvis remains centered/)
+  assert.match(compiled.userText,/two distinct small pulses/)
+  assert.doesNotMatch(animation('听音乐待机，只点一次头','',2).compiled.userText,/two distinct small pulses/)
+  assert.doesNotMatch(animation('听着音乐，待机时用脚尖点地').compiled.userText,/pelvis remains centered/)
   assert.doesNotMatch(compiled.systemText+compiled.userText,/anchor the original support points throughout|Omit foot-to-foot weight shifts|alternating support action/)
   assert.match(animation('镜头固定，街舞风格的待机律动').compiled.userText,cue)
   for(const brief of ['听音乐待机，双脚固定','坐着听歌，轻轻点头','待机，只眨眼','只呼吸，表情不变','做一段机械舞','seated idle listening to music']){
@@ -470,7 +495,53 @@ test('gaze-only feedback retains the accepted contacts, timing and sound within 
   assert.equal(generated.modelText,locked.modelPrompt)
 })
 
-test('a direct generation after a gaze edit sends the timed page draft even if the planner paraphrases it',async()=>{
+test('local dance changes keep both languages, adjacent phrases, cues and soundtrack tied to the same source',()=>{
+  const first=animation(), reply=danceReply()
+  const middle=structuredClone(reply.phrases[0])
+  middle.endSeconds=2.5
+  reply.phrases.splice(1,0,middle)
+  const original=readDance(first,reply)
+  workflow.reconcilePerformance(first.intent,original,'director')
+  const note=animation(original.displayPrompt,'只改第二段，右肘变成左肘，其他段落不动。')
+  const replacement=structuredClone(reply)
+  for(const row of replacement.phrases){
+    row.accent={en:'The left elbow snaps up.',zh:'左肘猛地抬起。'}
+    row.acting={en:'The head tips back.',zh:'头部后仰。'}
+  }
+  replacement.displayPrompt.non_diegetic_music='钢琴声。'
+  replacement.modelPrompt.non_diegetic_music='Piano music.'
+  const changed=readDance(note,replacement)
+  const patch=(extra={},owner='director')=>workflow.reconcilePerformance({...note.intent,...extra},changed,owner)
+  assert.equal(patch({},'other'),changed)
+  assert.equal(patch({durationSeconds:3}),changed)
+  assert.equal(patch({references:[{key:'first_frame',sourceId:'different'}]}),changed)
+  for(const text of ['只改第二拍','只改第二段和第三段','只改第二段，缩短时长','只改第二段，音乐换一下','第2段之后全部重编']){
+    assert.equal(workflow.phraseRevision(text),-1,text)
+  }
+  const result=patch({prompt:original.displayPrompt+'\n上一稿被退回的原因：翻译错误。这次必须改正。'})
+  for(const k of ['modelPrompt','displayPrompt']){
+    const head=t=>t.slice(0,t.indexOf('1.5–2.5')),tail=t=>t.slice(t.indexOf('2.5–4'))
+    assert.equal(head(result[k]),head(original[k]))
+    assert.equal(tail(result[k]),tail(original[k]))
+    assert.equal(result[k].slice(head(result[k]).length,-tail(result[k]).length),changed[k].slice(head(changed[k]).length,-tail(changed[k]).length))
+  }
+  assert.deepEqual(result.actingCues,[original.actingCues[0],changed.actingCues[1],original.actingCues[2]])
+  assert.equal(original.actingCues[1].zh,'眼睛眯起。')
+})
+
+test('dance staging keeps the movement distinct from idle and from a scoped edit',()=>{
+  const directions=prompt=>animation(prompt).compiled.userText
+  const breaking=directions('4秒breaking舞蹈')
+  assert.match(breaking,/low crossing steps/)
+  assert.match(breaking,/TWO acting entries/)
+  assert.doesNotMatch(directions('4秒breaking地板舞蹈'),/low crossing steps/)
+  assert.match(directions('4秒poping舞蹈'),/one visible ripple/)
+  assert.doesNotMatch(directions('街舞造型的角色听着音乐待机'),/low crossing steps|TWO acting entries/)
+  assert.doesNotMatch(animation(readDance(animation(),danceReply()).displayPrompt,'只改第一段，抬手').compiled.userText,/TWO acting entries/)
+})
+
+for(const feedback of ['只改眼神，在最强的停顿时朝右侧斜瞟，显得更拽，其他动作和节奏都保留。直接生成。','只改第一段，头朝右侧斜瞟，手臂打开，其他段落不变。直接生成。']){
+test('a direct generation sends the timed page draft even if the planner paraphrases '+feedback,async()=>{
   const {probe}=await import('../helpers/xiaotao-route-probe.mjs')
   const {displayPrompt:prompt,modelPrompt}=readDance(animation(),danceReply())
   const task={surface:'video',mode:'first_last',baseRequest:'做一段机械舞',outputs:[{id:'video',name:'dance.mp4'}]}
@@ -481,8 +552,9 @@ test('a direct generation after a gaze edit sends the timed page draft even if t
   let captured
   const capture=p.root.NovaFlowMediaAgent.captureH3TextDraft
   p.root.NovaFlowMediaAgent.captureH3TextDraft=req=>{captured=req;return capture(req)}
-  await p.say('只改眼神，在最强的停顿时朝右侧斜瞟，显得更拽，其他动作和节奏都保留。直接生成。')
+  await p.say(feedback)
   assert.equal(captured?.sourcePrompt,prompt)
   assert.equal(captured.includeReferenceImages,true)
   assert.match(captured.requirements,/朝右侧斜瞟/)
 })
+}
