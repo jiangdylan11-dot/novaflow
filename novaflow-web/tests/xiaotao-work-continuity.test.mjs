@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {probe} from './helpers/xiaotao-route-probe.mjs';
-import {xiaotaoSkillResponseFormat} from '../packages/shared/src/xiaotao-skill-loader.mjs';
+import {xiaotaoSkillResponseFormat,xiaotaoSkillsFor} from '../packages/shared/src/xiaotao-skill-loader.mjs';
 
 const coin={surface:'image',mode:'txt2img',baseRequest:'金币图标',revisions:['不要太黄'],outputs:[{id:'coin',name:'coin.png'}]};
 async function sequence({id='coin',occupied=false,reading,omitReference=false}={}){
@@ -124,6 +124,27 @@ test('malformed feedback cannot be interpreted as authorization to generate',asy
 
 const videoJob={action:'media',operation:{action:'generate_video',target:'video',prompt:'夜空烟花'}};
 const soundtrack={action:'media',operation:{action:'generate_music',target:'audio',prompt:'轻柔钢琴'}};
+test('the last verified music file finishes a video and separate music request without a third planning call',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,soundtrack,{plannerFailure:true}]});
+  const result=await p.say('生成青绿色技能光弧视频，然后生成钢琴配乐');
+  assert.deepEqual(result.ops,['generate_video','generate_music']);
+  assert.equal(result.ok,true,result.error);
+  assert.equal(p.resumes.length,1);
+  assert.match(result.reply,/音乐生成/);
+  assert.match(result.sent,/视频 prompt/);
+  const skills=xiaotaoSkillsFor(p.starts[0].foartContext,result.sent);
+  assert.ok(skills.includes('foart-video'));
+  assert.ok(!skills.includes('foart-image')&&!skills.includes('foart-animation-motion'));
+});
+test('requests to mix, export or add effects keep planning beyond music generation',async()=>{
+  for(const suffix of ['，把它混音导出','，并把配乐加到时间轴','，再生成音效']){
+    const p=await probe({page:'video',plans:[videoJob,soundtrack,{plannerFailure:true}]});
+    const result=await p.say('生成技能视频，然后生成配乐'+suffix);
+    assert.deepEqual(result.ops,['generate_video','generate_music']);
+    assert.equal(p.resumes.length,2);
+    assert.match(result.status,/等待继续/);
+  }
+});
 test('planner outage after a video preserves the goal and allows just the remaining music',async()=>{
   const goal='帮我生成夜空烟花视频，然后生成轻柔钢琴配乐';
   const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true},soundtrack]});
@@ -140,6 +161,7 @@ test('planner outage after a video preserves the goal and allows just the remain
   const second=await p.say('继续');
   assert.match(second.sent,/接续未完成的任务：帮我生成夜空烟花视频/);
   assert.match(second.sent,/out.mp4/);
+  assert.equal(p.resumes.length,1,'No paid recap after the remaining music file');
   assert.deepEqual(second.ops,['generate_music'],JSON.stringify(second));
   assert.equal(p.c.state.activeTask.baseRequest,goal);
 });
@@ -568,6 +590,73 @@ test('only explicit save persists minimal task facts and a restored checkpoint c
   await other.say('继续任务 1');
   assert.equal(other.starts.length,0);
 });
+test('stopping the planner preserves the video and a saved resume survives another stop, ignoring late plans',async()=>{
+  const pending=Promise.withResolvers(),retry=Promise.withResolvers();
+  const hold=turn=>payload=>new Promise(resolve=>turn.resolve({payload,resolve}));
+  const p=await probe({page:'video',plans:[videoJob,hold(pending),hold(retry)]});
+  const store=taskStorage();
+  p.root.localStorage=store;
+  const late={ok:true,data:{toolPlan:{schema:'nf.foart.tool-plan.v1',status:'act',reply:'做配乐',operations:[soundtrack]}}};
+  let tick;
+  p.root.setTimeout=(fn,ms,...args)=>ms===5000?(tick=fn,42):setTimeout(fn,ms,...args);
+  p.root.clearTimeout=id=>{if(id===42)tick=null;else clearTimeout(id);};
+  const task=p.say('生成技能视频，然后生成配乐');
+  const first=await pending.promise;
+  tick();
+  assert.match(p.c.state.status,/视频.*已等/);
+  await p.c.stop();
+  assert.equal(first.payload.signal.aborted,true);
+  first.resolve(late);
+  const firstTurn=await task;
+  assert.equal(tick,null);
+  assert.match(firstTurn.status,/已停止等待.*任务 1/);
+  assert.deepEqual(firstTurn.ops,['generate_video']);
+  await p.say('保存任务 1');
+  const task2=p.say('继续任务 1，改用弦乐');
+  const second=await retry.promise;
+  await p.c.stop();
+  second.resolve(late);
+  const secondTurn=await task2;
+  assert.deepEqual(secondTurn.ops,[]);
+  assert.match(secondTurn.status,/已保存到本机/);
+  assert.equal(Object.keys(store).length,1);
+  const next=await probe({page:'audio',plans:[soundtrack]});
+  next.root.localStorage=store;
+  assert.match((await next.say('任务列表')).reply,/弦乐/);
+  assert.deepEqual((await next.say('继续任务 1')).ops,['generate_music']);
+});
+test('reload into the skeleton editor opens the remaining audio workspace before planning and keeps progress on failure',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true}]});
+  const store=taskStorage();
+  p.root.localStorage=store;
+  await p.say('生成技能光弧视频，然后生成配乐');
+  await p.say('保存任务 1');
+  const next=await probe({page:'other',plans:[soundtrack]});
+  next.root.localStorage=store;
+  const tools=next.root.NovaFlowFoartTools,read=tools.capture,execute=tools.execute;
+  let active=false,allow=false;
+  tools.navigationSnapshot=read;
+  tools.capture=()=>({...read(),...(active?{media:{active:true,sub:'audio'}}:{animation:{active:true}})});
+  tools.execute=async(op,opts)=>{
+    if(op.action==='open'){
+      assert.equal(op.surface,'audio');
+      active=allow;
+    }
+    return execute(op,opts);
+  };
+  await next.say('任务列表');
+  const refused=await next.say('继续任务 1，钢琴换成弦乐');
+  assert.equal(refused.ok,false);
+  assert.equal(next.starts.length,0);
+  assert.equal(Object.keys(store).length,1);
+  allow=true;
+  const result=await next.say('继续任务 1');
+  assert.deepEqual(result.ops,['open','generate_music']);
+  assert.equal(next.starts[0].foartContext.media.sub,'audio');
+  assert.match(next.starts[0].message,/弦乐/);
+  assert.equal(next.resumes.length,0);
+  assert.equal(Object.keys(store).length,0);
+});
 test('a saved job survives another planner outage and a competing tab cannot run the same step',async()=>{
   const store=taskStorage();
   const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true}]});
@@ -625,6 +714,32 @@ test('resume with a selection and new direction uses only that image and never r
   assert.match(result.sent,/第二张.*慢慢旋转/);
   assert.deepEqual(result.ops.filter(op=>op!=='open'),['generate_video'],JSON.stringify(result));
   assert.deepEqual(placed,['coin.png']);
+});
+test('spoken references keep the confirmed picture even when the planner drops resourceId',async()=>{
+  await Promise.all(['让它动起来，镜头别动','用这张做个3秒视频','用刚才那张做视频','给这张图做动效'].map(async text=>{
+    const {p,placed}=await sequence({omitReference:true});
+    const result=await p.say(text);
+    assert.deepEqual(placed,['coin.png'],text);
+    const work=p.starts[0].foartContext.previousWork;
+    assert.ok(xiaotaoSkillsFor({previousWork:work},result.sent).includes('foart-video'));
+  }));
+  const {p,placed}=await sequence({omitReference:true});
+  await p.say('不要用这张，另外做一个小猫视频');
+  assert.deepEqual(placed,[]);
+  assert.equal(p.starts[0].foartContext.previousWork,undefined);
+});
+test('a changing image selection stops handoff before placement',async()=>{
+  const {p,placed}=await sequence({omitReference:true});
+  p.c.state.activeTask.outputs=[...coin.outputs,{id:'silver',name:'silver.png'}];
+  const rt=p.root.__NovaFlowArtGenerate;
+  rt.state.results.push({id:'silver',name:'silver.png',imageUrl:artUrl});
+  let id='coin';
+  rt.selectedResult=()=>({id});
+  p.root.fetch=async url=>{id='silver';return fetch(url);};
+  const result=await p.say('用选中的图做视频');
+  assert.equal(result.ok,false);
+  assert.deepEqual(placed,[]);
+  assert.deepEqual(result.ops,[]);
 });
 test('a numbered image can be used across tools without relying on the editor selection',async()=>{
   // The live planner followed the second picture request but omitted the optional resourceId.

@@ -51,9 +51,11 @@ export async function probe({page='drawing',prompt='',task=null,genType='text_vi
     foartOperationCancel:async()=>({ok:true,billingConfirmed:true,data:{quota:{status:'settled',settled_credits:0}}}),
     artAgentChat:chatHandler|| (async payload=>reading&&/^你是 Foart 里的助手(?:小桃|桃子)/.test(payload.message)?(questions.push(payload.message),{ok:true,data:{reply:JSON.stringify(typeof reading==='function'?reading(payload.message):reading)}}):({ok:true,data:{reply:'好的。',history:[...payload.history,{role:'user',content:payload.message},{role:'assistant',content:'好的。'}]}})),
     foartOperationStart:async payload=>{starts.push(payload);const next=plans.shift();
+      if(typeof next==='function')return next(payload);
       if(next?.busy)return {ok:false,providerSubmitted:false,errorCode:'operation-busy',error:'请求已发送或另一操作正在运行。'};
       return {ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:next?'act':'done',reply:next?planReply:'好的。',operations:next?[next]:[]},...(next?{foartOperationSession:{opaque:starts.length}}:{})}};},
     foartOperationResume:async payload=>{resumes.push(payload);const next=plans.shift();
+      if(typeof next==='function')return next(payload);
       if(next?.plannerFailure)return {ok:false,errorCode:"provider-failed",error:"测试规划服务中断"};
       return {ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:next?'act':'done',reply:next?'继续':'好的。',operations:next?[next]:[]},...(next?{foartOperationSession:{opaque:1}}:{})}};},
     promptAssistantVideoDraft:async()=>{if(draftFailures-->0)throw Error('upload failed');return {ok:true,quota:{settled_credits:1},draft:{status:'preview-only',applyAvailable:false,textOnly:true,displayPrompt:'【写好的视频稿】',modelPrompt:'draft',h3Mode:genType,durationSeconds:5}};},promptAssistantRewriteAudioPrompt:async()=>({ok:false,error:'stub'}),

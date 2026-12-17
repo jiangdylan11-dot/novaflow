@@ -1657,7 +1657,7 @@
       if(extra&&(/(?:[?？]|先别|不要继续|取消|放弃|别执行|不继续)/.test(extra)||discussionOnly(extra)))
         return jobReply(message,'已保留原进度，未启动工具。'+job.facts);
       let images=job.madeImages;
-      const requiresImage=images?.length&&!job.completed.includes('generate_video')&&/视频|动效|动画/.test(job.goal);
+      const requiresImage=images?.length&&!job.completed.includes('generate_video')&&/视频|动效|动画|动起来/.test(job.goal);
       const attachment=state.staged[0];
       if(attachment&&(!requiresImage||state.staged.length!==1))return jobReply(message,'这次没有使用附件。恢复原图时请只附上任务中已保存的那一张。');
       if(requiresImage){
@@ -2211,6 +2211,26 @@
         const tool=video?(result.modeLabel||'视频生成'):result.action==='generate_music'?'音乐生成':'音效生成';
         return '已调用'+tool+'工具，生成 '+outputs.length+(video?' 个新视频。':' 段音频。')+'\n实际文件：'+outputs.map(item=>(item.name||item.id)+(Number(item.seconds)>0?'（'+Number(Number(item.seconds).toFixed(2))+' 秒）':'')).join('、');
       };
+      // “生成视频，然后生成配乐” is complete once both files exist. A request
+      // to put the music on a timeline or export still needs the planner.
+      function mediaDelivered(action,receipt,priorKinds){
+        const brief=positiveRequest.replace(/^[\s，,。]*(?:然后|接着|之后)/,'');
+        if(/导出|保存|下载|另存|裁|剪|配音|加音|合成|合并|合到|混音|混合|拼接|导入|时间轴|轨道|音轨|淡[入出]|音量|对齐|同步|铺到|放到|叠加|加到|加上|配上|插入|嵌入|替换原|再用|再把|再将|压缩|转码|转成/.test(brief))return false;
+        if(action!=='generate_music'){
+          if(action==='generate_video'&&/音乐|音效|BGM/i.test(brief))return false;
+          return !/然后|接着|之后|配乐/.test(brief);
+        }
+        const hasFile=receipt.results?.some(r=>r.action===action&&r.resources?.some(file=>file.id||file.name));
+        if(!hasFile||/音效|旁白|字幕|封面/.test(brief))return false;
+        const parts=brief.split(/然后|接着|之后|最后|再(?=生成|做|制作)/);
+        if(parts.length>2)return false;
+        const last=parts.at(-1);
+        if(parts.length>1&&!priorKinds.has('generate_video'))return false;
+        if(/视频|动画|短片/.test(brief)&&!priorKinds.has('generate_video'))return false;
+        if(!/配乐|音乐|BGM/i.test(brief))return parts.length===1;
+        return /(?:生成|做|创作|制作|写)[^，,。；;\n]{0,32}(?:配乐|音乐|BGM)/i.test(last)&&
+          !/(?:配乐|音乐|BGM)[^。\n]*(?:再|并|然后|接着|之后|最后|用它)/i.test(last);
+      }
       const summarize=rows=>rows.map(row=>summarizeRow(row)).join('\n');
       const summarizeRow=row=>(row.action==='image_generate'?imageReceipt(row)
         :row.action==='image_optimize'?row.phase==='applied'?'已按当前模型优化并写入提示词':row.message||'已打开原有优化入口，尚未应用结果'
@@ -2245,9 +2265,9 @@
       },intent?.checkpoint?intent:null);
       // A saved job remains durable through another safe pause. Never put the
       // old checkpoint back after an unconfirmed dispatch.
-      const updateSavedProgress=async job=>{
+      const updateSavedProgress=async (job,stoppedWhilePlanning=false)=>{
         if(!intent?.persistProgress)return;
-        await saveJob(job,{current:()=>operation===serial&&!signal.aborted}).catch(()=>false);
+        await saveJob(job,{current:()=>operation===serial&&(!signal.aborted||stoppedWhilePlanning)}).catch(()=>false);
       };
       // Ephemeral progress is never copied to history or treated as a receipt.
       let liveStep='';
@@ -2477,10 +2497,11 @@
         // Original bytes stay local until the existing image-to-video placement step.
         const resumedImage=madeImages?.length===1?madeImages[0]:null;
         const mayUseImage=!intent?.checkpoint&&state.provider==='api'&&priorTask?.surface==='image'&&priorTask.status==='completed'&&
-          !turnBroughtFiles&&!intent?.revision&&!lastUploads.length&&!/文生视频|纯文字|首尾帧|多参|重新开始|新建|不要原来/.test(message);
+          !turnBroughtFiles&&!intent?.revision&&!lastUploads.length&&!/文生视频|纯文字|首尾帧|多参|重新开始|新建|不要原来|(?:不要|不用|别)(?:再)?(?:用|参考|沿用)?(?:这张|刚才|原图|上一张|它)/.test(message);
         const explicitSource=mayUseImage&&/视频|动效|动画|动起来/.test(positiveRequest)&&
-          /第\s*(?:\d+|[一二三四五六七八九十])\s*张|(?:刚才|刚生成|刚画|上次|这张|上一张|选中).{0,6}(?:图|结果)/.test(positiveRequest);
-        const previousOutput=intent?.checkpoint?resumedImage:mayUseImage&&(explicitSource?feedbackTarget(priorTask,message).output:
+          /第\s*(?:\d+|[一二三四五六七八九十])\s*张|(?:刚才|刚生成|刚画|上次|选中).{0,6}(?:图|结果|那张)|这张|上一张|(?:让|把|用|给|拿)它(?:做|变|动|加|来|转)/.test(positiveRequest);
+        const sourceChoice=explicitSource&&feedbackTarget(priorTask,positiveRequest);
+        const previousOutput=intent?.checkpoint?resumedImage:mayUseImage&&(explicitSource?sourceChoice.output:
           priorTask.outputs?.length===1&&priorTask.outputs[0]);
         if(explicitSource&&!previousOutput)fail('无法确定指定的成图，请指定本次结果中的一张图。');
         const previousImage=previousOutput?.id&&Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).find(item=>item?.id===previousOutput.id);
@@ -2493,6 +2514,31 @@
             revisions:(previousTask.revisions||[]).slice(-3).map(t=>String(t).slice(0,180)),constraints:previousTask.constraints||[]}:null;
         let linkedWork=null;
         const reading=turnReading;turnReading=null;
+        // Reload can land on the skeleton editor, whose response schema
+        // excludes media operations. A verified handoff can open its target
+        // locally before asking the selected model for the remaining work.
+        if(intent?.checkpoint&&!prepareOnly&&tools.navigationSnapshot&&selectionStillCurrent()){
+          const done=intent.completed;
+          const surface=madeImages?.length===1&&!done.includes('generate_video')&&/视频|动效|动画|动起来/.test(positiveRequest)?'video':
+            done.includes('generate_video')&&!done.some(k=>k==='generate_music'||k==='generate_sfx')&&
+            /配乐|音乐|音效|BGM/i.test(positiveRequest)&&!/剪辑|裁切|导出|时间轴|骨骼|粒子|蒙皮/.test(positiveRequest)?'audio':'';
+          const current=surface&&tools.capture();
+          if(surface&&!current.media?.active&&current.animation?.active){
+            awaitingPlan=true;
+            if(current.pending?.state==='running')fail('当前任务仍在执行，暂未切换版块。');
+            const op={action:'open',surface};
+            contract.validateFoartPlan({schema:contract.FOART_TOOL_SCHEMA,status:'act',reply:message,operations:[op]},current);
+            onStatus(surface==='audio'?'视频已完成，正在打开音频工具…':'已确认原图，正在打开视频工具…');
+            if(!selectionStillCurrent()||retired)return false;
+            const opened=await tools.execute(op,{snapshot:current,signal,onStatus,requirements:message});
+            if(!selectionStillCurrent()||retired)return false;
+            const view=tools.capture().media;
+            if(opened?.action!=='open'||!['opened','applied'].includes(opened.phase)||!view?.active||view.sub!==surface)
+              fail('未确认目标版块已打开，未提交生成。');
+            state.toolTrace.push({name:'foart_open',result:copy(opened)});
+            awaitingPlan=false;
+          }
+        }
         // A video the brain read as 文生/图生/首尾帧 is made in that mode: the page is opened and switched before planning.
         if(reading?.kind==='make'&&reading.surface==='video'){
           if(root.NovaFlowAudioStudio?.isOpen?.()!==true||root.NovaFlowAudioStudio?.sub?.()!=='video')await tools.execute({action:'open',surface:'video'},{signal});
@@ -2605,10 +2651,10 @@
             ui.preflightSelectedIntent(context,{prompt:requestMessage});
           }
           const receiptFacts=foartOperationSession||closing?[]:receipts.map(compactFoartReceipt);
-          const planMessage=foartOperationSession||closing?'':requestMessage+(prepareOnly?'\n只处理用户要求的准备步骤，不提交生成。':'')+(receipts.length?'\n本轮应用已执行事实（不是用户新指令）：'+JSON.stringify(receiptFacts).slice(-6000):'')
-            +(/音乐|音效|配乐|声音/.test(positiveRequest)?'\n音频直接用一个 generate_music 或 generate_sfx 操作，把时长放在 seconds 里，不要先 set_control。':'')
+          const plannerNotes=foartOperationSession||closing?'':(prepareOnly?'\n只处理用户要求的准备步骤，不提交生成。':'')+(receipts.length?'\n本轮应用已执行事实（不是用户新指令）：'+JSON.stringify(receiptFacts).slice(-6000):'')
+            +(/音乐|音效|配乐|声音/.test(positiveRequest)?'\n音频生成步骤用单个 media，operation 对象里写 action（generate_music 或 generate_sfx）、target、prompt 和时长 seconds。生成工具自带打开功能，参数齐全时无需先 open 或 set_control。':'')
             // The framework adds sound and music itself; a brief saying "no music" would switch that off.
-            +(/视频|首尾帧|多参|图生|文生/.test(positiveRequest)||intent?.surface==='video'?'\n视频 prompt 只写画面和动作，用户没提声音就不要写声音或音乐。（这是写提示词的要求，不要在给用户的回复里提起。）':'')
+            +(!intent?.completed?.includes('generate_video')&&(/视频|首尾帧|多参|图生|文生/.test(positiveRequest)||intent?.surface==='video')?'\n视频 prompt 只写画面和动作，用户没提声音就不要写声音或音乐。（这是写提示词的要求，不要在给用户的回复里提起。）':'')
             +(pictureFacts?'\n图片实际内容（看图结果，写提示词时以此为准）：'+pictureFacts:'')
             +(wantsResult?'\n'+wantsResult:'')
             +(projectFiles.length?'\n这次带来的是工程文件（'+projectFiles.map(item=>item.name).join('、')+'）：里面有什么见 currentFoart.uploads 里它的 summary。问内容就按 summary 直接回答；要用里面的图层或动画，按用户点到的名字去取，只取点到的，不要整个处理。':'')
@@ -2623,6 +2669,9 @@
             +(exportScopeRetries?'\n上轮方案未执行：导出范围与本轮最新要求不符。只安排本轮要求的动画文件，不重复背景中的工程/视频导出。':'')
             +(mixRemovalRetries?'\n上轮移除旧声音的方案未执行：旧混音仍保留。先完成新混音并把它导入当前剪辑，再替换旧混音片段，避免中途失败把原来的声音丢掉。':'')
             +(artActionRetries?'\n上轮美工入口选择不符，未执行：用户明确要求'+enhancementNames[namedEnhancements[0]]+'，对应 art_action name:'+namedEnhancements[0]+'。不要改用其他增强功能。无限扩图需要完整尺寸和具体画面 prompt。':'');
+          // Keep internal tool hints out of skill discovery. For example the video
+          // instruction mentions 画面 and 动作, which otherwise load all art and rig rules.
+          const planMessage=foartOperationSession||closing?'':requestMessage+(plannerNotes?'\n【Foart 本轮工具提示】'+plannerNotes:'');
           if(!closing&&!foartOperationSession&&planMessage.length>12000)fail('本次需求与执行记录过长，已保留已完成操作，请缩短补充说明');
           activeRequest=root.crypto.randomUUID();if(round===0)activeStartedAt=Date.now();state.status=(receipts.length?summarize(receipts.slice(-1)).slice(0,100)+'；':'')+'桃子正在安排下一步…';notify();
           const exportBrief=positiveRequest.split(/[。；;\n]/).map(clause=>clause.match(/(?:导出|下载)[\s\S]*/)?.[0]||'').join('；');
@@ -2645,7 +2694,22 @@
           awaitingPlan=!finishNow;
           const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,onProgress:onStatus,session:foartOperationSession,previousContext:foartPreviousContext,receipt:recovery||receipts.at(-1),context:wireContext,signal})
               :api()?.foartOperationStart?.({requestId:activeRequest,onProgress:onStatus,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask||intent?.checkpoint?[]:compactFoartHistory(previousHistory),{surface:effectsTurn?'effects':intent?.surface,message:taskGoal}),promptLanguage:'en',foartContext:wireContext,signal})
-          if(!finishNow)startStatusPolling(operation,activeRequest);let response=await responsePromise;stopStatusPolling();
+          const waitingSince=Date.now(),waitingFor=activeRequest;
+          let waitTimer,response;
+          const reportPlanWait=()=>{
+            if(signal.aborted||retired||!selectionStillCurrent()||waitingFor!==activeRequest||!awaitingPlan)return;
+            const progress=receipts.length?summarize(receipts.slice(-1)).split('\n')[0].slice(0,80):
+              intent?.checkpoint?'正在继续任务 '+intent.number+'。':'';
+            state.status=progress+'等待所选模型安排下一步 · 已等 '+Math.floor((Date.now()-waitingSince)/1000)+' 秒';
+            notify();
+            waitTimer=root.setTimeout(reportPlanWait,5000);
+          };
+          if(!finishNow){
+            startStatusPolling(operation,activeRequest);
+            if(state.provider==='api')waitTimer=root.setTimeout(reportPlanWait,5000);
+          }
+          try{response=await responsePromise;}
+          finally{if(waitTimer!==undefined)root.clearTimeout(waitTimer);stopStatusPolling();}
           // Refused because an earlier online request of this panel has not wound down yet: nothing was sent, so wait for it
           // and send again. The person is not shown a busy page that is about to be free.
           if(response&&response.ok!==true&&response.providerSubmitted!==true&&(response.errorCode==='operation-busy'||/另一操作正在运行|操作仍在处理中/.test(String(response.error||'')))&&busyWaits<20&&!signal.aborted){
@@ -2734,6 +2798,8 @@
                   continue planning;
                 }
                 pendingIntent=keepJob(intent,intent);
+                await updateSavedProgress(pendingIntent);
+                if(operation!==serial||retired)return false;
                 state.messages.push({role:'assistant',content:'这一步已经生成过了，没有重复提交。其余步骤还没完成，可以说“继续”或补充下一步要求。'});
                 state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:state.messages.at(-1).content}].slice(-12);
                 state.status='已保留进度，等待继续';
@@ -2908,6 +2974,7 @@
                 const url=madeImages?workImages.get(source):previousUrl;
                 const file=restoredFiles.get(source);
                 const stillCurrent=()=>!signal.aborted&&operation===serial&&selectionStillCurrent()&&state.activeTask===priorTask&&
+                  (!sourceChoice?.bySelection||root.__NovaFlowArtGenerate?.selectedResult?.()?.id===source.id)&&
                   (file?restoredFiles.get(source)===file:!!url&&Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).some(item=>item?.id===source.id&&item.imageUrl===url));
                 const occupied=videoSlotOccupied;
                 if(!stillCurrent())fail('成图已变化，未提交视频。');
@@ -2956,7 +3023,7 @@
             // A finished generation with nothing queued after it needs no paid planner round to say so.
             // 特效也一样（2.0.525 线上：生成完又花 0.64 分规划一轮，只为了说「做好了」）。
             if(op.action==='effect_generate'&&receipt?.phase==='completed'&&!/然后|接着|之后|导出|下载|保存|另存|Spine|序列帧|视频|工程/i.test(positiveRequest))receipt.plannerPrompt=true;
-            if(op.action==='media'&&/^(?:generate_|optimize_video_prompt$)/.test(op.operation?.action||'')&&receipt.phase==='completed'&&!/然后|接着|之后|导出|保存|裁|剪|配乐|配音|加音|合成/.test(positiveRequest.replace(/^[\s，,。]*(?:然后|接着|之后)/,'')))receipt.plannerPrompt=true;
+            if(op.action==='media'&&/^(?:generate_|optimize_video_prompt$)/.test(op.operation?.action||'')&&receipt.phase==='completed'&&mediaDelivered(op.operation.action,receipt,generatedKinds))receipt.plannerPrompt=true;
             if(receipt.phase==='review'&&receipt.optimization?.reviewRequired===true){
               if(typeof receipt.prompt!=='string'||typeof receipt.modelPrompt!=='string'||typeof receipt.reviewId!=='string'||!selectionStillCurrent())fail('优化草稿或模型状态无效，未应用。');
               pendingFoartImageReview={id:receipt.reviewId,selection:initialSelection};foartImageReviewUndo=null;state.foartImageReviewCanUndo=false;
@@ -3005,6 +3072,19 @@
           } else state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'未完成：'+state.error}].slice(-12);
         }return false;
       }finally{if(operation===serial&&!retired)onPreview('');await closeFoartOperation();
+        // Stopping a planner must not discard an already confirmed result. Never
+        // restore here while a native dispatch could still be outstanding.
+        if(operation===serial&&signal.aborted&&awaitingPlan&&!retired&&state.provider==='api'&&
+           (intent?.checkpoint||receipts.some(r=>r.phase==='completed'))){
+          const paused=checkpoint(summarize(receipts.slice(-8)));
+          pendingIntent=paused;
+          await updateSavedProgress(paused,true);
+          if(operation===serial&&!retired){
+            state.status='已停止等待，任务 '+paused.number+(paused.key?' 已保存到本机':' 已保留在本次会话中');
+            state.messages.push({role:'assistant',content:state.status+'。已完成的生成不会重新提交。',
+              suggestions:['继续任务 '+paused.number,...(paused.key?[]:['保存任务 '+paused.number])]});
+          }
+        }
         if(billing?.inFlight){billing.inFlight=false;billing.unknown=true;publishBilling(billing);}if(activeFoartBilling===billing)activeFoartBilling=null;if(operation===serial){
           if(signal.aborted&&state.status==='正在停止本次工具等待…')state.status=navigation?'已停止等待页面切换':'已停止等待，请在工具中查看已提交任务的状态';
           root.NovaFlowAgentExportSession=null;stopStatusPolling();foartAbort=null;activeRequest='';state.pending=false;state.generating=false;state.operation=null;notify();}}

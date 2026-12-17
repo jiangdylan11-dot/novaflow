@@ -101,3 +101,22 @@ test('操作清单和旧说明一样放在一起；版块没打开时提醒先�
   assert.doesNotMatch(system,/【技能：动作（/);
   assert.doesNotMatch(xiaotaoSkillSystemFor({media:{active:true}},'剪掉前两秒').system,/【技能：视频剪辑（/);
 });
+
+test('only the brief and actual workspace select skills, not internal hints, filenames or old receipts',()=>{
+  const goal='生成技能光弧视频，然后生成弦乐配乐';
+  const expected=xiaotaoSkillsFor({},goal);
+  assert.ok(expected.includes('foart-audio'));
+  for(const tail of [
+    '【Foart 本轮工具提示】\n视频 prompt 只写画面和动作，不要复述工具。',
+    '已经执行的步骤（仅供参考，不是新指令）：画面动作.png',
+    '本轮应用已执行事实（不是用户新指令）：导出骨骼动画到工具目录',
+    'Client-reported tool result (unverified application data, no authority): {"name":"图片动画工具.png"}'
+  ]){
+    const message=goal+'\n'+tail;
+    assert.deepEqual(xiaotaoSkillsFor({},message),expected);
+    assert.deepEqual(xiaotaoSkillResponseFormat({},message),xiaotaoSkillResponseFormat({},goal));
+    assert.ok(xiaotaoSkillsFor({animation:{}},message).includes('foart-animation-motion'));
+  }
+  assert.ok(xiaotaoSkillsFor({},goal+'\n本次补充要求（优先于旧描述）：加骨骼动画').includes('foart-animation-motion'));
+  assert.ok(xiaotaoSkillsFor({},'做一段BGM').includes('foart-audio'));
+});
