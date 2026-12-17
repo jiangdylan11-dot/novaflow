@@ -1130,10 +1130,11 @@
     const brainReadsTurn=()=>{try{return !!root.FoartXiaotaoIntent&&root.localStorage?.getItem('foart.xiaotao.brain-reads')==='1';}catch{return false;}};
     // The reading only needs to see what is in a picture, not its pixels: the full file went up three times per reading
     // (quote, prepare, execute), which is what kept "小桃正在理解这句话…" on screen (live 2.0.407, phone-size PNGs).
-    async function readerThumb(dataUrl){
+    async function readerThumb(dataUrl,onImage){
       if(typeof root.Image!=='function'||!root.document?.createElement||!/^data:image\//.test(String(dataUrl)))return dataUrl;
       try{
         const image=await new Promise((done,fail)=>{const img=new root.Image();img.onload=()=>done(img);img.onerror=fail;img.src=dataUrl;});
+        onImage?.(image);
         const scale=Math.min(1,512/Math.max(image.naturalWidth||1,image.naturalHeight||1));
         if(scale>=1&&String(dataUrl).length<200000)return dataUrl;
         const canvas=root.document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
@@ -1158,13 +1159,33 @@
       const url=workImages.get(entry);
       return url&&root.__NovaFlowArtGenerate?.state?.results?.some(item=>item.id===entry.id&&item.imageUrl===url)?url:'';
     }
-    async function feedbackThumb(entry){
+    async function feedbackThumb(entry,onImage){
       const dataUrl=feedbackImage(entry);
       if(!dataUrl)return '';
       try{
-        const thumb=await readerThumb(await resolveReferenceDataUrl({dataUrl}));
+        const thumb=await readerThumb(await resolveReferenceDataUrl({dataUrl}),onImage);
         return /^data:image\/(png|jpeg|webp);base64,/i.test(thumb)&&thumb.length<500000?thumb:'';
       }catch{return '';}
+    }
+    // For small UI assets show what actually survives resampling. Enlarge the
+    // resulting pixels for inspection, never the source before downsampling.
+    function iconProof(img,task,message){
+      const description=message+'\n'+(task.constraints||[]).join('\n')+'\n'+task.baseRequest;
+      if(!/图标|按钮|头像|icon/i.test(description)||!/缩小|小尺寸|看不清|辨识|易读|不够清楚/.test(message))return null;
+      const size=Number(description.match(/\b(\d{2,3})\s*(?:px|像素)/i)?.[1]);
+      if(!(size>=16&&size<=128)||!root.document?.createElement||!img)return null;
+      try{
+        const ratio=size/Math.max(img.naturalWidth,img.naturalHeight);
+        if(!Number.isFinite(ratio)||ratio>=1)return null;
+        const raster=root.document.createElement('canvas'),zoom=root.document.createElement('canvas');
+        raster.width=Math.max(1,Math.round(img.naturalWidth*ratio));raster.height=Math.max(1,Math.round(img.naturalHeight*ratio));
+        const ctx=raster.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,raster.width,raster.height);
+        const factor=Math.max(2,Math.floor(256/size)),dark=/深色|黑色背景|暗色/.test(description);
+        zoom.width=raster.width*factor;zoom.height=raster.height*factor;
+        const g=zoom.getContext('2d');g.imageSmoothingEnabled=false;g.fillStyle=dark?'#202124':'#eee';g.fillRect(0,0,zoom.width,zoom.height);
+        g.drawImage(raster,0,0,zoom.width,zoom.height);
+        return {dataUrl:zoom.toDataURL('image/png'),size:raster.width+'×'+raster.height};
+      }catch{return null;}
     }
     // Diagnose feedback in the proposal request itself. Never attach an unrelated selected image.
     async function askChange(message,{wantPlan=true,previous=null}={}){
@@ -1182,6 +1203,7 @@
       const target=previous?.target||feedbackTarget(task,message);
       if(target.ambiguous)return {choose:true,question:'你指的是哪个结果？告诉我“第几张”或“第几条”，我再对照原要求看。'};
       const outputId=target.output?.id,evidence=reviewEvidence.get(task);
+      let proofSize='';
       const checked=target.image?[target.image]:[];
       const stillReviewing=()=>!retired&&!stopped&&turn===serial&&guard()===true&&modelId===state.modelId&&task===state.activeTask&&
         (!outputId||task.outputs?.some(o=>o.id===outputId))&&checked.every(entry=>feedbackImage(entry))&&
@@ -1206,13 +1228,16 @@
             (bareComplaint(message)||/还是|依然|仍然|没改|没变|对比|比较|改前|上一版/.test(message));
           checked.push(current);
           state.status=pair?'正在对照修改前后的两版…':'正在查看成图…';notify();
-          const [thumb,old]=await Promise.all([feedbackThumb(current),pair?feedbackThumb(before):'']);
+          let proof;
+          const [thumb,old]=await Promise.all([feedbackThumb(current,img=>{if(!pair)proof=iconProof(img,task,message);}),pair?feedbackThumb(before):'']);
           if(thumb){
             images.push({dataUrl:thumb,role:'attachment',source:1,name:'当前成图'});
             target.image=current;
             if(old&&old!==thumb&&feedbackImage(before)){
               checked.push(before);
               images.push({dataUrl:old,role:'attachment',source:2,name:'同一作品修改前的版本'});
+            }else if(proof){
+              proofSize=proof.size;images.push({dataUrl:proof.dataUrl,role:'attachment',source:2,name:'缩放模拟'});
             }
           }
         }
@@ -1226,7 +1251,7 @@
       // A separate 20 s race discarded valid visual replies and could start another plan.
       const requestId=activeRequest=root.crypto.randomUUID();
       const started=Date.now();
-      const subject=images.length===2?'两版成图':images.length?task.surface==='video'?'成片取样':'成图':'修改意见';
+      const subject=proofSize?'小尺寸预览':images.length===2?'两版成图':images.length?task.surface==='video'?'成片取样':'成图':'修改意见';
       let slow;
       const reportWait=()=>{
         if(activeRequest!==requestId||!stillReviewing())return;
@@ -1237,7 +1262,7 @@
       let answer;
       try{
         answer=await chat({requestId,provider:'api',...selectedModelPayload(modelId),...pricing,mode:'chat',promptLanguage:'en',
-          message:reader.buildChangeQuestion({message,history:state.history||[],page:task&&task.surface!==page.surface?null:page,last,wantPlan,previous,hasPreview:images.length>0,paired:images.length===2,
+          message:reader.buildChangeQuestion({message,history:state.history||[],page:task&&task.surface!==page.surface?null:page,last,wantPlan,previous,hasPreview:images.length>0,paired:images.length===2&&!proofSize,proofSize,
             executed:evidence?.prompt,targetName:target.output?.name}),history:[],artContext:{},readingOnly:true,images,uploads:[],
           ...(images.length?{imageSessionGuard:stillReviewing,confirmImageUpload:async()=>stillReviewing()}:{})});
       }catch{answer=null;}
@@ -1265,12 +1290,13 @@
       if(images.length&&parsed.observed)target.observed=parsed.observed;
       else delete parsed.observed;
       parsed.target=target;
-      parsed.paired=images.length===2;
+      parsed.paired=images.length===2&&!proofSize;
+      parsed.proofSize=proofSize;
       return parsed;
     }
     function proposeChange(message,feedback,change){
       const {target,plan,next,observed}=change;
-      const context=change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。':
+      const context=change.proofSize?'我对照了成图和 '+change.proofSize+' 像素的缩放模拟。':change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。':
         change.paired?'我对照了修改前后的两版。':target?.multiple?'这次讨论「'+(target.output.name||'你指定的结果')+'」。':'';
       const reason=observed&&!plan.startsWith(observed)?observed.replace(/[。.\s]*$/,'。'):'';
       const content=(context?context+'\n\n':'')+reason+plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
@@ -1473,6 +1499,192 @@
     const adoptionEvidence=new WeakMap();
     // Only an opaque reference survives a pause. Never add an image URL to history or a planner payload.
     const workImages=new WeakMap();
+    // Pauses belong to the task, not to the next chat message. Only an explicit
+    // save writes a compact task record, never transcripts, image bytes or sessions.
+    const pausedJobs=new Map();
+    const restoredFiles=new WeakMap();
+    let nextJob=0;
+    const jobPrefix=owner=>'foart.xiaotao.saved-task.v1.'+owner+'.';
+    const jobProject=()=>{
+      try{return String(root.__NovaFlowArtGenerate?.captureContext?.()?.projectId||'');}catch{return '';}
+    };
+    function keepJob(job,previous){
+      const number=previous?.number||++nextJob;
+      const entry={...job,number,owner:previous?.owner||billingOwner(),project:previous?.project??jobProject()};
+      pausedJobs.set(number,entry);
+      return entry;
+    }
+    function jobReply(message,content,status='已显示任务进度',actions=[]){
+      pushUser(message);state.messages.push({role:'assistant',content,suggestions:actions});
+      state.status=status;state.error='';notify();return true;
+    }
+    function currentJob(job){
+      return job&&job.owner===billingOwner()&&job.project===jobProject();
+    }
+    const safeJobText=(s,n)=>typeof s==='string'&&s.length<=n&&!/data:|blob:|https?:\/\/|file:|[a-z]:\\|bearer\s|(?:token|api[_-]?key|password|密钥|密码)\s*[:=]|[a-z0-9+/]{150}/i.test(s);
+    function validJob(row){
+      return row?.v===1&&safeJobText(row.goal,4000)&&!!row.goal&&safeJobText(row.facts,1600)&&safeJobText(row.project,200)&&
+        typeof row.prepareOnly==='boolean'&&Array.isArray(row.completed)&&row.completed.length<=5&&
+        row.completed.every(k=>['image_generate','effect_generate','generate_video','generate_music','generate_sfx'].includes(k))&&
+        Array.isArray(row.images)&&row.images.length<=12&&row.images.every(o=>safeJobText(o.id,200)&&safeJobText(o.name,180)&&/^[0-9a-f]{64}$/.test(o.hash));
+    }
+    async function jobImageHash(url){
+      if(!url||!root.crypto?.subtle||!root.fetch)return '';
+      const blob=typeof url==='string'?await (await root.fetch(url)).blob():url;
+      if(!blob.size||blob.size>32*1024*1024)return '';
+      const hash=await root.crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+      return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+    }
+    function loadSavedJobs(){
+      const owner=billingOwner();
+      if(!owner||!root.localStorage)return;
+      const prefix=jobPrefix(owner);
+      for(const [number,job] of pausedJobs){
+        if(job.owner===owner&&job.key&&root.localStorage.getItem(job.key)!==job.raw){
+          if(pendingIntent===job)pendingIntent=null;
+          pausedJobs.delete(number);
+        }
+      }
+      for(const key of Object.keys(root.localStorage)){
+        if(!key.startsWith(prefix)||Array.from(pausedJobs.values()).some(job=>job.key===key))continue;
+        try{
+          const raw=root.localStorage.getItem(key);
+          if(!raw||raw.length>16000)continue;
+          const row=JSON.parse(raw);
+          if(!validJob(row)||row.project!==jobProject())continue;
+          const {goal,prepareOnly,facts,completed,images}=row;
+          keepJob({surface:'foart',foart:true,checkpoint:true,goal,prepareOnly,facts,completed,
+            madeImages:images.length?images.map(({id,name,hash})=>({id,name,hash})):null,key,raw});
+        }catch{} // One invalid local record must not hide the remaining tasks.
+      }
+    }
+    async function saveJob(job,turn){
+      if(!job.owner||!root.localStorage||!currentJob(job))return false;
+      const {goal,facts,project,prepareOnly,completed}=job,images=[];
+      for(const entry of job.madeImages||[]){
+        const url=feedbackImage(entry),hash=await jobImageHash(restoredFiles.get(entry)||url);
+        if(!hash||url!==feedbackImage(entry))return false;
+        images.push({id:entry.id,name:entry.name,hash});
+      }
+      const row={v:1,goal,facts,project,prepareOnly,completed,images};
+      if(!turn.current()||!validJob(row)||!currentJob(job)||retired||pausedJobs.get(job.number)!==job)return false;
+      const raw=JSON.stringify(row),key=jobPrefix(job.owner)+root.crypto.randomUUID();
+      if(raw.length>16000)return false;
+      root.localStorage.setItem(key,raw);
+      Object.assign(job,{key,raw});return true;
+    }
+    function takeJob(job){
+      if(retired||!currentJob(job)||pausedJobs.get(job.number)!==job)return false;
+      if(job.key){
+        try{
+          if(root.localStorage.getItem(job.key)!==job.raw)return false;
+          root.localStorage.removeItem(job.key);
+        }catch{return false;}
+      }
+      pausedJobs.delete(job.number);
+      if(pendingIntent===job)pendingIntent=null;
+      return true;
+    }
+    // localStorage has no compare-and-delete. Two tabs may have loaded the
+    // same record; only the tab that claims it may dispatch the next step.
+    async function claimJob(job){
+      const locks=root.navigator?.locks;
+      if(!job.key||!locks?.request)return takeJob(job);
+      return prepareTurn('正在读取任务进度…',turn=>
+        locks.request(job.key,{ifAvailable:true},lock=>!!lock&&turn.current()&&takeJob(job)).catch(()=>false));
+    }
+    async function restoreJobImage(entry,attachment){
+      if(attachment){
+        if(!entry.hash||attachment.kind!=='image'||attachment.status!=='ready'||!attachment.file)return false;
+        const file=attachment.file;
+        if(await jobImageHash(file)!==entry.hash||state.staged[0]!==attachment||file!==attachment.file)return false;
+        restoredFiles.set(entry,file);return true;
+      }
+      if(restoredFiles.has(entry))return true;
+      if(!entry.hash)return !!feedbackImage(entry);
+      const items=Array.from(root.__NovaFlowArtGenerate?.state?.results||[]);
+      const candidates=items.filter(o=>o.id===entry.id||o.name===entry.name).slice(0,8);
+      for(const item of candidates){
+        const url=item.imageUrl;
+        if(!/^(data:image\/|blob:)/.test(url)||await jobImageHash(url)!==entry.hash||url!==item.imageUrl)continue;
+        entry.id=item.id;workImages.set(entry,url);
+        return !!feedbackImage(entry);
+      }
+      return false;
+    }
+    async function jobCommand(message){
+      const list=/^(?:查看|显示|列出)?(?:我的)?(?:暂停的任务|任务列表|未完成的任务|已保存的任务)[。？?！!]*$/.test(message);
+      const command=/^(保存|继续|恢复|接着做|放弃|删除|查看)(?:第)?(?:任务|暂停的任务)\s*(\d+)?(?:[，,：:]\s*(.+?))?[。！!]*$/.exec(message);
+      const direct=pendingIntent?.checkpoint&&/^(?:请|那就)?(?:继续|继续做|接着做|接着来|下一步)[，,：:]\s*(.+)$/.exec(message);
+      if(!list&&!command&&!direct)return null;
+      if(list){
+        try{loadSavedJobs();}catch{}
+        const jobs=Array.from(pausedJobs.values()).filter(currentJob);
+        const example=jobs[0]?.number;
+        return jobReply(message,jobs.length?jobs.map(j=>'任务 '+j.number+(j.key?'（已存本机）':'（本次会话）')+' · '+j.goal.slice(0,100)+'\n'+j.facts.slice(-300)).join('\n\n')+
+          '\n\n可补充要求，如“继续任务 '+example+'，改成慢动作”。说“放弃任务 '+example+'”可移除进度。':'当前没有可继续的暂停任务。',
+          '已显示任务进度',jobs.slice(0,4).flatMap(j=>['继续任务 '+j.number,...(j.key?[]:['保存任务 '+j.number])]));
+      }
+      const [,action,number,extra]=direct?['','继续','',direct[1]]:command;
+      const job=number?pausedJobs.get(Number(number)):pendingIntent?.checkpoint?pendingIntent:null;
+      if(!currentJob(job))return jobReply(message,'找不到当前账号和项目下的这项任务。说“任务列表”查看可用进度。');
+      if(extra&&!['继续','恢复','接着做'].includes(action))return jobReply(message,'请单独指定要操作的任务编号。');
+      if(action==='查看')return jobReply(message,job.goal+'\n'+job.facts);
+      if(action==='删除'||action==='放弃'){
+        const removed=await claimJob(job);
+        if(retired||removed===cancelledPreparation)return false;
+        return jobReply(message,removed?'已移除这条任务进度，完成的作品仍然保留。':'任务记录已变化，没有删除。');
+      }
+      if(action==='保存'){
+        const ok=job.key||await prepareTurn('正在保存任务进度…',turn=>saveJob(job,turn).catch(()=>false));
+        if(retired||ok===cancelledPreparation)return false;
+        return jobReply(message,ok?'已将任务目标、进度和素材标识保存在本机。再次暂停时会更新进度。重新打开后说“任务列表”查看。原图请保留，继续时会校验。':'没有保存。请检查登录、素材和本机存储。含链接或密钥的任务不能保存。');
+      }
+      return resumeJob(job,message,extra);
+    }
+    async function resumeJob(job,message,extra=''){
+      if(state.provider!=='api'||!currentJob(job)||!root.NovaFlowFoartTools||!root.NovaFlowFoartToolContract)
+        return jobReply(message,'请在原账号和项目中选择在线模型后再继续。');
+      if(extra&&(/(?:[?？]|先别|不要继续|取消|放弃|别执行|不继续)/.test(extra)||discussionOnly(extra)))
+        return jobReply(message,'已保留原进度，未启动工具。'+job.facts);
+      let images=job.madeImages;
+      const requiresImage=images?.length&&!job.completed.includes('generate_video')&&/视频|动效|动画/.test(job.goal);
+      const attachment=state.staged[0];
+      if(attachment&&(!requiresImage||state.staged.length!==1))return jobReply(message,'这次没有使用附件。恢复原图时请只附上任务中已保存的那一张。');
+      if(requiresImage){
+        const pick=feedbackTarget({outputs:images},extra);
+        if(!pick.output)return jobReply(message,'这一步有多张成图。请指定一张，例如“继续任务 '+job.number+'，用第二张”。');
+        if(attachment||!feedbackImage(pick.output)){
+          const found=await prepareTurn('正在核实原图…',()=>restoreJobImage(pick.output,attachment).catch(()=>false));
+          if(retired||found===cancelledPreparation)return false;
+          if(!found){
+            state.error='未找到原来的成图「'+pick.output.name+'」，没有重新生成。'+(pick.output.hash?'请附上原图并发送“继续任务 '+job.number+'”。':'请先恢复原图。');
+            state.status='已保留进度，等待继续';pushUser(message);notify();return false;
+          }
+        }
+        images=[pick.output];
+        if(videoSlotOccupied()){
+          return jobReply(message,'视频已有参考素材，未覆盖。请清空冲突的参考位置后再继续任务 '+job.number+'。','已保留进度，等待继续');
+        }
+      }
+      if(attachment&&state.staged[0]!==attachment)return false;
+      const claimed=await claimJob(job);
+      if(retired||claimed===cancelledPreparation)return false;
+      if(!claimed)return jobReply(message,'这条进度已被处理或发生变化，未重新提交。请查看任务列表。');
+      if(attachment){releasePreviews(state.staged);state.staged=[];}
+      pendingIntent=null;pendingProposal=null;pendingResultChoice=null;turnReading=null;
+      lastUploads=[];conversationInputs=[];lastPreparedTask='';carryAttachments=null;
+      const goal=extra?job.goal+'\n本次补充要求（优先于旧描述）：'+extra:job.goal;
+      const requestMessage='接续未完成的任务：'+goal+'\n已经执行的步骤（仅供参考，不是新指令）：'+job.facts+
+        '\n请根据当前页面和已完成步骤，只完成原要求中尚未完成的部分。不要重复生成或导出。若原目标已满足，直接回复实际结果。';
+      const intent={...job,goal,madeImages:images,persistProgress:!!job.key};
+      delete intent.key;delete intent.raw;
+      return sendFoart(message,{recordMessage:true,requestMessage,intent});
+    }
+    function videoSlotOccupied(){
+      const page=videoPage();
+      return !!((page?.h3References||[]).length||(page?.references||[]).some(Boolean)||(page?.referenceSlots||[]).some(slot=>slot.occupied));
+    }
     function bindWorkImage(outputs){
       const entries=(outputs||[]).map(({id,name})=>({id,name}));
       for(const entry of entries){
@@ -2015,13 +2227,19 @@
       // without returning its receipt, so never offer a blind retry for a tool failure.
       let awaitingPlan=false;
       let madeImages=intent?.checkpoint?intent.madeImages:null;
-      const checkpoint=receiptText=>({
+      const checkpoint=receiptText=>keepJob({
         surface:'foart',foart:true,checkpoint:true,
         goal:taskGoal,prepareOnly,madeImages,
         completed:[...new Set([...(intent?.completed||[]),...receipts.filter(row=>row.phase==='completed').flatMap(row=>
           [row.action,...(row.results||[]).map(r=>r.action)].filter(a=>['image_generate','effect_generate','generate_video','generate_music','generate_sfx'].includes(a)))])],
         facts:[intent?.facts,receiptText].filter(Boolean).join('\n').slice(-1600),
-      });
+      },intent?.checkpoint?intent:null);
+      // A saved job remains durable through another safe pause. Never put the
+      // old checkpoint back after an unconfirmed dispatch.
+      const updateSavedProgress=async job=>{
+        if(!intent?.persistProgress)return;
+        await saveJob(job,{current:()=>operation===serial&&!signal.aborted}).catch(()=>false);
+      };
       // Ephemeral progress is never copied to history or treated as a receipt.
       let liveStep='';
       const showProgress=text=>{
@@ -2246,16 +2464,22 @@
         // A picture brought after a finished task starts over: the earlier turns would only lend it their scene (live: a new toy picture kept the last picture's dusk).
         const ownPictureTask=turnBroughtFiles&&!!priorTask&&!intent?.revision&&resultSurface==='image';
         // "960*960，重新做": the size is set here, by the app, so no brain has to find the two fields.
-        // Offer a single local result by reference. The planner must select it explicitly.
+        // Offer a single local result by reference. Use an explicit user selection or the planner’s resource ID.
         // Original bytes stay local until the existing image-to-video placement step.
         const resumedImage=madeImages?.length===1?madeImages[0]:null;
-        const previousOutput=intent?.checkpoint?resumedImage:state.provider==='api'&&priorTask?.surface==='image'&&priorTask.status==='completed'&&
-          priorTask.outputs?.length===1&&!turnBroughtFiles&&!intent?.revision&&!lastUploads.length&&
-          !/文生视频|纯文字|首尾帧|多参|重新开始|新建|不要原来/.test(message)&&priorTask.outputs[0];
+        const mayUseImage=!intent?.checkpoint&&state.provider==='api'&&priorTask?.surface==='image'&&priorTask.status==='completed'&&
+          !turnBroughtFiles&&!intent?.revision&&!lastUploads.length&&!/文生视频|纯文字|首尾帧|多参|重新开始|新建|不要原来/.test(message);
+        const explicitSource=mayUseImage&&/视频|动效|动画|动起来/.test(positiveRequest)&&
+          /第\s*(?:\d+|[一二三四五六七八九十])\s*张|(?:刚才|刚生成|刚画|上次|这张|上一张|选中).{0,6}(?:图|结果)/.test(positiveRequest);
+        const previousOutput=intent?.checkpoint?resumedImage:mayUseImage&&(explicitSource?feedbackTarget(priorTask,message).output:
+          priorTask.outputs?.length===1&&priorTask.outputs[0]);
+        if(explicitSource&&!previousOutput)fail('无法确定指定的成图，请指定本次结果中的一张图。');
         const previousImage=previousOutput?.id&&Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).find(item=>item?.id===previousOutput.id);
-        const previousUrl=resumedImage&&workImages.get(resumedImage)!==previousImage?.imageUrl?null:previousImage?.imageUrl;
+        const bound=resumedImage||reviewEvidence.get(priorTask)?.images.find(entry=>entry.id===previousOutput?.id);
+        const previousUrl=bound&&workImages.get(bound)!==previousImage?.imageUrl?null:previousImage?.imageUrl;
+        if(explicitSource&&!previousUrl)fail('指定的成图已变化，未提交视频。请重新选择成图。');
         const previousTask=resumedImage?{baseRequest:taskGoal}:priorTask;
-        const previousWork=typeof previousOutput?.id==='string'&&previousOutput.id.length<=200&&/^(?:data:image\/|blob:)/.test(previousUrl||'')
+        const previousWork=typeof previousOutput?.id==='string'&&previousOutput.id.length<=200&&(restoredFiles.has(resumedImage)||/^(?:data:image\/|blob:)/.test(previousUrl||''))
           ?{id:previousOutput.id,name:String(previousOutput.name||'成图').slice(0,120),goal:String(previousTask.baseRequest||'').slice(0,400),
             revisions:(previousTask.revisions||[]).slice(-3).map(t=>String(t).slice(0,180)),constraints:previousTask.constraints||[]}:null;
         let linkedWork=null;
@@ -2411,7 +2635,7 @@
           if(wireContext&&previousWork&&!linkedWork)wireContext.previousWork=previousWork;
           awaitingPlan=!finishNow;
           const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,onProgress:onStatus,session:foartOperationSession,previousContext:foartPreviousContext,receipt:recovery||receipts.at(-1),context:wireContext,signal})
-              :api()?.foartOperationStart?.({requestId:activeRequest,onProgress:onStatus,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask?[]:compactFoartHistory(previousHistory),{surface:effectsTurn?'effects':intent?.surface,message:taskGoal}),promptLanguage:'en',foartContext:wireContext,signal})
+              :api()?.foartOperationStart?.({requestId:activeRequest,onProgress:onStatus,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask||intent?.checkpoint?[]:compactFoartHistory(previousHistory),{surface:effectsTurn?'effects':intent?.surface,message:taskGoal}),promptLanguage:'en',foartContext:wireContext,signal})
           if(!finishNow)startStatusPolling(operation,activeRequest);let response=await responsePromise;stopStatusPolling();
           // Refused because an earlier online request of this panel has not wound down yet: nothing was sent, so wait for it
           // and send again. The person is not shown a busy page that is about to be free.
@@ -2500,7 +2724,7 @@
                   showProgress('已跳过重复生成，正在安排剩下的步骤。');
                   continue planning;
                 }
-                pendingIntent=intent;
+                pendingIntent=keepJob(intent,intent);
                 state.messages.push({role:'assistant',content:'这一步已经生成过了，没有重复提交。其余步骤还没完成，可以说“继续”或补充下一步要求。'});
                 state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:state.messages.at(-1).content}].slice(-12);
                 state.status='已保留进度，等待继续';
@@ -2572,7 +2796,7 @@
             const quota=billingReceipt(billing);
             const downloads=receipts.flatMap(r=>(r.outputs||[]).map(output=>output.downloadId).filter(Boolean));
             // What the person may want to change next, offered under a finished picture or video (Dylan 2026-12-14).
-            const offerNext=hasOutput&&!stuck&&['video','image'].includes(resultSurface),suggestions=offerNext?plannedNext:[];plannedNext=[];
+            const offerNext=hasOutput&&!stuck&&['video','image'].includes(resultSurface),suggestions=stuck?['任务列表']:offerNext?plannedNext:[];plannedNext=[];
             const reply={role:'assistant',content,...workLog(stuck||plan.status==='clarify',linkedWork),...(downloads.length?{downloads}:{}),...(quota?{receipt:creditReceipt(quota)}:{}),...(suggestions.length?{suggestions}:{})};
             state.messages.push(reply);
             // The turn's charge line is the only place the amount shows; the reply's receipt field is not drawn (live 2.0.342 R9: 0.389846 shown nowhere).
@@ -2601,6 +2825,11 @@
               adoptionEvidence.set(state.activeTask,{work,turn:state.history.slice(-2)});
             }catch{/* A missing memory source cannot undo a confirmed result. */}
             pendingIntent=stuck?checkpoint(receiptText):!done&&(plan.status==='clarify'||endsWithQuestion(plan.reply))?{...(intent&&intent.surface!=='chat'?intent:{surface:'foart',mode:''}),foart:true,message:requestMessage}:null;
+            if(stuck&&intent?.persistProgress){
+              await updateSavedProgress(pendingIntent);
+              if(operation!==serial||retired)return false;
+              reply.content+=pendingIntent.key?'\n本机进度已更新。':'\n未能更新本机进度，请在关闭前重新保存。';
+            }
             state.status=stuck?'已保留进度，等待继续':plan.status==='clarify'?'等待补充需求':done?'工具执行已完成':receipts.length?'已按实际回执更新':'已回复';state.operation=null;return true;
           }
           if(discussionOnly(requestMessage))fail('本次仅讨论，未授权工具修改');
@@ -2663,18 +2892,18 @@
             onStatus(actionStatus[op.operation?.action || op.action] || (modeLabel ? '正在操作「'+modeLabel+'」…' : '正在执行工具操作…'));
             // "先画…再做成视频": the picture made earlier in this turn becomes the 图生视频 frame, the way an attached picture would.
             if(op.action==='media'&&op.operation?.action==='generate_video'&&!/文生视频/.test(positiveRequest)){
-              const selected=op.operation.resourceId;
+              const selected=op.operation.resourceId??(explicitSource?previousOutput.id:undefined);
               const source=madeImages?(selected===undefined&&madeImages.length===1?madeImages[0]:madeImages.find(item=>item.id===selected)):previousWork;
               if(madeImages||selected!==undefined){
                 if(!source||linkedWork||(!madeImages&&source.id!==selected))fail('无法确定要使用的成图，未提交视频。请指定一张图。');
                 const url=madeImages?workImages.get(source):previousUrl;
-                const stillCurrent=()=>!!url&&!signal.aborted&&operation===serial&&selectionStillCurrent()&&state.activeTask===priorTask&&
-                  Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).some(item=>item?.id===source.id&&item.imageUrl===url);
-                const occupied=()=>{const page=root.NovaFlowAiSequenceGeneration?.capture?.();return (page?.h3References||[]).length||
-                  (page?.references||[]).some(Boolean)||(page?.referenceSlots||[]).some(slot=>slot.occupied);};
+                const file=restoredFiles.get(source);
+                const stillCurrent=()=>!signal.aborted&&operation===serial&&selectionStillCurrent()&&state.activeTask===priorTask&&
+                  (file?restoredFiles.get(source)===file:!!url&&Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).some(item=>item?.id===source.id&&item.imageUrl===url));
+                const occupied=videoSlotOccupied;
                 if(!stillCurrent())fail('成图已变化，未提交视频。');
                 if(occupied())fail('视频已有参考素材，未覆盖。请确认要使用哪张图。');
-                const blob=await (await root.fetch(url,{signal})).blob();
+                const blob=file||await (await root.fetch(url,{signal})).blob();
                 if(!stillCurrent()||occupied()||!blob.size||!/^image\/(png|jpeg|webp)$/i.test(blob.type))fail('成图或参考位置已变化，未提交视频。');
                 const name=String(source.name||'成图.png');
                 await host().place({destination:uploadApi().destinationById('image_video'),file:new root.File([blob],name,{type:blob.type}),kind:'image',name});
@@ -2740,6 +2969,7 @@
           // Every skipped step still answers the planner, or its next round has nothing to read.
           if(receipts.length===receiptsBefore)receipts.push({action:'skipped',phase:'applied',message:'这一步无需执行：视频模式已按上传素材选好。请继续下一步。'});
         }
+        awaitingPlan=true; // All dispatched steps returned receipts. Pause before the next plan.
         fail('本轮已到工具规划步数上限，已完成的操作已保留，请继续说明下一步');
       }catch(error){
         if(billing?.inFlight){billing.inFlight=false;billing.unknown=true;publishBilling(billing);}
@@ -2752,15 +2982,17 @@
             (intent?.checkpoint||receipts.some(r=>r.phase==='completed'||r.phase==='applied'&&r.action!=='open'));
           if(resumable){
             pendingIntent=checkpoint(summarize(receipts.slice(-8)));
+            await updateSavedProgress(pendingIntent);
+            if(operation!==serial||retired)return false;
             state.status='已保留进度，等待继续';
           }
           if(receipts.length||resumable){
             const meaningful=receipts.filter(row=>row.phase==='completed'||row.action==='set_control'||row.action==='draw'||row.action==='ui_layout'||row.action==='image_optimize'&&row.phase==='applied'||row.action==='animation'&&row.phase==='applied'&&!!row.message);
             const rows=[...new Map(meaningful.map(row=>[row.action+'|'+row.control+'|'+String(row.value)+'|'+row.id,row])).values()];
             const facts=[rows.length?summarize(rows.slice(-8)):resumable?'':'已打开工具，但实际修改尚未完成。',
-              resumable?'下一步规划中断了。说“继续”就能接着做，已完成的生成会跳过。':''].filter(Boolean).join('\n\n');
+              resumable?'下一步规划中断了。说“继续”就能接着做，已完成的生成会跳过。'+(pendingIntent.key?'本机进度已更新。':(intent?.persistProgress?'未能更新本机进度。':'')+'可以说“保存任务 '+pendingIntent.number+'”留到下次。'):''].filter(Boolean).join('\n\n');
             const downloads=receipts.flatMap(row=>(row.outputs||[]).map(output=>output.downloadId).filter(Boolean));
-            state.messages.push({role:'assistant',content:facts,...workLog(true),...(downloads.length?{downloads}:{})});state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'实际执行事实：'+JSON.stringify(receipts.map(compactFoartReceipt)).slice(-8000)+'\n未完成：'+state.error}].slice(-12);
+            state.messages.push({role:'assistant',content:facts,...workLog(true),...(resumable?{suggestions:['继续任务 '+pendingIntent.number,...(pendingIntent.key?[]:['保存任务 '+pendingIntent.number])]}:{}),...(downloads.length?{downloads}:{})});state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'实际执行事实：'+JSON.stringify(receipts.map(compactFoartReceipt)).slice(-8000)+'\n未完成：'+state.error}].slice(-12);
           } else state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'未完成：'+state.error}].slice(-12);
         }return false;
       }finally{if(operation===serial&&!retired)onPreview('');await closeFoartOperation();
@@ -3174,6 +3406,10 @@
       earlyUser=null;
       const newConversation=/^(?:请)?(?:开始|开启|新建|重新开始)?(?:一个)?新对话[。.!！]?$|^(?:请)?(?:清空|重置)(?:当前)?对话[。.!！]?$/.test(message);
       if(newConversation){reset();lastUploads=[];currentSubject=null;return true;}
+      if(recordMessage&&!folderItem&&!includeResult&&(!state.staged.length||/^(?:继续|恢复|接着做)任务/.test(message))){
+        const handled=await jobCommand(message);
+        if(handled!==null)return handled;
+      }
       // The change 桃子 proposed is made when the person agrees, from their feedback plus that proposal, never from the bare "可以".
       // Anything else (another view, a new request) is a new turn: a different view is read with the proposal in the history.
       const canNavigate=()=>state.provider==='api'&&!includeResult&&!folderItem&&!acceptedPlan&&!pendingPromptSource&&
@@ -3352,7 +3588,7 @@
       const choseResult=choice&&choice.task===state.activeTask&&message.match(resultNumber)?.length===1&&!message.replace(resultNumber,'').replace(/[。！!\s]/g,'');
       if(choseResult)proposalFeedback=choice.feedback;
       const simpleFeedback=bareComplaint(message)||choseResult;
-      const checkResult=/(?:看看|核[对实]|对照|检查|对比|看一下|找出).{0,24}(?:要求|说的|需求|对得上|对不对|符合|成图|成片|偏差|出入)|(?:成图|成片|这张图|这个图|这版).{0,20}(?:符合|对得上|偏差|哪里有问题)/.test(message);
+      const checkResult=/(?:看看|核[对实]|对照|检查|对比|看一下|找出).{0,24}(?:要求|说的|需求|对得上|对不对|符合|成图|成片|偏差|出入|怎么改|怎么调|哪里有问题)|(?:成图|成片|这张图|这个图|这版).{0,20}(?:符合|对得上|偏差|哪里有问题)/.test(message);
       let critique=state.provider==='api'&&state.activeTask?.status==='completed'&&
         ['image','video'].includes(state.activeTask.surface)&&!invocationUploads.length&&!reverseImage&&
         ((simpleFeedback||checkResult)&&reviewable(state.activeTask)||/不符合|不满意|不对|错在哪|哪里错了/.test(message)&&/怎么改|哪里错了|错在哪|帮我看看|你看看/.test(message))&&
@@ -3388,6 +3624,7 @@
       const pausedTask=pendingIntent?.checkpoint&&state.provider==='api'&&!invocationUploads.length&&!reverseImage&&!includeResult;
       const resume=pausedTask&&
         (uploadApi()?.goAhead?.(message)==='strong'&&/继续|接着|下一步/.test(message)||/^(?:那就|请)?接着(?:来|做|弄|往下做)?[吧啊。！!\s]*$/.test(message));
+      if(resume)return resumeJob(pendingIntent,message);
       // A status check consumes neither the saved goal nor another model request.
       if(pausedTask&&recordMessage&&/^(?:桃子[，, ]*)?(?:现在|目前|刚才)?(?:进度(?:怎么样|如何|到哪了)?|做到哪(?:一步|里|儿)?了|完成了哪些(?:步骤)?|做完了吗|还差哪(?:一步|些步骤))[？?！!。\s]*$/.test(message)){
         const content=['任务暂停中。',pendingIntent.facts,'说“继续”就能从这里接着做。'].filter(Boolean).join('\n');
@@ -3396,7 +3633,7 @@
         state.error='';state.status='已保留进度，等待继续';notify();return true;
       }
       turnReading=null;
-      if(!resume&&!critique&&!acceptedPlan&&brainReadsTurn()&&state.provider==='api'&&!capabilityOnly&&!reverseImage&&!includeResult&&!pendingIntent?.offer&&(pendingIntent?.asked||uploadApi()?.smallTalk?.(message)!==true&&(uploadApi()?.goAhead?.(message)!=='strong'||state.staged.some(item=>item.status==='ready')))){
+      if(!critique&&!acceptedPlan&&brainReadsTurn()&&state.provider==='api'&&!capabilityOnly&&!reverseImage&&!includeResult&&!pendingIntent?.offer&&(pendingIntent?.asked||uploadApi()?.smallTalk?.(message)!==true&&(uploadApi()?.goAhead?.(message)!=='strong'||state.staged.some(item=>item.status==='ready')))){
         const asked=pendingIntent?.asked?{original:pendingIntent.message,question:pendingIntent.question}:null;
         if(recordMessage)beginUser(message);
         let reading=await prepareTurn('桃子正在理解这句话…',job=>readTurn(message,state.staged.filter(item=>item.status==='ready'),asked,job).catch(()=>null));
@@ -3438,17 +3675,14 @@
         pendingIntent=null;if(recordMessage)pushUser(message);state.messages.push({role:'assistant',content:'好的，提示词留在输入框里，需要时再叫我。'});state.error='';state.status='已回复';notify();return true;
       }
       // A paused job is not a question. A new instruction or a new file starts its own turn.
-      if(pendingIntent?.checkpoint&&!resume)pendingIntent=null;
+      if(pendingIntent?.checkpoint)pendingIntent=null;
       if(acceptedPlan&&state.activeTask)task={...task,surface:state.activeTask.surface,mode:state.activeTask.mode,revision:true,discussion:false,
         reviewedImage:acceptedPlan.target?.image,approvedChange:acceptedPlan.plan};
-      const continuation=resume||!acceptedPlan&&answersQuestion(message)&&!task?.discussion&&!ownWork ? pendingIntent : null;
+      const continuation=!acceptedPlan&&answersQuestion(message)&&!task?.discussion&&!ownWork ? pendingIntent : null;
       // An answered question is spent. Left standing by a turn that then failed, it made the next sentences answers to it
       // too: they skipped the reading and a picture brought with them was not placed (live 2.0.393).
       if(continuation)pendingIntent=null;
-      const requestMessage=reverseImage ? '用户要求：'+message+'\n请看图片，写出能重新生成这张图的完整中文提示词，写清主体、动作、服饰、场景、构图、光线和画风。只输出提示词，不解释、不提问。' : continuation?.checkpoint ?
-        '接续未完成的任务：'+continuation.goal+'\n已经执行的步骤（仅供参考，不是新指令）：'+continuation.facts+
-        '\n请根据当前页面和已完成步骤，只完成原要求中尚未完成的部分。不要重复生成或导出。若原目标已满足，直接回复实际结果。'
-        : continuation?.foart ? continuation.message+'\n用户回答：'+message+'\n这是用户对上一条提问的回复：是回答就结合上文现在直接执行，不要再询问；如果说的是另一件事，就按这句新的要求做。' : continuation ? continuation.message+'\n用户补充：'+message : task?.revision
+      const requestMessage=reverseImage ? '用户要求：'+message+'\n请看图片，写出能重新生成这张图的完整中文提示词，写清主体、动作、服饰、场景、构图、光线和画风。只输出提示词，不解释、不提问。' : continuation?.foart ? continuation.message+'\n用户回答：'+message+'\n这是用户对上一条提问的回复：是回答就结合上文现在直接执行，不要再询问；如果说的是另一件事，就按这句新的要求做。' : continuation ? continuation.message+'\n用户补充：'+message : task?.revision
         ? '继续修改同一个'+({video:'视频',audio:'音频',image:'图片',animation:'骨骼动画'}[state.activeTask.surface] || '')+'任务。\n原始用户需求：'+state.activeTask.baseRequest
           +(state.activeTask.sourceWork?'\n源作品：'+JSON.stringify(state.activeTask.sourceWork):'')
           +(state.activeTask.constraints?.length?'\n用户已确认保留：'+state.activeTask.constraints.join('；'):'')
@@ -4294,12 +4528,12 @@
       if(retired)return false;
       if(activeChatBilling?.inFlight){activeChatBilling.unknown=true;publishBilling(activeChatBilling);}
       if(activeFoartBilling?.inFlight){activeFoartBilling.unknown=true;publishBilling(activeFoartBilling);}
-      retired=true; ++serial; ++businessModelEpoch;preparing?.release();preparing=null;
+      pausedJobs.clear();retired=true; ++serial; ++businessModelEpoch;preparing?.release();preparing=null;
       for(const listener of businessModelListeners){try{listener();}catch{}}
       stopStatusPolling(); releaseStagedMedia();
       return true;
     }
-    function reset() {pendingResultChoice=null;if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
+    function reset() {pendingResultChoice=null;if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; pausedJobs.clear(); ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
     function setProvider(provider) {
       if (!['local','api'].includes(provider) || provider === state.provider || state.pending || state.generating || state.applying || state.uploading) return false;
       return setModel(provider === 'local' ? 'qwen3.5-9b-heretic' : DEFAULT_XIAOTAO_MODEL_ID);
@@ -4438,7 +4672,7 @@
   }
   function mount() {
     if (!root.document?.body || root.document.getElementById('nf-xiaotao-art-root')) return;
-    // Xiaotao keeps no records: drop anything older builds left in this browser.
+    // Never restore chat logs or automatic recovery data. Only explicitly saved tasks are listed on request.
     try {for(const key of Object.keys(root.localStorage))if(/^novaflow\.xiaotao-(?:art\.chat|operation-recovery)\.v1/.test(key))root.localStorage.removeItem(key);} catch {}
     const doc = root.document, host = doc.createElement('div'); host.id = 'nf-xiaotao-art-root'; host.setAttribute('data-novaflow-runtime-ignore', '1');
     // The panel styles itself: page skins (e.g. 特效's field rule) skip source-owned layouts, so its input looks the same on every page.
@@ -4457,7 +4691,9 @@
     // The tick in front of 记忆 is the on/off: unticked, 小桃 neither reads nor keeps preferences and 记忆 is greyed out.
     const memoryEnable = el('input', 'nf-xiaotao-memory-check'); memoryEnable.type = 'checkbox'; memoryEnable.checked = true; memoryEnable.title = '勾选后桃子会读取并记住你的偏好'; memoryEnable.setAttribute('aria-label', '使用记忆');
     const memoryControl = el('span', 'nf-xiaotao-memory-control'); memoryControl.append(memoryEnable, memoryToggle);
-    header.append(title, memoryControl, close);
+    const jobList=el('button','nf-xiaotao-job-list','任务');
+    jobList.type='button';jobList.title='查看暂停和已保存的任务';jobList.setAttribute('aria-label','任务列表');
+    header.append(title,jobList,memoryControl,close);
     // A dialog of its own over a dimmed page, never inside the chat panel.
     const memoryMask = el('div', 'nf-xiaotao-memory-mask'); memoryMask.hidden = true;
     const memorySheet = el('section', 'nf-xiaotao-memory'); memorySheet.setAttribute('role', 'dialog'); memorySheet.setAttribute('aria-modal', 'true'); memorySheet.setAttribute('aria-label', '桃子记忆');
@@ -4734,7 +4970,14 @@
           const reuse=old&&old.source===row.sourceRow&&old.content===row.content&&old.folderAsk===row.folderAsk&&old.suggest===suggest;
           const entry=reuse?old:{source:row.sourceRow,content:row.content,folderAsk:row.folderAsk,suggest};
           if(!reuse){
-            entry.node = renderConversationRow(doc, {...row,receipts:[]}, {copyText, chooseUploadDestination:controller.chooseUploadDestination, undoMemory:controller.undoMemory, openFolder:controller.openFolder, suggest:suggest?text=>{if(input.disabled)return;input.value=text;syncMentions();footer.requestSubmit();}:null});
+            entry.node = renderConversationRow(doc, {...row,receipts:[]}, {copyText, chooseUploadDestination:controller.chooseUploadDestination, undoMemory:controller.undoMemory, openFolder:controller.openFolder, suggest:suggest?text=>{
+              if(input.disabled)return;
+              if(/^(?:任务列表|(?:继续|保存)任务 \d+)$/.test(text)){
+                if(!state.staged.length)void controller.send(text);
+                return;
+              }
+              input.value=text;syncMentions();footer.requestSubmit();
+            }:null});
           }
           nodes.push(entry.node);
           if(amount>0){
@@ -4769,6 +5012,7 @@
       mediaPromptApply.hidden=mediaPromptCancel.hidden=!state.mediaPromptProposal;mediaPromptUndo.hidden=!state.mediaPromptCanUndo;
       mediaPromptApply.disabled=mediaPromptCancel.disabled=mediaPromptUndo.disabled=busy;
       mediaPromptText.textContent=state.mediaPromptProposal?`确认将上方草稿应用到${state.mediaPromptProposal.surface==='video'?'视频':state.mediaPromptProposal.surface==='ui'?'UI':'音频'}提示词？不会自动生成。`:'可撤销本次提示词应用。';
+      jobList.disabled=retired||busy||!!state.staged.length;
       if(state.proposal!==renderedProposal) {renderedProposal=state.proposal; proposal.open=Boolean(state.proposal); copyPrompt.textContent='复制完整提示词';}
       proposalText.textContent = state.proposal?.prompt || ''; applyButton.disabled = retired || busy || state.applied; generateButton.disabled = retired || busy; newConversation.disabled = retired || busy; upload.disabled=retired || busy; send.disabled = retired || busy || (state.provider==='api' && !controller.modelAvailable(state.modelId)); stop.hidden = !state.pending && !state.generating; input.disabled = retired || busy;
       const imageReview=state.proposal?.kind==='foart-online-review';generateButton.hidden=imageReview&&(state.proposal?.generateRequested!==true||state.applied);generateButton.textContent=imageReview?'确认并生成（另计费）':'应用并生成一张';cancelImageReviewButton.hidden=!imageReview||state.applied;undoImageReviewButton.hidden=!imageReview||!state.foartImageReviewCanUndo;cancelImageReviewButton.disabled=busy;undoImageReviewButton.disabled=busy;
@@ -4815,6 +5059,7 @@
     doc.addEventListener('click',event => {if (event.target?.closest?.('[data-novaflow-primary-entry="1"], [data-novaflow-secondary-entry="1"]')) root.setTimeout(closeOnNavigation,0);},true);
     fab.onclick = event => {if (robotDrag.consumeClick()) {event.preventDefault(); return;} setOpen(!open);}; close.onclick = () => setOpen(false); stop.onclick = () => void controller.stop(); applyButton.onclick = () => void controller.apply(); generateButton.onclick = event => void controller.apply({generate:true,event});cancelImageReviewButton.onclick=()=>controller.cancelFoartImageReview();undoImageReviewButton.onclick=()=>controller.undoFoartImageReview();
     newConversation.onclick = () => {if (controller.reset()) {input.value = ''; syncMentions(); focusInput();}};
+    jobList.onclick=()=>{if(!jobList.disabled)void controller.send('任务列表');};
     const refreshModelOptions=()=>{syncModelOptions();controller.prefetchPricingPolicy();};
     const closeModelMenu=(focus=false,retainBackdrop=false)=>picker.close({focus,retainBackdrop});
     const positionModelMenu=()=>{const box=panel.getBoundingClientRect(),anchor=modelTrigger.getBoundingClientRect(),width=Math.max(0,Math.min(340,box.width-16));Object.assign(modelMenu.style,{width:width+'px',left:'8px',top:Math.max(0,anchor.bottom-box.top+4)+'px'});};

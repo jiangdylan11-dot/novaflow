@@ -619,6 +619,16 @@ function validateFoartPlan(plan,context){
 function readFoartPlan(text,context){
   let value;try{value=JSON.parse(String(text).trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}catch{throw new Error('小桃未返回完整的 Foart 工具方案，未执行');}
   if(Array.isArray(value?.operations))value={...value,operations:value.operations.map(operation=>{
+    // RunningHub sometimes flattens a generation operation into the media
+    // envelope. Restore only the nesting. Never infer a target, drop a field
+    // or accept this shorthand for editing, removal or export.
+    if(operation?.action==='media'&&['generate_music','generate_video','generate_sfx','optimize_video_prompt'].includes(operation.operation)){
+      const {action,operation:kind,...fields}=operation;
+      const extra=kind==='generate_music'?['bpm']:kind==='generate_sfx'?['loop']:['resourceId','loop'];
+      need(Object.keys(fields).every(key=>['target','prompt','seconds','count',...extra].includes(key)),'音视工具含未知参数');
+      need(typeof fields.prompt==='string'&&fields.prompt.trim(),'缺少生成描述');
+      return {action,operation:validateFoartMediaOperation({action:kind,...fields})};
+    }
     if(operation?.action!=='art_outpaint')return operation;
     need(Object.keys(operation).every(key=>['action','width','height','prompt','uploadId','anchor'].includes(key)),'无限扩图含未知参数');
     const {action,...fields}=operation;return {...fields,action:'art_action',name:'imageOutpaint'};

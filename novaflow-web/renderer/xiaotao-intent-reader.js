@@ -155,7 +155,7 @@
   // picture or video offers three next changes. One short text request: the page, the last task and the feedback.
   // previous: 桃子's last proposal ({feedback, plan}) that `message` answers. The brain judges the answer itself: any way
   // of saying yes that adds no change is a yes (Dylan 2026-12-14: 确定/好/行/改吧 all mean 可以), a new view gets a new plan.
-  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, executed = '', targetName = ''} = {}) {
+  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, proofSize = '', executed = '', targetName = ''} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
@@ -179,7 +179,7 @@
       '以用户原话、明确要保留的内容和最新反馈为准，先核对可见事实。不要预设一定有错。',
       '有可见偏差、妨碍用途的具体问题或用户明确要改时，answer=change。plan 是给用户确认、同意后可直接执行的一句中文，只写怎么改和保留什么。先调整已有元素，无依据不要新增元素或文字。不要复述任务、报文件名或说“最小改动”。',
       '若要求都满足且反馈没指明哪里不好，必须 answer=ask。question 先简短说核对无误的部分，接着只问一个区分方向的问题。不要臆测位置、比例或缺失元素。证据不足也用 ask。',
-      medium==='image'?'判断层次、形状、材质和光色是否服务用途，图标注意缩小后是否易读。':'关注与要求有关的姿态、动作和节奏，不能把用户要求去掉的效果重新带入。',
+      medium==='image'?'结合实际使用场景判断视觉层次。图标注意缩小后是否易读，没看到实际尺寸的效果要说明是推测。尊重版式留白、锁定区域和品牌识别特征。只选一个能执行的方向，别在方案里列互斥选项。保留构图时优先用局部明暗、对比和细节解决问题。':'关注与要求有关的姿态、动作和节奏，不能把用户要求去掉的效果重新带入。',
     ].join('');
     return [
       '你是 Foart 里的助手桃子，正在帮用户做' + ({video: '视频', image: '图片'}[medium] || '作品') + '。只输出一个 JSON，不要解释。',
@@ -188,6 +188,7 @@
       '【上一个任务】' + describeLast(last),
       !hasPreview ? '本轮没有成品预览，只依据用户描述和记录分析。' : medium==='video'
         ? '附图从左到右是上次成片在时长 10%、50%、90% 处的三个画面，比较主体、姿态和构图变化。只看到了三个静帧，未看到中间过程。只描述这三帧可见的变化，不得断言原视频用的是直接切换、渐变或其他转场，也不能声称核实了流畅度、声音或循环接缝。未要求改变的未知项直接省略。'
+        : proofSize ? '图1是当前成图，图2是同一成图按比例缩到 '+proofSize+' 像素再放大观察的模拟。比较关键细节在小尺寸下的可读性，不要把像素放大产生的锯齿当作原图缺陷，也不能声称看过真实页面。'
         : paired ? '图1是当前结果，图2是同一作品修改前的版本。先找与反馈有关的可见差异，分清哪些已改善、哪些没变或变差。只针对图1提出修改。若两版不足以分辨，直接说明。'
         : '附图是上次成图缩略图，结合可见细节对照用户反馈。没有修改前的图，不能声称比较过两个版本。',
       ...(targetName ? ['【本次反馈对象】' + clip(targetName, 100)] : []),

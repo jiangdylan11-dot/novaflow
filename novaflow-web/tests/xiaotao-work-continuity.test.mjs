@@ -520,6 +520,156 @@ test('same-turn handoff never guesses between multiple drawings or replaces an o
     assert.ok(!result.ops.includes('generate_video'));
   }
 });
+
+function taskStorage(){
+  const store={};
+  return Object.defineProperties(store,{
+    getItem:{value:key=>store[key]??null},setItem:{value:(key,value)=>{store[key]=value;}},
+    removeItem:{value:key=>{delete store[key];}}
+  });
+}
+test('paused tasks remain separately addressable across navigation and a second interruption',async()=>{
+  const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true},videoJob,{plannerFailure:true},soundtrack]});
+  const first='生成夜空烟花视频，然后配钢琴音乐';
+  await p.say(first);
+  await p.say('打开音频版块');
+  await p.say('生成雪山视频，然后生成配乐');
+  const list=await p.say('任务列表');
+  assert.match(list.reply,/任务 1.*烟花[\s\S]*任务 2.*雪山/);
+  const next=await p.say('继续任务 1，改成小提琴配乐');
+  assert.deepEqual(next.ops,['generate_music'],JSON.stringify(next));
+  assert.match(next.sent,/烟花[\s\S]*小提琴/);
+  assert.doesNotMatch(JSON.stringify(p.starts.at(-1).history),/雪山/);
+  assert.doesNotMatch((await p.say('任务列表')).reply,/烟花/);
+  assert.match((await p.say('放弃任务 2')).reply,/已移除/);
+  assert.match((await p.say('任务列表')).reply,/没有/);
+});
+test('only explicit save persists minimal task facts and a restored checkpoint can be consumed once',async()=>{
+  const store=taskStorage(),goal='生成烟花视频，然后生成配乐';
+  const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true}]});
+  p.root.localStorage=store;
+  await p.say(goal);
+  assert.equal(Object.keys(store).length,0);
+  p.c.state.history.push({role:'user',content:'not part of this job'});
+  assert.match((await p.say('保存任务 1')).reply,/已将任务/);
+  assert.equal(Object.keys(store).length,1);
+  assert.doesNotMatch(JSON.stringify(store),/not part|data:image|token|session|history|messages/);
+  p.c.retire();
+  const next=await probe({page:'video',plans:[videoJob,soundtrack]});
+  next.root.localStorage=store;
+  assert.match((await next.say('继续任务 1')).reply,/任务列表/);
+  assert.match((await next.say('任务列表')).reply,/烟花/);
+  const other=await probe({page:'video'});other.root.localStorage=store;
+  await other.say('任务列表');
+  assert.equal(next.starts.length,0);
+  const result=await next.say('继续任务 1');
+  assert.deepEqual(result.ops,['generate_music'],JSON.stringify(result));
+  assert.equal(Object.keys(store).length,0);
+  await other.say('继续任务 1');
+  assert.equal(other.starts.length,0);
+});
+test('a saved job survives another planner outage and a competing tab cannot run the same step',async()=>{
+  const store=taskStorage();
+  const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true}]});
+  p.root.localStorage=store;
+  await p.say('生成烟花视频，然后生成配乐');
+  await p.say('保存任务 1');
+  const next=await probe({page:'video',plans:[{plannerFailure:true}]});
+  next.root.localStorage=store;
+  await next.say('任务列表');
+  let locked=true,calls=0;
+  next.root.navigator={locks:{async request(key,options,claim){
+    assert.equal(key,Object.keys(store)[0]);assert.equal(options.ifAvailable,true);
+    calls++;return claim(locked?null:{name:key});
+  }}};
+  await next.say('继续任务 1');
+  assert.equal(next.starts.length,0);
+  assert.equal(Object.keys(store).length,1);
+  locked=false;
+  const again=await next.say('继续任务 1，改成弦乐');
+  assert.equal(calls,2);
+  assert.match(again.reply,/本机进度已更新/);
+  assert.equal(Object.keys(store).length,1);
+  const final=await probe({page:'video',plans:[videoJob,soundtrack]});
+  final.root.localStorage=store;
+  assert.match((await final.say('任务列表')).reply,/弦乐/);
+  const last=await final.say('继续任务 1');
+  assert.deepEqual(last.ops,['generate_music']);
+  assert.equal(Object.keys(store).length,0);
+});
+test('saved image handoff checks bytes, not a reused filename, and never uploads a different asset',async()=>{
+  const {p,rt}=await imagePipeline();
+  const store=taskStorage();p.root.localStorage=store;
+  await p.say(coinGoal);
+  assert.match((await p.say('保存任务')).reply,/已将任务/);
+  assert.doesNotMatch(JSON.stringify(store),/base64|iVBOR/);
+  const second=await imagePipeline({jobs:[{action:'media',operation:{action:'generate_video',target:'video',prompt:'旋转',resourceId:'restored'}}]});
+  second.p.root.localStorage=store;
+  second.rt.state.results=[{id:'restored',name:'coin.png',imageUrl:artUrl}];
+  await second.p.say('任务列表');
+  assert.match((await second.p.say('继续任务 1')).error,/原来的成图/);
+  assert.equal(second.p.starts.length,0);
+  second.rt.state.results[0].imageUrl=rt.state.results[0].imageUrl;
+  const result=await second.p.say('继续任务 1');
+  assert.deepEqual(result.ops.filter(op=>op!=='open'),['generate_video'],JSON.stringify(result));
+  assert.equal(second.p.starts[0].foartContext.previousWork.id,'restored');
+  assert.deepEqual(second.placed,['coin.png']);
+  assert.deepEqual(Object.keys(store).filter(key=>key.includes('saved-task')),[]);
+});
+test('resume with a selection and new direction uses only that image and never repeats the drawing',async()=>{
+  const {p,placed}=await imagePipeline({outputs:2,resourceId:'fresh'});
+  await p.say(coinGoal);
+  assert.match((await p.say('继续')).reply,/多张成图/);
+  assert.equal(p.starts.length,1);
+  const result=await p.say('继续，用第二张，改成慢慢旋转');
+  assert.match(result.sent,/第二张.*慢慢旋转/);
+  assert.deepEqual(result.ops.filter(op=>op!=='open'),['generate_video'],JSON.stringify(result));
+  assert.deepEqual(placed,['coin.png']);
+});
+test('a numbered image can be used across tools without relying on the editor selection',async()=>{
+  // The live planner followed the second picture request but omitted the optional resourceId.
+  const {p,placed}=await sequence({omitReference:true});
+  p.c.state.activeTask.outputs=[...coin.outputs,{id:'silver',name:'silver.png'}];
+  p.root.__NovaFlowArtGenerate.state.results.push({id:'silver',name:'silver.png',imageUrl:artUrl});
+  const result=await p.say('用第二张做一个旋转视频');
+  assert.equal(p.starts[0]?.foartContext.previousWork?.id,'silver',JSON.stringify(result));
+  assert.deepEqual(placed,['silver.png']);
+  assert.deepEqual(result.ops,['generate_video']);
+});
+test('an attached original can restore a saved handoff after restart without sending the attachment to the planner',async()=>{
+  const {p,rt}=await imagePipeline(),store=taskStorage();
+  p.root.localStorage=store;
+  await p.say(coinGoal);await p.say('保存任务');
+  const second=await imagePipeline({jobs:[{action:'media',operation:{action:'generate_video',target:'video',prompt:'旋转'}}]});
+  const next=second.p;
+  next.root.localStorage=store;
+  await next.say('任务列表');
+  const attach=async url=>{
+    const file=new File([await (await fetch(url)).blob()],'original.png',{type:'image/png'});
+    next.c.state.staged=[{file,name:file.name,kind:'image',status:'ready',previewUrl:url}];
+  };
+  await attach(artUrl);
+  assert.equal((await next.say('继续任务 1')).ok,false);
+  assert.equal(next.starts.length,0);
+  await attach(rt.state.results[0].imageUrl);
+  const result=await next.say('继续任务 1');
+  assert.equal(result.ok,true,result.error);
+  assert.deepEqual(second.placed,['coin.png']);
+  assert.doesNotMatch(JSON.stringify(next.starts),/base64|original.png/);
+  assert.equal(next.c.state.staged.length,0);
+});
+test('a paused task cannot be saved with embedded URLs or restored into an unrelated project',async()=>{
+  const store=taskStorage();
+  const p=await probe({page:'video',plans:[videoJob,{plannerFailure:true}]});
+  p.root.localStorage=store;
+  await p.say('生成烟花视频，然后生成配乐，参考 https://example.com/private');
+  assert.match((await p.say('保存任务')).reply,/没有保存/);
+  assert.equal(Object.keys(store).length,0);
+  p.root.__NovaFlowArtGenerate.captureContext=()=>({projectId:'other'});
+  assert.match((await p.say('任务列表')).reply,/没有可继续/);
+  await p.say('继续任务 1');
+  assert.equal(p.starts.length,1);
+});
 test('stopping inside drawing optimization prevents a late prompt from starting a render',async()=>{
   const started=Promise.withResolvers(),late=Promise.withResolvers();
   const {p,rt}=await imagePipeline({review:opts=>{started.resolve(opts.signal);return late.promise;}});

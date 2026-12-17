@@ -228,3 +228,16 @@ test('操作数量出错时告诉大脑怎么改，只回答不写 operations �
   const seven=Array.from({length:7},()=>({action:'set_control',controlId:'control-1',value:'high'}));
   assert.equal(readFoartPlan(body('act',seven),context()).operations.length,6);
 });
+
+test('RunningHub flat media generation is re-nested without relaxing validation or guessing a target',()=>{
+  const raw={action:'media',operation:'generate_music',target:'audio',prompt:'轻盈柔和的弦乐配乐，无人声',seconds:20};
+  const read=(...ops)=>readFoartPlan(JSON.stringify(plan(ops)),context()).operations;
+  assert.deepEqual(read(raw),[{action:'media',operation:{action:'generate_music',target:'audio',prompt:raw.prompt,seconds:20}}]);
+  const video={...raw,operation:'generate_video',target:'video',resourceId:'art2',seconds:3};
+  assert.equal(read(video)[0].operation.resourceId,'art2');
+  assert.throws(()=>validateFoartPlan(plan([raw]),context()));
+  assert.throws(()=>read(raw,video));
+  for(const change of [{target:undefined},{target:'video'},{prompt:''},{operation:'remove'},{seconds:2},{count:3},{clipId:'movie'},{url:'private'},{operation:{action:'generate_music'}}]){
+    assert.throws(()=>read({...raw,...change}));
+  }
+});
