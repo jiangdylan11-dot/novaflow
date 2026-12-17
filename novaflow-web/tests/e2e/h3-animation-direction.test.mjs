@@ -109,3 +109,19 @@ test('character, surroundings and current request control the choreography',()=>
   }
   assert.doesNotMatch(plan(source,'保留原动作，只改眼神，背景仍是街舞舞台',2).userText,/heel pivot|chest hit/)
 })
+
+test('a short polish request keeps the signature move and creates one contrasting answer',()=>{
+  const prior='【画面与动作】鸡站在绿幕上，肩向前滚，左翼横扫胸前，头随节拍转动。【背景音乐】嘻哈鼓点'
+  const refine=plan(prior,'那就继续优化',2)
+  assert.match(refine.userText,/recognizable signature move/)
+  assert.match(refine.userText,/one decisive accent/)
+  assert.match(refine.userText,/smaller offbeat answer/)
+  assert.doesNotMatch(refine.userText,/Replace the failed repeated movement/)
+  for(const request of ['只改眼神，其它保持','动作不变，优化音乐','保留动作，继续优化背景细节']){
+    assert.doesNotMatch(plan(prior,request,2).userText,/one decisive accent/)
+  }
+  assert.doesNotMatch(plan('【画面与动作】人坐在窗前喝水。【背景音乐】嘻哈音乐','那就继续优化',2).userText,/one decisive accent/)
+  const seat=plan('坐在椅子上双手端杯子，听街舞音乐，待机律动','',2)
+  assert.match(seat.userText,/occupied limbs/)
+  assert.doesNotMatch(seat.userText,/sideways shoulder roll|single shoulder tick/)
+})

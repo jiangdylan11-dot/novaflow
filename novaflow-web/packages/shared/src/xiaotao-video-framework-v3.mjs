@@ -177,6 +177,21 @@ function requestedBeats(text) {
   return total;
 }
 
+function groovePhrasing({constrained,hiphop,hasFrames,fixedFace,refine}) {
+  const cues=[
+    'Build a single musical phrase with an uneven distribution of effort. Let an easy pickup gather momentum into one decisive accent. Briefly catch the leading part on the beat while a loose detail continues. Release along a different arc with a smaller offbeat answer. Avoid repeating the whole move in mirror image unless explicitly requested.',
+    'Keep the pulse legible in silhouette. Give the strongest change of direction a matching musical accent if music is requested. Respect named moves, tempo, repetitions, silence and timing.'
+  ];
+  if (!constrained) {
+    cues.push(hiphop
+      ? 'For a free-standing hip-hop move, twist the shoulders against the hips into a clear asymmetric pose. Keep the support planted. Let the response be an isolation, such as a single shoulder tick, rather than another full-body dip.'
+      : 'Choose the rhythm from the character. A confident subject listening casually might lean into a sideways shoulder roll and stop it with a small chin accent. A cautious one might conceal the pulse in a quieter gesture. Use only the response that fits.');
+  }
+  if (hasFrames && !fixedFace) cues.push('Let the original expression anticipate that one accent and relax after it. Keep the same eyeline unless a real target draws attention. Choose one visible flexible feature for follow-through.');
+  if (refine) cues.push('Keep the recognizable signature move from the existing direction. Sharpen its arrival, shorten the secondary response and preserve the rest of the staging. State the actual physical sequence directly.');
+  return cues.join(' ');
+}
+
 function performanceDirection(source,feedback,seconds,hasFrames,mode) {
   const previous=requestedBeats(source);
   const beats=requestedBeats(feedback)??previous;
@@ -203,6 +218,12 @@ function performanceDirection(source,feedback,seconds,hasFrames,mode) {
   const hiphop=/街舞|嘻哈|斗舞|hip[- ]?hop|street dance|popping|locking/i.test(danceDirection);
   const constrained=/坐着|坐在|坐姿|躺|趴着|双手.{0,4}(?:捧|拿|端|抱)|双翼.{0,4}(?:捧|拿|端|抱)|手脚不动|\b(?:seated|sitting|lying down|both hands full)\b/i.test(brief);
   const musicalRevision=revision && reviseAction && (hiphop || (/律动|听歌|点头|\b(?:groove|nods?)\b/i.test(brief) && /音乐|鼓点|节拍|\b(?:music|beat)\b/i.test(source+' '+feedback)));
+  const refine=revision && !preserveAction && !facialEdit && !detailEdit && !restage &&
+    /继续优化|再优化|节奏感|轻重|不够卡点|松弛感|重拍|更有律动|syncopation|stronger groove/i.test(feedback) &&
+    /律动|滚肩|肩.{0,3}滚|街舞|扫.{0,4}胸|击拍|舞步|跳舞|groove|dance|shoulder roll/i.test(brief);
+  if (refine || musicalRevision || (idle && !revision && !preserveAction && (groove || hiphop))) {
+    notes.push(groovePhrasing({constrained,hiphop,hasFrames,fixedFace,refine}));
+  }
   if ((idle || musicalRevision || hiphop || restage) && !preserveAction) {
     notes.push('Before writing, choose the action by the brief, setting and character. The requested activity and limits take priority. Read what the character is doing, where weight can move, what occupies the hands and who or what could prompt a reaction. Infer temperament from posture and expression, not clothing alone. Make a specific choice of gesture and timing that reveals that temperament. Respect the setting: keep seated or supported figures supported, leave occupied hands busy, and treat a flat key background as an asset plate with no invented scenery or partner. Fit the action to the available space. Do not print the analysis.');
   }
