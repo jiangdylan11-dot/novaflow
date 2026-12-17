@@ -1223,6 +1223,14 @@
         }
       }
     }
+    // The same error code is used for a free refusal and a late paid settlement.
+    function mayRepeatRequest(response){
+      if(!response||response.ok===true||response.billingUnknown||response.session||response.data?.foartOperationSession)return false;
+      const quota=response.data?.quota;
+      if(!quota)return response.providerSubmitted===false;
+      return response.billingConfirmed===true&&quota.status==='settled'&&quota.settled_credits===0&&
+        (quota.uncollected_credits===undefined||quota.uncollected_credits===0);
+    }
     async function readTurn(message,uploads,asked,job){
       const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat,pictures=uploads.filter(item=>item.kind==='image'&&(item.previewUrl||item.dataUrl));
       if(!reader||typeof chat!=='function'||state.provider!=='api'||uploads.length>3||pictures.length!==uploads.length)return null;
@@ -1239,7 +1247,7 @@
       // A reading refused before it reached the model (the previous step still winding down) is sent once more: without
       // it the rules took over, and in a run of five pictures one came back with its person kept (live 2.0.407).
       const ask=async()=>{const first=await Promise.resolve(chat(requestBody())).catch(()=>null);
-        if(first&&first.ok!==true&&first.providerSubmitted!==true&&job.current()){
+        if(first?.providerSubmitted===false&&mayRepeatRequest(first)&&job.current()){
           await new Promise(done=>root.setTimeout(done,1500));
           if(!job.current()||!guard())return null;
           currentId=job.requestId=root.crypto.randomUUID();return Promise.resolve(chat({...requestBody(),requestId:currentId})).catch(()=>null);}
@@ -1388,6 +1396,16 @@
     }
     // Evidence belongs to the completed work, never to whatever editor is open later.
     const adoptionEvidence=new WeakMap();
+    // Only an opaque reference survives a pause. Never add an image URL to history or a planner payload.
+    const workImages=new WeakMap();
+    function bindWorkImage(outputs){
+      const entries=(outputs||[]).map(({id,name})=>({id,name}));
+      for(const entry of entries){
+        const url=Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).find(item=>item?.id===entry.id)?.imageUrl;
+        if(typeof url==='string'&&/^(?:data:image\/|blob:)/.test(url))workImages.set(entry,url);
+      }
+      return entries;
+    }
     function recoverActiveTask() {
       if(state.activeTask || state.historyOriginUnknown)return;
       const resources=root.NovaFlowAiSequenceGeneration?.resources?.() || [];
@@ -1921,9 +1939,10 @@
       // Only a planner interruption is safe to resume here. A tool may have dispatched
       // without returning its receipt, so never offer a blind retry for a tool failure.
       let awaitingPlan=false;
+      let madeImages=intent?.checkpoint?intent.madeImages:null;
       const checkpoint=receiptText=>({
         surface:'foart',foart:true,checkpoint:true,
-        goal:taskGoal,prepareOnly,
+        goal:taskGoal,prepareOnly,madeImages,
         completed:[...new Set([...(intent?.completed||[]),...receipts.filter(row=>row.phase==='completed').flatMap(row=>
           [row.action,...(row.results||[]).map(r=>r.action)].filter(a=>['image_generate','effect_generate','generate_video','generate_music','generate_sfx'].includes(a)))])],
         facts:[intent?.facts,receiptText].filter(Boolean).join('\n').slice(-1600),
@@ -2154,14 +2173,16 @@
         // "960*960，重新做": the size is set here, by the app, so no brain has to find the two fields.
         // Offer a single local result by reference. The planner must select it explicitly.
         // Original bytes stay local until the existing image-to-video placement step.
-        const previousOutput=state.provider==='api'&&priorTask?.surface==='image'&&priorTask.status==='completed'&&
+        const resumedImage=madeImages?.length===1?madeImages[0]:null;
+        const previousOutput=intent?.checkpoint?resumedImage:state.provider==='api'&&priorTask?.surface==='image'&&priorTask.status==='completed'&&
           priorTask.outputs?.length===1&&!turnBroughtFiles&&!intent?.revision&&!lastUploads.length&&
           !/文生视频|纯文字|首尾帧|多参|重新开始|新建|不要原来/.test(message)&&priorTask.outputs[0];
         const previousImage=previousOutput?.id&&Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).find(item=>item?.id===previousOutput.id);
-        const previousUrl=previousImage?.imageUrl;
+        const previousUrl=resumedImage&&workImages.get(resumedImage)!==previousImage?.imageUrl?null:previousImage?.imageUrl;
+        const previousTask=resumedImage?{baseRequest:taskGoal}:priorTask;
         const previousWork=typeof previousOutput?.id==='string'&&previousOutput.id.length<=200&&/^(?:data:image\/|blob:)/.test(previousUrl||'')
-          ?{id:previousOutput.id,name:String(previousOutput.name||'成图').slice(0,120),goal:String(priorTask.baseRequest||'').slice(0,400),
-            revisions:(priorTask.revisions||[]).slice(-3).map(t=>String(t).slice(0,180)),constraints:priorTask.constraints||[]}:null;
+          ?{id:previousOutput.id,name:String(previousOutput.name||'成图').slice(0,120),goal:String(previousTask.baseRequest||'').slice(0,400),
+            revisions:(previousTask.revisions||[]).slice(-3).map(t=>String(t).slice(0,180)),constraints:previousTask.constraints||[]}:null;
         let linkedWork=null;
         const reading=turnReading;turnReading=null;
         // A video the brain read as 文生/图生/首尾帧 is made in that mode: the page is opened and switched before planning.
@@ -2336,10 +2357,10 @@
           // Refused on price before anything was sent: nothing is held, so take the current price and send once more. Only a second refusal is real.
           if(response?.providerSubmitted===false&&['operation-billing-disabled','companion-pricing-changed'].includes(response?.errorCode)&&!pricingRetried){pricingRetried=true;await refreshPricingPolicy();if(signal.aborted||operation!==serial)return false;continue;}
           // The server settles a rejected plan; a fresh operation gets one more chance with the rules spelled out.
-          if(response?.errorCode==='operation-planner-incomplete'&&invalidPlanRetries<2){showProgress('刚才的方案没通过工具检查，还没执行这一步。正在根据检查结果调整。');invalidPlanRetries++;invalidPlanIssue=response.planIssue||'';foartOperationSession=null;foartPreviousContext=null;continue;}
+          if(response?.errorCode==='operation-planner-incomplete'&&mayRepeatRequest(response)&&invalidPlanRetries<2){showProgress('刚才的方案没通过工具检查，还没执行这一步。正在根据检查结果调整。');invalidPlanRetries++;invalidPlanIssue=response.planIssue||'';foartOperationSession=null;foartPreviousContext=null;continue;}
           // The online model answered nothing (2.0.591, first message of a session). Before any tool ran, a fresh operation is
           // sent once more; the person hears about it only if that fails too.
-          if(response?.errorCode==='provider-failed'&&!providerRetried&&!receipts.length&&!finishNow&&!signal.aborted){showProgress('模型暂时没有返回结果，正在用原模型重试一次。');providerRetried=true;foartOperationSession=null;foartPreviousContext=null;round--;continue;}
+          if(response?.errorCode==='provider-failed'&&mayRepeatRequest(response)&&!providerRetried&&!receipts.length&&!finishNow&&!signal.aborted){showProgress('模型暂时没有返回结果，正在用原模型重试一次。');providerRetried=true;foartOperationSession=null;foartPreviousContext=null;round--;continue;}
           if(!response?.ok){handlePricingFailure(response);fail(response?.errorCode==='operation-planner-incomplete'?'桃子这一步没有给出可执行的方案，已完成的操作已保留，请换个说法再试。':response?.error||'Foart 工具规划未完成');}
           const data=response.data;if(!data?.toolPlan)fail('工具规划服务尚未更新，未提交操作');
           let plan=contract.validateFoartPlan(data.toolPlan,snapshot);
@@ -2560,31 +2581,26 @@
             onStatus(actionStatus[op.operation?.action || op.action] || (modeLabel ? '正在操作「'+modeLabel+'」…' : '正在执行工具操作…'));
             // "先画…再做成视频": the picture made earlier in this turn becomes the 图生视频 frame, the way an attached picture would.
             if(op.action==='media'&&op.operation?.action==='generate_video'&&!/文生视频/.test(positiveRequest)){
-              const picture=receipts.findLast(r=>r.action==='image_generate'&&r.phase==='completed'&&r.outputs?.length),video=root.NovaFlowAiSequenceGeneration?.capture?.();
-              const requested=op.operation.resourceId;
-              if(requested!==undefined){
-                const stillCurrent=()=>!signal.aborted&&operation===serial&&selectionStillCurrent()&&state.activeTask===priorTask&&
-                  Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).some(item=>item?.id===requested&&item.imageUrl===previousUrl);
+              const selected=op.operation.resourceId;
+              const source=madeImages?(selected===undefined&&madeImages.length===1?madeImages[0]:madeImages.find(item=>item.id===selected)):previousWork;
+              if(madeImages||selected!==undefined){
+                if(!source||linkedWork||(!madeImages&&source.id!==selected))fail('无法确定要使用的成图，未提交视频。请指定一张图。');
+                const url=madeImages?workImages.get(source):previousUrl;
+                const stillCurrent=()=>!!url&&!signal.aborted&&operation===serial&&selectionStillCurrent()&&state.activeTask===priorTask&&
+                  Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).some(item=>item?.id===source.id&&item.imageUrl===url);
                 const occupied=()=>{const page=root.NovaFlowAiSequenceGeneration?.capture?.();return (page?.h3References||[]).length||
                   (page?.references||[]).some(Boolean)||(page?.referenceSlots||[]).some(slot=>slot.occupied);};
-                if(!previousWork||previousWork.id!==requested||picture||linkedWork||!stillCurrent())fail('上次成图已变化，未提交视频。');
+                if(!stillCurrent())fail('成图已变化，未提交视频。');
                 if(occupied())fail('视频已有参考素材，未覆盖。请确认要使用哪张图。');
-                const blob=await (await root.fetch(previousUrl,{signal})).blob();
-                if(!stillCurrent()||occupied()||!blob.size||!/^image\/(png|jpeg|webp)$/i.test(blob.type))fail('上次成图或参考位置已变化，未提交视频。');
-                const name=previousWork.name;
+                const blob=await (await root.fetch(url,{signal})).blob();
+                if(!stillCurrent()||occupied()||!blob.size||!/^image\/(png|jpeg|webp)$/i.test(blob.type))fail('成图或参考位置已变化，未提交视频。');
+                const name=String(source.name||'成图.png');
                 await host().place({destination:uploadApi().destinationById('image_video'),file:new root.File([blob],name,{type:blob.type}),kind:'image',name});
                 const placedVideo=root.NovaFlowAiSequenceGeneration?.capture?.();
-                if(!stillCurrent()||placedVideo?.genType!=='image_video'||!placedVideo.referenceSlots?.some(slot=>slot.occupied&&(slot.name||slot.fileName)===name))fail('未确认上次成图已放入图生视频，未提交。');
-                linkedWork=previousWork;
-                receipts.push({action:'assign_upload',phase:'applied',name,sourceResultId:requested,message:'已把上次成图 '+name+' 放入图生视频参考'});
-                onStatus('已将上次成图放入图生视频参考。');
-              }
-              const made=picture&&Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).find(item=>item?.id===picture.outputs[0].id);
-              if(made?.imageUrl&&!(video?.h3References||[]).length&&!(video?.references||[]).some(Boolean)){
-                const blob=await (await root.fetch(made.imageUrl)).blob(),name=String(picture.outputs[0].name||'成图.png').replace(/(\.(?:png|jpe?g|webp))?$/i,m=>m||'.png');
-                const file=new root.File([blob],name,{type:blob.type||'image/png'});
-                await host().place({destination:uploadApi().destinationById('image_video'),file,kind:'image',name});
-                receipts.push({action:'assign_upload',phase:'applied',name,message:'已把本轮生成的 '+name+' 放入图生视频参考'});
+                if(!stillCurrent()||placedVideo?.genType!=='image_video'||!placedVideo.referenceSlots?.some(slot=>slot.occupied&&(slot.name||slot.fileName)===name))fail('未确认成图已放入图生视频，未提交。');
+                linkedWork=madeImages?{id:source.id,name,goal:taskGoal.slice(0,400),constraints:intent?.revision?priorTask?.constraints||[]:[]}:previousWork;
+                receipts.push({action:'assign_upload',phase:'applied',name,sourceResultId:source.id,message:'已把成图 '+name+' 放入图生视频参考'});
+                onStatus('已将成图放入图生视频参考。');
               }
             }
             root.console?.debug?.('[Foart tools] execute',op.action,op.name||op.operation?.action||op.operation||current.controls.find(control=>control.id===op.controlId)?.label||op.resourceId||'',op.value??'');
@@ -2593,7 +2609,7 @@
             if(imageRunPlans.has(op)){drawingPending.length=0;receipt=await runImageRuns(imageRunPlans.get(op),signal,message);}
             else if(['image_optimize','image_generate'].includes(op.action)){
               if(op.generationMode!=='txt2img'&&op.useResult!==true)await placeDrawingPending();
-              receipt=await plannerDrawingPrompt(op,message,{asIs:intent?.go===true});
+              receipt=await plannerDrawingPrompt(op,message,{asIs:intent?.go===true,signal});
               // "先画…然后做成视频": a finished picture is one step of the request, so the planner gets the next round.
               if(op.action==='image_generate'&&receipt?.phase==='completed'&&/然后|接着|之后|再把|再用|再做|做成|转成|导出|保存|配乐|配音|视频|动画/.test(positiveRequest))delete receipt.plannerPrompt;
             } else if(op.action==='effect_generate')receipt=await tools.execute(op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
@@ -2614,6 +2630,7 @@
                 continue planning;
               }
             }
+            if(receipt?.phase==='completed'&&receipt.action==='image_generate')madeImages=bindWorkImage(receipt.outputs);
             receipts.push(receipt);if(!['set_control','activate_control','open'].includes(op.action))finishedOps.add(opKey(op,current));
             if(receipt?.phase==='completed'&&(op.action==='image_generate'||op.action==='media'&&op.operation?.action==='generate_video'))markPromptUsed(op.action==='media'?'video':'image');
             // A finished generation with nothing queued after it needs no paid planner round to say so.
@@ -2665,7 +2682,9 @@
           } else state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'未完成：'+state.error}].slice(-12);
         }return false;
       }finally{if(operation===serial&&!retired)onPreview('');await closeFoartOperation();
-        if(billing?.inFlight){billing.inFlight=false;billing.unknown=true;publishBilling(billing);}if(activeFoartBilling===billing)activeFoartBilling=null;if(operation===serial){root.NovaFlowAgentExportSession=null;stopStatusPolling();foartAbort=null;activeRequest='';state.pending=false;state.generating=false;state.operation=null;notify();}}
+        if(billing?.inFlight){billing.inFlight=false;billing.unknown=true;publishBilling(billing);}if(activeFoartBilling===billing)activeFoartBilling=null;if(operation===serial){
+          if(signal.aborted&&state.status==='正在停止本次工具等待…')state.status=navigation?'已停止等待页面切换':'已停止等待，请在工具中查看已提交任务的状态';
+          root.NovaFlowAgentExportSession=null;stopStatusPolling();foartAbort=null;activeRequest='';state.pending=false;state.generating=false;state.operation=null;notify();}}
     }
     // ---- A folder named in a sentence ("把 D:\素材\角色 里的图都转成水彩风").
     // The files go one by one through the turn a single attached file takes, so whatever 小桃 can do
@@ -3891,7 +3910,9 @@
       if(rt?.captureContext?.()?.generationSurface!=='drawing'||rt.state?.active===true||split?.maskEditor?.active||split?.selectionTool?.active||split?.penTool?.active||split?.objectTransfer?.active)return false;
       rt.activate?.();return rt.state?.active===true;
     }
-    async function plannerDrawingPrompt(op,message,{rolesSet=false,asIs=false}={}){
+    async function plannerDrawingPrompt(op,message,{rolesSet=false,asIs=false,signal}={}){
+      const checkStopped=()=>{if(signal?.aborted||retired)throw Error('已停止，未提交生成。');};
+      checkStopped();
       const rt=root.__NovaFlowArtGenerate;let info=activePromptSource();
       // A collapsed 生图 panel or another section is no reason to stop: the planner chose drawing.
       if(!info){await root.NovaFlowFoartTools?.execute?.({action:'open',surface:'drawing'},{});info=activePromptSource();}
@@ -3905,7 +3926,7 @@
         // "设计一个界面" asks for the picture, not only its prompt: run the same generation the 生成 button runs.
         state.status='UI 提示词已写入，正在生成…';notify();
         const earlier=new Set(Array.from(rt.state.results||[],item=>item?.id));
-        await rt.run();
+        checkStopped();await rt.run();
         if(rt.state.error)throw Error('UI 提示词已写入，但生成没有完成：'+rt.state.error);
         const fresh=Array.from(rt.state.results||[]).filter(item=>item&&!earlier.has(item.id)).reverse();
         return {action:op.action,phase:'completed',plannerPrompt:true,surface:'ui',provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||(rt.state.provider==='gpt'?'GPT Image 2.5':'Qwen'),outputs:fresh.map((item,index)=>({id:item.id,name:item.name||item.fileName||'UI成图'+(index+1)})),message:'已写入 UI 提示词并完成生成。'};
@@ -3943,13 +3964,14 @@
       const ready=asIs&&op.action==='image_generate'&&!!info.pagePrompt.trim();
       const removal=!ready&&op.action==='image_generate'&&rt?.state?.mode==='img2img'?removalInstruction(message):'';
       const typed=removal?typeDrawingPrompt(removal):false;
+      checkStopped();
       const ok=ready||typed||await prepareOnlineCurrentDrawingPrompt(message,{recordMessage:false,source:{status:'ready',source:'conversation',prompt,plannerBrief:!!String(op.prompt||'').trim(),requirements:message,...workspace}});
       state.pending=true;
       if(!ok)throw Error(state.error||'提示词优化未完成');
       if(op.action!=='image_generate')return {action:op.action,phase:'applied',plannerPrompt:true,prompt:String(rt?.state?.prompt||''),message:'提示词已优化并写入绘图输入框。'};
       state.status='提示词已写入，正在生成…';notify();
       const earlier=new Set(Array.from(rt.state.results||[],item=>item?.id));
-      await rt.run();
+      checkStopped();await rt.run();
       if(rt.state.error)throw Error('提示词已写入，但生成没有完成：'+rt.state.error);
       // Every picture of this run is reported, with the drawing model that made it, not only the selected one.
       const fresh=Array.from(rt.state.results||[]).filter(item=>item&&!earlier.has(item.id)),made=rt.selectedResult?.();
@@ -3977,7 +3999,7 @@
         place([{...subject,drawingRole:'subject'},...run.slots.map(slot=>({...pictures[slot],drawingRole:roles[slot]||'reference'}))]);
         const request=runRequest(run.prompt||prompt,subjectSlot,run.slots);
         state.status='正在生成第 '+(index+1)+'/'+runs.length+' 次…';notify();
-        try{last=await plannerDrawingPrompt({action:'image_generate',generationMode:'img2img',useResult:false,prompt:request},ownWords||request,{rolesSet:true});outputs.push(...(last.outputs||[]));}
+        try{last=await plannerDrawingPrompt({action:'image_generate',generationMode:'img2img',useResult:false,prompt:request},ownWords||request,{rolesSet:true,signal});outputs.push(...(last.outputs||[]));}
         catch(error){if(signal?.aborted||runs.length===1)throw error;failed.push('第 '+(index+1)+' 次：'+dropNoChargeClaim(error?.message||error));}
       }
       if(!outputs.length)throw Error(failed.length>1?failed.join('；'):String(failed[0]||'未生成'));
@@ -4097,7 +4119,7 @@
       if(folderJob?.stage==='run')folderJob.stop=true;
       if(setTurnApi?.stage()==='run'){setTurnApi.stop();state.status='正在停止，做完手上这一项就停…';notify();return;}
       if(projectAbort){projectAbort.abort();root.NovaFlowAifxMvp?.cancel?.();state.status='正在停止…';notify();return;}
-      if(foartAbort){if(activeFoartBilling?.inFlight)publishBilling(activeFoartBilling);foartAbort.abort();state.status='正在停止本次工具等待…';const requestId=activeRequest;if(requestId)await api()?.artAgentStop?.({requestId,provider:state.provider});notify();return;}
+      if(foartAbort){promptAbort?.abort();if(activeFoartBilling?.inFlight)publishBilling(activeFoartBilling);foartAbort.abort();state.status='正在停止本次工具等待…';const requestId=activeRequest;if(requestId)await api()?.artAgentStop?.({requestId,provider:state.provider});notify();return;}
       if(promptAbort) {state.status='正在停止本次提示词优化…';promptAbort.abort();notify();return;}
       if(mediaAbort) {state.status='正在停止本次视频/音频任务…';mediaAbort.abort();notify();return;}
       if (state.generating) {state.status = '正在停止生成…'; notify(); await bridge.cancelGeneration(); return;}

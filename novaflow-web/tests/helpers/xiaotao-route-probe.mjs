@@ -15,7 +15,7 @@ const ROUTES={foartOperationStart:'planner',artAgentChat:'chat',promptAssistantV
 // page: 'drawing' | 'video' | 'audio' | 'other'; prompt: what the page's prompt box holds;
 // task: what 小桃 finished earlier in this conversation; plan: what the planner answers.
 // frame: the first picture in the video page's slot ({width,height}); controls: native fields the planner may set.
-export async function probe({page='drawing',prompt='',task=null,genType='text_video',plans=[],pending=null,frame=null,controls=[],draftFailures=0,reading=null,readingOff=false,chatHandler=null,model=MODEL,onPreview=()=>{},uploadHost=null,planReply='开始'}={}) {
+export async function probe({page='drawing',prompt='',task=null,genType='text_video',plans=[],artEnabled=false,pending=null,frame=null,controls=[],draftFailures=0,reading=null,readingOff=false,chatHandler=null,model=MODEL,onPreview=()=>{},uploadHost=null,planReply='开始'}={}) {
   const root={console:{...console,warn(){},debug(){}},crypto:webcrypto,AbortController,setTimeout,clearTimeout,btoa:value=>Buffer.from(value,'binary').toString('base64')};
   root.window=root;if(reading&&!readingOff)root.localStorage={getItem:key=>key==='foart.xiaotao.brain-reads'?'1':null};createContext(root);
   // reading: what the brain answers when it reads the turn (an object, or a function of the question); without it the rules decide.
@@ -42,6 +42,7 @@ export async function probe({page='drawing',prompt='',task=null,genType='text_vi
   const config=normalizeCreditConfig({});
   Object.assign(config.xiaotao_online,{billing_scope:'operation',minimum_positive_credits:1,operation_text_chat_v3:true,operation_vision_chat_v3:true,operation_foart_open_v3:true,
     operation_foart_general_v3:true,operation_video_rewrite_v3:true,operation_audio_rewrite_v3:true,operation_art_v3:true,operation_ui_draft_v3:true});
+  if(artEnabled)Object.assign(config.xiaotao_online,{credit_amount_policy:'decimal-v1',credit_precision:6,credit_rounding:'ceil',minimum_positive_credits:0});
   const policy={version:'sha256:'+'a'.repeat(64),expiresAt:Date.now()+60000,defaultModel:model,config,models:[{id:model,available:true}]};
   const touched=[],starts=[],questions=[],resumes=[];
   const base={captureFoartBillingOwner:()=>({owner:'test-user',current:()=>true}),captureFoartSessionGuard:()=>()=>true,onlineBusinessAvailableSync:()=>true,
@@ -54,7 +55,7 @@ export async function probe({page='drawing',prompt='',task=null,genType='text_vi
       if(next?.plannerFailure)return {ok:false,errorCode:"provider-failed",error:"测试规划服务中断"};
       return {ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:next?'act':'done',reply:next?'继续':'好的。',operations:next?[next]:[]},...(next?{foartOperationSession:{opaque:1}}:{})}};},
     promptAssistantVideoDraft:async()=>{if(draftFailures-->0)throw Error('upload failed');return {ok:true,quota:{settled_credits:1},draft:{status:'preview-only',applyAvailable:false,textOnly:true,displayPrompt:'【写好的视频稿】',modelPrompt:'draft',h3Mode:genType,durationSeconds:5}};},promptAssistantRewriteAudioPrompt:async()=>({ok:false,error:'stub'}),
-    onlineTextArtAvailableSync:()=>false,onlineVisionArtAvailableSync:()=>false};
+    onlineTextArtAvailableSync:()=>artEnabled,onlineVisionArtAvailableSync:()=>false};
   const api=()=>new Proxy(base,{get(target,key){if(ROUTES[key])touched.push(key);return target[key];}});
   const bridge={clearPrepared(){},hasResult:()=>!!task,async captureChat(){return {artContext:{surface:page},images:[]};}};
   const c=root.NovaFlowXiaotaoArtAgent.createController({bridge,api,onPreview,uploadHost});

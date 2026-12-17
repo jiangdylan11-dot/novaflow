@@ -2048,7 +2048,7 @@
     if(quota){
       notifyAccountBalance(undefined,'companion-operation');
       if(result?.ok!==true||(result.receipt||result).outcome!=='success'||(result.receipt||result).uncollected>0)
-        return {ok:false,providerSubmitted:true,billingConfirmed:true,data:{quota},errorCode:result?.errorCode||'operation-incomplete',planIssue:String(result?.planIssue||'').slice(0,200),error:(result.receipt||result).uncollected>0?incompleteSettlementMessage(result.receipt||result):result?.errorCode==='provider-failed'?ONLINE_MODEL_NO_ANSWER:'操作未完成。'};
+        return {ok:false,providerSubmitted:true,billingConfirmed:true,data:{quota},errorCode:result?.errorCode||'operation-incomplete',planIssue:String(result?.planIssue||'').slice(0,200),error:(result.receipt||result).uncollected>0?incompleteSettlementMessage(result.receipt||result):result?.errorCode==='provider-failed'&&quota.settled_credits===0?ONLINE_MODEL_NO_ANSWER:'操作未完成。'};
       return {ok:true,data:{toolPlan:result.toolPlan,quota}};
     }
     const plan=result?.toolPlan,action=foartOperationAction(plan);

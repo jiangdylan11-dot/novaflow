@@ -196,3 +196,26 @@ test('no user-facing 待核对 / 核对账单 text remains',()=>{
     assert.doesNotMatch(source,/(?<!等)待核|核对(?!(?:优化|本次优化|已应用的)?草稿)/,file);
   }
 });
+
+test('automatic replanning needs a confirmed zero settlement or a verified refusal before dispatch',async()=>{
+  const paid={billingConfirmed:true,providerSubmitted:true,data:{quota:{status:'settled',settled_credits:0.3}}};
+  for(const [code,flags,expected] of [
+    ['provider-failed',paid,1],
+    ['operation-planner-incomplete',paid,1],
+    ['provider-failed',{billingUnknown:true,providerSubmitted:true},1],
+    ['provider-failed',{},1],
+    ['provider-failed',{providerSubmitted:false},2],
+    ['provider-failed',{...paid,data:{quota:{status:'settled',settled_credits:0,uncollected_credits:1}}},1],
+    ['provider-failed',{...paid,data:{quota:{status:'settled',settled_credits:0}}},2],
+  ]){
+    const models=[];
+    await turn({start:async payload=>{models.push(payload.modelId);return {ok:false,errorCode:code,error:'规划中断',...flags};}});
+    assert.deepEqual(models,Array(expected).fill('xai/grok-4.7'),JSON.stringify(flags));
+  }
+});
+test('a settled paid interruption never claims the request was free',async()=>{
+  const f=foartRuntime(()=>({ok:false,errorCode:'provider-failed',receipt:{status:'settled',outcome:'cancel',charged:0.25,uncollected:0}}),()=>{throw Error('must not be read');});
+  const r=await f.scope.start(startPayload());
+  assert.equal(r.data.quota.settled_credits,0.25);
+  assert.doesNotMatch(r.error,/未扣费|免费/);
+});

@@ -249,6 +249,85 @@ test('fast navigation still checks native work and respects stop before the next
   assert.match(p.c.state.status,/正在打开音频/);
   await p.c.stop();
   paint();
-  assert.deepEqual((await next).ops,[]);
+  const result=await next;
+  assert.deepEqual(result.ops,[]);
+  assert.match(result.status,/^已停止/);
   assert.equal(p.c.state.pending,false);
+});
+
+const coinGoal='先画一个金币图标，然后用这张图生成旋转视频';
+async function imagePipeline({pause=true,review,outputs=1,resourceId='fresh'}={}){
+  const placed=[];
+  const plans=[{action:'image_generate',generationMode:'txt2img',useResult:false,prompt:'金币图标'},
+    ...(pause?[{plannerFailure:true}]:[]),
+    {action:'media',operation:{action:'generate_video',target:'video',prompt:'旋转',...(resourceId?{resourceId}:{})}}];
+  const p=await probe({page:'drawing',artEnabled:true,plans,uploadHost:{async place(item){
+    placed.push(item.name);p.video.genType='image_video';p.video.referenceSlots=[{occupied:true,name:item.name}];
+  }}});
+  const root=p.root,tools=root.NovaFlowFoartTools,rt=root.__NovaFlowArtGenerate,run=tools.execute;
+  root.fetch=fetch;root.File=File;
+  rt.state.results=[];
+  rt.run=async()=>{
+    rt.state.results.push({id:'fresh',name:'coin.png',imageUrl:'data:image/png;base64,iVBORw0KGgo='});
+    if(outputs===2)rt.state.results.push({id:'other',name:'other.png',imageUrl:'data:image/png;base64,YQ=='});
+  };
+  tools.execute=async(op,opts)=>{
+    if(op.action!=='image_optimize')return run(op,opts);
+    if(review)await review(opts);
+    return {phase:'review',reviewId:'sample',prompt:'金币图标',modelPrompt:'coin',optimization:{reviewRequired:true,quota:{status:'settled',settled_credits:0}}};
+  };
+  tools.confirmImageReview=reviewId=>{rt.state.prompt='coin';return {phase:'applied',reviewId};};
+  return {p,placed,rt};
+}
+test('resume an image-to-video job with the original verified result, without rerunning the drawing',async()=>{
+  const {p,placed,rt}=await imagePipeline();
+  const first=await p.say(coinGoal);
+  assert.match(first.status,/等待继续/);
+  assert.match(first.reply,/coin.png/);
+  const video=await p.say('继续');
+  assert.equal(video.ok,true,video.error);
+  assert.equal(rt.state.results.length,1);
+  assert.deepEqual(placed,['coin.png']);
+  assert.equal(p.starts.at(-1).foartContext.previousWork.id,'fresh');
+  assert.doesNotMatch(JSON.stringify(p.starts.at(-1)),/data:image|base64/);
+  assert.equal(p.c.state.activeTask.sourceWork.id,'fresh');
+  assert.equal(p.c.state.activeTask.baseRequest,coinGoal);
+  assert.equal(video.ops.filter(op=>op==='generate_video').length,1);
+});
+test('deleted and same-id replaced drawings cannot be used on resume',async()=>{
+  for(const deleted of [true,false]){
+    const {p,placed,rt}=await imagePipeline();
+    await p.say(coinGoal);
+    if(deleted)rt.state.results=[];
+    else rt.state.results[0].imageUrl='data:image/png;base64,Yg==';
+    const video=await p.say('继续');
+    assert.equal(video.ok,false);
+    assert.equal(p.starts.at(-1).foartContext.previousWork,undefined);
+    assert.ok(!video.ops.includes('generate_video'));
+    assert.deepEqual(placed,[]);
+  }
+});
+test('same-turn handoff never guesses between multiple drawings or replaces an occupied slot',async()=>{
+  for(const outputs of [1,2]){
+    const {p,placed}=await imagePipeline({pause:false,outputs,resourceId:null});
+    if(outputs===1)p.video.referenceSlots=[{occupied:true,name:'original.png'}];
+    const result=await p.say(coinGoal);
+    assert.equal(result.ok,false);
+    assert.match(result.error,/已有参考|指定一张图/);
+    assert.deepEqual(placed,[]);
+    assert.ok(!result.ops.includes('generate_video'));
+  }
+});
+test('stopping inside drawing optimization prevents a late prompt from starting a render',async()=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers();
+  const {p,rt}=await imagePipeline({review:opts=>{started.resolve(opts.signal);return late.promise;}});
+  const task=p.say(coinGoal);
+  const signal=await started.promise;
+  await p.c.stop();
+  assert.equal(signal.aborted,true);
+  late.resolve();
+  const result=await task;
+  assert.equal(result.ok,false);
+  assert.equal(rt.state.results.length,0);
+  assert.equal(rt.state.prompt,'');
 });
