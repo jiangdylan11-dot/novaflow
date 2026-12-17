@@ -359,6 +359,7 @@
       const frame=Math.round((edit.sample-1)*(cap.frames-1)/11)-(cap.offset??0);
       const tail=tool==='tail';
       const zone=edit.zone==null?null:effectZones.indexOf(edit.zone)+1;
+      if(cap.protectedThrough!=null&&(!tail||frame<cap.protectedThrough))return null;
       if(!integer(frame,0,cap.frames-(tail?2:1))||zone!=null&&(tail||cap.composite||!integer(zone,1,9)))return null;
       const accent=tool==='accent'&&integer(percent,10,40)&&integer(edit.radius,2,5)&&frame>=2*edit.radius&&frame+edit.radius<cap.frames;
       if(accent||tail&&integer(percent,10,85)||tool==='pulse'&&Number.isSafeInteger(percent)&&integer(Math.abs(percent),5,45)&&integer(edit.radius,1,6)){
@@ -398,7 +399,8 @@
     }
     if(edit.kind==='effect'&&edit.mode){
       if(/位移|平移|提前|延后|变速|加速|减速|缩短|延长|饱和|色相|改色|扩[大散]|缩小|加宽|只(?:改|调|动|提亮|压暗)|单独|中心区域|边缘区域|不提亮|不压暗/.test(plan)||
-        frames.length||percent.some(n=>Math.abs(n)!==Math.abs(edit.percent)))return false;
+        /\d+\s*帧/.test(plan.replace(/(?:保持|保留|维持)[^，。；\d]{0,20}\d+\s*帧(?:的)?(?:时长|长度|总长)/g,''))||
+        percent.some(n=>Math.abs(n)!==Math.abs(edit.percent)))return false;
       const positions=effectZones.filter(name=>plan.includes(name));
       if(edit.zone?positions.length!==1||positions[0]!==effectZones[edit.zone-1]||/整层|全层|全屏/.test(plan):
          positions.length||/中段|弧顶|弧尖|刀尖|内圈|外圈|局部|上方|下方|左侧|右侧|中心|中间|顶端|两端|仅对|仅将|只对|仅提亮|仅压暗/.test(plan))return false;
@@ -682,9 +684,45 @@
       '若是舞蹈，用能辨认舞种的动作和节奏变化举证，不能用移动量、换姿势次数或文案证明踩拍。待机看小幅变化里是否有性格、是否误做成走步。对照两稿先看点名的改动是否可见，再核对原本好的动作有没有退步。改法写成具体部位怎样接续上一动作，保留未点名的好段落。'
     ];
   }
-  function buildRatingQuestion({message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights,previousHighlights,capability}){
+  // A delegated correction asks for one implementable action. Do not spend
+  // a complete review generating scores or alternatives the user didn't ask for.
+  const directEffect=r=>r.editor&&r.diagnostic&&r.videoSamples===12&&!r.versions&&r.names?.length===1&&
+    r.capability?.kind==='effect'&&r.capability.dynamics&&!r.capability.composite&&delegatesCopy(r.message);
+  function effectBrief({message,last,capability:cap,highlights},holds){
+    const locked=cap.protectedThrough!=null;
+    const eligible=locked?Array.from({length:11},(_,i)=>i+1).filter(n=>Math.round((n-1)*(cap.frames-1)/11)>=cap.protectedThrough):[];
+    return [
+      '桃子在评估当前单层特效副本。按本次反馈只选一个有用、可落实的改法。不要打分或输出多套方案。只输出 JSON。',
+      '反馈 '+clip(message,500),
+      last.style?'本项目 '+clip(last.style,260):'',
+      holds.text?'保留 '+holds.text:'',
+      '时长 '+cap.frames+' 帧。#1 至 #12 为等距取样，sample 填 1 至 12 的取样号。亮部像素均值/亮部最多方位（满值255）'+(last.lightMap||[]).join('、')+'。亮部面积百分比 '+(highlights||[]).join('、')+'。面积不是亮度，不能推断击中时刻。',
+      locked?'已认可的部分截至结果层第 '+(cap.protectedThrough+1)+' 帧。保持这一段不动，只能用 tail，sample 必须从 ['+eligible.join(',')+'] 选一个。没有合适的起点就不改。':
+        '可选工具。accent 先压暗再提亮，适合本来就亮而缺乏重音的爆发，radius 2至5，峰前需留两倍 radius，峰后留一个 radius，percent 10至40。pulse 只调局部亮度峰值，radius 1至6，percent ±5至45，正数增强负数减弱。两者可选中文方位 zone，整层则省略，非整层填左上、中上、右上、左中、中央、右中、左下、中下或右下。',
+      'tail 从指定取样后整层逐渐压暗至尾帧，percent 10至85，不填 zone 和 radius。tail 的 next 写“整层收尾逐渐压暗”，只限整层，不许提到方位。用户只想局部调整时不能用 tail。所有操作都保持时长、轮廓与位置。不要选择相反效果。',
+      '返回 {"works":[{"canEdit":true,"diagnosis":"点名取样号及现象","next":"改法","check":"肉眼验收标准","edit":{"tool":"工具名","sample":整数,"percent":整数}}]}。如需 radius 和 zone 写在 edit 内。next 只写方向，不写数字，含 zone 时原样写出方位。accent 必须写先压暗再提亮，tail 写收尾逐渐压暗。诊断、改法和验收各不超过32字。没有合适操作时 canEdit 为 false，edit 为 null。'
+    ].filter(Boolean).join('\n');
+  }
+
+  function effectObservation(report){
+    if(!directEffect(report))return '';
+    const map=report.last?.lightMap;
+    if(map?.length!==12)return '';
+    const held=report.capability.protectedThrough!=null;
+    const first=map.findIndex((value,i)=>(!held||i>=6)&&/^\d+\//.test(value));
+    if(first<0||first>9)return '';
+    const values=map.slice(first,first+3).map(value=>value.split('/'));
+    if(!values.every(([v])=>/^\d+$/.test(v)&&Number(v)<=255))return '';
+    const position=values.every(([,z])=>z===values[0][1])&&effectZones.includes(values[0][1])?'，亮部集中在'+values[0][1]:'';
+    const action=held?'只评估收尾，保留已认可的爆发。':'先核对明暗节奏，保留原候选。';
+    return '取样 #'+(first+1)+' 至 #'+(first+3)+' 的亮部均值为 '+values.map(([n])=>n).join('、')+position+'。'+action;
+  }
+
+  function buildRatingQuestion(report){
+    const {message,last,names,comparison,referenceName,proofSize,proofGrid,proofAssumed,videoSamples,highlights,previousHighlights,capability}=report;
     const dual=compareMethods(message)&&names.length===1;
     const holds=reviewHolds(message,last.constraints);
+    if(directEffect(report))return effectBrief(report,holds);
     const tool=reviewTools(capability);
     const video=last.surface==='video';
     return [
@@ -825,10 +863,13 @@
         try{works=JSON.parse(repaired+']}').works;}catch{return '';}
       }
     }
+    const direct=directEffect(report);
     const axes=ratingAxes[surface];
+    if(direct&&Array.isArray(works)&&works.length===1&&works[0]&&typeof works[0]==='object'&&works[0].ratings==null)
+      works[0].ratings=[];
     const valid=row=>Array.isArray(row)&&row.length===2&&(row[0]===null||Number.isInteger(row[0])&&row[0]>=1&&row[0]<=5)&&
       typeof row[1]==='string'&&row[1].trim();
-    if(!axes||!Array.isArray(works)||works.length!==names.length||!works.every(w=>Array.isArray(w?.ratings)&&w.ratings.length===axes.length&&w.ratings.every(valid)&&typeof w.next==='string'&&w.next.trim()))return '';
+    if(!axes||!Array.isArray(works)||works.length!==names.length||!works.every(w=>Array.isArray(w?.ratings)&&(w.ratings.length===axes.length||direct&&!w.ratings.length)&&w.ratings.every(valid)&&typeof w.next==='string'&&w.next.trim()))return '';
     const measured=versions&&surface==='video'&&layerEvidence(report.last?.layerStats);
     if(measured&&works.some(measured.disagrees))
       return {items:[],reply:measured.text+'\n评审对亮度高低的判断与实测相反，本次撤下评分和改法。请结合回放判断是否有冲击力。'};
@@ -851,7 +892,9 @@
         w.next='这条改法会触碰保留项，已暂缓。'+holds.text+'。';
         w.canEdit=false;
       }
-      const canEdit=w.canEdit===true&&w.next.length<=130&&w.ratings.some(row=>row[0]!==null)&&
+      const observed=direct&&!w.ratings.length&&/#(?:1[0-2]|[1-9])(?!\d)/.test(issue)&&!!check&&
+        !/#(?:0|1[3-9]|[2-9]\d|\d{3})/.test(issue);
+      const canEdit=w.canEdit===true&&w.next.length<=130&&(observed||w.ratings.some(row=>row[0]!==null))&&
         !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(w.next);
       const candidate=canEdit&&i===0&&!repeated&&check&&issue?nativeSuggestion(w.edit,report.capability,w.next):null;
       const edit=supportsSuggestion(w.next,candidate)?candidate:null;
@@ -859,7 +902,7 @@
         criterion:!retry&&!blocked&&report.last?.style&&check?note(w.criterion,80):'',edit,canEdit,holds:holds.text,invalidEdit:!!w.edit&&!edit&&!!report.capability,retry,
         ...(!retry&&!w.edit&&canEdit&&backup&&i===0?{backup,backupCheck}:{})};
     });
-    const common=axes.map((_,i)=>i).filter(i=>works.every(w=>w.ratings[i][0]!==null));
+    const common=axes.map((_,i)=>i).filter(i=>works.every(w=>w.ratings[i]?.[0]!=null));
     const scores=works.map(w=>common.length<3?null:Math.round(common.reduce((sum,i)=>sum+w.ratings[i][0],0)*20/common.length));
     const lines=measured?[measured.text]:[];
     if(versions&&works.length===2){
@@ -1004,5 +1047,5 @@
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, delegatesCopy, compareMethods, imageProfile, shadeRim, shadeCenter, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, delegatesCopy, compareMethods, imageProfile, shadeRim, shadeCenter, effectObservation, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });

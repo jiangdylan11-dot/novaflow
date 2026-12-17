@@ -3111,3 +3111,37 @@ test('effect dynamics compares the same pair only after feedback and never borro
   assert.equal(calls.length,2);
   assert.equal(p.starts.length,0);
 });
+
+test('delegated effect revisions carry a protected interval between copies and discard it on source change',async()=>{
+  const calls=[],edits=[],keys=Array.from({length:5},()=>({}));
+  let current=0;
+  const p=await probe({page:'other',chatHandler:async payload=>{
+    calls.push(payload.message);
+    const accent=calls.length===1||calls.length===5;
+    const edit=accent?{tool:'accent',sample:4,radius:3,zone:'中下',percent:30}:
+      {tool:'tail',sample:calls.length===4?2:8,percent:40};
+    const next=accent?'中下区域先压暗再提亮。':'整层收尾逐渐压暗。';
+    return {ok:true,data:{reply:JSON.stringify({works:[{diagnosis:'#1和#2同样亮。',check:'月牙轮廓清晰。',canEdit:true,next,edit}]})}};
+  }});
+  p.root.NovaFlowAifxMvp={isOpen:()=>true,async agentShapeEffect(edit,valid){
+    assert.ok(valid());edits.push(edit.mode);return {index:++current+1,changed:8};
+  }};
+  p.root.NovaFlowMediaAgent.editorRatingSource=()=>{
+    const before=current;
+    return {name:'月牙',key:keys[current],timing:{kind:'effect',frames:39,dynamics:true,fps:24},
+      current:()=>before===current,unchanged:()=>before===current};
+  };
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({dataUrl:'data:image/jpeg;base64,AAAA',count:12,lightMap:Array(12).fill('219/中下')});
+  await p.say('这版特效没劲，你自己想办法优化。');
+  await p.say('这版特效刚才的爆发我认可，保留起手和爆发，后面有点拖泥带水，你自己想办法优化。');
+  const finish='这版特效尾巴还是有点拖，你自己想办法优化。';
+  await p.say(finish);
+  const blocked=await p.say(finish);
+  assert.deepEqual(edits,['accent','tail','tail']);
+  assert.match(blocked.reply,/未能核对/);
+  for(const s of calls.slice(1))assert.match(s,/已认可的部分截至结果层第 14 帧/);
+  current=4;
+  await p.say('这版特效太普通，你自己想办法优化。');
+  assert.doesNotMatch(calls.at(-1),/已认可的部分截至/);
+  assert.equal(p.starts.length,0);
+});

@@ -1523,7 +1523,15 @@
       if(last)last.attempts=(target.image?.attempts||videoRevisions.get(task)?.attempts||[]).slice(-3);
       if(versions)last.approved=task.surface==='video'?task.effectChange||videoRevisions.get(task)?.approved:reviewed?.approved||evidence?.approved;
       const diagnostic=rating&&reader.wantsDiagnosis?.(message)&&!reader.wantsRating(message);
-      const capability=task.editorSource?.timing||(canShade&&task===owner&&!referenceName&&!versions?{kind:'rim'}:null);
+      let capability=task.editorSource?.timing||(canShade&&task===owner&&!referenceName&&!versions?{kind:'rim'}:null);
+      const priorEffect=capability?.dynamics&&lastEffectRevision?.after===task.editorSource?.key&&
+        lastEffectRevision?.owner===owner&&lastEffectRevision.project===project&&lastEffectRevision.guard()?lastEffectRevision:null;
+      if(priorEffect&&!compareVersions){
+        const keep=/(?:保留|保持|别动|不改).{0,12}(?:起手|蓄力|前面|爆发|前半|峰值)|(?:爆发|起手|前面|峰值).{0,8}(?:认可|可以了|挺好|满意|不动|不改)/.test(message);
+        const until=keep?priorEffect.accentEnd:priorEffect.protectedThrough;
+        if(Number.isSafeInteger(until)&&!/重新调整爆发|解除锁定|取消保留/.test(message))
+          capability={...capability,protectedThrough:until};
+      }
       const report=rating?{message,surface:task.surface,editor:!!task.editorSource,dual:reader.compareMethods?.(message),diagnostic,capability,versions,last,comparison,axisChanges,highlights,previousHighlights,proofSize,proofAssumed,videoSamples,names:referenceName?
         [target.output.deliveryLabel||target.output.name||'第一张',referenceName]:images.length===2&&!proofSize?['当前版','改前版']:
         [target.output.deliveryLabel||target.output.name||(task.surface==='image'?'当前成图':'当前成片')]}:null;
@@ -1533,14 +1541,18 @@
       const requestId=activeRequest=root.crypto.randomUUID();
       const started=Date.now();
       const subject=referenceName?'两张同组作品':proofSize?'小尺寸预览':images.length===2?'两版成图':images.length?task.surface==='video'?'成片取样':'成图':'修改意见';
+      const observation=report&&reader.effectObservation?.(report);
+      if(observation&&stillReviewing()){state.status=observation;notify();}
       let slow,receiving=false;
       const onResponseStarted=()=>{
         if(receiving||activeRequest!==requestId||!stillReviewing())return;
         receiving=true;
+        if(observation)return;
         state.status=rating?'正在整理评审结果…':'模型已开始回复，正在整理修改意见…';notify();
       };
       const reportWait=()=>{
         if(activeRequest!==requestId||!stillReviewing())return;
+        if(observation){state.status=observation+' · 已等 '+Math.floor((Date.now()-started)/1000)+' 秒';notify();slow=root.setTimeout(reportWait,5000);return;}
         state.status=(receiving?(rating?'正在整理评分':'正在整理修改意见'):'正在等模型分析'+subject)+' · 已等 '+Math.floor((Date.now()-started)/1000)+' 秒';notify();
         slow=root.setTimeout(reportWait,5000);
       };
@@ -1565,6 +1577,7 @@
         if(!parsed.items.length)return {reply:parsed.reply};
         if(task.editorSource&&(parsed.items.length===1||versions&&parsed.items[0]?.edit)){
           lastRating={task:owner,editor:task.editorSource,items:[parsed.items[0]],project,style,model:modelId,guard,
+            protectedThrough:capability?.protectedThrough,accentEnd:priorEffect?.accentEnd,
             readOnly:parsed.items[0].edit?'':lastRating?.readOnly};
         }
         if(task===owner&&task.surface==='image'&&target.image){
@@ -1643,7 +1656,7 @@
         const done=nativeTimingEdit(message,edit,lead,rating);
         return done===null?replyToFeedback(message,{changed:true}):done;
       }
-      state.pending=true;state.status='正在制作特效副本并编码视频…';notify();
+      state.pending=true;state.status='正在'+edit.label+'。正在编码视频…';notify();
       try{
         const tool=root.NovaFlowAifxMvp;
         if(!tool?.isOpen?.()||!tool.agentShapeEffect)return replyToFeedback(message,{changed:true});
@@ -1653,7 +1666,8 @@
         const after=root.NovaFlowMediaAgent?.editorRatingSource?.('effects');
         lastEffectRevision=rating.editor.key&&after?.key&&rating.editor.key!==after.key?{
           before:rating.editor.key,after:after.key,project:rating.project,guard:rating.guard,owner:rating.task,sample:edit.sample,
-          approved:edit.label,check:local.check,zone:edit.zone
+          approved:edit.label,check:local.check,zone:edit.zone,protectedThrough:rating.protectedThrough,
+          accentEnd:edit.mode==='accent'||edit.mode==='pulse'?edit.frame+edit.radius:rating.accentEnd
         }:null;
         const note=rememberLocalCheck(rating);
         const done=replyToFeedback(message,{reply:lead+'已选中特效候选 '+made.index+'。'+edit.label+'。'+

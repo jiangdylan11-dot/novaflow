@@ -520,3 +520,33 @@ test('effect dynamics rejects scores that contradict measured peak comparisons',
   assert.equal(read('#4亮度高于#3，跃升较明显。').items.length,2);
   assert.match(reader.buildRatingQuestion(report),/直接引用.*中下区域平均亮度/);
 });
+
+test('a single delegated effect receives measured observations and a checked action without invented ratings',()=>{
+  const base={editor:true,surface:'video',diagnostic:true,videoSamples:12,names:['斩击'],last:{surface:'video',lightMap:Array(12).fill('219/中下')},
+    message:'这版特效没劲，你自己想办法优化，保留月牙轮廓。',capability:{kind:'effect',frames:39,dynamics:true,fps:24}};
+  const work={canEdit:true,diagnosis:'#1至#4亮度接近，爆发缺少重音。',check:'峰值集中，月牙轮廓完整。',
+    next:'中下区域先压暗再提亮，保留原有月牙火焰轮廓与39帧时长',
+    edit:{tool:'accent',sample:4,radius:3,zone:'中下',percent:30}};
+  const read=(report,changes={})=>reader.readRating(JSON.stringify({works:[{...work,...changes}]}),report);
+  assert.match(reader.effectObservation(base),/219、219、219.*中下/);
+  assert.doesNotMatch(reader.buildRatingQuestion(base),/ratings|backupCheck/);
+  const item=read(base).items[0];
+  assert.equal(item.edit.frame,10);
+  assert.equal(item.score,null);
+  assert.equal(read(base,{next:'中下区域先压暗再提亮，改成39帧时长'}).items[0].edit,null);
+  for(const diagnosis of ['没劲','#16拖尾太长','#4和#30节奏有问题'])
+    assert.equal(read(base,{diagnosis}).items[0].edit,null);
+  for(const change of [{versions:true},{diagnostic:false},{editor:false},{message:'这版特效打个分'},{message:'这版特效你看着改，先别动手。'}]){
+    const other={...base,...change};
+    assert.equal(reader.effectObservation(other),'');
+    assert.equal(read(other),'');
+  }
+  const locked={...base,capability:{...base.capability,protectedThrough:13}};
+  assert.match(reader.effectObservation(locked),/取样 #7 至 #9.*只评估收尾/);
+  assert.equal(read(locked).items[0].edit,null);
+  const tail={tool:'tail',sample:5,percent:60};
+  const next='整层收尾逐渐压暗。';
+  assert.equal(read(locked,{next,edit:tail}).items[0].edit.frame,14);
+  assert.equal(read(locked,{next,edit:{...tail,sample:4}}).items[0].edit,null);
+  assert.equal(read(locked,{next:'中下区域收尾逐渐压暗',edit:tail}).items[0].edit,null);
+});
