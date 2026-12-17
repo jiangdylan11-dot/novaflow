@@ -156,9 +156,17 @@
   function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
-    const plan = '一段给用户确认的修改意见：中文口语，40 到 100 字，像同事当面说的一样。只说这次要变的地方：哪个角色、物体或环境，怎么动、动几下、幅度多大；没变的用一句“镜头和构图照旧”带过。用户要去掉什么，就连同产生它的动作一起改掉，换成不会产生它的动作（例如不要气泡，就不再吹气，改成含着吸管轻轻吸），不要保留会把它带回来的动作。不要复述原来的提示词，不要写颜色代码、十六进制、英文、数字参数或时间点，不要提问，不要客套。';
+    const medium = last?.surface || page?.surface;
+    const plan = [
+      '一段给用户确认的修改意见，用自然简洁的中文。要求明确就说具体改动。感受模糊时，结合用途和作品细节，指出最影响观感的一处及原因，再说怎么改、保留什么。不要堆砌术语或套用固定结尾。',
+      medium === 'image'
+        ? '看静态画面的主体、层次、形状、材质和光色，选择与反馈相关的细节。图标要考虑缩小后是否易读。不要凭空设计动作、镜头或添加无关元素。'
+        : '根据反馈选择动作、节奏、表情或镜头等真正相关的因素。动作问题说清起势、主动作或跟随关系，用户要求去掉的效果也要避免再由动作引入。',
+      '用户明确不改的内容必须保留。区分已经执行的结果和还没确认的建议。只写可落实的修改，不声称已完成，不重复确认问题。'
+    ].join('');
+
     return [
-      '你是 Foart 里的助手桃子，正在帮用户做' + ({video: '视频', image: '图片'}[page && page.surface] || '作品') + '。只输出一个 JSON，不要解释。',
+      '你是 Foart 里的助手桃子，正在帮用户做' + ({video: '视频', image: '图片'}[medium] || '作品') + '。只输出一个 JSON，不要解释。',
       '',
       '【页面】' + describePage(page),
       '【上一个任务】' + describeLast(last),
@@ -172,7 +180,7 @@
       ...(previous ? ['answer：判断用户的回复。只是表示同意、没有提出任何新的修改（不论用什么说法），写 agree；在意见上加了、减了或改了什么，写 change，并在 plan 里把他的话合进上一条意见，重写一版完整的；说的是和这次修改无关的另一件事，写 other。',
         'plan：answer 是 change 时写，' + plan + '其他情况留空。']
         : wantPlan ? ['plan：针对用户这句话写' + plan] : []),
-      'next：三条用户看完' + (wantPlan ? '按这个意见改出来的' : '这个') + '成品后可能想接着提的修改，每条不超过十二个字，贴着这个画面里的角色、动作和环境，像用户自己会说的话。',
+      'next：三条用户看完' + (wantPlan ? '按这个意见改出来的' : '这个') + '成品后可能想接着提的修改，每条不超过十二个字，贴合当前作品，不得与用户明确要求保留的内容冲突，像用户自己会说的话。',
       '',
       '{' + (previous ? '"answer":"agree|change|other",' : '') + (wantPlan || previous ? '"plan":"…",' : '') + '"next":["…","…","…"]}',
     ].join('\n');

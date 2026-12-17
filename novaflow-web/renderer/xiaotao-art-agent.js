@@ -1825,10 +1825,16 @@
         :row.action==='effect_export'?row.message
         :row.action==='art_action'?row.plannerPrompt?row.message:row.fileName?'已发起文件下载：'+row.fileName:row.phase==='completed'?'已完成'+(row.label||row.name)+'，实际结果已更新':row.phase==='returned'?'美工工具已返回：'+row.message:'已打开'+(row.label||row.name)
         :row.action==='open'?row.message:row.action==='set_control'?'已设置'+row.control+'：'+row.value:row.action==='draw'?(row.surface==='animation'?row.message:'已绘制选区'):row.message||'已操作'+row.control);
+      // Ephemeral progress is never copied to history or treated as a receipt.
+      let liveStep='';
+      const showProgress=text=>{
+        if(operation===serial&&!signal.aborted&&!retired)onPreview(text);
+      };
       const onStatus=text=>{
         if (operation!==serial || signal.aborted || retired) return;
         state.status=text;
         notify();
+        if(liveStep)showProgress(liveStep+'\n'+text);
       };
       const toolBinding=(context,controlIds)=>{
         const mediaActive=!!context.media?.active,audioOnly=mediaActive&&context.media.sub==='audio';
@@ -2082,7 +2088,16 @@
         let spoken='',stuck=false,busyWaits=0,pricingRetried=false,planningLimit=10,mixHandoffBudget=false,exportScopeRetries=0,mixRemovalRetries=0,artActionRetries=0,invalidPlanRetries=0,invalidPlanIssue='',providerRetried=false;const finishedOps=new Set(),opKey=(op,ctx)=>op.action==='assign_upload'?'assign_upload|'+(ctx?.controls?.find(c=>c.id===op.controlId)?.label||op.controlId)+'|'+(op.uploadIds||[op.uploadId]).join(','):op.action==='media'&&op.operation?.action==='optimize_video_prompt'?'optimize_video_prompt':JSON.stringify(op);
         const enhancementNames={split:'一键拆图',uiSplitCoarse:'界面拆分',uiSplitFine:'对象拆分',generativeSplit:'智能抠图',imageOutpaint:'无限扩图',imageUpscale:'高清放大',objectTransfer:'万物迁移',imageAngleAdjust:'角度调整',poseReference:'姿势参考'};
         const namedEnhancements=Object.keys(enhancementNames).filter(name=>positiveRequest.includes(enhancementNames[name]));
-        for(let round=0;round<planningLimit;round++){
+        let recovery=null,replanned=false;
+        const refreshControl=op=>{
+          if(!foartOperationSession||replanned||!op.controlId||!['set_control','activate_control','assign_upload'].includes(op.action))
+            fail('当前控件已失效，未执行这一步。已完成的操作已保留。');
+          replanned=true;
+          recovery={action:op.action,controlId:op.controlId,phase:'not_executed',message:'控件失效，尚未提交。根据最新快照选择其他可用入口，不重复之前已执行的操作。'};
+          liveStep='刚才的操作入口已失效，这一步还没执行。';
+          onStatus('正在重新读取页面，查找其他可用入口…');
+        };
+        planning: for(let round=0;round<planningLimit;round++){
           if(signal.aborted||operation!==serial)return false;
           const pending=await tools.settlePending({signal,onStatus});if(pending)receipts.push(pending);
           // The planner cannot see the picture, so a mask tool stops here and hands the brush to the user.
@@ -2097,6 +2112,7 @@
           const images=[];
           if(signal.aborted||operation!==serial||billing&&(state.provider!=='api'||state.modelId!==billing.modelId))return false;
           const snapshot=await settledCapture();let expectedSnapshot=snapshot;
+          if(signal.aborted||operation!==serial)return false;
           if(billing&&images.length&&(!imageGuard()||imageSourceBefore!==imageSourceBinding(snapshot)))fail('参考素材、账号或模型已变化，未上传图片。');
           // Validate an active UI edit's declared reference roles before the
           // paid planner sees any image. This check only inspects the native
@@ -2144,7 +2160,11 @@
           if(!finishNow&&billing){billing.inFlight=true;publishBilling(billing);}
           const plannerSource=imageSourceBinding(snapshot),plannerImages=images.map(item=>({role:item?.role||'reference',dataUrl:item?.dataUrl}));
           const plannerImageGuard=()=>imageGuard()&&imageSourceBinding(tools.capture())===plannerSource&&sameImages(plannerImages,images.map(item=>({role:item?.role||'reference',dataUrl:item?.dataUrl})));
-          const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,onProgress:onStatus,session:foartOperationSession,previousContext:foartPreviousContext,receipt:receipts.at(-1),context:foartWireContext(snapshot,stalePrompt),signal})
+          if(!finishNow&&!receipts.length&&!recovery&&!invalidPlanRetries&&!providerRetried){
+            const sources=[snapshot.artEditor?.layers?.length?'画板图层':'',snapshot.media?.active?'媒体工作区':'',snapshot.animation?'骨骼工程':'',snapshot.effects?.active?'特效面板':'',snapshot.uploads?.length?'上传素材':''].filter(Boolean);
+            showProgress(sources.length?'已读取'+sources.join('、')+'，正在结合你的要求安排操作。':'已读取当前工具列表，正在分析你的要求。');
+          }
+          const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,onProgress:onStatus,session:foartOperationSession,previousContext:foartPreviousContext,receipt:recovery||receipts.at(-1),context:foartWireContext(snapshot,stalePrompt),signal})
               :api()?.foartOperationStart?.({requestId:activeRequest,onProgress:onStatus,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask?[]:compactFoartHistory(previousHistory)),promptLanguage:'en',foartContext:foartWireContext(snapshot,stalePrompt),signal})
           if(!finishNow)startStatusPolling(operation,activeRequest);let response=await responsePromise;stopStatusPolling();
           // Refused because an earlier online request of this panel has not wound down yet: nothing was sent, so wait for it
@@ -2162,13 +2182,17 @@
           // Refused on price before anything was sent: nothing is held, so take the current price and send once more. Only a second refusal is real.
           if(response?.providerSubmitted===false&&['operation-billing-disabled','companion-pricing-changed'].includes(response?.errorCode)&&!pricingRetried){pricingRetried=true;await refreshPricingPolicy();if(signal.aborted||operation!==serial)return false;continue;}
           // The server settles a rejected plan; a fresh operation gets one more chance with the rules spelled out.
-          if(response?.errorCode==='operation-planner-incomplete'&&invalidPlanRetries<2){invalidPlanRetries++;invalidPlanIssue=response.planIssue||'';foartOperationSession=null;foartPreviousContext=null;continue;}
+          if(response?.errorCode==='operation-planner-incomplete'&&invalidPlanRetries<2){showProgress('刚才的方案没通过工具检查，还没执行这一步。正在根据检查结果调整。');invalidPlanRetries++;invalidPlanIssue=response.planIssue||'';foartOperationSession=null;foartPreviousContext=null;continue;}
           // The online model answered nothing (2.0.591, first message of a session). Before any tool ran, a fresh operation is
           // sent once more; the person hears about it only if that fails too.
-          if(response?.errorCode==='provider-failed'&&!providerRetried&&!receipts.length&&!finishNow&&!signal.aborted){providerRetried=true;foartOperationSession=null;foartPreviousContext=null;round--;continue;}
+          if(response?.errorCode==='provider-failed'&&!providerRetried&&!receipts.length&&!finishNow&&!signal.aborted){showProgress('模型暂时没有返回结果，正在用原模型重试一次。');providerRetried=true;foartOperationSession=null;foartPreviousContext=null;round--;continue;}
           if(!response?.ok){handlePricingFailure(response);fail(response?.errorCode==='operation-planner-incomplete'?'桃子这一步没有给出可执行的方案，已完成的操作已保留，请换个说法再试。':response?.error||'Foart 工具规划未完成');}
           const data=response.data;if(!data?.toolPlan)fail('工具规划服务尚未更新，未提交操作');
           let plan=contract.validateFoartPlan(data.toolPlan,snapshot);
+          if(recovery){
+            if(plan.operations.some(op=>recovery.controlId?op.controlId===recovery.controlId:op.action===recovery.action))fail('没有找到可替代的入口，这一步未执行。');
+            recovery=null;
+          }
           // What the brain said when it set to work is kept: a finished generation closes the turn without asking it again,
           // and the bare receipt alone reads like a canned fallback.
           if(!finishNow&&plan.status==='act'&&String(plan.reply||'').trim())spoken=String(plan.reply).trim();
@@ -2321,7 +2345,10 @@
               root.console?.warn?.('[Foart tools] changed binding fields:',changed(before,after).map(path=>{const index=/^fields\.(\d+)/.exec(path)?.[1];return index===undefined?path:path+' ['+before.fields[index]?.id+' '+before.fields[index]?.label+']';}).join(', '));
               fail('Foart 参数、素材或选区在规划期间变化，未应用旧方案');
             }
-            if(op.controlId&&!current.controls.some(c=>c.id===op.controlId))break;
+            if(op.controlId&&!current.controls.some(c=>c.id===op.controlId&&!c.disabled)){
+              refreshControl(op);
+              continue planning;
+            }
             // The upload step already chose the video mode for these frames; a plan
             // may only change it when the user named another mode.
             const modeLabel=current.controls.find(c=>c.id===op.controlId)?.label;
@@ -2342,6 +2369,9 @@
               standingOnly++;continue;
             }
             if(signal.aborted||operation!==serial)fail('Foart 操作已停止');
+            const proposed=String(plan.reply||'').trim();
+            liveStep=proposed.length>3&&!/已(?:经|完成|生成|成功|保存|导出|应用|写入)|成功了|做好了|完成了|^\s*[\[{]|data:|https?:/i.test(proposed)
+              ?proposed.slice(0,180):'';
             onStatus(actionStatus[op.operation?.action || op.action] || (modeLabel ? '正在操作「'+modeLabel+'」…' : '正在执行工具操作…'));
             // "先画…再做成视频": the picture made earlier in this turn becomes the 图生视频 frame, the way an attached picture would.
             if(op.action==='media'&&op.operation?.action==='generate_video'&&!/文生视频/.test(positiveRequest)){
@@ -2365,7 +2395,22 @@
               if(op.action==='image_generate'&&receipt?.phase==='completed'&&/然后|接着|之后|再把|再用|再做|做成|转成|导出|保存|配乐|配音|视频|动画/.test(positiveRequest))delete receipt.plannerPrompt;
             } else if(op.action==='effect_generate')receipt=await tools.execute(op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
             else if(op.action==='media'&&op.operation?.action==='generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await tools.execute(framed,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});}
-            else receipt=await tools.execute(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
+            else {
+              try{
+                receipt=await tools.execute(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
+              }catch(error){
+                if(signal.aborted||operation!==serial||error?.dispatched!==false)throw error;
+                if(error.code==='foart-control-stale')refreshControl(op);
+                else if(error.code==='foart-surface-closed'&&foartOperationSession&&!replanned&&
+                    ['ui_theme','ui_layout','particle','tool'].includes(op.action)&&['ui','particle','tools'].includes(error.surface)){
+                  replanned=true;
+                  recovery={action:op.action,phase:'not_executed',surface:error.surface,message:'目标版块未打开，操作未提交。先打开对应入口，再根据新快照继续原任务。'};
+                  liveStep='这一步需要的版块还没打开。';
+                  onStatus('正在查找对应入口…');
+                }else throw error;
+                continue planning;
+              }
+            }
             receipts.push(receipt);if(!['set_control','activate_control','open'].includes(op.action))finishedOps.add(opKey(op,current));
             if(receipt?.phase==='completed'&&(op.action==='image_generate'||op.action==='media'&&op.operation?.action==='generate_video'))markPromptUsed(op.action==='media'?'video':'image');
             // A finished generation with nothing queued after it needs no paid planner round to say so.
@@ -2385,6 +2430,7 @@
             }
             expectedSnapshot=tools.capture();
             state.toolTrace.push({name:'foart_'+op.action,result:copy(receipt)});state.status=summarize([receipt]);notify();
+            liveStep='';showProgress(state.status.slice(0,220));
             if(op.action==='art_action'||op.action==='ui_layout'||op.action==='assign_upload'||op.action==='frame_open'||op.action==='media'&&['import_resource','save_mix'].includes(op.operation.action))break;
           }
           // Nothing in that plan changed anything: on a video turn the next thing to do is the video, without paying for another round to hear it.
@@ -2408,7 +2454,7 @@
             state.messages.push({role:'assistant',content:facts,...(downloads.length?{downloads}:{})});state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'实际执行事实：'+JSON.stringify(receipts.map(compactFoartReceipt)).slice(-8000)+'\n未完成：'+state.error}].slice(-12);
           } else state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'未完成：'+state.error}].slice(-12);
         }return false;
-      }finally{await closeFoartOperation();
+      }finally{if(operation===serial&&!retired)onPreview('');await closeFoartOperation();
         if(billing?.inFlight){billing.inFlight=false;billing.unknown=true;publishBilling(billing);}if(activeFoartBilling===billing)activeFoartBilling=null;if(operation===serial){root.NovaFlowAgentExportSession=null;stopStatusPolling();foartAbort=null;activeRequest='';state.pending=false;state.generating=false;state.operation=null;notify();}}
     }
     // ---- A folder named in a sentence ("把 D:\素材\角色 里的图都转成水彩风").

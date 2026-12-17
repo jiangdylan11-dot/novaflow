@@ -386,3 +386,16 @@ test('media planning omits inactive art prompts/layers and the covered animation
  root.NovaFlowSkeletonEditor={active:()=>true,api:()=>({agentContext:()=>{throw Error('covered editor must not be serialized');}})};
  const context=root.NovaFlowFoartTools.capture();assert.equal(context.art.surface,'inactive');assert.equal(context.art.prompt,undefined);assert.equal(context.artEditor,null);assert.equal(context.animation,null);assert.ok(JSON.stringify(context).length<1800);
 });
+
+test('only pre-dispatch failures expose recoverable control and surface markers',async()=>{
+  const root=load(),tools=root.NovaFlowFoartTools;
+  await assert.rejects(tools.execute({action:'set_control',controlId:'removed',value:50}),{code:'foart-control-stale',dispatched:false});
+  await assert.rejects(tools.execute({action:'ui_theme'}),{code:'foart-surface-closed',surface:'ui',dispatched:false});
+  let busy=false;
+  root.NovaFlowProductionTools={png_compress:{snapshot:()=>({active:false,busy})}};
+  const op={action:'tool',name:'png_compress',operation:'run'};
+  await assert.rejects(tools.execute(op),{code:'foart-surface-closed',surface:'tools',dispatched:false});
+  busy=true;
+  await assert.rejects(tools.execute(op),error=>error.dispatched===undefined&&/等待就绪/.test(error.message));
+  await assert.rejects(tools.execute({action:'particle',operation:'export_config'}),error=>error.dispatched===undefined&&/未要求导出/.test(error.message));
+});

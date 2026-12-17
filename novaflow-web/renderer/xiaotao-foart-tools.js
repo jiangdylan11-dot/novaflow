@@ -683,6 +683,10 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     el.dispatchEvent(new root.Event('input',{bubbles:true}));el.dispatchEvent(new root.Event('change',{bubbles:true}));
     el.dispatchEvent(new root.Event('focusout',{bubbles:true}));
   }
+  // Only signal a missing surface before any native action, upload or export.
+  function missingSurface(surface,message){
+    throw Object.assign(new Error(message),{code:'foart-surface-closed',surface,dispatched:false});
+  }
   async function execute(op,{snapshot,fingerprint,signal,requirements='',optimizerRequirements=requirements,onStatus=()=>{},provider='local',modelId,selectionStillCurrent,onlineBusiness,currentDrawingTextOnly,currentDrawingVisionOnly,referenceSource,projectStillCurrent,referenceRoles,uploadReferences,attachmentStillCurrent,replacePageReferencesConfirmed}={}){
     if(currentDrawingTextOnly===true&&op?.action!=='image_optimize')
       fail('该入口只支持当前绘图的纯文字提示词优化，未提交或扣费。');
@@ -691,7 +695,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(op.action==='ui_theme'){
       // 换主题 is 小桃's job (Dylan, 2026-11-10): the theme flow runs with the user's own words.
       const rt=root.__NovaFlowArtGenerate,theme=root.FoartUiThemeSwitch;
-      if(!theme?.runBatch||rt?.captureContext?.().generationSurface!=='ui')fail('请先打开美工生图的 UI 设计模式');
+      if(rt?.captureContext?.().generationSurface!=='ui')missingSurface('ui','请先打开美工生图的 UI 设计模式');
+      if(!theme?.runBatch)fail('主题切换工具尚未就绪');
       if(rt.state.running)fail('已有生成正在进行，请稍候');
       const screens=[];
       for(const id of Array.isArray(op.uploadIds)?op.uploadIds:[]){
@@ -730,13 +735,14 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       return {action:op.action,phase:'completed',plannerPrompt:true,provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||'',done:outcome.done,total:outcome.total,outputs,message:'已按主题生成 '+outcome.done+' 张界面，已放入结果列表'+(fellBack?'；这次没能读出界面清单，按保留原布局的换皮方式画的':'')+(outcome.error?'；'+outcome.error:'')};
     }
     if(op.action==='ui_layout'){
-      if(!uiLayout())fail('请先打开美工生图的 UI 设计模式');
+      if(!uiLayout())missingSurface('ui','请先打开美工生图的 UI 设计模式');
       const result=await root.NovaFlowUiDesignBridge.applyAgentLayout({width:op.width,height:op.height,blocks:copy(op.blocks)});
       const refs=root.__NovaFlowArtGenerate?.references?.()||[];if(!refs.some(ref=>ref?.uiLayoutId===result?.id&&ref.dataUrl))fail('原生布局参考未生成，尚不能制作UI');
       return {action:op.action,phase:'applied',uiLayout:uiLayout(),message:'已创建并启用原生布局参考，共 '+result.data.blocks.length+' 个模块；尚未生成最终UI图片'};
     }
     if(op.action==='particle'){
-      if(!particle())fail('请先打开粒子特效');if(!/导出|下载|保存/.test(requirements))fail('本次未要求导出粒子');
+      if(!/导出|下载|保存/.test(requirements))fail('本次未要求导出粒子');
+      if(!particle())missingSurface('particle','请先打开粒子特效');
       if(op.operation==='export_config'){const value=root.NovaFlowParticleAgent[op.all?'exportAllConfigs':'exportConfig'](),output=await downloadFiles([{name:'Foart-粒子配置.json',blob:new root.Blob([value],{type:'application/json'})}],'Foart-粒子配置');return {action:op.action,phase:'completed',outputs:[output],message:'已发起粒子配置下载：'+output.name};}
       const session={files:new Map(),purpose:'particle-export'};root.NovaFlowAgentExportSession=session;let retainSession=false;
       try{
@@ -818,7 +824,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       return {action:'spine_open',phase:'completed',files:files.map(file=>file.name),context,message:'已把 Spine 工程导入动画：'+files.find(file=>/\.(?:json|skel)$/i.test(file.name)).name+(said?'（'+said+'）':'')};
     }
     if(op.action==='tool'){
-      let tool=root.NovaFlowProductionTools?.[op.name],before=tool?.snapshot();if(!before?.active||before.busy)fail('请先打开对应工具并等待就绪');
+      let tool=root.NovaFlowProductionTools?.[op.name],before=tool?.snapshot();if(before&&!before.active&&!before.busy)missingSurface('tools','请先打开对应工具并等待就绪');
+      if(!before?.active||before.busy)fail('请先打开对应工具并等待就绪');
       let inputIds=op.inputIds||(op.name!=='spine_atlas'&&before.selectedId&&/同一张|这张|刚才|上一步|上次|实际结果|这一个|这个结果/.test(requirements)&&!/全部|批量|所有/.test(requirements)?[before.selectedId]:undefined);
       const latestRequirements=requirements.split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
       const continueOutput=op.operation==='run'&&lastToolOutput&&/(?:刚才|上次|上一|实际结果|压缩结果)/.test(latestRequirements)&&/(?:结果|输出)/.test(latestRequirements)&&!/全部|批量|所有/.test(latestRequirements);
@@ -991,7 +998,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       Promise.resolve().then(()=>bridge.agentAction(op.name,{format:exportFormat,...(op.name==='export'?{deliverFile:file=>downloadFiles([file],'Foart-美工导出')}:{}),...(op.name==='imageOutpaint'&&op.prompt?{outpaintPrompt:op.prompt}:{}),...(['canvasResize','imageOutpaint'].includes(op.name)&&op.width!==undefined?{canvasResize:{width:op.width,height:op.height,anchor:op.anchor||'center'}}:{})})).then(value=>{pending.state='completed';pending.value=value;},error=>{pending.state='failed';pending.error=String(error?.message||error);});
       await sleep(120);return {action:op.action,phase:'started',taskId:pending.id,name:op.name,label:toolLabel,message:'已启动'+toolLabel+'，等待参数或实际结果'};
     }
-    const el=elements.get(op.controlId);if(!el||!(visible(el)||effectDescription(el)||op.action==='assign_upload'&&(visible(el.parentElement)||el.closest(PRODUCTION_SCOPE)||el.ownerDocument!==root.document))||el.disabled)fail('控件已变化，请重新读取工具目录');
+    const el=elements.get(op.controlId);if(!el||!(visible(el)||effectDescription(el)||op.action==='assign_upload'&&(visible(el.parentElement)||el.closest(PRODUCTION_SCOPE)||el.ownerDocument!==root.document))||el.disabled)
+      throw Object.assign(new Error('控件已变化，请重新读取工具目录'),{code:'foart-control-stale',dispatched:false});
     if(FORBIDDEN.test(label(el)))fail('该操作不属于美工、视频或音频的制作工具');
     if(op.action==='assign_upload'){
       if(el.type!=='file')fail('不是原生素材输入位置');const uploadIds=op.uploadIds||[op.uploadId],files=[];
