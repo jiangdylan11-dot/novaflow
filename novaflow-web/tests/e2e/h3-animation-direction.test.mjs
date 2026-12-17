@@ -256,7 +256,7 @@ test('short image performances share one validated clock without pinning a dance
   const image={...take.intent,h3Mode:'image_video',images:take.intent.images.slice(0,1),references:take.intent.references.slice(0,1),durationSeconds:2,prompt:'听音乐，轻轻点头待机'}
   const idle=canonicalizeXiaotaoV3VideoIntent(image,{visionEnabled:true}).compiled
   assert.ok(idle.timedPerformance)
-  assert.match(idle.userText,/keep existing support contacts/)
+  assert.match(idle.systemText,/limit how far the character travels/)
   const format=xiaotaoVideoResponseFormat(image.h3Mode,idle.timedPerformance).schema
   assert.ok(format.required.includes('phrases'))
   assert.deepEqual(format.properties.phrases.items.required,['endSeconds','movement','accent','acting','response'])
@@ -277,6 +277,32 @@ test('short image performances share one validated clock without pinning a dance
   const incomplete=danceReply()
   incomplete.phrases[0].acting.en=''
   assert.throws(()=>readDance(take,incomplete))
+})
+
+test('a relaxed listening idle can change balance without forcing steps on constrained poses',()=>{
+  const cue=/slow, small side-to-side weight shift/
+  const {compiled}=animation('让角色听着音乐有点律动，做个2秒待机','',2)
+  assert.match(compiled.userText,cue)
+  assert.match(compiled.userText,/Vary the attack and recovery/)
+  assert.doesNotMatch(compiled.systemText+compiled.userText,/anchor the original support points throughout|Omit foot-to-foot weight shifts|alternating support action/)
+  assert.match(animation('镜头固定，街舞风格的待机律动').compiled.userText,cue)
+  for(const brief of ['听音乐待机，双脚固定','坐着听歌，轻轻点头','待机，只眨眼','只呼吸，表情不变','做一段机械舞','seated idle listening to music']){
+    assert.doesNotMatch(animation(brief).compiled.userText,cue,brief)
+  }
+})
+
+test('a phrasing correction changes effort within existing beats without rewriting a scoped edit',()=>{
+  const prior=readDance(animation(),danceReply()).displayPrompt
+  const edited=animation(prior,'节奏太平均了，随性一点').compiled.userText
+  assert.match(edited,/Vary how the effort lands/)
+  assert.match(edited,/Preserve the underlying tempo/)
+  assert.match(edited,/phrase ends in order: 1.5, 4/)
+  const rhythmOnly=animation(prior,'节奏太均匀了，只改节奏，动作保持原样').compiled.userText
+  assert.match(rhythmOnly,/Adjust only the timing of the existing motion/)
+  assert.doesNotMatch(rhythmOnly,/one continuous change of balance/)
+  for (const text of ['眼神太刻意了，只改眼神','只改配乐，更随性一点','像节拍器一样准确']){
+    assert.doesNotMatch(animation(prior,text).compiled.userText,/Vary how the effort lands/)
+  }
 })
 test('gaze-only feedback retains the accepted contacts, timing and sound within the same draft and owner',async()=>{
   const first=animation(),original=readDance(first,danceReply())
