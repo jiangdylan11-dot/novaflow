@@ -61,7 +61,7 @@ test('a blocked turn resumes its goal without asking again or attaching to a new
     if(resume){
       assert.match(next.sent,/接续未完成的任务：宽度设成九百六，再调整布局/);
       assert.match(next.sent,/960/);
-    }else assert.doesNotMatch(next.sent,/接续未完成|九百六/);
+    }else {assert.deepEqual(next.ops,['open']);assert.equal(p.starts.length,1);}
   }
 });
 test('switching views and clearing the chat respect work boundaries',async()=>{
@@ -69,7 +69,55 @@ test('switching views and clearing the chat respect work boundaries',async()=>{
   const opened=await p.say('打开视频版块');
   assert.deepEqual(opened.ops,['open']);
   assert.equal(p.resumes.length,0);
+  assert.equal(p.starts.length,0);
   assert.equal(p.c.state.activeTask.baseRequest,coin.baseRequest);
   assert.equal(p.c.reset(),true);
   assert.equal(p.c.state.activeTask,null);
+});
+
+test('navigation and parameter preparation finish without an inferred generation',async()=>{
+  await Promise.all(['切到视频看看','帮我打开视频编辑页面','把视频长度改成5秒，别出片','把视频时长设为5秒','先把视频参数设好，我自己点生成','只设置视频宽度为960，其他别动','帮我生成一段视频'].map(async message=>{
+    const p=await probe({page:'video',plans:[{action:'open',surface:'video'}]});
+    const result=await p.say(message);
+    assert.equal(result.ops.includes('generate_video'),message==='帮我生成一段视频',message);
+  }));
+});
+test('a model cannot charge ahead with generation when submission is reserved',async()=>{
+  await Promise.all(['只设置视频宽度为960，其他别动','把视频长度改成5秒，别出片','视频我自己点生成'].map(async message=>{
+    const p=await probe({page:'video',plans:[{action:'media',operation:{action:'generate_video',target:'video',prompt:'意外的生成'}}]});
+    const result=await p.say(message);
+    assert.deepEqual(result.ops,[],message);
+  }));
+});
+
+test('feedback samples only the identified last video, never after generation or a text-only request',async()=>{
+  for(const textOnly of [false,true]){
+    let reads=0,submitted;
+    const task={surface:'video',mode:'text_video',baseRequest:'三段纯色过渡',outputs:[{id:'exact',name:'sample.mp4'}]};
+    const p=await probe({page:'video',task,chatHandler:async payload=>{
+      submitted=payload;
+      return {ok:true,data:{reply:JSON.stringify({answer:'change',plan:'保留第一段，调换后两段。',next:[]})}};
+    }});
+    p.root.NovaFlowMediaAgent.captureFeedbackPreview=async(id,current)=>{
+      assert.equal(id,'exact');assert.equal(current(),true);reads++;
+      return 'data:image/jpeg;base64,AAAA';
+    };
+    assert.equal(reads,0);
+    const reply=await p.say((textOnly?'只看文字，':'')+'颜色顺序还是不对，第一段别动，你看看具体错在哪，怎么改？');
+    assert.equal(reads,textOnly?0:1);
+    assert.equal(submitted.images.length,reads);
+    assert.match(submitted.message,textOnly?/本轮没有成品预览/:/10%、50%、90%/);
+    assert.equal(p.starts.length,0);
+    assert.match(reply.reply,/调换后两段/);
+    assert.equal(reply.reply.includes('三个画面'),!textOnly);
+    if(!textOnly)assert.match(submitted.message,/不得断言.*转场/);
+  }
+});
+
+test('malformed feedback cannot be interpreted as authorization to generate',async()=>{
+  const p=await probe({task:coin,chatHandler:async()=>({ok:true,data:{reply:'暂时无法判断'}})});
+  const result=await p.say('这个感觉不够高级');
+  assert.equal(result.ok,false);
+  assert.match(result.error,/分析未完成/);
+  assert.equal(p.starts.length,0);
 });

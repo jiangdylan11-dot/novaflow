@@ -227,7 +227,10 @@
   // The tool planner only sees file names, so 反推 runs as image chat, where the model sees the picture.
   function imageReverseRequest(message){const text=String(message||'').trim();return /反推/.test(text)&&!/(?:不要|不用|别|无需|不需要)反推|视频|音频|音乐|[?？吗]$/.test(text);}
   function endsWithQuestion(reply){return /[?？]|请确认|确认后|请(?:告诉|说明|提供|补充|描述|选择)|告诉我/.test(String(reply||'').trim().split('\n').at(-1).slice(-160));}
-  function forbidsGeneration(message){return /(?:不要|不用|不需要|不必|无需|不能|别|先不|暂不)(?:再|实际|立即|直接|马上|自动|开始|继续|重新|帮我|给我|为我|\s)*(?:生成|生图|出图)|\b(?:do not|don't|never)\s+(?:generate|render)\b/i.test(message);}
+  function forbidsGeneration(message){
+    // Reserving submission for oneself still allows preparing the editor.
+    if(/(?:我自己|我来|由我|我手动|我最后|我再点|自己点|手动点击)(?:自己|来|手动|再|点|点击|负责|最后|确认后|\s)*(?:生成|出图|出片|提交|渲染)/.test(message))return true;
+    return /(?:不要|不用|不需要|不必|无需|不能|别|先不|暂不)(?:再|实际|立即|直接|马上|自动|开始|继续|重新|帮我|给我|为我|\s)*(?:生成|生图|出图|出片|提交|渲染)|\b(?:do not|don't|never)\s+(?:generate|render)\b/i.test(message);}
   function discussionOnly(message){
     const clauses=String(message||'').split(/[，,。；;！？!?\n]+/);
     const restricted=clause=>/(?:只|仅)(?:做|需要|进行|要|给我|提供|\s)*(?:讨论|方案|建议|分析)|(?:不要|不用|别|先不|暂不)(?:再|实际|立即|直接|自动|开始|继续|重新|帮我|\s)*(?:执行|修改|处理)/.test(clause);
@@ -1148,8 +1151,17 @@
           seconds:video?.h3?.seconds,prompt:info.pagePrompt}:info.surface==='audio'?{surface:'audio'}:{surface:'image',mode:rt?.state?.mode,refs:Array.from(rt?.references?.()||[]).filter(Boolean).map(ref=>ref.name||'已有图片'),prompt:info.pagePrompt};
       const images=[];
       const modelId=state.modelId;
-      if(task?.surface==='image'&&pricing.operationVisionBillingV3===true){
-        const outputId=task.outputs?.at(-1)?.id;
+      const outputId=task?.outputs?.at(-1)?.id;
+      const stillReviewing=()=>!retired&&!stopped&&turn===serial&&guard()===true&&modelId===state.modelId&&task===state.activeTask&&task?.outputs?.at(-1)?.id===outputId;
+      const compare=outputId&&pricing.operationVisionBillingV3===true&&task.status==='completed'&&!previous&&
+        !/(?:不要|无需|不用|别|禁止).{0,5}(?:看图|看视频|看成品|读图|上传|发图|截帧|抽帧)|仅根据文字|只看文字/.test(message);
+      if(compare&&task.surface==='video'&&root.NovaFlowMediaAgent?.captureFeedbackPreview){
+        state.status='正在查看上次成片的三个时间点…';notify();
+        const thumb=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing).catch(()=>'');
+        if(/^data:image\/jpeg;base64,/i.test(thumb)&&thumb.length<500000)
+          images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的三个时间点'});
+      }
+      if(compare&&task.surface==='image'){
         const result=outputId&&Array.from(rt?.state?.results||[]).find(item=>item?.id===outputId);
         if(result?.imageUrl&&/^(data:image\/|blob:)/.test(result.imageUrl)){
           try{
@@ -1159,7 +1171,7 @@
           }catch{} // Unavailable local preview: reason from the receipt only.
         }
       }
-      if(retired||stopped||turn!==serial||!guard()||modelId!==state.modelId||task!==state.activeTask)return {cancelled:true};
+      if(!stillReviewing())return {cancelled:true};
       const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.sourceWork?[task.sourceWork.goal,task.baseRequest].join(' → '):task.baseRequest,constraints:task.constraints,revisions:task.revisions,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
       const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
       // The operation transport already has a 65 s deadline and supports cancellation.
@@ -1167,20 +1179,24 @@
       const requestId=activeRequest=root.crypto.randomUUID();
       const slow=root.setTimeout(()=>{
         if(activeRequest===requestId&&!stopped&&!retired&&guard()){
-          state.status=images.length?'正在对照上次成图和你的反馈…':'正在查看之前的修改记录…';notify();
+          state.status=images.length?'正在对照上次作品和你的反馈…':'正在查看之前的修改记录…';notify();
         }
       },5000);
       let answer;
       try{
         answer=await chat({requestId,provider:'api',...selectedModelPayload(modelId),...pricing,mode:'chat',promptLanguage:'en',
           message:reader.buildChangeQuestion({message,history:state.history||[],page,last,wantPlan,previous,hasPreview:images.length>0}),history:[],artContext:{},readingOnly:true,images,uploads:[],
-          ...(images.length?{imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true}:{})});
+          ...(images.length?{imageSessionGuard:stillReviewing,confirmImageUpload:async()=>stillReviewing()}:{})});
       }catch{answer=null;}
       finally{root.clearTimeout(slow);if(activeRequest===requestId)activeRequest='';}
       if(answer)collectBilling(billing,answer);
-      if(retired||stopped||turn!==serial||!guard()||modelId!==state.modelId||task!==state.activeTask)return {cancelled:true};
+      if(!stillReviewing())return {cancelled:true};
       if(!answer?.ok)return {failed:true};
-      return reader.parseChange(answer.data?.reply);
+      const parsed=reader.parseChange(answer.data?.reply);
+      if(!parsed||(!previous&&parsed.answer!=='keep'&&!parsed.plan)||
+        (previous&&(!parsed.answer||parsed.answer==='change'&&!parsed.plan)))return {failed:true};
+      if(task?.surface==='video'&&images.length)parsed.sampledVideo=true;
+      return parsed;
     }
     async function readTurn(message,uploads,asked=null){
       const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat,pictures=uploads.filter(item=>item.kind==='image'&&(item.previewUrl||item.dataUrl));
@@ -1881,6 +1897,28 @@
         return last.value;
       };
       try{
+        // Exact navigation is an ordinary UI action. Keep ambiguous or compound requests with the planner.
+        const navigation=!turnBroughtFiles&&!lastUploads.length&&!intent?.checkpoint&&requestMessage===message&&
+          /^(?:请|帮我|给我|麻烦|先|只|直接|一下|\s)*(?:打开|进入|切换到?|切到|跳到|去)(?:一下|到|那个|这个|\s)*(视频生成|视频编辑|视频|音频|动画|骨骼动画|美工|绘图|生图|特效|粒子特效|粒子|工具|UI设计)(?:的|版块|板块|页面|面板|界面|窗口|编辑器|工作区|一下|看看|吧|[。！!\s])*$/i.exec(message);
+        if(navigation){
+          const surface=({视频生成:'video',视频编辑:'video',视频:'video',音频:'audio',动画:'animation',骨骼动画:'animation',
+            美工:'drawing',绘图:'drawing',生图:'drawing',特效:'effects',粒子特效:'particle',粒子:'particle',工具:'tools',UI设计:'ui'})[navigation[1].toUpperCase()];
+          const snapshot=tools.capture();
+          if(snapshot.pending?.state==='running')fail('当前任务仍在执行，暂未切换版块。');
+          const op={action:'open',surface};
+          contract.validateFoartPlan({schema:contract.FOART_TOOL_SCHEMA,status:'act',reply:message,operations:[op]},snapshot);
+          if(!selectionStillCurrent()||retired)return false;
+          const receipt=await tools.execute(op,{snapshot,signal,onStatus,requirements:message});
+          if(!selectionStillCurrent()||retired)return false;
+          if(receipt?.action!=='open'||!['opened','applied'].includes(receipt.phase)||receipt.surface&&receipt.surface!==surface)
+            fail('未确认目标版块已打开。');
+          const content=receipt.message||'已打开'+navigation[1]+'。';
+          state.toolTrace.push({name:'foart_open',result:copy(receipt)});
+          state.messages.push({role:'assistant',content});
+          state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content}].slice(-12);
+          state.status='已打开版块';state.operation=null;turnReading=null;
+          return true;
+        }
         // A global request must be planned against the requested editor, not
         // the unrelated editor that happened to be open before the user spoke.
         // Otherwise an art attachment can be offered to a skeleton file input.
@@ -2029,13 +2067,14 @@
         };
         // Outside an explicit prompt request, what the person wants is the result: a description, a change to the
         // last result or a go-ahead all end in a generation, never in a rewritten box.
-        const promptOnly=/提示词|提示语|prompt/i.test(message)&&uploadApi()?.videoRequestKind?.(message)!=='generate'||forbidsGeneration(message)||/只优化|只修改提示词/.test(message);
+        const videoRequest=uploadApi()?.videoRequestKind?.(message);
+        const prepareOnly=forbidsGeneration(message)||videoRequest==='prompt'||/只优化|只修改提示词/.test(message)||
+          /(?:只|仅)(?:需要|要|帮我|把|将|\s)*(?:设置|设定|调整|修改|改动|调节).{0,20}(?:参数|宽度|高度|时长|尺寸|分辨率|帧率)/.test(message)&&videoRequest!=='generate';
+        const promptOnly=prepareOnly||/提示词|提示语|prompt/i.test(message)&&videoRequest!=='generate';
         // "给这个施法视频加特效" names the video as 特效素材: the result is the effect, and the app must not submit a
         // 文生视频 after it (live 2.0.537: the effect was done and checked, then 视频 opened and a real H3 job started).
         const effectsTurn=intent?.surface==='video'&&uploadApi()?.effectsPanelRequest?.(message)===true;
-        // An editor name identifies a destination, not permission to create a paid result.
-        const viewOnly=/^(?:请|帮我|给我|麻烦|先|只|直接|一下|\s)*(?:打开|进入|切换到?|跳到|去)(?:一下|到|那个|这个|\s)*(?:视频生成|图生视频|文生视频|视频|音频|动画|骨骼动画|美工|绘图|生图|特效|粒子特效|粒子|工具|UI设计)(?:的|版块|板块|页面|面板|界面|窗口|编辑器|工作区|一下|吧|[。！!\s])*$/i.test(message);
-        const resultSurface=!viewOnly&&!intent?.discussion&&!promptOnly&&!effectsTurn&&['image','video','audio'].includes(intent?.surface)?intent.surface:'';
+        const resultSurface=!intent?.discussion&&!promptOnly&&!effectsTurn&&['image','video','audio'].includes(intent?.surface)?intent.surface:'';
         // A PSD or a Spine project came with the sentence: the page hint ("draw this here") would send a layer name off to be painted.
         const projectFiles=lastUploads.filter(item=>item.summary);
         const wantsResult=!resultSurface||projectFiles.length?'':intent.go?'用户让你现在就开始：按页面上已有的提示词和素材直接生成，不要改写内容，也不要再询问。'
@@ -2046,7 +2085,7 @@
         // Offer a single local result by reference. The planner must select it explicitly.
         // Original bytes stay local until the existing image-to-video placement step.
         const previousOutput=state.provider==='api'&&priorTask?.surface==='image'&&priorTask.status==='completed'&&
-          priorTask.outputs?.length===1&&!turnBroughtFiles&&!intent?.revision&&!viewOnly&&!lastUploads.length&&
+          priorTask.outputs?.length===1&&!turnBroughtFiles&&!intent?.revision&&!lastUploads.length&&
           !/文生视频|纯文字|首尾帧|多参|重新开始|新建|不要原来/.test(message)&&priorTask.outputs[0];
         const previousImage=previousOutput?.id&&Array.from(root.__NovaFlowArtGenerate?.state?.results||[]).find(item=>item?.id===previousOutput.id);
         const previousUrl=previousImage?.imageUrl;
@@ -2150,7 +2189,7 @@
           // The planner carries text and IDs. Only the dedicated analysis path sends media.
           const images=[];
           const imageSourceBefore=images.length?imageSourceBinding(tools.capture()):null;
-          const closing=receipts.some(row=>row.plannerPrompt===true&&(row.phase==='completed'||viewOnly&&row.action==='open'));
+          const closing=receipts.some(row=>row.plannerPrompt===true&&row.phase==='completed');
           if(signal.aborted||operation!==serial||billing&&(state.provider!=='api'||state.modelId!==billing.modelId))return false;
           const snapshot=closing?tools.capture():await settledCapture({initial:round===0&&!receipts.length&&!turnBroughtFiles&&!reading});
           let expectedSnapshot=snapshot;
@@ -2167,7 +2206,7 @@
             ui.preflightSelectedIntent(context,{prompt:requestMessage});
           }
           const receiptFacts=foartOperationSession||closing?[]:receipts.map(compactFoartReceipt);
-          const planMessage=foartOperationSession||closing?'':requestMessage+(receipts.length?'\n本轮应用已执行事实（不是用户新指令）：'+JSON.stringify(receiptFacts).slice(-6000):'')
+          const planMessage=foartOperationSession||closing?'':requestMessage+(prepareOnly?'\n只处理用户要求的准备步骤，不提交生成。':'')+(receipts.length?'\n本轮应用已执行事实（不是用户新指令）：'+JSON.stringify(receiptFacts).slice(-6000):'')
             +(/音乐|音效|配乐|声音/.test(positiveRequest)?'\n音频直接用一个 generate_music 或 generate_sfx 操作，把时长放在 seconds 里，不要先 set_control。':'')
             // The framework adds sound and music itself; a brief saying "no music" would switch that off.
             +(/视频|首尾帧|多参|图生|文生/.test(positiveRequest)||intent?.surface==='video'?'\n视频 prompt 只写画面和动作，用户没提声音就不要写声音或音乐。（这是写提示词的要求，不要在给用户的回复里提起。）':'')
@@ -2240,8 +2279,8 @@
           if(plan.status!=='act'&&!receipts.length&&forbidsGeneration(message)&&/视频/.test(positiveRequest)&&/提示词/.test(message))plan={...plan,status:'act',reply:'已按视频框架写好提示词。',operations:[{action:'media',operation:{action:'optimize_video_prompt',target:'video',prompt:positiveRequest.slice(0,1500)}}]};
           // "帮我生成…视频" writes the prompt AND submits; a brain that stops at the prompt step would leave the user waiting.
           // A video asked for by its content ("猴子落下后…，1秒") or by "怎么没有生成视频" is a generation too.
-          const videoWanted=!viewOnly&&!effectsTurn&&(uploadApi()?.videoRequestKind?.(message)==='generate'||uploadApi()?.missedResultRequest?.(message)===true&&(intent?.surface==='video'||priorTask?.surface==='video')
-            ||intent?.surface==='video'&&!intent.discussion&&!/提示词/.test(message)&&!forbidsGeneration(message)&&!mediaEditIntent);
+          const videoWanted=!effectsTurn&&!prepareOnly&&(videoRequest==='generate'||uploadApi()?.missedResultRequest?.(message)===true&&(intent?.surface==='video'||priorTask?.surface==='video')
+            ||intent?.surface==='video'&&!intent.discussion&&!promptOnly&&!mediaEditIntent&&(intent.go||intent.revision||intent.fromPage||reading?.kind==='make'));
           // A sentence saying it will submit, with nothing submitted, leaves the user waiting; "如果你…我会…" is an offer and stays.
           const promisesWork=plan.status!=='act'&&String(plan.reply||'').split(/[。！？!?\n]/).some(s=>!/如果|需要的话|要不要|是否|吗/.test(s)&&/(?:我(?:会|将|这就|马上|现在就?)|马上|这就|立即|立刻|现在就)[^，,]{0,8}(?:提交|生成|制作|执行)/.test(s));
           // "怎么没有生成视频" with no video made yet asks for it now.
@@ -2312,7 +2351,7 @@
           // The steps were done and the planner closed the turn (or went round in circles) without the video that was asked
           // for: with the page ready, the app submits it. Once per turn; a question to the person is left alone.
           const madeNow=receipts.some(r=>(r.results||[]).some(v=>v.action==='generate_video'&&v.resources?.length));
-          if(plan.status==='done'&&receipts.length&&!intent?.checkpoint&&resultSurface==='video'&&videoWanted&&!madeNow&&!forcedVideo&&!endsWithQuestion(plan.reply)){
+          if(plan.status==='done'&&receipts.length&&!intent?.checkpoint&&(videoRequest==='generate'||intent?.go||intent?.revision||reading?.kind==='make')&&resultSurface==='video'&&videoWanted&&!madeNow&&!forcedVideo&&!endsWithQuestion(plan.reply)){
             const page=root.NovaFlowAiSequenceGeneration?.capture?.(),ready=page?.mode==='minimax_h3_local'&&['text_video','image_video','first_last','multi_reference'].includes(page.genType)
               &&!page.referenceSlots?.some(slot=>!slot.occupied)&&(page.genType!=='multi_reference'||page.h3References?.length>0);
             if(ready){forcedVideo=true;stuck=false;
@@ -2365,12 +2404,11 @@
             state.status=stuck?'已保留进度，等待继续':plan.status==='clarify'?'等待补充需求':done?'工具执行已完成':receipts.length?'已按实际回执更新':'已回复';state.operation=null;return true;
           }
           if(intent?.checkpoint&&plan.operations.some(repeatsGeneration))fail('之前的生成已有结果，未重复提交。');
-          if(viewOnly&&plan.operations.some(op=>op.action!=='open'))fail('本次只要求打开版块，未执行其他操作。');
           if(discussionOnly(requestMessage))fail('本次仅讨论，未授权工具修改');
           const stableControls=new Set(snapshot.controls.filter(c=>!c.volatile).map(c=>c.id));
           const attemptKey=JSON.stringify(plan.operations)+'|'+toolBinding(snapshot,stableControls),attempts=(attemptedPlans.get(attemptKey)||0)+1;attemptedPlans.set(attemptKey,attempts);
           if(attempts>2){stuck=true;continue;}
-          if((forbidsGeneration(message)||/只优化|只修改提示词/.test(message))&&plan.operations.some(op=>['image_generate','effect_generate'].includes(op.action)||op.action==='media'&&op.operation?.action?.startsWith('generate_')))fail('本次未授权生成，未提交任务');
+          if(prepareOnly&&plan.operations.some(op=>['image_generate','effect_generate'].includes(op.action)||op.action==='media'&&op.operation?.action?.startsWith('generate_')))fail('本次未授权生成，未提交任务');
           const receiptsBefore=receipts.length;let standingOnly=0;
           // 规划模型常把「点特效版块的生成特效按钮」当成生成（2.0.517/2.0.525 线上，豆包：写好描述后 activate_control 生成特效，
           // 被工具拒绝后整轮报错停下、规划费照扣）。这个按钮就是 effect_generate：直接换成它，走正常的生成和看一眼。
@@ -2479,7 +2517,6 @@
                 continue planning;
               }
             }
-            if(viewOnly&&op.action==='open')receipt={...receipt,plannerPrompt:true};
             receipts.push(receipt);if(!['set_control','activate_control','open'].includes(op.action))finishedOps.add(opKey(op,current));
             if(receipt?.phase==='completed'&&(op.action==='image_generate'||op.action==='media'&&op.operation?.action==='generate_video'))markPromptUsed(op.action==='media'?'video':'image');
             // A finished generation with nothing queued after it needs no paid planner round to say so.
@@ -3191,9 +3228,12 @@
         state.messages.push({role:'assistant',content:'上一条已经做好了：'+made+'，就在'+({video:'视频',audio:'音频',image:'美工',animation:'动画',effects:'特效'}[state.activeTask.surface]||'当前')+'页面的结果里。没看到或者想重做，告诉我一声。'});
         state.error='';state.status='已回复';notify();return true;
       }
+      // Keeping frames from a previous job does not by itself imply criticism.
+      const extraVariant=turnReading?.kind==='make'&&/(?:再|另|多)(?:帮我|给我)?(?:做|画|出|生成|来)(?:一|1)?(?:个|版|张|条|段|份)/.test(message)
+        &&!/不满意|不对|不符合|不够|有问题|错了|不行/.test(message);
       // Feedback on a finished picture or video: 桃子 says what it will change and waits for the person's go-ahead.
       if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&!talkOnly&&!reverseImage&&!capabilityOnly
-        &&(critique||(task?.revision&&!task.discussion&&['video','image'].includes(task.surface)&&state.activeTask?.status==='completed'&&state.activeTask.surface===task.surface))&&!invocationUploads.length&&!state.staged.length
+        &&(critique||(!extraVariant&&task?.revision&&!task.discussion&&['video','image'].includes(task.surface)&&state.activeTask?.status==='completed'&&state.activeTask.surface===task.surface))&&!invocationUploads.length&&!state.staged.length
         &&!uploadApi()?.goAhead?.(message)&&!/提示词|提示语|prompt|先不要生成|只优化/i.test(message)){
         state.pending=true;state.error='';state.status='桃子正在想怎么改…';notify();
         const turn=serial;
@@ -3202,7 +3242,7 @@
         if(change?.failed){state.error='本次反馈分析未完成，请重试。原作品未修改。';state.status='未执行修改';notify();return false;}
         if(change?.answer==='keep')return keepCurrentWork(message);
         if(change?.plan){
-          const reply=change.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
+          const reply=(change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。\n\n':'')+change.plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
           pushUser(message);state.messages.push({role:'assistant',content:reply});
           state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:reply}].slice(-12);
           pendingProposal={feedback:(proposalFeedback?proposalFeedback+'；':'')+message,plan:change.plan,next:change.next};state.error='';state.status='等待确认修改意见';notify();return true;

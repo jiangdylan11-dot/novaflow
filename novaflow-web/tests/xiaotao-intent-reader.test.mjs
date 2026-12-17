@@ -68,7 +68,7 @@ test('the turn follows the reading: a follow-up keeps its frames, talk is answer
   await talk.say('为什么变成了文生视频');
   assert.equal(talk.starts.length,0);
   const tool=await probe({page:'video',prompt:P,task:made,reading:{kind:'operate',surface:'audio'}});
-  await tool.say('打开音频');assert.equal(tool.starts.length,1);
+  assert.deepEqual((await tool.say('打开音频')).ops,['open']);assert.equal(tool.starts.length,0);
 });
 test('not sure what is meant: one short question, then the answer is read together with the request',async()=>{
   const read=data=>reader.parseReading(JSON.stringify(data),{pictureCount:1});

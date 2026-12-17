@@ -98,7 +98,9 @@ test('a prompt typed by hand after the last result is the person\'s own and is k
 test('other work named after a finished task is not treated as a change to it',async()=>{
   for(const words of ['切换成暗色主题','打开音频','帮我把这张图拆一下']){
     const r=await (await probe({page:'video',prompt:P,task:videoTask})).say(words);
-    assert.equal(r.route,'planner',words);assert.doesNotMatch(r.sent,/继续修改同一个视频任务/,words);
+    if(words==='打开音频')assert.deepEqual(r.ops,['open']);
+    else assert.equal(r.route,'planner',words);
+    assert.doesNotMatch(r.sent,/继续修改同一个视频任务/,words);
   }
   const drawing=await (await probe({page:'drawing',prompt:P,task:imageTask})).say('这个要多少积分');
   assert.doesNotMatch(drawing.sent,/继续修改同一个/);
