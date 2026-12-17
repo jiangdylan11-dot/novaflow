@@ -5,7 +5,7 @@ import {createContext,runInContext} from 'node:vm';
 
 const source=await readFile(new URL('../renderer/novaflow-web-runtime.js',import.meta.url),'utf8');
 const creditHelpers=source.slice(source.indexOf('  // Operation-v3 can use'),source.indexOf('  const XIAOTAO_ONLINE_ART_RELEASE_ENABLED'));
-const statusHelpers=source.slice(source.indexOf('  // Said when a request may have reached'),source.indexOf('  // Standalone text rewrite only.'))+'let styleLineInterruptedAt=0;\n';
+const statusHelpers=source.slice(source.indexOf('  // Said when a request may have reached'),source.indexOf('  // Standalone text rewrite only.'))+'\n';
 const start=source.indexOf('  async function selectedOnlineBusinessPrompt('),end=source.indexOf('  async function localPromptAssistant(',start);
 assert.ok(start>0&&end>start);
 function harness({artEnabled=true,settlementFailure=false,confirmSecond=true,serverSuccess=false,unknownSecond=false,gptResult=false,pricingSource='token_rate_estimate',cacheKnown=false,operationV3=true,mutateQuote=null,storageFail=false,decimal=true,status=null,failStructure=null}={}){
@@ -178,18 +178,18 @@ const syntheticRefs=[
  {role:'style',dataUrl:'data:image/jpeg;base64,/9j/2Q=='},
  {role:'reference',dataUrl:'data:image/webp;base64,UklGRgAAAAA='}
 ];
-test('a style redraw runs on the picked model and its one retry moves to the backup line when listed',async()=>{
+test('a style redraw keeps the picked model on its single zero-charge retry even with alternatives listed',async()=>{
  const silent=()=>({ok:false,errorCode:'provider-failed',settlement:{requestId:'a'.repeat(64),status:'settled',settledCredits:0}});
  const run=async(listed,failing,picked)=>{
-  const h=harness({decimal:true,failStructure:failing?silent:null,mutateQuote:quote=>{quote.maxOutputTokens=2048;return quote;}}),pricing=h.scope.companionPricing;h.scope.XIAOTAO_ONLINE_VISION_ART_RELEASE_ENABLED=true;h.scope.STYLE_REDRAW_BACKUP_MODEL='deepseek/deepseek-v4.1-flash';h.scope.STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL='bytedance/doubao-seed-2.1-lite';if(picked){h.selection.modelId=picked;h.payload.assistantModelId=picked;h.payload.currentDrawingVisionOnly=true;}
+  const h=harness({decimal:true,failStructure:failing?silent:null,mutateQuote:quote=>{quote.maxOutputTokens=2048;return quote;}}),pricing=h.scope.companionPricing;h.scope.XIAOTAO_ONLINE_VISION_ART_RELEASE_ENABLED=true;if(picked){h.selection.modelId=picked;h.payload.assistantModelId=picked;h.payload.currentDrawingVisionOnly=true;}
   h.scope.companionPricing=async()=>{const result=await pricing();if(picked)result.policy.config.xiaotao_online.operation_vision_chat_v3=true;if(listed)result.policy.models=[...result.policy.models,{id:'deepseek/deepseek-v4.1-flash',available:true},{id:'bytedance/doubao-seed-2.1-lite',available:true}];return result;};
   Object.assign(h.payload,{qwenPromptMode:'img2img',promptContract:'qwen21-native-rewrite-v3',promptSchema:undefined,agentModelLanguage:'en',images:syntheticRefs.slice(0,2).map((image,index)=>({...image,role:index?'style':'subject'})),confirmImageUpload:async()=>true});
   await h.invoke();return h.events.filter(event=>event.kind==='quote').map(event=>event.body.modelId);
  };
  assert.deepEqual(await run(true,false),['xai/grok-4.7'],'the picked model writes it');
- assert.deepEqual(await run(true,true),['xai/grok-4.7','deepseek/deepseek-v4.1-flash'],'a silent line moves to the backup');
+ assert.deepEqual(await run(true,true),['xai/grok-4.7','xai/grok-4.7'],'a silent line retries the selection');
  assert.deepEqual(await run(false,true),['xai/grok-4.7','xai/grok-4.7'],'no backup listed keeps the picked model');
- assert.deepEqual(await run(true,true,'deepseek/deepseek-v4.1-flash'),['deepseek/deepseek-v4.1-flash','bytedance/doubao-seed-2.1-lite'],'the DeepSeek default retries on 豆包');
+ assert.deepEqual(await run(true,true,'deepseek/deepseek-v4.1-flash'),['deepseek/deepseek-v4.1-flash','deepseek/deepseek-v4.1-flash'],'no hardcoded substitution for DeepSeek');
 });
 test('selected images require consent before quote; structure submits exact roles and order twice only',async()=>{
  const h=harness(),events=h.events;h.payload.images=syntheticRefs;

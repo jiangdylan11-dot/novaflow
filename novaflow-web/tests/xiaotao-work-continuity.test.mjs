@@ -185,3 +185,70 @@ test('uncertain tool dispatch is never described as a resumable planning failure
   assert.doesNotMatch(result.reply,/说“继续”/);
   assert.doesNotMatch(result.status,/等待继续/);
 });
+
+test('exact navigation never waits for account memory or invokes an enabled reader',async()=>{
+  const p=await probe({page:'other',reading:{kind:'ask',ask:'要做什么视频？'}});
+  let loads=0;
+  p.root.NovaFlowXiaotaoMemory={snapshot:()=>({loaded:false}),load:async()=>{loads++}};
+  const result=await p.say('请帮我打开视频版块');
+  assert.deepEqual(result.ops,['open']);
+  assert.equal(loads,0);
+  assert.equal(p.questions.length,0);
+  assert.equal(p.starts.length,0);
+  assert.equal(p.c.state.messages.filter(m=>m.role==='user').length,1);
+});
+
+test('stop during interpretation rejects a late make decision and leaves a new turn alone',async()=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers();
+  const p=await probe({page:'video',plans:[videoJob],reading:{},chatHandler:()=>{started.resolve();return late.promise;}});
+  const old=p.c.send('生成一段烟花视频');
+  await started.promise;
+  assert.equal(p.c.state.messages.at(-1).content,'生成一段烟花视频');
+  const firstTurn=p.c.state.messages.at(-1).turn;
+  await p.c.stop();
+  assert.equal(await old,false);
+  assert.equal(p.c.state.pending,false);
+  const fresh=await p.say('打开音频');
+  assert.deepEqual(fresh.ops,['open']);
+  late.resolve({ok:true,data:{quota:{status:'settled',settled_credits:1},reply:JSON.stringify({kind:'make',surface:'video',mode:'text_video',brief:'烟花'})}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(p.starts.length,0);
+  assert.equal(p.c.state.status,fresh.status);
+  assert.equal(p.c.state.billingNotices.at(-1).turn,firstTurn);
+  assert.equal(p.c.state.messages.filter(m=>m.role==='user').length,2);
+  assert.equal(p.executed.length,0);
+});
+test('stop during preference loading releases the turn without dispatch; double submit is ignored',async()=>{
+  const started=Promise.withResolvers(),late=Promise.withResolvers();
+  const p=await probe({page:'video',plans:[videoJob]});
+  p.root.NovaFlowXiaotaoMemory={snapshot:()=>({loaded:false}),load:()=>{started.resolve();return late.promise;}};
+  const old=p.c.send('生成一段烟花视频');
+  await started.promise;
+  assert.equal(p.c.state.pending,true);
+  assert.equal(await p.c.send('生成第二条视频'),false);
+  await p.c.stop();
+  assert.equal(await old,false);
+  late.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(p.starts.length,0);
+  assert.equal(p.c.state.pending,false);
+});
+
+test('fast navigation still checks native work and respects stop before the next paint',async()=>{
+  const p=await probe({page:'other'});
+  const tools=p.root.NovaFlowFoartTools;
+  tools.navigationSnapshot=()=>({schema:'nf.foart.tool-plan.v1',controls:[],pending:{state:'running'}});
+  const blocked=await p.say('打开视频');
+  assert.deepEqual(blocked.ops,[]);
+  assert.match(blocked.error,/仍在执行/);
+  const frame=Promise.withResolvers();
+  p.root.requestAnimationFrame=fn=>frame.resolve(fn);
+  tools.navigationSnapshot=()=>({schema:'nf.foart.tool-plan.v1',controls:[],pending:null});
+  const next=p.say('打开音频');
+  const paint=await frame.promise;
+  assert.match(p.c.state.status,/正在打开音频/);
+  await p.c.stop();
+  paint();
+  assert.deepEqual((await next).ops,[]);
+  assert.equal(p.c.state.pending,false);
+});

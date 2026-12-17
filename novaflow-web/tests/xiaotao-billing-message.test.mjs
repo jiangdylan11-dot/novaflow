@@ -148,7 +148,7 @@ test('a provider failure the server closed is told from its receipt',async()=>{
   assert.equal(r.error,NO_ANSWER);assert.equal(r.errorCode,'provider-failed');assert.equal(r.billingConfirmed,true);
 });
 
-// ---- the writing stage: a cut-off style redraw goes to the backup line once
+// ---- the writing stage: interrupted requests never alter the selected model
 function artRuntime({execute,status,notices=[]}) {
   const seen=[],controller={businessModelSnapshot:()=>({provider:'api',modelId:MODEL,epoch:1}),subscribeBusinessModel:()=>()=>{}};
   const f=runtimeScope({
@@ -162,12 +162,12 @@ function artRuntime({execute,status,notices=[]}) {
     images:[{role:'subject',dataUrl:png('a')},{role:'style',dataUrl:png('b')}],confirmImageUpload:async()=>true,isImageInputCurrent:()=>true,onPricingQuote(){},confirmPricingQuote:async()=>confirm,onBillingNotice:row=>{notices.push(row);return true;}},{provider:'api',modelId:MODEL,epoch:1},controller);
   return {...f,seen,run};
 }
-test('a cut-off style redraw is resent straight on the backup line, once',async()=>{
+test('an interrupted redraw never changes the model for another request',async()=>{
   const f=artRuntime({execute:lost,status:()=>({ok:true,operation:{operationId:OP,status:'in-progress'}})});
   const first=await f.run(true);
   assert.equal(first.errorCode,'assistant-business-interrupted');assert.doesNotMatch(first.error,NOT_ALLOWED);
   await f.run(false);await f.run(false);
-  assert.deepEqual(f.seen,[MODEL,BACKUP,MODEL],'the backup line is used for the one resend only');
+  assert.deepEqual(f.seen,[MODEL,MODEL,MODEL],'all quotes use the selected model');
 });
 test('a dropped stage that settles after the looks still reaches the bill',async()=>{
   let looks=0;const notices=[];

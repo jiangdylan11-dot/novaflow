@@ -274,6 +274,10 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(last<0||last>=3||refs.slice(0,last+1).some(r=>!r))fail('请确认一至三张连续参考图');
     return refs.slice(0,last+1).map((r,i)=>Object.freeze({index:i+1,identity:imageIdentity(r),role:r.drawingRole??r.role??'auto'}));
   }
+  // An exact rail navigation requires no editable controls, thumbnails or timeline data.
+  function navigationSnapshot(){
+    return {schema:contract().FOART_TOOL_SCHEMA,controls:[],pending:nativePending?{state:nativePending.state}:null};
+  }
   function capture(){
     const rt=root.__NovaFlowArtGenerate,s=root.NovaFlowSpineSplitBridge?.getState?.(),result=rt?.selectedResult?.();
     const rawMedia=root.NovaFlowMediaAgent?.capture?.().artContext;
@@ -359,8 +363,11 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         if(surface==='ui'&&signal?.aborted)fail('操作已停止，请确认当前工作区。');
         const afterPrimary=surface==='ui'?root.__NovaFlowArtGenerate?.captureContext?.().generationSurface:null;
         if(surface==='ui'&&afterPrimary&&afterPrimary!==beforeUiSurface&&afterPrimary!=='drawing'&&afterPrimary!=='ui')fail('已切换工作区，请重新打开 UI 设计。');
-        const secondary=Array.from(root.document.querySelectorAll('[data-novaflow-secondary-entry="1"]')).find(el=>label(el)===(surface==='ui'?'UI':'绘图'));if(secondary)click(secondary);
-        await sleep(80);
+        if(signal?.aborted)fail('操作已停止，请确认当前工作区。');
+        if(!(surface==='ui'?uiReady():drawingReady())){
+          const secondary=Array.from(root.document.querySelectorAll('[data-novaflow-secondary-entry="1"]')).find(el=>label(el)===(surface==='ui'?'UI':'绘图'));
+          if(secondary){click(secondary);await sleep(80);}
+        }
       }
       if(surface==='ui'){
         for(let attempt=0;attempt<30&&!uiReady();attempt++){
@@ -595,15 +602,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         negativePrompt:rt.state.negativePrompt||'',requirements:toRequestSlots(requirements),generationMode:op.generationMode,
         engine:gptDrawing?'gpt-image-2.5':'qwen-2.1-turbo',supportsNegativePrompt:!gptDrawing,signal,onProgress:onStatus,...onlineBusiness,images:requestImages,
         selectionStillCurrent,isImageInputCurrent:()=>imageBinding(rt)===beforeBinding&&(!scopedUploads||attachmentStillCurrent()),...(scopedText?{currentDrawingTextOnly:true}:{}),...(scopedVision?{currentDrawingVisionOnly:true}:{})});
-      // A request the edge runtime cut off mid-call (546), or a model that answered nothing twice inside the runtime, is sent once
-      // more as a new request (new intent, new operation); the server has already refunded the failed one.
-      let optimized;
-      try{optimized=await optimizeOnce();}
-      catch(error){
-        if(!['assistant-business-interrupted','provider-failed'].includes(error?.code)||signal?.aborted||!selectionStillCurrent()||!sessionStillCurrent()||(scopedUploads&&!attachmentStillCurrent())||imageBinding(rt)!==beforeBinding)throw error;
-        onStatus?.('在线请求中断，正在重新发送…');
-        optimized=await optimizeOnce();
-      }
+      // Only the runtime has the verified settlement needed to authorize one retry.
+      const optimized=await optimizeOnce();
       if(signal?.aborted||!selectionStillCurrent()||!sessionStillCurrent()||(scopedUploads&&!attachmentStillCurrent())||imageBinding(rt)!==beforeBinding)fail('绘图内容或模型选择已变化，未写入。');
       const draft=optimized.displayPrompt||optimized.prompt,modelPrompt=optimized.prompt,negativePrompt=optimized.negativePrompt;
       const prompt=referenceOrder?String(draft).replace(/<image(\d+)>/g,(tag,n)=>`<image${(referenceOrder[Number(n)-1]??Number(n)-1)+1}>`):draft;
@@ -1298,5 +1298,5 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;
     pendingImageReview.uploadTransaction?.cancel();pendingImageReview=null;return true;
   }
-  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
+  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
 })(typeof window!=='undefined'?window:globalThis);

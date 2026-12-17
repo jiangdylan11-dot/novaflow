@@ -273,7 +273,7 @@ await test('a style image in slot 1 still runs subject first, while the page kee
   assert.deepEqual(Array.from(prepared.references,ref=>ref.name),['photo.png','style.png']);assert.deepEqual(Array.from(prepared.referenceRolePlan.roles),['subject','style']);
   assert.equal(prepared.promptSnapshot.prompt,redraw);assert.equal(prepared.promptOwnsReferenceRoles,true);assert.equal(rt.state.negativePrompt,STYLE_NEGATIVE);
 });
-await test('a request the edge runtime cut off is sent once more; any other failure is not',async()=>{
+await test('the tool never duplicates the runtime retry or replays interrupted work',async()=>{
   const png=c=>'data:image/png;base64,'+c;
   const make=codes=>{
     const refs=[{drawingRole:'subject',dataUrl:png('AA=='),name:'photo.png'},{drawingRole:'style',dataUrl:png('BB=='),name:'style.png'}];let calls=0;const statuses=[];
@@ -287,14 +287,11 @@ await test('a request the edge runtime cut off is sent once more; any other fail
     const tools=root.NovaFlowFoartTools,roles=Array.from(tools.captureDrawingReferenceRoles());
     return {run:()=>tools.execute({action:'image_optimize',prompt:rt.state.prompt,generationMode:'img2img'},{provider:'api',modelId:'m',onlineBusiness:{},selectionStillCurrent:()=>true,projectStillCurrent:()=>true,currentDrawingVisionOnly:true,referenceSource:'page',referenceRoles:roles,onStatus:t=>statuses.push(t)}),calls:()=>calls,statuses};
   };
-  const cut=make(['assistant-business-interrupted']);
-  const review=await cut.run();assert.equal(review.modelPrompt,redraw);assert.equal(cut.calls(),2);assert.ok(cut.statuses.some(t=>/重新发送/.test(t)));
-  const twice=make(['assistant-business-interrupted','assistant-business-interrupted']);
-  await assert.rejects(twice.run(),e=>e.code==='assistant-business-interrupted');assert.equal(twice.calls(),2);
-  const silent=make(['provider-failed']);
-  assert.equal((await silent.run()).modelPrompt,redraw);assert.equal(silent.calls(),2);
-  const other=make(['quote-changed']);
-  await assert.rejects(other.run(),e=>e.code==='quote-changed');assert.equal(other.calls(),1);
+  for(const code of ['assistant-business-interrupted','provider-failed','quote-changed']){
+    const call=make([code]);
+    await assert.rejects(call.run(),e=>e.code===code);
+    assert.equal(call.calls(),1);
+  }
 });
 await test('his exact words reach the workflow with a fenced, a long and a Chinese brain reply',async()=>{
   const words='@参考图1的风格换成@参考图2的风格，人物姿势不变';

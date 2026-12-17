@@ -120,3 +120,54 @@ test('a newer preference replaces the opposite one', async () => {
   assert.deepEqual(deleted, ['old']);
   assert.deepEqual(plain(memory.snapshot().items.map(i => i.id)), ['new']);
 });
+
+test('one-off instructions and questions do not become standing preferences',async()=>{
+  const m=await loadClient(async()=>({ok:true}))
+  for(const text of ['渲染之后导出 PNG','做完以后帮我加音乐','以后都要用写实风格吗？','这个项目以后都用像素风'])
+    assert.equal(m.explicitMemory(text),null,text)
+  assert.equal(m.explicitMemory('帮我画一只猫，以后都用暖色调').text,'以后都用暖色调')
+})
+test('the adopted receipt cannot mix in a previous turn or overwrite explicit preferences',async()=>{
+  const saved=[]
+  const m=await loadClient(async(op,body)=>{
+    if(op==='list')return {ok:true,items:[{slot:'art.style',category:'avoid',text:'不要写实',source:'explicit'}]}
+    saved.push(body);return {ok:true,item:body}
+  })
+  await m.load()
+  const pair=(content,row)=>[{role:'user',content},{role:'assistant',content:'实际工具回执：'+JSON.stringify([row])}]
+  const image=pair('画一张写实图',{action:'image_generate',modelLabel:'测试画图引擎'})
+  const video=pair('做一段卡通视频',{action:'media',results:[{action:'generate_video',modelLabel:'测试视频引擎',seconds:5}]})
+  assert.deepEqual(plain(m.fromAdoption([...image,...video]).map(r=>r.slot)),['video.duration'])
+  assert.deepEqual(plain(m.fromAdoption(image).map(r=>r.slot)),['model.image'])
+  await m.save([{slot:'art.style',category:'art',source:'adopted',text:'喜欢写实'}])
+  assert.equal(saved.length,0)
+  assert.match(m.summaryText(),/不要写实/)
+})
+test('shared loads and in-flight writes stay with their account',async()=>{
+  let owner='a',requests=0,release
+  const writes=[]
+  const sandbox={electronAPI:{captureFoartBillingOwner:()=>({owner}),xiaotaoMemory:async(op,body)=>{
+    if(op==='list'){
+      requests++
+      return {ok:true,items:[{category:'art',text:owner+'的画风',slot:'art.style'}]}
+    }
+    writes.push([owner,body.text])
+    return new Promise(resolve=>{release=()=>resolve({ok:true,item:{...body,id:'old'}})})
+  }}}
+  createContext(sandbox)
+  runInContext(await readFile(new URL('../../renderer/xiaotao-memory.js',import.meta.url),'utf8'),sandbox)
+  const m=sandbox.NovaFlowXiaotaoMemory
+  await Promise.all([m.load(),m.load()])
+  assert.equal(requests,1)
+  const save=m.save([{category:'chat',slot:'chat.reply',text:'简短回答'},{category:'video',slot:'video.duration',text:'默认8秒'}])
+  await new Promise(resolve=>setImmediate(resolve))
+  owner='b'
+  assert.equal(m.summaryText(),'')
+  assert.equal(m.ready(),false)
+  await m.load()
+  release()
+  assert.equal((await save).length,0)
+  assert.deepEqual(writes,[['a','简短回答']])
+  assert.match(m.summaryText(),/b的画风/)
+  assert.doesNotMatch(m.summaryText(),/a的画风|简短回答/)
+})

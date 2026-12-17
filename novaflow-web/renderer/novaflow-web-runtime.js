@@ -1042,12 +1042,7 @@
   }
 
   // Online art is intentionally closed until billing and real-page acceptance.
-  // The person picks the model. When its line answers nothing, a style redraw's one retry goes through this one.
-  const STYLE_REDRAW_BACKUP_MODEL='deepseek/deepseek-v4.1-flash';
-  // DeepSeek is the default pick, so its own retry needs another line: 豆包 answers on a separate provider route.
-  const STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL='bytedance/doubao-seed-2.1-lite';
-  // A style redraw cut off mid-call is sent once more by the tool layer; that send goes straight to the backup line.
-  let styleLineInterruptedAt=0;
+  // The person picks the model. Retries retain that selection and never affect later requests.
   async function selectedOnlineBusinessPrompt(action,payload,selected,controller) {
     const no=(errorCode,error)=>({ok:false,errorCode,error});
     const textOnly=payload.currentDrawingTextOnly===true && typeof XIAOTAO_ONLINE_TEXT_ART_RELEASE_ENABLED!=='undefined' && XIAOTAO_ONLINE_TEXT_ART_RELEASE_ENABLED===true;
@@ -1125,8 +1120,7 @@
     let timer;companionCloudRequests.set(requestId,abort);
     const base=CONFIG.companionUrl||CONFIG.authUrl.replace(/\/novaflow-backend\/?$/,'/novaflow-companion');
     const notice=(id,quota,unknown)=>{try{return payload.onBillingNotice({requestId:id,modelId:selected.modelId,submitted:true,quota,unknown})===true;}catch{return false;}};
-    const styleRun=nativeQwen&&images.length>=2&&images[0]?.role==='subject'&&images.slice(1).every(image=>image?.role==='style');
-    let artModel=selected.modelId;
+    const artModel=selected.modelId;
     try {
       if(!current())return no('assistant-selection-changed','模型或会话已变，未提交。');
       // The server's hashed policy is the trusted discriminator; omitting both
@@ -1141,8 +1135,6 @@
         (payload.currentDrawingVisionOnly===true&&(operationTerms.operation_vision_chat_v3!==true||!images.length)) ||
         !Array.isArray(policy.models) || !policy.models.some(m=>m.id===artModel&&m.available===true))
         return no('online-business-unavailable','\u5728\u7ebf\u7f8e\u5de5\u8ba1\u8d39\u7b56\u7565\u672a\u5f00\u901a\uff0c\u672a\u63d0\u4ea4\u6216\u6263\u8d39\u3002');
-      if(styleRun&&Date.now()-styleLineInterruptedAt<30000){const backup=artModel===STYLE_REDRAW_BACKUP_MODEL?STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL:STYLE_REDRAW_BACKUP_MODEL;if(policy.models.some(m=>m.id===backup&&m.available===true))artModel=backup;}
-      styleLineInterruptedAt=0;
       if(images.length){
         const accepted=await payload.confirmImageUpload({count:images.length,images});
         if(!current())return no('assistant-selection-changed','模型或会话已变，未提交。');
@@ -1201,12 +1193,11 @@
           return no('operation-incomplete',incompleteSettlementMessage({charged:result.settlement.settledCredits,uncollected:result.settlement.uncollectedCredits}),{quota,billingUnknown:true});
         if(result?.errorCode==='provider-failed'&&settled&&result.settlement.settledCredits===0&&stage==='structure'&&!retried&&current()){
           console.warn('[NovaFlow] Xiaotao art model answered nothing, retrying once');
-          if(styleRun){const backup=artModel===STYLE_REDRAW_BACKUP_MODEL?STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL:STYLE_REDRAW_BACKUP_MODEL;if(policy.models.some(m=>m.id===backup&&m.available===true))artModel=backup;}
-          retried=true;recoveryId='';pendingId='';stageToken='';intentId=(root.crypto||crypto).randomUUID();si--;continue;
+          retried=true;recoveryId='';pendingId='';stageToken='';v3FinalSettled=false;lastQuota=null;intentId=(root.crypto||crypto).randomUUID();si--;continue;
         }
         if(result?.ok!==true||!settled){
           console.warn('[NovaFlow] Xiaotao art phase rejected',stage,result?.errorCode||'assistant-business-invalid-result',result?.validationIssue||'');
-          const message=({'structure-invalid':'模型返回的绘图提示词未通过完整性校验。','english-invalid':'模型返回的英文执行稿未通过校验。','provider-incomplete':'模型回复未完整返回。','provider-failed':ONLINE_MODEL_NO_ANSWER})[result?.errorCode]||'本阶段未完成。';
+          const message=({'structure-invalid':'模型返回的绘图提示词未通过完整性校验。','english-invalid':'模型返回的英文执行稿未通过校验。','provider-incomplete':'模型回复未完整返回。','provider-failed':settled&&result.settlement.settledCredits===0?ONLINE_MODEL_NO_ANSWER+(retried?' 连续两次没有收到回复，也可以手动换个模型。':''):'模型未返回结果，请查看本次用量。'})[result?.errorCode]||'本阶段未完成。';
           return no(result?.errorCode||'assistant-business-invalid-result',message,{...(quota?{quota}:{}),billingUnknown:!settled});
         }
         if(stage==='structure'){
@@ -1241,7 +1232,6 @@
       if(!pendingId)return no(error?.code||'assistant-business-unavailable',String(error?.message||'在线美工暂不可用，未提交当前阶段。'),{...(lastQuota?{quota:lastQuota}:{})});
       // The request died in flight (gateway cut, network, our own timer). The server settles the hold on its own; read that
       // settlement instead of guessing, so the person sees what happened and the ledger shows no open hold.
-      if(styleRun&&!cancelled)styleLineInterruptedAt=Date.now();
       const closed=recoveryId?await settledOperation(base,recoveryId,()=>sessionGuard()===true&&currentSession()?.token===session,decimalCreditPolicy(operationTerms),cancelled?[0]:undefined):null;
       if(closed){
         const quota={status:'settled',settled_credits:closed.charged};notice(pendingId,quota,false);pendingId='';v3FinalSettled=true;
@@ -1251,8 +1241,8 @@
       // (live 2.0.341: settled 69 s later). Look again past the server's model limit so a late charge still reaches the bill.
       if(recoveryId&&pendingId){const lateId=pendingId,lateTerms=decimalCreditPolicy(operationTerms);
         void settledOperation(base,recoveryId,()=>sessionGuard()===true&&currentSession()?.token===session,lateTerms,[30000,30000,30000]).then(op=>{if(op)notice(lateId,{status:'settled',settled_credits:op.charged},false);});}
-      // The caller may try once more; the next quote sweeps a hold a dead worker left.
-      return no('assistant-business-interrupted','在线请求中断，本次未完成，可以再试一次。',{...(lastQuota?{quota:lastQuota}:{}),billingUnknown:true});
+      // A late settlement remains possible. Do not replay this operation.
+      return no('assistant-business-interrupted','在线请求中断，结算还未确认。请先查看本次用量，未自动重发。',{billingUnknown:true});
     } finally {
       // A known first stage can be closed without issuing another provider
       // request. Once English dispatch begins its result may be unknown, so

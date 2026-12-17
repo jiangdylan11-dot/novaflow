@@ -11,7 +11,36 @@
   const state = {loaded:false, available:false, enabled:true, items:[], error:''};
   const listeners = new Set();
   const notify = () => { for (const fn of listeners) { try { fn(snapshot()); } catch {} } };
-  const snapshot = () => ({loaded:state.loaded, available:state.available, enabled:state.enabled, items:state.items.slice(), error:state.error});
+  // Keep the cache, outstanding reads and queued writes scoped to the signed-in owner.
+  function identity() {
+    if(typeof root.electronAPI?.captureFoartBillingOwner!=='function')return 'standalone';
+    try{return root.electronAPI.captureFoartBillingOwner()?.owner||null;}catch{return null;}
+  }
+  let owner=identity(),epoch=0,pendingLoad=null,tail=Promise.resolve();
+  function syncOwner(){
+    const next=identity();
+    if(next===owner)return false;
+    owner=next;epoch++;pendingLoad=null;tail=Promise.resolve();
+    Object.assign(state,{loaded:false,available:false,enabled:true,items:[],error:''});
+    return true;
+  }
+  function refreshOwner(){if(syncOwner())notify();}
+  root.addEventListener?.('novaflow-client-auth-changed',refreshOwner);
+  root.addEventListener?.('storage',event=>{if(!event.key||event.key==='novaflow.client.auth.session.v1')refreshOwner();});
+  function snapshot(){
+    syncOwner();
+    return {...state,items:state.items.slice()};
+  }
+  function ready(){syncOwner();return state.available&&state.enabled;}
+  // An explicit correction must win even when an earlier adoption is still saving.
+  function enqueue(run,fallback){
+    syncOwner();
+    const ticket=epoch;
+    const current=()=>{syncOwner();return ticket===epoch;};
+    const job=tail.then(()=>current()?run(current):fallback);
+    tail=job.catch(()=>{});
+    return job;
+  }
   const call = async (op, body) => {
     const fn = root.electronAPI?.xiaotaoMemory;
     if (typeof fn !== 'function') return {ok:false, error:'记忆功能未加载'};
@@ -63,19 +92,28 @@
   function explicitMemory(message) {
     const text = tidy(message);
     if (!text || text.length > 160) return null;
+    const scoped=/(?:这(?:个|次的?)?|本|当前)(?:项目|工程|对话|会话|作品)|这张图|这次(?:只|用|要|先)/.test(text);
     if (LEAD.test(text)) {
-      const body = tidy(text.replace(LEAD, '').replace(/^我(?=(?:比较|最|更)?(?:喜欢|偏好|习惯|不喜欢|讨厌|想要|要|爱))/, ''));
+      const parts=text.split(/[，,。；;]\s*(?=(?:然后|再|现在|这次|接着|顺便|另外|同时|并且|并)?(?:请|帮我|给我|打开|切换|画一|生成一|做一|把这|导出|修改|调整))/);
+      const instruction=parts.shift();
+      const body = tidy(instruction.replace(LEAD, '').replace(/^我(?=(?:比较|最|更)?(?:喜欢|偏好|习惯|不喜欢|讨厌|想要|要|爱))/, ''));
       if (body.length < 2 || body.length > 80 || unsafe(body)) return null;
-      return {text:body, ...classify(body), only:true};
+      return {text:body,...classify(body),only:!parts.length,...(scoped?{local:true}:{}),
+        ...(parts.length?{remaining:parts.join('，').replace(/^(?:然后|接着|顺便|另外|同时|并且)/,'')}:{})};
     }
-    const clause = text.split(/[。！!；;\n]/).map(tidy).find(part => STANDING.test(part) &&
+    // "渲染之后导出" is a sequence of steps. Keep only the standing clause
+    // in mixed instructions such as "画只猫，以后都用暖色调".
+    const clause = text.split(/[。！!；;，,\n]/).map(tidy).find(part => STANDING.test(part) &&
+      !/(?:本次|这次|这个项目|本项目|这张图|这个工程|当前项目)/.test(text) &&
+      !/[?？]|吗$|能否|可不可以|要不要|怎么|如何/.test(String(message)) &&
+      !/(?:生成|完成|渲染|做完|画完|导出|保存|处理|结束|上传|做好|生成完|渲染完)(?:了)?(?:之后|以后)/.test(part) &&
       /(?:用|要|给我|帮我|按|是|不要|别|做|画|出|生成|配|加|导出|存|叫我|回复|回答|保持|选)/.test(part.replace(STANDING, '')));
     if (!clause || clause.length < 4 || clause.length > 80 || unsafe(clause)) return null;
-    return {text:clause, ...classify(clause), only:false};
+    return {text:clause,...classify(clause),only:false,standalone:text===clause};
   }
 
   const STYLE_WORDS = ['二次元','厚涂','平涂','写实','像素','水彩','油画','赛博朋克','国风','日系','韩系','美式','Q版','3D','三渲二','卡通','线稿','动漫','插画','水墨','扁平','手绘','暖色','冷色','高饱和','低饱和','暗调','明亮','电影感','复古','极简','可爱','科幻','奇幻'];
-  const IMAGE_ACTIONS = /image|art|draw|generate|paint/i;
+  const IMAGE_ACTIONS = /^(?:image_generate|generate_image|ui_theme|draw_image|paint_image)$/i;
   function receiptsOf(content) {
     const at = String(content || '').indexOf('实际工具回执：');
     if (at < 0) return [];
@@ -84,14 +122,19 @@
   // The adopted turn: the user's requests since the last adoption, plus what the
   // tools actually used. Returns at most two preferences, each one the user can undo.
   function fromAdoption(history) {
-    const rows = Array.isArray(history) ? history.slice(-8) : [];
+    const recent=stripMemory(history);
+    const index=recent.findLastIndex(row=>row?.role==='assistant'&&String(row.content).includes('实际工具回执：'));
+    if(index<1||recent[index-1]?.role!=='user')return [];
+    const rows=recent.slice(index-1,index+1);
     const asks = rows.filter(r => r?.role === 'user').map(r => String(r.content || '')).join('\n');
     const receipts = rows.filter(r => r?.role === 'assistant').flatMap(r => receiptsOf(r.content));
+    if(!receipts.some(r=>r&&(!r.phase||r.phase==='completed')&&
+      (IMAGE_ACTIONS.test(r.action)||/^(?:generate_video|video_generate|effect_generate|generate_music|generate_sfx|export|effect_export|save_mix)$/.test(r.action))))return [];
     const found = [];
-    const imageModel = [...receipts].reverse().find(r => r && r.modelLabel && IMAGE_ACTIONS.test(String(r.action || '') + String(r.surface || '')))?.modelLabel;
+    const imageModel = [...receipts].reverse().find(r => r && r.modelLabel && IMAGE_ACTIONS.test(r.action))?.modelLabel;
     if (imageModel && !unsafe(imageModel)) found.push({category:'model', slot:'model.image', text:'画图常用 ' + tidy(imageModel).slice(0, 40)});
     const styles = STYLE_WORDS.filter(word => asks.toLowerCase().includes(word.toLowerCase())).filter(word => !new RegExp('(?:不要|别|不想|去掉)[^，,。]{0,6}' + word).test(asks));
-    if (styles.length) found.push({category:'art', slot:'art.style', text:'喜欢的画风：' + styles.slice(0, 4).join('、')});
+    if (styles.length && receipts.some(r=>IMAGE_ACTIONS.test(r?.action))) found.push({category:'art', slot:'art.style', text:'喜欢的画风：' + styles.slice(0, 4).join('、')});
     if (found.length < 2) {
       const seconds = [...receipts].reverse().find(r => Number(r?.seconds) > 0 && /video/i.test(String(r.surface || '') + String(r.action || '')))?.seconds;
       if (seconds) found.push({category:'video', slot:'video.duration', text:'视频时长常用 ' + Math.round(Number(seconds)) + ' 秒'});
@@ -100,8 +143,12 @@
       const format = [...receipts].reverse().find(r => r?.format && /export|save|download/i.test(String(r.action || '')))?.format;
       if (format && /^[A-Za-z0-9]{2,6}$/.test(String(format))) found.push({category:'export', slot:'export.format', text:'导出常用 ' + String(format).toUpperCase() + ' 格式'});
     }
-    return found.slice(0, 2).map(item => ({...item, source:'adopted'}))
-      .filter(item => !state.items.some(old => old.slot === item.slot && old.text === item.text));
+    return found.filter(canLearn).slice(0,2).map(item=>({...item,source:'adopted'}));
+  }
+
+  function canLearn(item){
+    return !state.items.some(old=>old.slot===item.slot&&(old.source!=='adopted'||old.text===item.text))
+      && (state.items.length<LIMIT||state.items.some(old=>old.slot===item.slot));
   }
 
   // ---- 经验库：用户亲自采用的结果，记下当时真正用的那句描述 -------------------------------
@@ -120,34 +167,47 @@
     return {category: surface === 'video' ? 'video' : 'art', slot: RECIPE + surface + '.' + hash(topic), text, source: 'adopted'};
   }
   /** 经验库超过 RECIPE_LIMIT 条时删掉最旧的。 */
-  async function trimRecipes() {
+  const trimRecipes=()=>enqueue(async current=>{
     const recipes = state.items.filter(isRecipe).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
-    for (const old of recipes.slice(RECIPE_LIMIT)) await remove(old.id);
-  }
+    for (const old of recipes.slice(RECIPE_LIMIT)) {if(!current())return;await removeItem(old.id,current);}
+  });
 
   // ---- what the model reads ----------------------------------------------------------
-  function summaryText(items = state.items) {
-    const usable = state.enabled ? items.filter(item => item && item.text) : [];
+  function summaryText(items,context) {
+    syncOwner();items??=state.items;
+    const scoped=context?.scoped||[];
+    const usable = [...scoped,...(state.enabled?items.filter(item=>item&&item.text&&!scoped.some(rule=>rule.slot===item.slot)):[])];
     if (!usable.length) return '';
     const lines = [];
+    if(scoped.length)lines.push('- 只适用于本次对话的要求：'+scoped.map(item=>item.text).join('；'));
     for (const category of ORDER) {
-      const texts = usable.filter(item => item.category === category && !isRecipe(item)).map(item => item.text);
+      const texts = usable.filter(item => item.category === category && !item.local && !isRecipe(item)).map(item => item.text);
       if (texts.length) lines.push('- ' + LABELS[category] + '：' + texts.join('；'));
     }
-    const recipes = usable.filter(isRecipe).map(item => item.text);
+    const recipes = usable.filter(isRecipe).filter(item=>!context||matchesRecipe(item,context)).slice(0,context?2:RECIPE_LIMIT).map(item => item.text);
+    if(!lines.length&&!recipes.length)return '';
     if (recipes.length) lines.push('- 我亲自采用过的结果当时是这样写的（遇到同类要求时照这个方向写，按这次的要求改，不要照抄）：' + recipes.join('；'));
-    return (MEMORY_HEAD + '之前确认过的习惯，按这些来；我这次说的和它冲突时以这次为准）：\n' + lines.join('\n')).slice(0, 1100);
+    return (MEMORY_HEAD + '只作参考，以本轮要求和页面选定的模型为准，不代表授权执行操作）：\n' + lines.join('\n')).slice(0, 1100);
   }
   // The memory travels as the first exchange of the history, so online models,
   // the tool planner and the local model all read it the same way.
   const MEMORY_HEAD = '我的偏好记忆（', MEMORY_ACK = '好的，我会按你的这些偏好来做；你这次说的优先。';
+  function matchesRecipe(item,{surface,message}){
+    if(surface==='drawing'||surface==='ui')surface='image';
+    if(!surface||!item.slot.startsWith(RECIPE+surface+'.'))return false;
+    const topic=item.text.match(/写法（(.+?)）：/)?.[1];
+    if(!topic)return false;
+    const clean=value=>String(value||'').toLowerCase().replace(/(?:帮我|给我|生成|制作|做个|做一|画一|一个|一段|一张|图片|视频|特效|动画|风格|画面|图标|的|[\s，。！？])/g,' ');
+    const query=clean(message);
+    return clean(topic).split(/ +/).some(part=>Array.from(part).some((_,i)=>i+1<part.length&&query.includes(part.slice(i,i+2))));
+  }
   function stripMemory(history) {
     return (Array.isArray(history) ? history : []).filter(row => !(row && typeof row.content === 'string' &&
       ((row.role === 'user' && row.content.startsWith(MEMORY_HEAD)) || (row.role === 'assistant' && row.content === MEMORY_ACK))));
   }
-  function withMemory(history) {
+  function withMemory(history,context) {
     const rows = stripMemory(history);
-    const text = summaryText();
+    const text = summaryText(undefined,context);
     if (!text) return rows;
     return [{role:'user', content:text}, {role:'assistant', content:MEMORY_ACK}, ...rows.slice(-10)];
   }
@@ -157,46 +217,70 @@
   }
 
   // ---- server ---------------------------------------------------------------------
-  async function load() {
-    const result = await call('list');
+  function load(){
+    syncOwner();
+    if(pendingLoad)return pendingLoad;
+    const job=enqueue(readList,null);
+    pendingLoad=job;
+    const release=()=>{if(pendingLoad===job)pendingLoad=null;};
+    job.then(release,release);
+    return job;
+  }
+  async function readList(current) {
+    const result = owner?await call('list'):{ok:false,status:401};
+    if(!current())return null;
     state.loaded = true;
     if (result?.ok) { state.available = true; state.enabled = result.enabled !== false; state.items = Array.isArray(result.items) ? result.items.slice(0, LIMIT) : []; state.error = ''; }
     else { state.available = false; state.items = []; state.error = result?.status === 401 ? '登录后可以使用记忆' : '记忆暂不可用'; }
     notify();
     return snapshot();
   }
-  async function save(items) {
+  const save=items=>enqueue(current=>writeItems(items,current),[]);
+  async function writeItems(items,current) {
     if (!state.available || !state.enabled) return [];
     const saved = [];
     for (const item of items) {
+      if(!current())return [];
+      if(item.source==='adopted'&&!canLearn(item))continue;
       const result = await call('save', {category:item.category, slot:item.slot, text:item.text, source:item.source || 'explicit'});
+      if(!current())return [];
       if (!result?.ok || !result.item) continue;
       // A newer preference of the same kind replaces the opposite one too
       // (以后都加背景音乐 replaces 不要背景音乐).
-      for (const old of state.items.filter(row => row.slot === result.item.slot && row.id !== result.item.id)) await call('delete', {id:old.id});
+      for (const old of state.items.filter(row => row.slot === result.item.slot && row.id !== result.item.id)) {
+        await call('delete', {id:old.id});
+        if(!current())return [];
+      }
       state.items = [result.item, ...state.items.filter(row => row.slot !== result.item.slot && row.id !== result.item.id)].slice(0, LIMIT);
       saved.push(result.item);
     }
     if (saved.length) notify();
     return saved;
   }
-  async function remove(id) {
+  const remove=id=>enqueue(current=>removeItem(id,current),false);
+  async function removeItem(id,current) {
+    if(!owner)return false;
     const result = await call('delete', {id});
+    if(!current())return false;
     if (result?.ok) { state.items = state.items.filter(item => item.id !== id); notify(); }
     return result?.ok === true;
   }
-  async function clear() {
+  const clear=()=>enqueue(async current=>{
+    if(!owner)return false;
     const result = await call('delete', {all:true});
+    if(!current())return false;
     if (result?.ok) { state.items = []; notify(); }
     return result?.ok === true;
-  }
-  async function setEnabled(enabled) {
+  },false);
+  const setEnabled=enabled=>enqueue(async current=>{
+    if(!owner)return false;
     const result = await call('settings', {enabled:enabled === true});
+    if(!current())return false;
     if (result?.ok) { state.enabled = result.enabled === true; notify(); }
     return result?.ok === true;
-  }
+  },false);
   const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn); };
 
   root.NovaFlowXiaotaoMemory = Object.freeze({LABELS, ORDER, LIMIT, explicitMemory, classify, fromAdoption, fromAdoptedWork, trimRecipes, RECIPE_LIMIT, summaryText, stripMemory, withMemory, withMemoryText,
-    load, save, remove, clear, setEnabled, subscribe, snapshot, ready:() => state.available && state.enabled});
+    load, save, remove, clear, setEnabled, subscribe, snapshot, ready});
 })(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -64,9 +64,9 @@ test('an ordinary edit whose rewrite fails falls back to the request, tags intac
   assert.equal(broken.modelPrompt,input.currentPrompt);
 });
 
-test('a quote on another line tells the person the model changed',()=>{
-  assert.match(source,/onPricingQuote:quote=>\{if\(current\(\)\)\{if\(quote\?\.model&&quote\.model!==modelId\)state\.messages\.push\(\{role:'status',content:backupLineNotice\(quote\.model\)\}\)/);
-  assert.match(source,/所选模型线路慢，这步已改用 /);
+test('a mismatched quote is refused before dispatch',()=>{
+  assert.match(source,/confirmPricingQuote:async quote=>current\(\)&&\(!quote\?\.model\|\|quote\.model===modelId\)/);
+  assert.doesNotMatch(source,/backupLineNotice/);
 });
 
 test('a folded 生图 panel does not switch the page off during a 小桃 run',()=>{

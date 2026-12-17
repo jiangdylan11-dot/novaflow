@@ -834,7 +834,7 @@
   // execution prompts, full editor snapshots and duplicate images back into the planner.
   // 小桃记忆 rides along as the first exchange of every request's history.
   const memoryApi = () => root.NovaFlowXiaotaoMemory || null;
-  const memoryHistory = history => memoryApi()?.withMemory ? memoryApi().withMemory(history) : history;
+
   const withoutMemory = history => memoryApi()?.stripMemory ? memoryApi().stripMemory(history) : history;
   function compactFoartHistory(history) {
     return (history||[]).map(row=>row.role==='assistant'?{...row,content:String(row.content||'').split('\n实际工具回执：')[0].split('\n实际执行事实：')[0]}:{...row});
@@ -858,6 +858,9 @@
 
   function createController({bridge, api: getApi = () => root.electronAPI, onChange = () => {}, onPreview = () => {}, timers = root, uploadHost = null} = {}) {
     let retired = false;
+    const scopedRules=new Map();
+    const memoryContext=(context={})=>({...context,scoped:[...scopedRules.values()]});
+    const memoryHistory=(history,context)=>memoryApi()?.withMemory?memoryApi().withMemory(history,memoryContext(context)):history;
     const api = () => retired ? null : getApi();
     const state = {provider:'api', modelId:DEFAULT_XIAOTAO_MODEL_ID, mode:'chat', activeTask:null,messages:[], history:[], conversationId:'', proposal:null, proposalSnapshot:null, applied:false, applying:false, pending:false, generating:false, uploading:false, staging:false, confirmation:null, samplingApproval:null, operation:null, status:'正在获取在线模型状态…', error:'', model:CHAT_MODELS[DEFAULT_XIAOTAO_MODEL_ID].label, toolTrace:[], localSession:null, localModelStatus:null, qwenExecutionDevice:null, qwen35CpuTrialChecked:false, pricingPolicy:null, pricingError:'',billingNotices:[]};
     let pendingFoartImageReview=null,foartImageReviewUndo=null;
@@ -1173,7 +1176,7 @@
       }
       if(!stillReviewing())return {cancelled:true};
       const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.sourceWork?[task.sourceWork.goal,task.baseRequest].join(' → '):task.baseRequest,constraints:task.constraints,revisions:task.revisions,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
-      const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
+      const billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
       // The operation transport already has a 65 s deadline and supports cancellation.
       // A separate 20 s race discarded valid visual replies and could start another plan.
       const requestId=activeRequest=root.crypto.randomUUID();
@@ -1198,7 +1201,29 @@
       if(task?.surface==='video'&&images.length)parsed.sampledVideo=true;
       return parsed;
     }
-    async function readTurn(message,uploads,asked=null){
+    // Memory and interpretation happen before a tool session exists. They still
+    // belong to one cancellable turn; a late reply must never start a tool.
+    let preparing=null;
+    const cancelledPreparation=Symbol('cancelled');
+    async function prepareTurn(status,run){
+      const turn=++serial,previous=state.status;
+      let release;
+      const cancelled=new Promise(resolve=>{release=()=>resolve(cancelledPreparation);});
+      const job={requestId:'',release,current:()=>!retired&&preparing===job&&turn===serial};
+      preparing=job;state.pending=true;state.error='';state.status=status;notify();
+      try{
+        if(!job.current())return cancelledPreparation;
+        const answer=await Promise.race([run(job),cancelled]);
+        return job.current()?answer:cancelledPreparation;
+      }finally{
+        if(preparing===job){
+          preparing=null;state.pending=false;
+          if(state.status===status)state.status=previous;
+          if(!retired)notify();
+        }
+      }
+    }
+    async function readTurn(message,uploads,asked,job){
       const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat,pictures=uploads.filter(item=>item.kind==='image'&&(item.previewUrl||item.dataUrl));
       if(!reader||typeof chat!=='function'||state.provider!=='api'||uploads.length>3||pictures.length!==uploads.length)return null;
       const pricing=selectedPricingPayload(),guard=api()?.captureFoartSessionGuard?.();
@@ -1208,25 +1233,38 @@
           seconds:video?.h3?.seconds,width:video?.h3?.width,height:video?.h3?.height,prompt:info.pagePrompt}
         :info.surface==='audio'?{surface:'audio'}:{surface:'image',mode:rt?.state?.mode,refs:Array.from(rt?.references?.()||[]).filter(Boolean).map(ref=>ref.name||'已有图片'),prompt:info.pagePrompt};
       const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.baseRequest,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
-      const id=root.crypto.randomUUID(),billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
+      const id=root.crypto.randomUUID(),billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
       const thumbs=await Promise.all(pictures.map(item=>readerThumb(item.previewUrl||item.dataUrl)));
+      if(!job.current()||!guard())return cancelledPreparation;
       // A reading refused before it reached the model (the previous step still winding down) is sent once more: without
       // it the rules took over, and in a run of five pictures one came back with its person kept (live 2.0.407).
       const ask=async()=>{const first=await Promise.resolve(chat(requestBody())).catch(()=>null);
-        if(first&&first.ok!==true&&first.providerSubmitted!==true){await new Promise(done=>root.setTimeout(done,1500));currentId=root.crypto.randomUUID();return Promise.resolve(chat({...requestBody(),requestId:currentId})).catch(()=>null);}
+        if(first&&first.ok!==true&&first.providerSubmitted!==true&&job.current()){
+          await new Promise(done=>root.setTimeout(done,1500));
+          if(!job.current()||!guard())return null;
+          currentId=job.requestId=root.crypto.randomUUID();return Promise.resolve(chat({...requestBody(),requestId:currentId})).catch(()=>null);}
         return first;};
       const requestBody=()=>({requestId:id,provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'en',
-        message:reader.buildQuestion({message,history:state.history||[],page,last,pictureCount:pictures.length,asked,facts:[memoryApi()?.summaryText?.()||'',chargeFacts().replace(/^\s+/,''),toolFacts().replace(/^\s+/,'')].filter(Boolean).join('\n')}),history:[],artContext:{},readingOnly:true,
+        message:reader.buildQuestion({message,history:state.history||[],page,last,pictureCount:pictures.length,asked,facts:[memoryApi()?.summaryText?.(undefined,memoryContext({surface:page.surface,message}))||'',chargeFacts().replace(/^\s+/,''),toolFacts().replace(/^\s+/,'')].filter(Boolean).join('\n')}),history:[],artContext:{},readingOnly:true,
         images:pictures.map((item,index)=>({dataUrl:thumbs[index],role:'attachment',source:index+1,name:item.name})),uploads:[],
         ...(pictures.length?{imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true}:{})});
-      let currentId=id;const call=ask();
+      let currentId=job.requestId=id;const call=ask();
+      const waitForAnswer=async ms=>{
+        let timer;
+        try{return await Promise.race([call,new Promise(resolve=>{timer=root.setTimeout(()=>resolve(null),ms);})]);}
+        finally{root.clearTimeout(timer);}
+      };
       // A reading that is not back in time is dropped and the rules answer instead. The rules misread a question about a
       // picture as "make a video of it" (live: "这张图里有什么" after a 15 s cut), so a turn with pictures waits longer.
-      const answer=await Promise.race([call,new Promise(resolve=>root.setTimeout(()=>resolve(null),pictures.length?30000:12000))]);
+      const answer=await waitForAnswer(pictures.length?30000:12000);
+      if(!job.current()||!guard()){
+        if(answer)collectBilling(billing,answer);
+        return cancelledPreparation;
+      }
       if(!answer){
         // Stopped, then left to wind down: the page runs one online request at a time.
         await api()?.artAgentStop?.({requestId:currentId,provider:'api'});
-        const late=await Promise.race([call,new Promise(resolve=>root.setTimeout(()=>resolve(null),30000))]);
+        const late=await waitForAnswer(30000);
         if(late)collectBilling(billing,late);return null;
       }
       collectBilling(billing,answer);
@@ -1348,6 +1386,8 @@
       if(source.status!=='ready'){askPromptSource(message,info,source,recordMessage,workspace);return {stop:true};}
       return {info,source:{...source,...workspace},message,recordMessage};
     }
+    // Evidence belongs to the completed work, never to whatever editor is open later.
+    const adoptionEvidence=new WeakMap();
     function recoverActiveTask() {
       if(state.activeTask || state.historyOriginUnknown)return;
       const resources=root.NovaFlowAiSequenceGeneration?.resources?.() || [];
@@ -1365,12 +1405,22 @@
     }
     let cachedHost = null;
     const host = () => uploadHost || (cachedHost ||= uploadApi()?.createUploadHost?.(root));
-    let turnSeq=0;
+    let turnSeq=0,earlyUser=null;
+    function beginUser(content){
+      if(earlyUser)return;
+      earlyUser={role:'user',content,turn:++turnSeq};
+      const ready=state.staged.filter(item=>item.status==='ready');
+      if(ready.length)earlyUser.attachments=ready.map(item=>({name:item.name,kind:item.kind,dataUrl:item.kind==='image'?item.previewUrl:'',mimeType:item.mimeType}));
+      state.messages.push(earlyUser);
+    }
     function pushUser(content) {
       // Each user message opens a turn; charges settled during it render under its reply.
-      const entry = {role:'user', content, turn:++turnSeq};
-      if (carryAttachments?.length) {entry.attachments = carryAttachments; carryAttachments = null;}
-      state.messages.push(entry);
+      const existing=earlyUser?.content===content?state.messages.indexOf(earlyUser):-1;
+      const entry=existing>=0?{...earlyUser}:{role:'user',content,turn:++turnSeq};
+      earlyUser=null;
+      if(carryAttachments?.length){entry.attachments=carryAttachments;carryAttachments=null;}
+      if(existing>=0)state.messages[existing]=entry;
+      else state.messages.push(entry);
       if (carryAsk) {state.messages.push(carryAsk); carryAsk = null;}
       if (carryMemory) {state.messages.push(carryMemory); carryMemory = null;}
     }
@@ -1581,8 +1631,8 @@
           const accepted=typeof imageUploadGrant==='function'?await imageUploadGrant(info):true;
           return current()&&accepted===true;
         },
-        onPricingQuote:quote=>{if(current()){if(quote?.model&&quote.model!==modelId)state.messages.push({role:'status',content:backupLineNotice(quote.model)});state.status='正在准备请求…';notify();}},
-        confirmPricingQuote:async()=>current(),
+        onPricingQuote:quote=>{if(current()){state.status=quote?.model&&quote.model!==modelId?'报价模型与所选模型不一致，未提交。':'正在准备请求…';notify();}},
+        confirmPricingQuote:async quote=>current()&&(!quote?.model||quote.model===modelId),
         onBillingNotice:row=>{
           if(!binding?.current?.()||row?.submitted!==true||row.modelId!==modelId||typeof row.requestId!=='string')return false;
           const settled=row.quota?.status==='settled'&&acceptedCredits(row.quota.settled_credits);
@@ -1593,11 +1643,10 @@
         }
       };
     }
-    function backupLineNotice(id){return '所选模型线路慢，这步已改用 '+(CHAT_MODELS[id]?.label||id).split(' ')[0];}
     function publishBilling(billing) {
       if(!billing)return;
       const row={id:billing.id,modelId:billing.modelId,confirmed:billing.confirmedCount?billing.confirmed:null,unknown:billing.unknown||billing.inFlight,...(billing.owner?{owner:billing.owner}:{})};
-      state.billingNotices=appendBillingNotice(state.billingNotices,row,turnSeq);notify();
+      state.billingNotices=appendBillingNotice(state.billingNotices,row,billing.turn??turnSeq);notify();
     }
     function billingOwner() {
       try {const b=api()?.captureFoartBillingOwner?.();return b?.current?.()===true && typeof b.owner==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(b.owner) ? b.owner : undefined;} catch {return undefined;}
@@ -1763,6 +1812,7 @@
       }
       return wire;
     }
+    const exactNavigation=message=>/^(?:请|帮我|给我|麻烦|先|只|直接|一下|\s)*(?:打开|进入|切换到?|切到|跳到|去)(?:一下|到|那个|这个|\s)*(视频生成|视频编辑|视频|音频|动画|骨骼动画|美工|绘图|生图|特效|粒子特效|粒子|工具|UI设计)(?:的|版块|板块|页面|面板|界面|窗口|编辑器|工作区|一下|看看|吧|[。！!\s])*$/i.exec(message);
     async function sendFoart(message,{recordMessage=true,requestMessage=message,intent,animationIntent=false}={}) {
       const tools=root.NovaFlowFoartTools,contract=root.NovaFlowFoartToolContract,operation=++serial;
       let foartOperationSession=null,foartPreviousContext=null;
@@ -1832,7 +1882,9 @@
       };
       activeFoartBilling=billing;
       if(recordMessage)pushUser(message);
-      state.pending=true;state.error='';state.status='正在读取 Foart 工具、素材和当前结果…';state.proposal=null;state.toolTrace=[];notify();
+      const navigation=!turnBroughtFiles&&!lastUploads.length&&!intent?.checkpoint&&requestMessage===message&&
+          exactNavigation(message);
+      state.pending=true;state.error='';state.status=navigation?'正在打开'+navigation[1]+'…':'正在读取 Foart 工具、素材和当前结果…';state.proposal=null;state.toolTrace=[];notify();
       const previousHistory=copy(state.history),priorTask=state.activeTask;
       const imageReceipt=row=>{
         const outputs=row.outputs?.length?row.outputs:[row],model=row.modelLabel||(row.provider==='gpt'?'GPT Image 2.5':'当前绘图模型');
@@ -1912,12 +1964,19 @@
       };
       try{
         // Exact navigation is an ordinary UI action. Keep ambiguous or compound requests with the planner.
-        const navigation=!turnBroughtFiles&&!lastUploads.length&&!intent?.checkpoint&&requestMessage===message&&
-          /^(?:请|帮我|给我|麻烦|先|只|直接|一下|\s)*(?:打开|进入|切换到?|切到|跳到|去)(?:一下|到|那个|这个|\s)*(视频生成|视频编辑|视频|音频|动画|骨骼动画|美工|绘图|生图|特效|粒子特效|粒子|工具|UI设计)(?:的|版块|板块|页面|面板|界面|窗口|编辑器|工作区|一下|看看|吧|[。！!\s])*$/i.exec(message);
         if(navigation){
           const surface=({视频生成:'video',视频编辑:'video',视频:'video',音频:'audio',动画:'animation',骨骼动画:'animation',
             美工:'drawing',绘图:'drawing',生图:'drawing',特效:'effects',粒子特效:'particle',粒子:'particle',工具:'tools',UI设计:'ui'})[navigation[1].toUpperCase()];
-          const snapshot=tools.capture();
+          // Let the browser show progress before the native editor mounts its panels.
+          const studio=root.NovaFlowAudioStudio;
+          const samePage=['audio','video'].includes(surface)&&studio?.isOpen?.()&&studio.sub?.()===surface;
+          if(!samePage)showProgress(state.status);
+          if(!samePage&&root.requestAnimationFrame&&!root.document?.hidden)await new Promise(resolve=>{
+            const timer=root.setTimeout(resolve,80);
+            root.requestAnimationFrame(()=>{root.clearTimeout(timer);root.setTimeout(resolve,0);});
+          });
+          if(!selectionStillCurrent()||retired)return false;
+          const snapshot=tools.navigationSnapshot?.()||tools.capture();
           if(snapshot.pending?.state==='running')fail('当前任务仍在执行，暂未切换版块。');
           const op={action:'open',surface};
           contract.validateFoartPlan({schema:contract.FOART_TOOL_SCHEMA,status:'act',reply:message,operations:[op]},snapshot);
@@ -2256,7 +2315,7 @@
           if(wireContext&&previousWork&&!linkedWork)wireContext.previousWork=previousWork;
           awaitingPlan=!finishNow;
           const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,onProgress:onStatus,session:foartOperationSession,previousContext:foartPreviousContext,receipt:recovery||receipts.at(-1),context:wireContext,signal})
-              :api()?.foartOperationStart?.({requestId:activeRequest,onProgress:onStatus,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask?[]:compactFoartHistory(previousHistory)),promptLanguage:'en',foartContext:wireContext,signal})
+              :api()?.foartOperationStart?.({requestId:activeRequest,onProgress:onStatus,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask?[]:compactFoartHistory(previousHistory),{surface:effectsTurn?'effects':intent?.surface,message:taskGoal}),promptLanguage:'en',foartContext:wireContext,signal})
           if(!finishNow)startStatusPolling(operation,activeRequest);let response=await responsePromise;stopStatusPolling();
           // Refused because an earlier online request of this panel has not wound down yet: nothing was sent, so wait for it
           // and send again. The person is not shown a busy page that is about to be free.
@@ -2429,6 +2488,15 @@
             const actualMode=actualSurface==='animation'?(receipts.findLast(r=>r.context?.animation)?.context.animation||'spine'):generatedMedia?.mode||(generatedMedia?.action==='generate_music'?'music':generatedMedia?.action==='generate_sfx'?'sfx':'')||(actualSurface==='image'?receipts.findLast(r=>r.action==='image_generate')?.mode:priorTask?.surface===actualSurface?priorTask?.mode:actualSurface==='audio'?'audio_edit':(actualSurface||intent?.surface)==='video'?(['text_video','image_video','first_last','multi_reference'].includes(root.NovaFlowAiSequenceGeneration?.capture?.()?.genType)?root.NovaFlowAiSequenceGeneration.capture().genType:'video_edit'):'')||'';
             const navigationOnly=receipts.every(r=>['open','skipped'].includes(r.action));
             if(receipts.length&&!navigationOnly)state.activeTask={...(intent?.revision?priorTask:{}),...(linkedWork?{sourceWork:linkedWork,constraints:linkedWork.constraints}:{}),...(typeof intent?.loop==='boolean'?{loop:intent.loop}:{}),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{}),executor:'foart',surface:actualSurface||intent?.surface||priorTask?.surface||'image',mode:actualMode,baseRequest:intent?.revision?priorTask?.baseRequest||taskGoal:taskGoal,revisions:intent?.revision?[...(priorTask?.revisions||[]),message].slice(-8):[],status:done?'completed':'applied',outputs:receipts.flatMap(r=>r.outputs?.length?r.outputs:r.resources?.length?r.resources:r.result?.resources?.length?r.result.resources:r.id?[{id:r.id,name:r.name}]:r.results?.flatMap(v=>v.resources||[])||[])};
+            if(done&&!navigationOnly&&!scopedRules.size&&state.activeTask&&memoryApi()?.ready?.())try{
+              const surface=state.activeTask.surface;
+              const generated=receipts.findLast(r=>r.phase==='completed'&&['effect_generate','image_generate'].includes(r.action));
+              const description=surface==='effects'&&generated?.action==='effect_generate'?root.NovaFlowAifxMvp?.getState?.()?.supplement:
+                surface==='image'&&generated?.action==='image_generate'?generated.prompt:
+                surface==='video'&&generatedMedia?.action==='generate_video'?generatedMedia.executedPrompt||generatedMedia.displayPrompt:'';
+              const work=description?memoryApi().fromAdoptedWork?.({surface,request:state.activeTask.baseRequest,description}):null;
+              adoptionEvidence.set(state.activeTask,{work,turn:state.history.slice(-2)});
+            }catch{/* A missing memory source cannot undo a confirmed result. */}
             pendingIntent=stuck?checkpoint(receiptText):!done&&(plan.status==='clarify'||endsWithQuestion(plan.reply))?{...(intent&&intent.surface!=='chat'?intent:{surface:'foart',mode:''}),foart:true,message:requestMessage}:null;
             state.status=stuck?'已保留进度，等待继续':plan.status==='clarify'?'等待补充需求':done?'工具执行已完成':receipts.length?'已按实际回执更新':'已回复';state.operation=null;return true;
           }
@@ -2614,7 +2682,7 @@
       const chat=api()?.artAgentChat;if(state.provider!=='api'||typeof chat!=='function'||!root.NovaFlowXiaotaoResultCheck)return null;
       return async(text,pictures=[])=>{
         const quote=currentPricingPolicy();if(!quote||quote.expiresAt-Date.now()<25000)await refreshPricingPolicy();
-        const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
+        const billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
         const pricing=selectedPricingPayload(),guard=api()?.captureFoartSessionGuard?.();
         if(pricing.operationVisionBillingV3!==true||typeof guard!=='function'||guard()!==true)return '';
         const images=await Promise.all(pictures.map(async(dataUrl,index)=>({dataUrl:await readerThumb(dataUrl),role:'attachment',source:index+1,name:'picture'+(index+1)+'.jpg'})));
@@ -2895,7 +2963,7 @@
           if(state.provider!=='api'||typeof chat!=='function')throw new Error('写清单要用在线模型，请先在上方切换到在线模型');
           // 一份报价只活 60 秒，清单要连着问好几次（一个 PSD 一次）：快到期就先续一份，否则后面几次会被「价格已变化」退回（线上实测）
           const quote=currentPricingPolicy();if(!quote||quote.expiresAt-Date.now()<25000)await refreshPricingPolicy();
-          const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
+          const billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
           // 带图问（让它看着角色图写动作）：要这条线路能看图，并且和 readTurn 一样带上会话守卫
           const pricing=selectedPricingPayload(),guard=pictures.length?api()?.captureFoartSessionGuard?.():null;
           if(pictures.length&&(pricing.operationVisionBillingV3!==true||typeof guard!=='function'||guard()!==true))throw new Error('这条线路现在不能看图');
@@ -3002,8 +3070,12 @@
       // While the tool loop runs, a new message must not bump `serial` under it; 停止 is the way out.
       if (state.pending || state.generating || state.applying || loopRunning()) return false;
       message = String(message || '').trim();
+      earlyUser=null;
       // The change 桃子 proposed is made when the person agrees, from their feedback plus that proposal, never from the bare "可以".
       // Anything else (another view, a new request) is a new turn: a different view is read with the proposal in the history.
+      const canNavigate=()=>state.provider==='api'&&!includeResult&&!folderItem&&!acceptedPlan&&!pendingPromptSource&&
+        !state.staged.length&&root.NovaFlowFoartTools&&root.NovaFlowFoartToolContract&&exactNavigation(message);
+      if(canNavigate())pendingProposal=null;
       let proposalFeedback='';
       if(pendingProposal&&!folderItem&&recordMessage){const proposal=pendingProposal;pendingProposal=null;
         const accept=()=>{plannedNext=proposal.next||[];
@@ -3011,7 +3083,7 @@
         if(!state.staged.length&&uploadApi()?.goAhead?.(message)){pushUser(message);notify();return accept();}
         // Any other answer is judged by the brain against the proposal: a yes in other words is a yes, a new view a new plan.
         if(!state.staged.length&&!state.pending){
-          state.pending=true;state.error='';state.status='桃子正在看你的回复…';notify();
+          beginUser(message);state.pending=true;state.error='';state.status='桃子正在看你的回复…';notify();
           const turn=serial;
           let answer=null;try{answer=await askChange(message,{previous:proposal});}finally{if(turn===serial)state.pending=false;}
           if(retired||answer?.cancelled)return false;
@@ -3045,16 +3117,40 @@
       
       const newConversation=/^(?:请)?(?:开始|开启|新建|重新开始)?(?:一个)?新对话[。.!！]?$|^(?:请)?(?:清空|重置)(?:当前)?对话[。.!！]?$/.test(message);
       if(newConversation){reset();lastUploads=[];currentSubject=null;return true;}
+      // Exact navigation needs neither the user's preferences nor an intent model.
+      const openSurface=()=>{
+        turnReading=null;pendingIntent=null;
+        return sendFoart(message,{recordMessage,intent:{surface:'foart',operate:true}});
+      };
+      if(canNavigate()&&!lastUploads.length&&!carryAttachments?.length)return openSurface();
       // 小桃记忆: "记住…" alone is kept and answered without a model call; "以后都…" inside a
       // request is kept and the request goes on, already carrying the new preference.
-      if(memoryApi()?.snapshot?.().loaded===false){try{await memoryApi().load();}catch{}if(retired)return false;}
-      const remembered=recordMessage&&!(state.staged||[]).length&&memoryApi()?.ready?.()?memoryApi().explicitMemory?.(message):null;
+      if(memoryApi()?.snapshot?.().loaded===false){
+        if(recordMessage)beginUser(message);
+        const loaded=await prepareTurn('正在读取你的偏好…',async()=>{try{return await memoryApi().load();}catch{return null;}});
+        if(loaded===cancelledPreparation||retired)return false;
+      }
+      const remembered=recordMessage&&!state.staged.length?memoryApi()?.explicitMemory?.(message):null;
       if(remembered){
-        const kept=await memoryApi().save([{...remembered,source:'explicit'}]);
-        if(retired)return false;
-        if(remembered.only){pushUser(message);state.messages.push(kept.length?{role:'assistant',content:'好的，记住了：'+kept[0].text+'。以后会按这个来，可以在上方「记忆」里查看或删除。'}:{role:'assistant',content:'这条偏好没能保存，请稍后再试。'});
-          if(kept.length)state.messages.push(memoryNote(kept));state.error='';notify();return true;}
-        if(kept.length)carryMemory=memoryNote(kept);
+        const local=remembered.local;
+        if(local){
+          scopedRules.set(remembered.slot,remembered);
+          if(scopedRules.size>8)scopedRules.delete(scopedRules.keys().next().value);
+        }
+        beginUser(message);
+        const kept=!local&&memoryApi().ready?.()?await prepareTurn('正在保存这条偏好…',()=>memoryApi().save([{...remembered,source:'explicit'}])):[];
+        if(kept===cancelledPreparation||retired)return false;
+        const note=local?'这条要求只用于当前对话，新对话不会沿用。':kept.length?'':'长期记忆未保存，请检查记忆开关和登录状态。';
+        if(remembered.only||remembered.standalone||remembered.remaining){
+          pushUser(message);
+          if(note)state.messages.push({role:remembered.remaining?'status':'assistant',content:note});
+          else if(!remembered.remaining)state.messages.push({role:'assistant',content:'记住了「'+kept[0].text+'」。可以在上方「记忆」里查看或删除。'});
+          if(kept.length)state.messages.push(memoryNote(kept));
+          state.error='';notify();
+          if(!remembered.remaining)return true;
+          message=remembered.remaining;recordMessage=false;
+          if(canNavigate()&&!lastUploads.length&&!carryAttachments?.length)return openSurface();
+        }else if(kept.length)carryMemory=memoryNote(kept);
       }
       // This is deliberately narrow: the user explicitly asks to optimize the
       // CURRENT drawing prompt AND generate. Other source-choice and compound
@@ -3178,10 +3274,10 @@
       }
       turnReading=null;
       if(!resume&&brainReadsTurn()&&state.provider==='api'&&!capabilityOnly&&!reverseImage&&!includeResult&&!pendingIntent?.offer&&(pendingIntent?.asked||uploadApi()?.smallTalk?.(message)!==true&&(uploadApi()?.goAhead?.(message)!=='strong'||state.staged.some(item=>item.status==='ready')))){
-        state.pending=true;state.error='';state.status='桃子正在理解这句话…';notify();
         const asked=pendingIntent?.asked?{original:pendingIntent.message,question:pendingIntent.question}:null;
-        let reading=null;try{reading=await readTurn(message,state.staged.filter(item=>item.status==='ready'),asked);}catch{}finally{state.pending=false;}
-        if(retired)return false;
+        if(recordMessage)beginUser(message);
+        let reading=await prepareTurn('桃子正在理解这句话…',job=>readTurn(message,state.staged.filter(item=>item.status==='ready'),asked,job).catch(()=>null));
+        if(retired||reading===cancelledPreparation)return false;
         // Not sure what is meant: 小桃 asks one short question and waits (Dylan, 2026-11-17: 不太确定的可以先问一下用户).
         // The pictures of the turn stay attached, and the answer is read together with this request.
         // After a question of 小桃's ("想生成什么类型的音频？"), a sentence that is only talk is not its answer: "记住我喜欢Q版
@@ -3249,7 +3345,7 @@
       }
       let deferDrawing=false;
       const positiveEvaluation = /^(?:这次|这张(?:图)?|这个|效果|结果)?(?:的)?(?:效果|画面)?(?:做得|做的|画得|画的)?(?:挺好(?:的)?|很好|很满意|满意|很棒|不错)(?:了)?[，,\s]*$/;
-      const purePositive = positiveEvaluation.test(message.replace(/[。！!]+$/,'')) || /^(?:这次|这张|这个)?(?:就用|采用|最终采用|确认采用)(?:这张|这个|本次)?[。！!]*$/.test(message);
+      const purePositive = positiveEvaluation.test(message.replace(/[。！!]+$/,'')) || /^(?:这次|这张|这个)?(?:就用|采用|最终采用|确认采用)(?:这张|这个|这版|这一版|本次)?[。！!]*$/.test(message);
       const pureNegative = /^(?:这次|这张|这个)?(?:不满意|不太满意|效果不好|不行)[。！!]*$/.test(message);
       if (!communityChatOnly && (purePositive || pureNegative) && (bridge.hasResult?.()||state.activeTask)) {
         if (!(await ensureStaged())) return false;
@@ -3257,11 +3353,10 @@
         if(pureNegative&&state.provider==='api')pendingIntent={surface:'foart',mode:'',foart:true,message:requestMessage};
         state.messages.push({role:'assistant',content:purePositive ? '好，这一版的效果就按你的评价保留。' : '明白，这一版还没达到要求。告诉我主要想改哪里，我接着改。'}); notify();
         // 经验库：这次采用的是哪个版块做出来的、当时真正用的那句描述（特效描述 / 生图或视频的提示词）
-        const work=purePositive&&memoryApi()?.ready?.()&&state.activeTask?.status==='completed'?(()=>{try{const task=state.activeTask,surface=task.surface==='effects'?'effects':task.surface==='video'?'video':['image','drawing'].includes(task.surface)?'image':'';
-          const description=surface==='effects'?root.NovaFlowAifxMvp?.getState?.()?.supplement:surface?activePromptSource()?.pagePrompt:'';
-          return memoryApi().fromAdoptedWork?.({surface,request:task.baseRequest,description})||null;}catch{return null;}})():null;
-        const learned=purePositive&&memoryApi()?.ready?.()?[...(memoryApi().fromAdoption?.(state.history)||[]),...(work?[work]:[])]:[];
-        if(learned.length)void memoryApi().save(learned).then(async kept=>{if(work)await memoryApi().trimRecipes?.();return kept;}).then(kept=>{if(!retired&&kept.length){state.messages.push(memoryNote(kept));notify();}}).catch(()=>{});
+        const evidence=purePositive&&memoryApi()?.ready?.()&&state.activeTask?.status==='completed'?adoptionEvidence.get(state.activeTask):null;
+        const work=evidence?.work;
+        const learned=evidence?[...(memoryApi().fromAdoption?.(evidence.turn)||[]),...(work?[work]:[])]:[];
+        if(learned.length)void memoryApi().save(learned).then(async kept=>{if(work&&!retired&&kept.length)await memoryApi().trimRecipes?.();return kept;}).then(kept=>{if(!retired&&kept.length){state.messages.push(memoryNote(kept));notify();}}).catch(()=>{});
         return true;
       }
       if (/^(?:请)?(?:开始|开启|新建|重新开始)?(?:一个)?新对话[。.!！]?$|^(?:请)?(?:清空|重置)(?:当前)?对话[。.!！]?$/.test(message)) {reset(); return true;}
@@ -3279,7 +3374,7 @@
       if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&!talkOnly&&!reverseImage&&!capabilityOnly
         &&(critique||(!extraVariant&&task?.revision&&!task.discussion&&['video','image'].includes(task.surface)&&state.activeTask?.status==='completed'&&state.activeTask.surface===task.surface))&&!invocationUploads.length&&!state.staged.length
         &&!uploadApi()?.goAhead?.(message)&&!/提示词|提示语|prompt|先不要生成|只优化/i.test(message)){
-        state.pending=true;state.error='';state.status='桃子正在想怎么改…';notify();
+        beginUser(message);state.pending=true;state.error='';state.status='桃子正在想怎么改…';notify();
         const turn=serial;
         let change=null;try{change=await askChange((proposalFeedback?proposalFeedback+'；':'')+message);}finally{if(turn===serial)state.pending=false;}
         if(retired||change?.cancelled)return false;
@@ -3993,6 +4088,12 @@
     function businessModelSnapshot(){return Object.freeze({provider:state.provider,modelId:state.modelId,epoch:businessModelEpoch});}
     function subscribeBusinessModel(listener){if(typeof listener!=='function')throw Error('invalid listener');businessModelListeners.add(listener);return ()=>businessModelListeners.delete(listener);}
     async function stop() {
+      if(preparing){
+        const job=preparing;preparing=null;job.release();++serial;
+        state.pending=false;state.status='已停止后续操作';onPreview('');notify();
+        if(job.requestId)try{await api()?.artAgentStop?.({requestId:job.requestId,provider:'api'});}catch{}
+        return;
+      }
       if(folderJob?.stage==='run')folderJob.stop=true;
       if(setTurnApi?.stage()==='run'){setTurnApi.stop();state.status='正在停止，做完手上这一项就停…';notify();return;}
       if(projectAbort){projectAbort.abort();root.NovaFlowAifxMvp?.cancel?.();state.status='正在停止…';notify();return;}
@@ -4063,12 +4164,12 @@
       if(retired)return false;
       if(activeChatBilling?.inFlight){activeChatBilling.unknown=true;publishBilling(activeChatBilling);}
       if(activeFoartBilling?.inFlight){activeFoartBilling.unknown=true;publishBilling(activeFoartBilling);}
-      retired=true; ++serial; ++businessModelEpoch;
+      retired=true; ++serial; ++businessModelEpoch;preparing?.release();preparing=null;
       for(const listener of businessModelListeners){try{listener();}catch{}}
       stopStatusPolling(); releaseStagedMedia();
       return true;
     }
-    function reset() {if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
+    function reset() {if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
     function setProvider(provider) {
       if (!['local','api'].includes(provider) || provider === state.provider || state.pending || state.generating || state.applying || state.uploading) return false;
       return setModel(provider === 'local' ? 'qwen3.5-9b-heretic' : DEFAULT_XIAOTAO_MODEL_ID);
@@ -4375,6 +4476,9 @@
     listen(inputField,'keydown',event=>{if(event.target!==input&&event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&!event.defaultPrevented){event.preventDefault();footer.requestSubmit();}});
     const drag = bindPanelDrag(panel, header, {onStart:()=>{if(!picker.isOpen())return;const rect=panel.getBoundingClientRect();Object.assign(panel.style,{left:rect.left+'px',top:rect.top+'px'});picker.close({quiet:true});}});
     const robotDrag = bindPanelDrag(fab, fab, {threshold:5,ignoreInteractive:false,onEnd:() => {if (open) anchorPanel();}});
+    // Keep prior bubbles mounted. A late bill, a suggestion disappearing or a changed
+    // message may change the tail without invalidating earlier images or open logs.
+    let renderedRows=[];
     const bridge = createBridge(); let rendered = [], renderedCharges = '', renderedProposal = null, open = false, lastPricingKey=null,nodeRecheck=null;
     let controller, controllerEpoch=0, sessionRetired=false;
     // Provisional text never enters message history, markdown actions or session storage.
@@ -4419,7 +4523,9 @@
       try {
         const auth=root.NovaFlowClientAuth?.state?.();
         if(!auth || typeof auth.loggedIn!=='boolean')return null;
-        return auth.loggedIn?'signed-in':'signed-out';
+        if(!auth.loggedIn)return 'signed-out';
+        const account=root.electronAPI?.captureFoartBillingOwner?.()?.owner;
+        return account?'signed-in:'+account:'signed-in';
       } catch {return null;}
     };
     let lastAuthIdentity=authIdentity();
@@ -4480,18 +4586,43 @@
       else if (retiredSelection.parentNode) retiredSelection.remove();
       syncModelOptions();
       if (chargeKey !== renderedCharges || state.messages.length !== rendered.length || state.messages.some((m, i) => m !== rendered[i])) {
-        rendered = state.messages.slice(); renderedCharges = chargeKey; messages.replaceChildren();
-        let turn = 0; const rows = conversationRows(state.messages.map(m => {if (m.role === 'user' && Number.isSafeInteger(m.turn)) turn = m.turn; return {...m, chargeTurn:turn};}));
+        const newTurn=state.messages.slice(rendered.length).some(m=>m.role==='user');
+        const follow=newTurn||messages.scrollHeight-messages.scrollTop-messages.clientHeight<60;
+        rendered = state.messages.slice(); renderedCharges = chargeKey;
+        let turn = 0; const rows = conversationRows(state.messages.map(m => {if (m.role === 'user' && Number.isSafeInteger(m.turn)) turn = m.turn; return {...m, sourceRow:m, chargeTurn:turn};}));
         // The charge goes under the last reply of its turn, so each amount sits with what it bought.
         const lastOfTurn = new Map(); rows.forEach((row, index) => {if (row.chargeTurn && (row.role !== 'user' || !lastOfTurn.has(row.chargeTurn))) lastOfTurn.set(row.chargeTurn, index);});
-        if (!rows.length) messages.append(intro);
-        rows.forEach((row, index) => {
-          const node = renderConversationRow(doc, {...row,receipts:[]}, {copyText, chooseUploadDestination:controller.chooseUploadDestination, undoMemory:controller.undoMemory, openFolder:controller.openFolder, suggest:index===rows.length-1?text=>{if(input.disabled)return;input.value=text;syncMentions();footer.requestSubmit();}:null}); messages.append(node);
-          const amount = lastOfTurn.get(row.chargeTurn) === index ? charges.get(row.chargeTurn) : undefined;
-          if (amount !== undefined && Number(amount) > 0) {const charge = el('div', 'nf-xiaotao-charge nf-xiaotao-charge-' + (row.role === 'user' ? 'user' : 'reply'), billingNoticeText({confirmed:amount})); charge.setAttribute('role','note'); messages.append(charge);}
+        const nodes=rows.length?[]:[intro];
+        renderedRows=rows.map((row,index)=>{
+          const suggest=!!row.suggestions?.length&&index===rows.length-1;
+          const amount=lastOfTurn.get(row.chargeTurn)===index?charges.get(row.chargeTurn):undefined;
+          const old=renderedRows[index];
+          if(old?.suggest&&!suggest&&old.source===row.sourceRow){
+            old.node.querySelector('.nf-xiaotao-suggestions')?.remove();
+            old.suggest=false;
+          }
+          const reuse=old&&old.source===row.sourceRow&&old.content===row.content&&old.folderAsk===row.folderAsk&&old.suggest===suggest;
+          const entry=reuse?old:{source:row.sourceRow,content:row.content,folderAsk:row.folderAsk,suggest};
+          if(!reuse){
+            entry.node = renderConversationRow(doc, {...row,receipts:[]}, {copyText, chooseUploadDestination:controller.chooseUploadDestination, undoMemory:controller.undoMemory, openFolder:controller.openFolder, suggest:suggest?text=>{if(input.disabled)return;input.value=text;syncMentions();footer.requestSubmit();}:null});
+          }
+          nodes.push(entry.node);
+          if(amount>0){
+            if(entry.amount!==amount){
+              entry.amount=amount;
+              entry.charge=el('div','nf-xiaotao-charge nf-xiaotao-charge-'+(row.role==='user'?'user':'reply'),billingNoticeText({confirmed:amount}));
+              entry.charge.setAttribute('role','note');
+            }
+            nodes.push(entry.charge);
+          }
+          return entry;
         });
-        if (previewBody.textContent) messages.append(preview);
-        messages.scrollTop = messages.scrollHeight;
+        if(previewBody.textContent)nodes.push(preview);
+        let same=0;
+        while(same<nodes.length&&messages.children[same]===nodes[same])same++;
+        while(messages.children.length>same)messages.lastElementChild.remove();
+        if(same<nodes.length)messages.append(...nodes.slice(same));
+        if(follow)messages.scrollTop = messages.scrollHeight;
       }
       const stagedItems = state.staged || []; if(stagedItems.length!==stagedRow.childElementCount)syncMentions(); stagedRow.hidden = !stagedItems.length; stagedRow.replaceChildren(); for (const item of stagedItems) {const card=el('div','nf-xiaotao-staged-item');card.setAttribute('data-status',item.status);if(item.status==='reading')card.setAttribute('aria-busy','true');const imagePreview=item.kind==='image' && item.previewUrl;const thumb=imagePreview?el('img','nf-xiaotao-staged-thumb'):el('div','nf-xiaotao-staged-fallback',item.kind==='video'?'视频':item.kind==='audio'?'音频':'文件');if(imagePreview){thumb.src=item.previewUrl;thumb.alt=item.name;thumb.setAttribute('alt',item.name);}if(item.status==='reading')card.append(el('span','nf-xiaotao-staged-spinner'));const remove=el('button','nf-xiaotao-staged-remove','×');remove.type='button';remove.setAttribute('aria-label','移除 '+item.name);remove.onclick=event=>{event.preventDefault?.();event.stopPropagation?.();controller.removeStaged(item.id);};card.append(thumb,remove);stagedRow.append(card);}
       const warm = state.localSession?.state === 'warm' && state.localSession.modelLoaded === true;

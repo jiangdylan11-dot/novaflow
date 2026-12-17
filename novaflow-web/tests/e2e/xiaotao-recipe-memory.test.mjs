@@ -52,9 +52,65 @@ test('the same ask replaces its old recipe, and only the newest six are kept so 
   assert.ok(recipes.some((i) => /描述内容 7/.test(i.text)) && !recipes.some((i) => /描述内容 0/.test(i.text)))
 })
 
-test('the agent records the work only on the user own adoption, from the section that made it', async () => {
-  const agent = await readFile(new URL('../../renderer/xiaotao-art-agent.js', import.meta.url), 'utf8')
-  assert.match(agent, /const work=purePositive&&memoryApi\(\)\?\.ready\?\.\(\)&&state\.activeTask\?\.status==='completed'/)
-  assert.match(agent, /surface==='effects'\?root\.NovaFlowAifxMvp\?\.getState\?\.\(\)\?\.supplement/)
-  assert.match(agent, /memoryApi\(\)\.trimRecipes\?\.\(\)/)
+test('adoption uses the original executed prompt even after an edit to the live page', async () => {
+  const {probe}=await import('../helpers/xiaotao-route-probe.mjs')
+  const memory=await client()
+  const p=await probe({page:'video',plans:[{action:'media',operation:{action:'generate_video',target:'video',prompt:'夜空烟花'}}]})
+  p.root.NovaFlowXiaotaoMemory=memory
+  const tools=p.root.NovaFlowFoartTools,run=tools.execute
+  tools.execute=async (...args)=>{
+    const receipt=await run(...args)
+    receipt.results[0].executedPrompt='金色烟花在星空绽开'
+    return receipt
+  }
+  const made=await p.say('帮我生成夜空烟花视频')
+  assert.deepEqual(made.ops,['generate_video'])
+  assert.equal(memory.snapshot().items.length,0)
+  p.video.prompt='别的项目的白色小猫'
+  await p.say('就用这版')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.match(memory.summaryText(),/金色烟花/)
+  assert.doesNotMatch(memory.summaryText(),/白色小猫/)
+  assert.equal(p.starts.length,1)
+})
+
+test('only recipes for a related subject on the target surface reach the planner', async ()=>{
+  const memory=await client()
+  await memory.save([
+    memory.fromAdoptedWork({surface:'video',request:'帮我做个金币旋转视频',description:'金色硬币匀速旋转'}),
+    memory.fromAdoptedWork({surface:'image',request:'金币图标',description:'复古金币图案'}),
+    memory.fromAdoptedWork({surface:'video',request:'森林下雨视频',description:'树冠雨滴落下'})
+  ])
+  const forTask=context=>memory.withMemory([],context)[0]?.content||''
+  const selected=forTask({surface:'video',message:'让金币动起来'})
+  assert.match(selected,/匀速旋转/)
+  assert.doesNotMatch(selected,/复古|雨滴/)
+  assert.equal(forTask({surface:'video',message:'做一段小猫视频'}),'')
+  assert.equal(forTask({}),'')
+})
+
+test('one message can set a preference and perform a task, and a project rule ends with its chat', async()=>{
+  const {probe}=await import('../helpers/xiaotao-route-probe.mjs')
+  const memory=await client()
+  const p=await probe({page:'other'})
+  p.root.NovaFlowXiaotaoMemory=memory
+  const first=await p.say('记住我喜欢厚涂，帮我打开视频版块')
+  assert.deepEqual(first.ops,['open'])
+  assert.equal(memory.snapshot().items[0].text,'喜欢厚涂')
+  assert.equal(p.c.state.messages.filter(row=>row.role==='user').length,1)
+  const preference=await p.say('以后视频都用8秒')
+  assert.equal(preference.route,'reply')
+  assert.equal(p.starts.length,0)
+  const local=await p.say('记住这个项目用水彩画风')
+  assert.match(local.reply,/只用于当前对话/)
+  assert.doesNotMatch(memory.summaryText(),/水彩/)
+  await p.say('帮我画一只兔子')
+  const firstContext=p.starts.at(-1)?.history[0]?.content
+  assert.match(firstContext,/水彩/)
+  assert.doesNotMatch(firstContext,/厚涂/)
+  assert.equal(p.c.reset(),true)
+  await p.say('帮我画一只猫')
+  const secondContext=p.starts.at(-1)?.history[0]?.content
+  assert.match(secondContext,/厚涂/)
+  assert.doesNotMatch(secondContext,/水彩/)
 })
