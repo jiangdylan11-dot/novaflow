@@ -657,28 +657,80 @@ async function twinGallery(steps=[],review=()=>reviewAnswer){
   return {...setup,calls};
 }
 const pairedFeedback='金框不统一，按冰霜箭的边框，只改火焰箭。你看怎么改？';
-test('named comparison accepts one edit without asking a second planner or losing the reference',async()=>{
-  const {p,rt}=await twinGallery();
-  const refs=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
+function bindRevisionTools({p,rt}){
+  const refs=[],bindings=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
   rt.references=()=>refs;
   tools.captureDrawingReferenceRoles=()=>refs.map((ref,i)=>({index:i+1,identity:ref.dataUrl,role:ref.drawingRole}));
   tools.execute=async(op,opts)=>{
     if(op.action!=='use_result')return execute(op,opts);
     const {id,imageUrl,reference}=opts.reviewed;
-    assert.equal(id,'im2');
-    assert.equal(reference.id,'im1');
-    refs.push({dataUrl:imageUrl,drawingRole:'subject'},{dataUrl:reference.imageUrl,drawingRole:'reference'});
+    bindings.push(opts.reviewed);
+    refs.length=0;
+    refs.push({dataUrl:imageUrl,drawingRole:'subject'});
+    if(reference)refs.push({dataUrl:reference.imageUrl,drawingRole:'reference'});
     rt.state.mode='img2img';
     return {action:'use_result',phase:'applied',sourceResultId:id};
   };
-  const capture=tools.capture;
+  return {refs,bindings};
+}
+test('named comparison accepts one edit without asking a second planner or losing the reference',async()=>{
+  const {p,rt}=await twinGallery();
+  const {bindings}=bindRevisionTools({p,rt});
+  const tools=p.root.NovaFlowFoartTools,capture=tools.capture;
   tools.capture=()=>({...capture(),uploads:[{id:'result-im1',kind:'image',name:'art1.png'}]});
   await p.say(pairedFeedback);
   const accepted=await p.say('可以');
   assert.equal(accepted.error,'',accepted.reply+accepted.error);
+  assert.equal(bindings[0].id,'im2');
+  assert.equal(bindings[0].reference.id,'im1');
   assert.equal(p.starts.length,1);
   assert.equal(p.resumes.length,0);
   assert.deepEqual(Array.from(p.c.state.activeTask.outputs,o=>o.id),['im1','im3']);
+});
+test('named comparison continues on the new version with no stale sibling or extra planning request',async()=>{
+  const {p,rt,calls}=await twinGallery([],n=>n===1?reviewAnswer:
+    {ok:true,data:{reply:JSON.stringify({answer:'change',plan:'只降低橙色火焰亮度，保留金框。'})}});
+  const {refs,bindings}=bindRevisionTools({p,rt}),sizes=[],run=rt.run;
+  Object.assign(rt.state.results[0],{width:1024,height:1024});
+  rt.run=async options=>{
+    sizes.push([options.reviewedSize.width,options.reviewedSize.height]);
+    await run();
+    Object.assign(rt.state.results[0],{width:1254,height:1254});
+  };
+  await p.say(pairedFeedback);
+  const first=await p.say('可以');
+  assert.equal(first.error,'',first.error);
+  assert.match(first.reply,/1254×1254.*原图 1024×1024/);
+  assert.equal(refs.length,2);
+  await p.say('火焰箭的火还是太亮，你看看怎么改？');
+  assert.deepEqual(Array.from(calls[1].images,img=>img.dataUrl),rt.state.results.slice(0,2).map(row=>row.imageUrl));
+  const second=await p.say('可以');
+  assert.equal(second.error,'',second.reply);
+  assert.equal(refs.length,1);
+  assert.equal(refs[0].dataUrl,rt.state.results[1].imageUrl);
+  const owners=bindings.map(b=>b.slotGroup);
+  assert.equal(owners.length,2);
+  assert.ok(owners[0]&&owners[0]===owners[1]);
+  assert.deepEqual(sizes,[[1024,1024],[1254,1254]]);
+  assert.equal(p.starts.length,1);
+  assert.equal(p.resumes.length,0);
+  assert.deepEqual(Array.from(p.c.state.activeTask.outputs,o=>o.id),['im1','im4']);
+  assert.doesNotMatch(JSON.stringify(p.c.state.activeTask),/slotGroup|base64/);
+});
+test('named comparison keeps the standard and the edit target distinct on abbreviated feedback',async()=>{
+  await Promise.all(['金框还是不像冰霜箭，你看怎么改？','和刚才那张参考图还是不一致','火焰箭的金框再对照上次的参考图'].map(async feedback=>{
+    const {p,rt,calls}=await twinGallery([],n=>n===1?reviewAnswer:
+      {ok:true,data:{reply:JSON.stringify({answer:'change',plan:'对齐边框凹槽。'})}});
+    bindRevisionTools({p,rt});
+    const review=await p.say('按冰霜箭的金框改火焰箭，你看怎么改？');
+    assert.match(review.reply,/只改「火焰箭技能图标」/);
+    const approved=await p.say('可以');
+    assert.equal(approved.error,'',approved.error);
+    const response=await p.say(feedback);
+    assert.match(response.reply,/对照了「冰霜箭技能图标」，只改「火焰箭技能图标」/,feedback+response.reply+response.error);
+    assert.deepEqual(Array.from(calls[1].images,img=>img.dataUrl),[rt.state.results[0].imageUrl,rt.state.results[2].imageUrl]);
+    assert.equal(p.starts.length,1);
+  }));
 });
 test('named comparison can be retried explicitly with the same images and feedback, never a generation',async()=>{
   const {p,calls}=await twinGallery([],n=>n===1?{ok:false,error:'timeout'}:reviewAnswer);

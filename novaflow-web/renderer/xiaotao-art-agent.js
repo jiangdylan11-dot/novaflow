@@ -1161,11 +1161,28 @@
       let named=hits.length===1?hits[0].output:null,reference;
       if(hits.length===2&&!numbers.length){
         const cue=/(?:参考|参照|照着|按照|按|对照|以)\s*([^，。；,\n]{1,60})/.exec(message)?.[1];
-        const ref=cue&&namedImage(hits,cue.split(/只改|修改|调整|为准|来改/)[0]);
-        const edit=/(?:只改|修改|调整|把)\s*([^，。；,\n]{1,60})/.exec(message)?.[1];
+        const ref=cue&&namedImage(hits,cue.split(/只改|修改|调整|为准|来改|改/)[0]);
+        const edit=/(?:只改|修改|调整|把|改)\s*([^，。；,\n]{1,60})/.exec(message)?.[1];
         const subject=edit&&namedImage(hits,edit.split(/参考|参照|照着|按照|按|对照/)[0]);
         if(ref&&subject&&subject!==ref&&!/不要|不用|别改|别看|只看/.test(message)){
           named=subject.output;reference=ref.output;
+        }
+      }
+      // In "still doesn't match the reference" the named picture can be
+      // the standard, not the edit target. Only reuse an explicit, recent
+      // comparison from this task, never a page reference or another job.
+      const last=reviewEvidence.get(task)?.lastComparison;
+      if(last&&!numbers.length&&hits.length<2&&!textFeedbackOnly(message)&&
+        !/别|不用|不要|不再|无需|只看|换一|另[一做]|视频|动画|导出|生成|上一版/.test(message)){
+        const subject=outputs.find(row=>row.id===last.subject);
+        const peer=outputs.find(row=>row.id===last.peer);
+        const namedStandard=named===peer&&/(?:不像|没对齐|没跟上|不如|参照|对照|照着|对齐|参考|按照|跟|和|按)\s*([^，,。；;\n]+)/.exec(message);
+        const previousStandard=/(?:刚才|之前|原来|上次)(?:那[张个幅]?)?的?(?:参考图|对照图)|(?:不像|没对齐|对照|对齐|参照|按|跟|和)(?:那张|这张)?参考图/.test(message);
+        const pointsToPeer=namedStandard&&namedImage(rows,namedStandard[1])?.output===peer;
+        if(subject&&peer&&(pointsToPeer||previousStandard&&(!named||named===subject))&&
+            (!selected||selected===subject.id||selected===last.selected)&&
+            !/(?:只改|修改|改动|调整|换掉|重画|把)/.test(message)){
+          named=subject;reference=peer;
         }
       }
       const numbered=numbers.length===1&&outputs[numbers[0]-1];
@@ -2496,11 +2513,14 @@
           exactNavigation(message);
       state.pending=true;state.error='';state.status=navigation?'正在打开'+navigation[1]+'…':'正在读取 Foart 工具、素材和当前结果…';state.proposal=null;state.toolTrace=[];notify();
       const previousHistory=copy(state.history),priorTask=state.activeTask;
+      const slotGroup=revision?(reviewEvidence.get(priorTask)?.slotGroup||{}):null;
       const imageReceipt=row=>{
         const outputs=row.outputs?.length?row.outputs:[row],model=row.modelLabel||(row.provider==='gpt'?'GPT Image 2.5':'当前绘图模型');
         const size=Number(row.width)>0&&Number(row.height)>0?'（'+row.width+'×'+row.height+'）':'';
         const action=row.surface==='ui'?(row.editRegions?.length?'完成所选 UI 区域的制作':'完成 UI 制作'):'生成 '+outputs.length+' 张图片';
-        return (row.deliveryLabel?'「'+row.deliveryLabel+'」':'')+'已用 '+model+' '+action+size+'。'+(row.placedInSource===true?'结果已放到画板。':'')+'\n实际文件：'+outputs.map(r=>r.name).join('、');
+        const original=row.reviewedSize;
+        const sizeNote=original&&(row.width!==original.width||row.height!==original.height)?'和原图 '+original.width+'×'+original.height+' 尺寸不同。':'';
+        return (row.deliveryLabel?'「'+row.deliveryLabel+'」':'')+'已用 '+model+' '+action+size+'。'+sizeNote+(row.placedInSource===true?'结果已放到画板。':'')+'\n实际文件：'+outputs.map(r=>r.name).join('、');
       };
       const mediaGenerationReceipt=result=>{
         const outputs=result.resources?.length?result.resources:[{name:result.name||result.resourceId}],video=result.action==='generate_video';
@@ -3108,19 +3128,19 @@
           // Uploads and reading the pictures can outlast a 60 s price: take a fresh one before the turn starts.
           const price=currentPricingPolicy();if(!finishNow&&!foartOperationSession&&state.provider==='api'&&(!price||price.expiresAt-Date.now()<8000))await refreshPricingPolicy();
           if(signal.aborted||operation!==serial||billing&&(state.provider!=='api'||state.modelId!==billing.modelId))return false;
-          // A user-approved edit with both original assets already identified
-          // has only one valid operation. Still validate it, bind both files,
-          // and use the selected model's regular optimizer and billing flow.
-          const confirmedPair=round===0&&!finishNow&&!prepareOnly&&revision&&intent.reviewedReference&&
+          // After approval the target and operation are known for a paired
+          // review and its follow-ups. Keep all binding and billing checks.
+          const boundReview=revision&&(intent.reviewedReference||reviewEvidence.get(priorTask)?.slotGroup);
+          const confirmedEdit=round===0&&!finishNow&&!prepareOnly&&boundReview&&
             intent.approvedChange&&state.provider==='api'&&snapshot.art?.surface==='drawing'&&
             snapshot.art.count===1&&!snapshot.art.running&&!snapshot.artEditor?.busy&&!snapshot.artEditor?.editingTool&&
             !turnBroughtFiles&&!foartOperationSession&&!snapshot.uploads?.some(item=>
-              item.id!=='result-'+revision.id&&item.id!=='result-'+intent.reviewedReference.id)&&
+              !priorTask.outputs.some(output=>output.id&&item.id==='result-'+output.id)&&!tools.isGallerySource?.(item.id))&&
             selectedPricingPayload().operationVisionBillingV3===true&&api()?.onlineVisionArtAvailableSync?.()===true;
-          const approvedPlan=confirmedPair?{schema:contract.FOART_TOOL_SCHEMA,status:'act',reply:'只修改「'+revision.deliveryLabel+'」，同组其他作品保持不变。',
+          const approvedPlan=confirmedEdit?{schema:contract.FOART_TOOL_SCHEMA,status:'act',reply:'只修改「'+revision.deliveryLabel+'」，同组其他作品保持不变。',
             operations:[{action:'image_generate',generationMode:'img2img',useResult:true,prompt:intent.approvedChange}]}:null;
           if(!finishNow&&!approvedPlan&&billing){billing.inFlight=true;publishBilling(billing);}
-          if(approvedPlan)showProgress('正在绑定修改原图和同组参考图…');
+          if(approvedPlan)showProgress(intent.reviewedReference?'正在绑定修改原图和同组参考图…':'正在绑定刚才确认的原图…');
           else if(!finishNow&&!receipts.length&&!recovery&&!invalidPlanRetries&&!providerRetried){
             const sources=[snapshot.artEditor?.layers?.length?'画板图层':'',snapshot.media?.active?'媒体工作区':'',snapshot.animation?'骨骼工程':'',snapshot.effects?.active?'特效面板':'',snapshot.uploads?.length?'上传素材':''].filter(Boolean);
             showProgress(sources.length?'已读取'+sources.join('、')+'，正在结合你的要求安排操作。':'已读取当前工具列表，正在分析你的要求。');
@@ -3462,7 +3482,10 @@
               const before=intent?.revision&&priorTask?.surface==='image'&&priorTask.status==='completed'?
                 intent.reviewedImage||(prior?.images.length===1?prior.images[0]:null):null;
               const prompt=receipts.findLast(r=>r.phase==='completed'&&r.action==='image_generate')?.prompt;
-              reviewEvidence.set(state.activeTask,{images:madeImages,before,approved:intent?.approvedChange,prompt:String(prompt||'').slice(0,500)});
+              const revised=revision&&madeImages.find(row=>row.deliveryId===revision.deliveryId);
+              const lastComparison=revised&&intent.reviewedReference?{subject:revised.id,peer:intent.reviewedReference.id,
+                selected:root.__NovaFlowArtGenerate?.selectedResult?.()?.id}:null;
+              reviewEvidence.set(state.activeTask,{images:madeImages,before,slotGroup,lastComparison,approved:intent?.approvedChange,prompt:String(prompt||'').slice(0,500)});
             }
             if(done&&!navigationOnly&&!scopedRules.size&&state.activeTask&&memoryApi()?.ready?.())try{
               const surface=state.activeTask.surface;
@@ -3595,7 +3618,7 @@
                 if(!stillCurrent())fail('原图已变化，未提交修改。');
                 const reference=other?{id:other.id,name:other.name,imageUrl:feedbackImage(other)}:null;
                 const applied=await tools.execute({action:'use_result'},{signal,reviewed:{id:source.id,imageUrl:feedbackImage(source),
-                  previous:feedbackImage(source.before),previousId:source.before?.id,reference}});
+                  slotGroup,reference}});
                 const bound=()=>{
                   const refs=Array.from(root.__NovaFlowArtGenerate?.references?.()||[]).filter(Boolean);
                   return stillCurrent()&&refs.length===(other?2:1)&&refs[0]?.dataUrl===feedbackImage(source)&&
@@ -3603,7 +3626,9 @@
                 };
                 if(applied?.sourceResultId!==source.id||!bound())fail('未能确认本次修改的原图。');
                 const brief=other?'图1是唯一的修改对象，图2只用于对照用户指定的细节。图1其他部分保持不变。\n'+message:message;
-                receipt=await plannerDrawingPrompt({...op,useResult:false},brief,{signal,single:true,rolesSet:true,beforeRun:()=>{
+                const original=root.__NovaFlowArtGenerate.state.results.find(row=>row.id===source.id);
+                const reviewedSize=original?.width&&original.height?{width:original.width,height:original.height}:null;
+                receipt=await plannerDrawingPrompt({...op,useResult:false},brief,{signal,single:true,rolesSet:true,reviewedSize,beforeRun:()=>{
                   if(!bound())fail('修改参考图已变化，未提交生成。');
                 }});
                 if(receipt.outputs?.length!==1)fail('修改结果数量不符，请先查看绘图结果。');
@@ -5043,7 +5068,7 @@
       if(rt?.captureContext?.()?.generationSurface!=='drawing'||rt.state?.active===true||split?.maskEditor?.active||split?.selectionTool?.active||split?.penTool?.active||split?.objectTransfer?.active)return false;
       rt.activate?.();return rt.state?.active===true;
     }
-    async function plannerDrawingPrompt(op,message,{rolesSet=false,asIs=false,signal,single=false,beforeRun,onRefusal}={}){
+    async function plannerDrawingPrompt(op,message,{rolesSet=false,asIs=false,signal,single=false,reviewedSize,beforeRun,onRefusal}={}){
       const checkStopped=()=>{if(signal?.aborted||retired)throw Error('已停止，未提交生成。');};
       checkStopped();
       const rt=root.__NovaFlowArtGenerate;let info=activePromptSource();
@@ -5109,7 +5134,9 @@
       state.status='提示词已写入，正在生成…';notify();
       const earlier=new Set(Array.from(rt.state.results||[],item=>item?.id));
       checkStopped();checkCount();beforeRun?.();
-      if((await rt.run())?.phase==='provider-failed'){onRefusal?.();throw Error(rt.state.error||'绘图服务未能完成生成。');}
+      const result=await rt.run(single&&!ready&&!typed?{requireAgentDraft:true,reviewedSize}:undefined);
+      if(result?.phase==='stale-draft'){onRefusal?.();throw Error('本张图的提示词或参考素材已变化，未提交生成。');}
+      if(result?.phase==='provider-failed'){onRefusal?.();throw Error(rt.state.error||'绘图服务未能完成生成。');}
       if(rt.state.error)throw Error('提示词已写入，但生成没有完成：'+rt.state.error);
       // Every picture of this run is reported, with the drawing model that made it, not only the selected one.
       const fresh=Array.from(rt.state.results||[]).filter(item=>item?.id&&!earlier.has(item.id));
@@ -5117,7 +5144,10 @@
       const outputs=fresh.reverse().map((item,index)=>({id:item.id,name:item.name||item.fileName||'成图'+(index+1)}));
       const drawn=Array.from(rt.references?.()||[]).filter(Boolean),subject=drawn.find(ref=>ref.drawingRole==='subject');
       if(subject&&drawn.some(ref=>ref.drawingRole==='style'))currentSubject={...subject};
-      return {action:op.action,phase:'completed',plannerPrompt:true,provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||(rt.state.provider==='gpt'?'GPT Image 2.5':'Qwen'),prompt:String(rt.state.prompt||''),outputs,message:'已写入提示词并完成生成，请在美工页面查看结果。'};
+      const file=fresh.length===1&&fresh[0];
+      const dimensions=Number.isSafeInteger(file?.width)&&file.width>0&&Number.isSafeInteger(file.height)&&file.height>0?
+        {width:file.width,height:file.height,...(reviewedSize?{reviewedSize}:{})}:{};
+      return {action:op.action,phase:'completed',plannerPrompt:true,...dimensions,provider:rt.state.provider,modelLabel:root.NovaFlowArtGenerateModels?.providerTitle?.(rt.state.provider,rt.state)||(rt.state.provider==='gpt'?'GPT Image 2.5':'Qwen'),prompt:String(rt.state.prompt||''),outputs,message:'已写入提示词并完成生成，请在美工页面查看结果。'};
     }
     // The brain's runs for this turn's pictures: one full generation per run, each writing its own texts and billed on its own.
     // A run puts the subject and only its own pictures on the page, each in the role the brain gave it; the page then shows the last run.

@@ -399,3 +399,46 @@ test('only pre-dispatch failures expose recoverable control and surface markers'
   await assert.rejects(tools.execute(op),error=>error.dispatched===undefined&&/等待就绪/.test(error.message));
   await assert.rejects(tools.execute({action:'particle',operation:'export_config'}),error=>error.dispatched===undefined&&/未要求导出/.test(error.message));
 });
+
+test('approved edits replace only untouched slots belonging to the same chain',async()=>{
+  const root=load(),refs=[null,null,null];
+  const results=['original','sibling','revision'].map(id=>({id,name:id+'.png',imageUrl:'blob:'+id}));
+  let revision=0;
+  const rt=root.__NovaFlowArtGenerate={
+    state:{results},captureContext:()=>({generationSurface:'drawing',referenceRevision:revision}),
+    setMode(){},references:()=>refs,setReference(i,item){refs[i]=item;revision++;},referenceLimit:()=>3
+  };
+  const chain={};
+  const bind=(result,reference,slotGroup=chain)=>root.NovaFlowFoartTools.execute({action:'use_result'},
+    {reviewed:{...result,reference,slotGroup}});
+  await bind(results[0],results[1]);
+  assert.deepEqual(refs.slice(0,2).map(r=>r.sourceResultId),['original','sibling']);
+  await assert.rejects(bind(results[2],null,{}),/未覆盖/);
+  refs[1].drawingRole='style';
+  await assert.rejects(bind(results[2]),/未覆盖/);
+  refs[1].drawingRole='reference';
+  await bind(results[2]);
+  assert.equal(refs[0].sourceResultId,'revision');
+  assert.equal(refs[1],null);
+  rt.setReference(0,refs[0]);
+  await assert.rejects(bind(results[0]),/未覆盖/);
+  rt.setReference(1,{dataUrl:'blob:user-upload'});
+  await assert.rejects(bind(results[0],results[1]),/未覆盖/);
+  assert.equal(refs[1].dataUrl,'blob:user-upload');
+});
+
+test('only identical gallery files count as automatic source copies when confirming edits',()=>{
+  const root=load(),tools=root.NovaFlowFoartTools;
+  root.NovaFlowFoartToolContract={FOART_TOOL_SCHEMA};
+  root.__NovaFlowArtGenerate={state:{results:[{id:'a',imageUrl:'blob:original'}]}};
+  root.NovaFlowSpineSplitBridge={getSourceResources:()=>[
+    {id:'copy',fileName:'icon.png',dataUrl:'blob:original'},
+    {id:'other',fileName:'icon.png',dataUrl:'blob:user'}
+  ]};
+  tools.capture();
+  assert.equal(tools.isGallerySource('source-copy'),true);
+  assert.equal(tools.isGallerySource('source-other'),false);
+  assert.equal(tools.isGallerySource('upload-copy'),false);
+  root.__NovaFlowArtGenerate.state.results[0].imageUrl='blob:new';
+  assert.equal(tools.isGallerySource('source-copy'),false);
+});

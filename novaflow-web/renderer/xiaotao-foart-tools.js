@@ -52,6 +52,11 @@
     for(const [name,tool] of Object.entries(root.NovaFlowProductionTools||{}))for(const item of tool.files?.()||[])materials.set('tool-'+name+'-'+item.id,{...item,id:'tool-'+name+'-'+item.id,kind:/\.(atlas|json|skel)$/i.test(item.name)?'tool':/\.(png|jpe?g|webp)$/i.test(item.name)?'image':/\.(wav|mp3|flac|ogg)$/i.test(item.name)?'audio':'video'});
     return [...materials.values()].filter(item=>!item.id.startsWith('conversation-')).sort((a,b)=>Number(b.id===lastToolOutput?.id)-Number(a.id===lastToolOutput?.id)).slice(0,100).map(({id,name,kind,resourceId,summary})=>({id,name,kind,...(resourceId?{resourceId}:{}),...(summary?{summary:String(summary).slice(0,2400)}:{})}));
   }
+  function isGallerySource(id){
+    if(!id?.startsWith('source-'))return false;
+    const url=materials.get(id)?.dataUrl;
+    return !!url&&root.__NovaFlowArtGenerate?.state.results?.some(row=>row.imageUrl===url)===true;
+  }
   async function materialFile(id){
     const item=materials.get(id);if(!item)fail('素材已不存在，请重新提供');
     if(item.effectResultId){const current=effects();if(current?.candidates?.[current.selected]?.id!==item.effectResultId)fail('所选特效结果已变化，请重新确认当前结果');const result=await root.NovaFlowAifxMvp.agentResultFile();return new root.File([result.blob],result.name,{type:result.blob.type});}
@@ -403,6 +408,15 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(['audio','video'].includes(surface)&&(root.NovaFlowAudioStudio?.isOpen?.()!==true||root.NovaFlowAudioStudio?.sub?.()!==surface))fail((surface==='audio'?'音频':'视频')+'版块未保持打开，请根据当前工作区重试');
     return {action:'open',phase:'opened',surface,message:'已打开'+SURFACE_NAMES[surface]};
   }
+  // Only the same review chain may replace inputs it placed. Slot IDs alone
+  // cannot distinguish a user re-adding a file or changing a reference role.
+  const reviewedSlots=new WeakMap();
+  function reviewSlotState(rt){
+    const revision=rt.captureContext?.().referenceRevision;
+    if(!Number.isSafeInteger(revision))return null;
+    return JSON.stringify([revision,Array.from(rt.references()||[],ref=>ref&&
+      [imageIdentity(ref),ref.sourceResultId,ref.drawingRole,ref.role])]);
+  }
   async function useResult(reviewed){
     const rt=root.__NovaFlowArtGenerate;
     const reference=reviewed?.reference;
@@ -411,7 +425,10 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       if(!original?.imageUrl||original.imageUrl!==reviewed.imageUrl||rt.captureContext?.().generationSurface!=='drawing'||rt.state.running)fail('刚才分析的作品已变化，未替换参考图。');
       if(reference&&(!reference.imageUrl||!rt.state.results.some(row=>row.id===reference.id&&row.imageUrl===reference.imageUrl)))fail('同组参考图已变化，未提交修改。');
       if(reference&&rt.referenceLimit?.()<2)fail('当前模型只支持一张参考图，未自动切换模型。');
-      if(Array.from(rt.references?.()||[]).some(ref=>ref&&ref.dataUrl!==original.imageUrl&&ref.dataUrl!==reference?.imageUrl&&!(reviewed.previous&&ref.sourceResultId===reviewed.previousId&&ref.dataUrl===reviewed.previous)))fail('绘图已有其他参考素材，未覆盖。');
+      const owned=reviewedSlots.get(reviewed.slotGroup);
+      const unchanged=owned&&owned.rt===rt&&owned.slots===reviewSlotState(rt);
+      if(!unchanged&&Array.from(rt.references?.()||[]).some(ref=>ref&&ref.dataUrl!==original.imageUrl&&ref.dataUrl!==reference?.imageUrl))
+        fail('绘图已有其他参考素材，未覆盖。');
     }
     const nativeStillExists=!reviewed&&nativeResultExists();
     if(!reviewed&&(lastResult?.nativePartId||lastResult?.nativeSourceIdentity)&&!nativeStillExists)fail('上次制作的图片已不存在，请指定当前要修改的图片');
@@ -423,8 +440,10 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     rt.setReference(0,{dataUrl:result.imageUrl,name:result.name||'上次成图',sourceResultId:result.id,...(reviewed?{drawingRole:'subject'}:{})});
     if(reference)rt.setReference(1,{dataUrl:reference.imageUrl,name:reference.name,sourceResultId:reference.id,drawingRole:'reference'});
     for(let i=reference?2:1;i<count;i++)rt.setReference(i,null);
+    const slots=reviewed?.slotGroup&&reviewSlotState(rt);
     rt.refreshReferences?.();rt.render?.({forceBottom:true});await sleep(100);
-    if(rt.references?.()[0]?.dataUrl!==result.imageUrl)fail('上次成图未绑定到图生图输入');
+    if(rt.references?.()[0]?.dataUrl!==result.imageUrl||reference&&rt.references?.()[1]?.dataUrl!==reference.imageUrl||slots&&slots!==reviewSlotState(rt))fail('上次成图未绑定到图生图输入');
+    if(slots)reviewedSlots.set(reviewed.slotGroup,{rt,slots});
     return {action:'use_result',phase:'applied',sourceResultId:result.id,name:result.name};
   }
   async function loadNativeResourceCard(resourceId,{signal}={}){
@@ -1221,7 +1240,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
           assertCurrent:()=>{if(!review.selectionStillCurrent()||!review.sessionStillCurrent()||imageBinding(rt)!==binding)fail('绘图内容或模型选择已变化，草稿失效。');}};
       }});
       review.markUploadCommitted();imageReviewUndo={reviewId,rt,binding,transaction:review.uploadTransaction,selectionStillCurrent:review.selectionStillCurrent,sessionStillCurrent:review.sessionStillCurrent};pendingImageReview=null;
-      try{rt.render?.({forceBottom:true});if(!review.uploadTransaction.isCurrent()||imageBinding(rt)!==binding)throw Error('drawing changed');}
+      try{rt.render?.({forceBottom:true,syncAgentPrompt:true});if(!review.uploadTransaction.isCurrent()||imageBinding(rt)!==binding)throw Error('drawing changed');}
       catch{try{review.uploadTransaction.undo();imageReviewUndo=null}catch{reviewUncertain('草稿应用后状态变化，请查看美工页面。')}fail('草稿应用失败，写入已撤销。');}
       return {phase:'applied',reviewId};
     }
@@ -1242,7 +1261,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       rt.state.prompt=previous.prompt;rt.state.negativePrompt=previous.negativePrompt;throw error;
     }
     try{
-      rt.render?.({forceBottom:true});
+      rt.render?.({forceBottom:true,syncAgentPrompt:true});
       if(!review.selectionStillCurrent()||!review.sessionStillCurrent()||imageBinding(rt)!==imageReviewUndo.binding||!rt.isAgentPreparedReplacementCurrent(undoToken))
         fail('审核稿应用后状态已变化，请查看美工页面。');
     }
@@ -1300,17 +1319,17 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     const undo=imageReviewUndo,rt=root.__NovaFlowArtGenerate;
     if(!undo||undo.reviewId!==reviewId||rt!==undo.rt||rt.state.running||!undo.selectionStillCurrent()||!undo.sessionStillCurrent()||imageBinding(rt)!==undo.binding)
       fail('绘图内容已变化，不能覆盖当前内容进行撤销。');
-    if(undo.transaction){undo.transaction.undo();imageReviewUndo=null;try{rt.render?.({forceBottom:true});return {phase:'undone',reviewId};}catch{return {phase:'undone',reviewId,warning:'撤销已恢复，请刷新查看。'};}}
+    if(undo.transaction){undo.transaction.undo();imageReviewUndo=null;try{rt.render?.({forceBottom:true,syncAgentPrompt:true});return {phase:'undone',reviewId};}catch{return {phase:'undone',reviewId,warning:'撤销已恢复，请刷新查看。'};}}
     rt.restoreAgentPrepared(undo.undoToken);
     try{rt.state.prompt=undo.previous.prompt;rt.state.negativePrompt=undo.previous.negativePrompt;}
     catch{imageReviewUndo=null;reviewUncertain('准备态已恢复，提示词恢复未确认，请查看美工页面。');}
     imageReviewUndo=null;
-    try{rt.render?.({forceBottom:true});return {phase:'undone',reviewId};}
+    try{rt.render?.({forceBottom:true,syncAgentPrompt:true});return {phase:'undone',reviewId};}
     catch{return {phase:'undone',reviewId,warning:'内容已恢复，但美工页面刷新失败，请手动刷新。'};}
   }
   function cancelImageReview(reviewId){
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;
     pendingImageReview.uploadTransaction?.cancel();pendingImageReview=null;return true;
   }
-  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
+  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
 })(typeof window!=='undefined'?window:globalThis);

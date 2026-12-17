@@ -83238,6 +83238,16 @@
 
   function renderArtGenerateSurfaces(options = {}) {
     ensureArtGenerateStyle();
+    // Importing the last result may defer a full repaint. A price preview
+    // can read the mounted fields immediately, before that repaint runs.
+    if (options?.syncAgentPrompt && ART_GENERATE_STATE.active) {
+      for (const key of ['prompt', 'negativePrompt']) {
+        for (const field of mountedArtGeneratePromptFields(key)) {
+          const value = String(ART_GENERATE_STATE[key] || '');
+          if (field.value !== value) field.value = value;
+        }
+      }
+    }
     const forceBottomRender = !!(options && options.forceBottom) || ART_GENERATE_FORCE_BOTTOM_RENDER;
     ART_GENERATE_FORCE_BOTTOM_RENDER = forceBottomRender;
     if (ART_GENERATE_STATE.active && !isArtGenerateRouteReady()) {
@@ -84032,6 +84042,8 @@
   function releaseArtReferenceObjectUrl(item) {
     const url = String(item?.dataUrl || "");
     if (!url.startsWith("blob:")) return;
+    // References borrowed from the result gallery do not own their URLs.
+    if (ART_GENERATE_STATE.results?.some(result => result.imageUrl === url)) return;
     try {
       if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
     } catch {}
@@ -85163,11 +85175,15 @@
     ]);
   }
 
-  function readMountedArtGeneratePromptValue(key) {
+  function mountedArtGeneratePromptFields(key) {
     const kind = key === "negativePrompt" ? "negative" : "positive";
-    const candidates = Array.from(document.querySelectorAll(
+    return Array.from(document.querySelectorAll(
       `#${ART_GENERATE_WORKSPACE_ID} [data-novaflow-art-generate-prompt-kind="${kind}"] textarea`
     )).filter((node) => node instanceof HTMLTextAreaElement && node.isConnected);
+  }
+
+  function readMountedArtGeneratePromptValue(key) {
+    const candidates = mountedArtGeneratePromptFields(key);
     const visible = candidates.find((node) => {
       const style = window.getComputedStyle?.(node);
       return style?.display !== "none" && style?.visibility !== "hidden" && node.getClientRects().length > 0;
@@ -85714,13 +85730,19 @@
     }
   }
 
-  async function resolveGptDeliveredImage(imageUrl, settings) {
+  async function resolveGptDeliveredImage(imageUrl, settings, reviewedSize) {
     const image=await loadNovaflowArtExportImage(imageUrl);
     let width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
-    const requestedWidth=Math.round(Number(settings.gptCustomWidth)||0),requestedHeight=Math.round(Number(settings.gptCustomHeight)||0);
+    // A reviewed edit should keep the original pixel grid when it agrees
+    // with the selected preset. Leave auto, custom sizes and larger tiers alone.
+    const preset=/^(\d{3,4})x(\d{3,4})$/.exec(settings.gptSize);
+    const matchOriginal=preset&&reviewedSize?.width===Number(preset[1])&&reviewedSize.height===Number(preset[2])&&
+      width>=reviewedSize.width&&height>=reviewedSize.height;
+    const requestedWidth=matchOriginal?reviewedSize.width:Math.round(Number(settings.gptCustomWidth)||0);
+    const requestedHeight=matchOriginal?reviewedSize.height:Math.round(Number(settings.gptCustomHeight)||0);
     // RunningHub accepts resolution tiers rather than exact custom dimensions.
     // A matching aspect can be resampled without cropping or distorting content.
-    const custom=settings.gptSize==='Custom'&&requestedWidth>=480&&requestedHeight>=480;
+    const custom=(settings.gptSize==='Custom'||matchOriginal)&&requestedWidth>=480&&requestedHeight>=480;
     const sameAspect=custom&&Math.abs(width/height-requestedWidth/requestedHeight)<0.001;
     let customSizeApplied=false;
     if(sameAspect&&(width!==requestedWidth||height!==requestedHeight)){
@@ -86997,6 +87019,8 @@
   let artOwnerPreparationEpoch = 0;
   async function runArtGenerate(options = {}) {
     if (ART_GENERATE_STATE.running) return;
+    // A queued delivery must never submit a manual fallback if its own draft expires.
+    const requiredDraft = options.requireAgentDraft ? pendingArtAgentPreparation : null;
     // Preserve the initiating session through asynchronous preparation.
     let ownerGuard = options.ownerGuard || null;
     if (!ownerGuard) {
@@ -87031,6 +87055,7 @@
       } catch (error) { setArtGenerateStatus(String(error?.message || error), true); return; }
       finally { ART_GENERATE_STATE.nsfwLoraChecking = false; }
     }
+    if (options.requireAgentDraft && (!requiredDraft?.agentRun || requiredDraft !== pendingArtAgentPreparation)) return {phase:'stale-draft'};
     pendingArtAgentRevision += 1n;
     if (!options.uiPrepared && !options.drawingPrepared && pendingArtAgentPreparation) {
       const agentPrepared = pendingArtAgentPreparation;
@@ -87042,10 +87067,11 @@
       let preparedCurrent = true;
       try { agentPrepared.assertCurrent(); }
       catch (error) {
+        if (options.requireAgentDraft) return {phase:'stale-draft'};
         if (agentPrepared.promptOnlyOptimization === true) preparedCurrent = false;
         else { setArtGenerateStatus(String(error?.message || '桃子建议已失效，请重新分析'), true); return; }
       }
-      if (preparedCurrent) return runArtGenerate({ drawingPrepared: agentPrepared, ownerGuard, artConfirmationTicket:options.artConfirmationTicket });
+      if (preparedCurrent) return runArtGenerate({ drawingPrepared: agentPrepared, ownerGuard, artConfirmationTicket:options.artConfirmationTicket, reviewedSize:options.reviewedSize });
     }
     const ui = window.NovaFlowUiDesignDrawing;
     const getCurrentContext = () => ({ state: ART_GENERATE_STATE, references: artGenerateReferences(), referenceLimit: artGenerateReferenceLimit(),
@@ -87151,6 +87177,7 @@
           if (item.role === "style") return `图${number}只提供画风、笔触和渲染语言，不复制其中的主体或布局。`;
           if (item.role === "color") return `图${number}只提供配色关系，不复制其中的主体或布局。`;
           if (item.role === "material") return `图${number}只提供材质与表面质感，不复制其中的主体或布局。`;
+          if (item.role === "reference") return `图${number}仅对照用户指定的特征，其余部分沿用主体图，不混入参考图的其他内容。`;
           return `图${number}只作为${item.role || "指定"}约束。`;
         }).join("\n")
       : "";
@@ -87635,7 +87662,8 @@
       const image = Array.isArray(payload.images) ? payload.images[0] : null;
       let imageUrl = String(image?.imageDataUrl || payload?.imageDataUrl || "");
       if (!imageUrl) throw new Error(String(payload?.error || "云端出图没有返回图片"));
-      const delivered=await resolveGptDeliveredImage(imageUrl,ctx.settingsSnapshot);imageUrl=delivered.imageUrl;
+      const delivered=await resolveGptDeliveredImage(imageUrl,ctx.settingsSnapshot,
+        ctx.runMode==='img2img'&&ctx.prepared?.agentRun===true?ctx.options?.reviewedSize:null);imageUrl=delivered.imageUrl;
       if (ctx.ownerGuard?.() !== true) {
         if (ART_GENERATE_STATE.runToken === ctx.runToken) {
           ART_GENERATE_STATE.running = false;
