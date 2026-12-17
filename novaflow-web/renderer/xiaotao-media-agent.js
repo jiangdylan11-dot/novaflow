@@ -348,7 +348,29 @@
   }
   // Decode only the identified local result after feedback. Never use the current
   // player, a remote URL, or the reference images as evidence of the finished video.
-  async function captureFeedbackPreview(id,current,{timeline=false}={}){
+  // One local read of the existing sheet. Exclude labels and gutters. These
+  // are screen-space measurements of samples, not gameplay or timing events.
+  function sampleHighlights(ctx,w,h,columns,label,count){
+    if(!ctx.getImageData)return;
+    try{
+      const width=columns*(w+2)-2;
+      const {data}=ctx.getImageData(0,0,width,(h+label)*(count/columns));
+      const coverage=[];
+      for(let index=0;index<count;index++){
+        const start=index%columns*(w+2)+Math.floor(index/columns)*(h+label)*width;
+        let hot=0;
+        for(let row=0;row<h;row++){
+          let p=4*(start+row*width);
+          for(let x=0;x<w;x++,p+=4){
+            if(54*data[p]+183*data[p+1]+19*data[p+2]>=160*256)hot++;
+          }
+        }
+        coverage.push(Math.round(hot*1000/(w*h))/10);
+      }
+      if(Math.max(...coverage)>0)return coverage;
+    }catch{ /* An unavailable readback shouldn't prevent visual feedback. */ }
+  }
+  async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false}={}){
     const bridge=root.NovaFlowAiSequenceAssetBridge;
     if(!id||!bridge?.resolveVideoResource||!root.document?.createElement||!current())return '';
     let video,ownedUrl,timer,expired=false;
@@ -392,9 +414,10 @@
           g.fillText('#'+(index+1)+'  ~'+time.toFixed(2)+'s',x+4,y+h+16,Math.max(1,w-8));
         }
       }
+      const highlights=timeline&&measureHighlights?sampleHighlights(g,w,h,columns,label,count):null;
       for(const quality of [0.82,0.68,0.5]){
         const dataUrl=canvas.toDataURL('image/jpeg',quality);
-        if(dataUrl.length<500000)return timeline?{dataUrl,count,times}:dataUrl;
+        if(dataUrl.length<500000)return timeline?{dataUrl,count,times,...(highlights?{highlights}:{})}:dataUrl;
       }
       return '';
     };

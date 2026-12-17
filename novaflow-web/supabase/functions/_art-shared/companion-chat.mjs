@@ -1,4 +1,5 @@
 // GENERATED COPY - source: packages/shared/src/companion-chat.mjs
+import {chatGameArt} from './xiaotao-game-art.mjs';
 // One metered multimodal conversation, without application execution tools.
 import {isArtPromptLanguage,artPromptLanguageSystem} from './art-prompt-language.mjs';
 import {postRunningHubResponses} from './runninghub-llm.mjs';
@@ -66,9 +67,19 @@ export function companionInput(payload){
  const system=foart?xiaotaoPlanSystem(payload,foart):hasMedia?XIAOTAO_VISION_SYSTEM:XIAOTAO_TEXT_SYSTEM;
  // Tool briefs enter the original Chinese semantic optimizer first. The
  // execution-language preference belongs to its later model compiler.
- const systemText=foart?system:artPromptLanguageSystem(system,payload.promptLanguage,{conversationOnly:true});
+ const direction=foart?null:chatGameArt(payload.message,images.length>0);
+ let systemText=foart?system:artPromptLanguageSystem(system,payload.promptLanguage,{conversationOnly:true});
+ if(direction)systemText+='\n'+direction;
  const input=[{role:'system',content:[{type:'input_text',text:systemText}]},...history.map(m=>({role:m.role,content:[{type:m.role==='assistant'?'output_text':'input_text',text:m.content}]})),{role:'user',content}];
- need(input.reduce((n,m)=>n+m.content.reduce((s,p)=>s+(p.text?.length||0),0),0)<=(foart?80000:26000),'文字上下文过长，请开始新对话');
+ const budget=foart?80000:26000;
+ const length=input.reduce((n,m)=>n+m.content.reduce((s,p)=>s+(p.text?.length||0),0),0);
+ // Optional coaching must never turn an otherwise valid conversation into an overflow.
+ const available=budget-length+systemText.length;
+ if(length>budget && (direction || foart&&payload.skillRules===true)){
+   systemText=foart?xiaotaoPlanSystem(payload,foart,{includeGameArt:false}):artPromptLanguageSystem(system,payload.promptLanguage,{conversationOnly:true});
+   input[0].content[0].text=systemText;
+ }
+ need(systemText.length<=available,'文字上下文过长，请开始新对话');
  return {input,imageCount:images.length,textOnly:!hasMedia,systemText};
 }
 function prepareCompanionRequest(provider,payload,{quoteOnly=false}={}){

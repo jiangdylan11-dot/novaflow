@@ -155,11 +155,39 @@
   // picture or video offers three next changes. One short text request: the page, the last task and the feedback.
   // previous: 桃子's last proposal ({feedback, plan}) that `message` answers. The brain judges the answer itself: any way
   // of saying yes that adds no change is a yes (Dylan 2026-12-14: 确定/好/行/改吧 all mean 可以), a new view gets a new plan.
-  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, referenceName = '', proofSize = '', videoSamples = 0, executed = '', targetName = ''} = {}) {
+  function artworkCritique(task,message){
+    if(!task||/另做|另画|新做|再画|重新生成|另外一|新任务|(?:新建|帮我画|生成|设计|制作)(?:一|两|个|张|条|新)|新项目|一般来说|通常|如果|假如|教程|参数怎么|不需要分析|不要分析|不改了|先别改|取消|暂停/.test(message))return false;
+    if(task.surface==='image'){
+      return /看不清|辨识度(?:太低|不够)|分不清|可读性(?:太差|不好)|糊成|糊了|看不出|太抢|太花|太挤|认不出|挤成|糊在|太乱/.test(message)&&
+        /缩小|小尺寸|盘面|棋盘|转轴|图标|边框|棋子|符号|这张|这版|怎么改|怎么调/.test(message)&&
+        /图标|棋子|道具图|消除块|符号|\b(?:icons?|symbols?|tiles?)\b/i.test(task.baseRequest||'');
+    }
+    return task.surface==='video'&&/特效|动作|动画|动效|待机|挥砍|角色|斩击|vfx|spine/i.test(task.baseRequest||'')&&
+      /(?:没什么|没有|缺少|缺乏)打击感|打击感(?:太弱|不够)|(?:收尾|结尾|动作|节奏|拖尾).{0,5}(?:太拖|有点拖|太慢|太快|太僵|僵硬|不自然)|(?:光效|特效).{0,5}(?:太亮|太暗|太抢|太花)/.test(message);
+  }
+
+  // Only requested by the review path after the user reports a problem.
+  function iconProofSettings(task,message){
+    const description=[message,...(task.constraints||[]),task.baseRequest].join('\n');
+    const asset=/图标|按钮|头像|棋子|消除块|道具图|(?:转轴|盘面|高奖|低奖|特殊|slot|wild|scatter)\s*符号|符号(?:图|设计)|\b(?:icons?|symbols?|tiles?)\b/i;
+    const board=/盘面|棋盘|一排|并排|连成|一片|相邻|挤在|排在|铺满|放一起|摆一起|转轴上|格子里/;
+    if(!asset.test(description)||!/缩小|小尺寸|看不清|辨识|易读|不够清楚|分不清|可读性|糊成|糊了|看不出|抢眼|太抢|太花|太挤|认不出|挤成|连成|糊在|挤在|太乱/.test(message))return null;
+    if(/不要模拟|不用模拟|别模拟|只看原图|整[张个套幅](?:的)?(?:盘面|棋盘|界面)|九宫格|全屏截图|图标合集|图标表/.test(description))return null;
+    const pixels=/(?:^|[^\d.])(\d{1,5})(?:\s*[x×*]\s*(\d{1,5}))?\s*(?:px|像素)/i;
+    const match=message.match(pixels)||description.match(pixels);
+    const size=match?Number(match[1]):64;
+    if(size<16||size>128||match?.[2]&&Number(match[2])!==size)return null;
+    // Don't infer a standard target size for generic portraits or buttons.
+    if(!match&&!/图标|棋子|消除块|符号|道具图|\b(?:icons?|symbols?|tiles?)\b/i.test(description))return null;
+    return {size,assumed:!match,grid:board.test(message),dark:/深色|黑色背景|暗色/.test(description)};
+  }
+
+  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false, paired = false, referenceName = '', proofSize = '', proofGrid = false, proofAssumed = false, videoSamples = 0, highlights, executed = '', targetName = ''} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
     const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const kept = (last?.constraints || []).slice(-6).map(text => clip(text, 180));
     const medium = last?.surface || page?.surface;
+    const timeline=medium==='video'&&videoSamples===12&&hasPreview;
     // In a named comparison the user has already identified both works. Avoid
     // repeating the entire batch, other outputs and unrelated revision rules.
     if(medium==='image'&&hasPreview&&referenceName&&!previous)return [
@@ -199,11 +227,11 @@
       '',
       ...(!last?.request && page ? ['【页面】' + describePage(page)] : []),
       '【上一个任务】' + describeLast(last),
-      !hasPreview ? '本轮没有成品预览，只依据用户描述和记录分析。' : medium==='video' && videoSamples===12
-        ? '附图是同一条成片从开头到接近结尾的12个时间点，逐行从左到右，序号和近似秒数是取样标注。先对照用户想表达的活动和情绪。看角色时从支撑与重心、动作轻重、表情、衣饰跟随中挑与反馈最相关的一处，区分主体运动和镜头变化。observed 指出两个具体样本各自可见的姿态差异，不笼统写整段，不推断重复次数。看不清就说明。plan 用秒数定位，写出具体怎么变、如何接回、保留什么。表情修改要有随动作发展的过程。局部修改不要重编整段。不能用分镜补全看不见的动作，不能凭静帧确认节拍与声音同步、逐帧流畅度、精确转场或无缝循环。'
+      !hasPreview ? '本轮没有成品预览，只依据用户描述和记录分析。' : timeline
+        ? '附图是同一条成片从开头到接近结尾的12个时间点，逐行从左到右，序号和近似秒数是取样标注。先对照用户想表达的活动和情绪。看特效时比较两个取样点的亮部、范围或位置。每条观察只写一个取样画面，不对全程下结论。没有命中标记就把发力时间作为建议写进 plan，不能当成已知命中时刻。看角色时从支撑与重心、动作轻重、表情、衣饰跟随中挑与反馈最相关的一处，区分主体运动和镜头变化。samples 指出两个具体样本各自可见的差异，不笼统写整段，不推断重复次数。看不清就说明。plan 用秒数定位，写出具体怎么变、如何接回、保留什么。表情修改要有随动作发展的过程。局部修改不要重编整段。不能用分镜补全看不见的动作，不能凭静帧确认节拍与声音同步、逐帧流畅度、精确转场或无缝循环。'
         : medium==='video'
         ? '附图从左到右是上次成片在时长 10%、50%、90% 处的三个画面，比较主体、姿态和构图变化。只看到了三个静帧，未看到中间过程。只描述这三帧可见的变化，不得断言原视频用的是直接切换、渐变或其他转场，也不能声称核实了流畅度、声音或循环接缝。未要求改变的未知项直接省略。'
-        : proofSize ? '图1是当前成图，图2是同一成图按比例缩到 '+proofSize+' 像素再放大观察的模拟。比较关键细节在小尺寸下的可读性，不要把像素放大产生的锯齿当作原图缺陷，也不能声称看过真实页面。'
+        : proofSize ? '图1是当前成图，图2是同一成图按比例缩到 '+proofSize+' 像素再放大观察的模拟。'+(proofAssumed?'尺寸为估算，未指定真实显示尺寸。':'')+(proofGrid?'图2仅用同一个图标重复排列为3×3，模拟底色与间距不代表实机，观察相邻边缘和主体是否争抢注意力。不能推断不同符号的区分度，不能把排列当成原图内容或要求。':'')+'先独立判断缩小后还能读出哪些形状，不能把反馈直接写成观察结论。比较关键细节在小尺寸下的可读性，不要把像素放大产生的锯齿当作原图缺陷，也不能声称看过真实页面。'
         : referenceName ? '图1是唯一要调整的作品，图2是同组参考「'+clip(referenceName,100)+'」。两张是不同作品。只对照用户指出的属性，具体说明图1如何向图2靠拢，保留图1的独有内容，图2不动。不要描述成修改前后。observed 只说最影响统一性的一处可见差异，plan 给出一个具体做法，各用一句话，不列举其他物件。'
         : paired ? '图1是当前结果，图2是同一作品修改前的版本。先找与反馈有关的可见差异，分清哪些已改善、哪些没变或变差。只针对图1提出修改。若两版不足以分辨，直接说明。'
         : '附图是上次成图缩略图，结合可见细节对照用户反馈。没有修改前的图，不能声称比较过两个版本。',
@@ -211,13 +239,16 @@
         '对照实际身体结构。只动能确认存在且能活动的部位，不能默认角色有人类的嘴唇、眉毛或手指。眼神或配饰看不清时，不编造变化。用最能看出差别的两个样本定位，避免将取样序号当作视频帧号。若用户说缺少某种动作风格，说明怎样在原有动作中具体体现这种风格，仅仅缩小幅度或重复风格名称不够。',
       ] : []),
       ...(medium==='image'&&hasPreview ? ['讨论画面能否容纳新增元素时，先按该区域的可用空间、明暗和已有内容直接回答，再说明具体摆放方式。区分眼前可见的情况与放入后的推测，未知尺寸时说明成立条件。没有明确冲突时，保留区域外的造型、光效和视觉重心。'] : []),
+      ...(timeline&&Array.isArray(highlights)&&highlights.length===12&&highlights.every(n=>Number.isFinite(n)&&n>=0&&n<=100)?[
+        '按图中编号实测取样画面的亮部占比（近似亮度≥160/255，占全画面的百分比）'+highlights.map((n,i)=>'#'+(i+1)+' '+n+'%').join('、')+'。结合画面挑两个对反馈最有用的取样点，如峰值与衰减。亮部占比不代表火焰总面积、命中或节拍。不能根据亮部减少推断其他内容消失。'
+      ]:[]),
       ...(targetName ? ['【本次反馈对象】' + clip(targetName, 100)] : []),
       ...(executed ? ['【本次实际生成描述节选，仅作记录，不能证明画面效果】' + clip(executed, 500)] : []),
       ...(kept.length ? ['【已确认保留的要求，最新反馈优先】' + JSON.stringify(kept)] : []),
       ...(revisions.length ? ['【近期修改】' + JSON.stringify(revisions)] : []),
       '结合原始要求、近期修改、实际回执和最新反馈。未确认的建议没执行过。反复未解决要换做法，可建议用户换模型，不能代为切换。',
       talk ? '【之前的对话】\n' + talk : '【之前的对话】无',
-      ...(hasPreview ? ['change 时先写 observed，只描述当前作品可见事实，不写期望或建议。plan 不重复 observed。'] : []),
+      ...(timeline ? ['change 时先写 samples 数组，恰好两项。index 填图上序号 1 到 12，detail 只写这一格眼见的细节，不能写时间、推测、建议或全程结论。'] : hasPreview ? ['change 时先写 observed，只描述当前作品可见事实，不写期望或建议。plan 不重复 observed。'] : []),
       ...(previous ? ['【用户之前的修改要求】' + clip(previous.feedback, 400), previous.question ? '【桃子上次追问，尚无待执行方案】' + clip(previous.question, 160) : '【桃子上一条修改意见，正在等用户确认】' + clip(previous.plan, 400), '【用户的回复】' + clip(message, 600)]
         : wantPlan ? ['【用户对刚做好的成品说】' + clip(message, 600)] : []),
       '',
@@ -225,19 +256,27 @@
       ...(previous ? [previous.question ? '根据追问和回答补全改法。尚无待执行方案，禁止 agree。' : '仅明确同意原方案且没有任何新意见时写 agree。否定或补充要求时写 change，整合成完整新方案。', '无关的新话题写 other。'] : []),
       plan,
       '只输出对应的字段，省略空字段。change 可附 next 数组，给出用户可能追加的要求，每条最多12字，不重复方案或声称已改好。',
-      '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+(hasPreview?'"observed":"仅change，当前事实",':'')+'"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
+      '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+(timeline?'"samples":[{"index":1,"detail":"这一格的可见事实"},{"index":2,"detail":"另一格的可见事实"}],':hasPreview?'"observed":"仅change，当前事实",':'')+'"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
     ].join('\n');
   }
-  function parseChange(text) {
+  function parseChange(text,sampleTimes) {
     const raw = String(text || ''), start = raw.indexOf('{'), end = raw.lastIndexOf('}');
     if (start < 0 || end <= start) return null;
     let data; try {data = JSON.parse(raw.slice(start, end + 1));} catch {return null;}
     if (!data || typeof data !== 'object') return null;
+    // Bind observations to the actual sampled timestamps, never model-supplied seconds.
+    if(sampleTimes?.length===12&&Array.isArray(data.samples)){
+      const rows=data.samples;
+      delete data.observed;
+      if(rows.length===2&&rows[0]?.index!==rows[1]?.index&&rows.every(row=>Number.isInteger(row?.index)&&row.index>=1&&row.index<=12&&Number.isFinite(sampleTimes[row.index-1])&&typeof row.detail==='string'&&row.detail.trim())){
+        data.observed=rows.map(row=>sampleTimes[row.index-1].toFixed(2)+'秒，'+clip(row.detail,90).replace(/[。\s]+$/,'')).join('。')+'。';
+      }
+    }
     return {answer: ['agree', 'change', 'other', 'keep', 'ask', 'discuss'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
       ...(typeof data.observed==='string'?{observed:clip(data.observed,220)}:{}),
       ...(data.answer==='discuss'&&typeof data.reply==='string'?{reply:clip(data.reply,400)}:{}),
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, buildChangeQuestion, parseChange});
+  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });

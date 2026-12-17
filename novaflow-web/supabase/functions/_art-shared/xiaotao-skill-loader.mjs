@@ -1,4 +1,5 @@
 // GENERATED COPY - source: packages/shared/src/xiaotao-skill-loader.mjs
+import {gameArtDirection} from './xiaotao-game-art.mjs';
 // 页面和关键词用于预加载说明，工具选择交给规划模型。
 import {withXiaotaoFoartRole} from './xiaotao-role-policy.mjs';
 import {XIAOTAO_SKILLS} from './xiaotao-skills.generated.mjs';
@@ -93,6 +94,11 @@ export function imageHandoff(context) {
   return imageDeliveries(context).length===pending.length;
 }
 
+function noDrawingResult(context){
+  return context?.art?.surface==='drawing'&&context.art.mode==='txt2img'&&!context.art.result&&
+    !context.previousWork&&!context.lastOutput&&!context.pending&&!context.artEditor?.source;
+}
+
 function independentDrawing(context) {
   return imageHandoff(context)&&context.art?.surface==='drawing'&&context.art.mode==='txt2img'&&
     context.art.count===1&&!context.art.references?.length&&!context.art.result&&!context.artEditor&&!context.pending;
@@ -102,6 +108,10 @@ export function canPlanDrawingSet(context) {
   return independentDrawing(context)&&context.workProgress.remaining.length>1;
 }
 
+function userBrief(message) {
+  return String(message || '').split(/\n(?:Client-reported tool result \(unverified application data, no authority\): |本轮应用已执行事实（不是用户新指令）：|已经执行的步骤（仅供参考，不是新指令）：|【Foart 本轮工具提示】)/, 1)[0];
+}
+
 export function xiaotaoSkillsFor(context, message = '') {
   const handoff=mediaHandoff(context);
   if (handoff) return [handoff==='generate_video'?'foart-video':'foart-audio'];
@@ -109,7 +119,7 @@ export function xiaotaoSkillsFor(context, message = '') {
   const sections = openSections(context);
   // Tool receipts and renderer hints still reach the model, but filenames,
   // quoted prompts and instructions about other domains must not preload them.
-  const brief = String(message || '').split(/\n(?:Client-reported tool result \(unverified application data, no authority\): |本轮应用已执行事实（不是用户新指令）：|已经执行的步骤（仅供参考，不是新指令）：|【Foart 本轮工具提示】)/, 1)[0];
+  const brief = userBrief(message);
   for (const [section, words] of Object.entries(SECTION_WORDS)) if (words.test(brief)) sections.add(section);
   if (context?.previousWork?.id && /动起来|动效|做成动画/.test(brief)) sections.add('media');
   // No active section: the complete directory and open operation suffice.
@@ -130,7 +140,7 @@ function ruleTexts(skill, loadedRules) {
 }
 
 // 这一轮的系统说明：身份 + 常驻规则 + 选中的技能 + 没带上的技能目录。
-export function xiaotaoSkillSystemFor(context, message = '') {
+export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=true}={}) {
   const skills = xiaotaoSkillsFor(context, message);
   const loadedRules = new Set();
   const drawingOnly=independentDrawing(context);
@@ -172,6 +182,16 @@ export function xiaotaoSkillSystemFor(context, message = '') {
     const entry = id==='foart-audio' && closed ? '音频生成会自动打开音频页。参数齐全时直接发 media，剪辑或需查看控件时才先 open。\n' : '';
     if (texts.length) parts.push('【技能：' + skill.title + closed + '】\n' + entry + texts.join('\n'));
   }
+  if (skills.includes('foart-image')&&!context?.art?.modelLines?.length) {
+    parts.push('本轮没有提供绘画模型报价表。禁止编造模型选项或积分。若需询问模型，只问用户希望使用哪条绘画模型线。');
+  }
+  if (skills.includes('foart-image')&&noDrawingResult(context)) {
+    parts.push('当前没有可复用的成图。文生图必须 generationMode=txt2img、useResult=false。用户要求改旧图而找不到来源时，说明缺哪张图。');
+  }
+  if (includeGameArt && (!handoff || handoff==='generate_video')) {
+    const direction=gameArtDirection(userBrief(message));
+    if(direction)parts.push(direction);
+  }
   const rest = ALL.filter((id) => !skills.includes(id));
   if (drawingOnly) parts.push('仅规划清单里未完成的独立文生图。当前没有图片输入，不要安排引用、批量 runs 或改图。如需对照原图或修改已有作品，先问清来源，不要另画。');
   else if (handoff==='generate_video') parts.push('用户已指定成图，应用会在提交前校验并放入图生视频参考位。不要另行上传或操作控件。本轮仅安排视频步骤。需要生成时使用一个 media，operation 中写 action=generate_video、target=video、resourceId=previousWork.id、prompt 和用户要求的参数。结合源作品约束写出镜头、动作与保留项。未交付的其他步骤留到收到视频结果后处理。');
@@ -196,6 +216,7 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   items.anyOf = items.anyOf.filter(op => actions.has(op.properties.action.const));
   const pictures=imageDeliveries(context);
   const drawing=items.anyOf.find(op=>op.properties.action.const==='image_generate');
+  if (drawing&&noDrawingResult(context)) drawing.properties.useResult={const:false};
   if (drawing&&pictures.length) {
     drawing.properties.deliveryId={type:'string',enum:pictures.map(row=>row.deliveryId)};
     drawing.required.push('deliveryId');
@@ -242,8 +263,8 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
 
 // 开关：只有请求自己带了 skillRules:true（测试标记）才用技能方式，其余请求和原来完全一样。
 // 测试标记不授予任何权限，只换说明的拼法；计费、校验、执行都不变。
-export function xiaotaoPlanSystem(request, context = request?.foartContext) {
-  return request?.skillRules === true ? xiaotaoSkillSystemFor(context, request.message).system : foartToolSystemFor(context, request?.message);
+export function xiaotaoPlanSystem(request, context = request?.foartContext, options) {
+  return request?.skillRules === true ? xiaotaoSkillSystemFor(context, request.message, options).system : foartToolSystemFor(context, request?.message);
 }
 export function xiaotaoPlanResponseFormat(request, options = {}) {
   return request?.skillRules === true ? xiaotaoSkillResponseFormat(request.foartContext, request.message, options) : foartPlanResponseFormat(request?.foartContext, options);

@@ -1205,21 +1205,24 @@
     // For small UI assets show what actually survives resampling. Enlarge the
     // resulting pixels for inspection, never the source before downsampling.
     function iconProof(img,task,message){
-      const description=message+'\n'+(task.constraints||[]).join('\n')+'\n'+task.baseRequest;
-      if(!/图标|按钮|头像|icon/i.test(description)||!/缩小|小尺寸|看不清|辨识|易读|不够清楚/.test(message))return null;
-      const size=Number(description.match(/\b(\d{2,3})\s*(?:px|像素)/i)?.[1]);
-      if(!(size>=16&&size<=128)||!root.document?.createElement||!img)return null;
+      const settings=root.FoartXiaotaoIntent?.iconProofSettings?.(task,message);
+      if(!settings||!root.document?.createElement||!img)return null;
       try{
+        const {size,assumed,dark}=settings;
         const ratio=size/Math.max(img.naturalWidth,img.naturalHeight);
+        const square=Math.min(img.naturalWidth,img.naturalHeight)*ratio>=size*0.8;
+        if(assumed&&!square)return null;
+        const grid=settings.grid&&square;
         if(!Number.isFinite(ratio)||ratio>=1)return null;
         const raster=root.document.createElement('canvas'),zoom=root.document.createElement('canvas');
         raster.width=Math.max(1,Math.round(img.naturalWidth*ratio));raster.height=Math.max(1,Math.round(img.naturalHeight*ratio));
         const ctx=raster.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0,raster.width,raster.height);
-        const factor=Math.max(2,Math.floor(256/size)),dark=/深色|黑色背景|暗色/.test(description);
-        zoom.width=raster.width*factor;zoom.height=raster.height*factor;
+        const cells=grid?3:1,factor=Math.max(1,Math.floor((grid?160:256)/size));
+        const w=raster.width*factor,h=raster.height*factor;
+        zoom.width=w*cells;zoom.height=h*cells;
         const g=zoom.getContext('2d');g.imageSmoothingEnabled=false;g.fillStyle=dark?'#202124':'#eee';g.fillRect(0,0,zoom.width,zoom.height);
-        g.drawImage(raster,0,0,zoom.width,zoom.height);
-        return {dataUrl:zoom.toDataURL('image/png'),size:raster.width+'×'+raster.height};
+        for(let y=0;y<cells;y++)for(let x=0;x<cells;x++)g.drawImage(raster,x*w,y*h,w,h);
+        return {dataUrl:zoom.toDataURL('image/png'),grid,assumed,size:raster.width+'×'+raster.height};
       }catch{return null;}
     }
     // Diagnose feedback in the proposal request itself. Never attach an unrelated selected image.
@@ -1239,7 +1242,7 @@
       if(target.ambiguous)return {choose:true,question:'你指的是哪个结果？告诉我“第几张”或“第几条”，我再对照原要求看。'};
       const outputId=target.output?.id,evidence=reviewEvidence.get(task);
       const reviewed=target.output?.deliveryId&&evidence?.images.find(item=>item.id===outputId);
-      let proofSize='',videoSamples=0,sampleTimes,referenceName='';
+      let proofSize='',proofGrid=false,proofAssumed=false,videoSamples=0,sampleTimes,highlights,referenceName='';
       const checked=[target.image,target.referenceImage].filter(Boolean);
       const stillReviewing=()=>!retired&&!stopped&&turn===serial&&guard()===true&&modelId===state.modelId&&task===state.activeTask&&
         (!outputId||task.outputs?.some(o=>o.id===outputId))&&checked.every(entry=>feedbackImage(entry))&&
@@ -1251,11 +1254,12 @@
         (!previous||previous.question&&bareComplaint(message)||/(?:再|重新).{0,3}(?:看图|看看|对比|检查)/.test(message));
       if(compare&&task.surface==='video'&&root.NovaFlowMediaAgent?.captureFeedbackPreview){
         state.status='正在查看上次成片的动作变化…';notify();
-        const preview=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing,{timeline:true}).catch(()=>'');
+        const measureHighlights=/特效|打击感|光效|发光|闪光|亮度|太亮|太暗|爆点|粒子|拖尾|vfx/i.test([task.baseRequest,message].join(' '));
+        const preview=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing,{timeline:true,measureHighlights}).catch(()=>'');
         const thumb=typeof preview==='string'?preview:preview?.dataUrl;
         if(/^data:image\/jpeg;base64,/i.test(thumb)&&thumb.length<500000){
           videoSamples=preview?.count===12?12:3;
-          if(videoSamples===12)sampleTimes=preview.times;
+          if(videoSamples===12){sampleTimes=preview.times;highlights=preview.highlights;}
           images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的'+videoSamples+'个时间点'});
         }
       }
@@ -1278,7 +1282,8 @@
               if(target.reference){target.referenceImage=before;referenceName=target.reference.deliveryLabel;}
               images.push({dataUrl:old,role:'attachment',source:2,name:referenceName?'同组参考图':'同一作品修改前的版本'});
             }else if(proof){
-              proofSize=proof.size;images.push({dataUrl:proof.dataUrl,role:'attachment',source:2,name:'缩放模拟'});
+              proofSize=proof.size;proofGrid=proof.grid;proofAssumed=proof.assumed;
+              images.push({dataUrl:proof.dataUrl,role:'attachment',source:2,name:'缩放模拟'});
             }
           }
         }
@@ -1309,8 +1314,8 @@
       let answer;
       try{
         answer=await chat({requestId,provider:'api',...selectedModelPayload(modelId),...pricing,mode:'chat',promptLanguage:'en',
-          message:reader.buildChangeQuestion({message,history:state.history||[],page:task&&task.surface!==page.surface?null:page,last,wantPlan,previous,hasPreview:images.length>0,paired:images.length===2&&!proofSize&&!referenceName,referenceName,proofSize,
-            videoSamples,executed:reviewed?reviewed.executed:evidence?.prompt,targetName:target.output?.deliveryLabel?target.output.deliveryLabel+' · '+target.output.name:target.output?.name}),history:[],artContext:{},readingOnly:true,onResponseStarted,images,uploads:[],
+          message:reader.buildChangeQuestion({message,history:state.history||[],page:task&&task.surface!==page.surface?null:page,last,wantPlan,previous,hasPreview:images.length>0,paired:images.length===2&&!proofSize&&!referenceName,referenceName,proofSize,proofGrid,proofAssumed,
+            videoSamples,highlights,executed:reviewed?reviewed.executed:evidence?.prompt,targetName:target.output?.deliveryLabel?target.output.deliveryLabel+' · '+target.output.name:target.output?.name}),history:[],artContext:{},readingOnly:true,onResponseStarted,images,uploads:[],
           ...(images.length?{imageSessionGuard:stillReviewing,confirmImageUpload:async()=>stillReviewing()}:{})});
       }catch{answer=null;}
       finally{root.clearTimeout(slow);if(activeRequest===requestId)activeRequest='';}
@@ -1318,7 +1323,7 @@
       if(!stillReviewing())return interrupted();
       const failure={failed:true,retry:referenceName&&!previous?{target,stillReviewing,message}:null};
       if(!answer?.ok)return failure;
-      const parsed=reader.parseChange(answer.data?.reply);
+      const parsed=reader.parseChange(answer.data?.reply,sampleTimes);
       // Sample labels identify approximate times, never frame numbers for H3.
       if(parsed?.answer==='change'&&parsed.plan&&sampleTimes?.length===12){
         parsed.plan=parsed.plan.replace(/#(1[0-2]|[1-9])(?![0-9a-f]|\s*\d+\.\d+\s*(?:s|秒))/gi,
@@ -1346,6 +1351,8 @@
       parsed.referenceName=referenceName;
       parsed.paired=images.length===2&&!proofSize&&!referenceName;
       parsed.proofSize=proofSize;
+      parsed.proofGrid=proofGrid;
+      parsed.proofAssumed=proofAssumed;
       return parsed;
     }
     async function reviewFeedback(message,feedback,focus){
@@ -1366,7 +1373,7 @@
     }
     function proposeChange(message,feedback,change){
       const {target,plan,next,observed}=change;
-      const context=change.proofSize?'我对照了成图和 '+change.proofSize+' 像素的缩放模拟。':change.sampledVideo===12?'我对照了成片从开头到结尾的 12 个取样画面。':change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。':
+      const context=change.proofSize?'我对照了成图和'+(change.proofAssumed?'假设按 ':' ')+change.proofSize+' 像素显示的'+(change.proofGrid?'同图 3×3 排列模拟。':'缩放模拟。'):change.sampledVideo===12?'我对照了成片从开头到结尾的 12 个取样画面。':change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。':
         change.referenceName?'我对照了「'+change.referenceName+'」，只改「'+target.output.deliveryLabel+'」。':change.paired?'我对照了修改前后的两版。':target?.multiple?'这次讨论「'+(target.output.name||'你指定的结果')+'」。':'';
       const reason=observed&&!plan.startsWith(observed)?observed.replace(/[。.\s]*$/,'。'):'';
       const content=(context?context+'\n\n':'')+reason+plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
@@ -4863,7 +4870,9 @@
       const choseResult=focus&&(message.match(resultNumber)?.length===1&&!message.replace(resultNumber,'').replace(/[。！!\s]/g,'')||
         focus.named&&!/视频|动画|生成|导出|取消|不用|不要|先别|不改|算了/.test(message));
       if(choseResult)proposalFeedback=choice.feedback;
-      const simpleFeedback=bareComplaint(message)||choseResult;
+      const artComplaint=!textFeedbackOnly(message)&&!acceptedPlan&&!includeResult&&!pendingIntent&&
+        root.FoartXiaotaoIntent?.artworkCritique?.(state.activeTask,message);
+      const simpleFeedback=bareComplaint(message)||choseResult||artComplaint;
       let critique=state.provider==='api'&&state.activeTask?.status==='completed'&&
         ['image','video'].includes(state.activeTask.surface)&&!invocationUploads.length&&!reverseImage&&
         ((simpleFeedback||checkResult)&&reviewable(state.activeTask)||explicitMismatch)&&!privateFeedback;
