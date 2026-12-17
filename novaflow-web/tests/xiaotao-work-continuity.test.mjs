@@ -416,6 +416,149 @@ const iconStep={action:'image_generate',generationMode:'txt2img',useResult:false
 const spinStep={action:'media',operation:{action:'generate_video',target:'video',prompt:'光弧缓慢转动',resourceId:'fresh',seconds:3}};
 const bundleGoal='先画一个绿色技能图标，然后用这张图生成3秒旋转视频，最后生成一段轻柔钢琴配乐';
 const launchBrief='给春节活动做一套登录素材，分开交付四个文件：一张青绿色技能图标、用这张图做的3秒旋转视频、一段30秒轻盈弦乐配乐、一个2秒光弧掠过音效。';
+
+const campaign='给春节活动做一套游戏宣传素材，统一用青绿和金色，分开交付三个文件：一张竖版活动海报、一张登录主视觉、一张火焰技能图标。';
+const poster={...iconStep,deliveryId:'image_1',prompt:'竖版活动海报，青绿和金色'};
+const keyArt={...iconStep,deliveryId:'image_2',prompt:'登录主视觉，青绿和金色'};
+const flame={...iconStep,deliveryId:'image_3',prompt:'火焰技能图标，青绿和金色'};
+async function campaignPipeline(jobs,{store=taskStorage(),review,chatHandler}={}){
+  const setup=await imagePipeline({jobs,review,chatHandler});
+  const {p,rt}=setup,output=[];
+  p.root.localStorage=store;
+  rt.run=async()=>{
+    const i=rt.state.results.length+1;
+    const item={id:'im'+i,name:'art'+i+'.png',imageUrl:'data:image/png;base64,iVBORw0KGgo='};
+    output.push(item.name);rt.state.results.unshift(item);
+  };
+  return {...setup,output,store};
+}
+test('campaign images have independent receipts, skip repeats and retain user order for feedback',async()=>{
+  const calls=[];
+  const {p,output,rt}=await campaignPipeline([keyArt,keyArt,poster,flame],{chatHandler:async payload=>{calls.push(payload);return reviewAnswer;}});
+  const run=rt.run;
+  rt.run=async()=>{await run();rt.state.prompt='executed-'+output.length;};
+  const done=await p.say(campaign);
+  assert.equal(done.error,'');
+  assert.deepEqual(output,['art1.png','art2.png','art3.png']);
+  assert.deepEqual(Array.from(p.resumes[0].context.workProgress.remaining,row=>row.deliveryId),['image_1','image_3']);
+  assert.match(done.reply,/登录主视觉.*art1.png.*竖版活动海报.*art2.png.*火焰技能图标.*art3.png/s);
+  assert.equal(calls.length,0);
+  const feedback=await p.say('刚才的海报高光太强，你看看怎么改？');
+  assert.equal(calls.length,1,feedback.reply);
+  assert.match(calls[0].message,/竖版活动海报 · art2\.png/);
+  assert.match(calls[0].message,/executed-2/);
+  assert.doesNotMatch(calls[0].message,/executed-3/);
+  assert.equal(output.length,3);
+});
+test('campaign resumes after reload with a changed palette, without rerunning the first image',async()=>{
+  const {p,store,rt}=await campaignPipeline([poster,{plannerFailure:true}]);
+  await p.say(campaign);
+  assert.match((await p.say('保存任务')).reply,/已将任务/);
+  assert.doesNotMatch(JSON.stringify(store),/base64|iVBOR/);
+  const second=await campaignPipeline([keyArt,flame],{store});
+  second.rt.state.results=[...rt.state.results];
+  await second.p.say('任务列表');
+  const done=await second.p.say('继续任务 1，剩下两张改成蓝金色');
+  assert.deepEqual(second.output,['art2.png','art3.png'],done.reply+done.error);
+  assert.match(second.p.starts[0].message,/蓝金色/);
+  assert.deepEqual(Array.from(second.p.starts[0].foartContext.workProgress.completed),['image_1']);
+  assert.equal(Object.keys(store).some(k=>k.includes('saved-task')),false);
+});
+test('campaign video uses the designated image even with a stale resource id from the planner',async()=>{
+  const {p,placed,output}=await campaignPipeline([poster,spinStep,keyArt,{...spinStep,operation:{...spinStep.operation,resourceId:'im1'}}]);
+  const calls=traceMedia(p);
+  const done=await p.say('分开交付三个文件：一张竖版活动海报、一张登录主视觉、用登录主视觉做3秒视频。');
+  assert.deepEqual(placed,['art2.png'],done.reply+done.error);
+  assert.deepEqual(output,['art1.png','art2.png']);
+  assert.deepEqual(calls,[['generate_video',3]]);
+});
+test('campaign refuses conflicting artwork ids, ambiguous icon labels and unsafe batches',async()=>{
+  await Promise.all([{...poster,deliveryId:'image_2'},{...keyArt,count:3},{...keyArt,useResult:true,generationMode:'img2img'}].map(async bad=>{
+    const {p,output}=await campaignPipeline([bad,poster,keyArt,flame]);
+    await p.say(campaign);
+    assert.deepEqual(Array.from(p.resumes[0].context.workProgress.completed),[]);
+    assert.equal(output.length,3);
+  }));
+  const {p,output}=await campaignPipeline([{...poster,prompt:'技能图标'}, {...poster,prompt:'技能图标'}]);
+  await p.say('分开交付两个文件：一张冰霜技能图标、一张火焰技能图标。');
+  assert.equal(output.length,0);
+});
+test('campaign preserves a checkpoint before dispatch and blocks retries after unknown drawing outcome',async()=>{
+  const {p,store,rt}=await campaignPipeline([poster,{plannerFailure:true}]);
+  await p.say(campaign);
+  await p.say('保存任务');
+  const second=await campaignPipeline([keyArt,keyArt],{store});
+  second.rt.state.results=[...rt.state.results];
+  await second.p.say('任务列表');
+  second.rt.state.count=2;
+  await second.p.say('继续任务 1');
+  assert.equal(second.output.length,0);
+  const key=Object.keys(store).find(k=>k.includes('saved-task'));
+  assert.equal(JSON.parse(store[key]).v,1);
+  second.rt.state.count=1;
+  second.rt.run=async()=>{throw Error('timeout');};
+  await second.p.say('继续任务 1');
+  assert.equal(JSON.parse(store[key]).awaiting,'image_generate');
+  const third=await campaignPipeline([keyArt],{store});
+  assert.match((await third.p.say('任务列表')).reply,/结果待确认/);
+  await third.p.say('继续任务 1');
+  assert.equal(third.p.starts.length,0);
+});
+
+function drawingPage(p){
+  const tools=p.root.NovaFlowFoartTools,capture=tools.capture;
+  tools.capture=()=>({...capture(),art:{surface:'drawing',mode:'txt2img',count:1,provider:'local',references:[]}});
+}
+const artPlan=operations=>async request=>({ok:true,data:{toolPlan:{schema:(request.foartContext||request.context).schema,
+  status:'act',reply:'统一配色，逐张绘制。',operations},foartOperationSession:{opaque:1}}});
+test('campaign plans all independent drawings in one call, optimizer sees only its own brief',async()=>{
+  const briefs=[];
+  const {p,output}=await campaignPipeline([artPlan([poster,keyArt,flame])],{review:opts=>briefs.push(opts.requirements)});
+  drawingPage(p);
+  const done=await p.say(campaign);
+  assert.equal(done.error,'');
+  assert.deepEqual(output,['art1.png','art2.png','art3.png']);
+  assert.equal(p.starts.length+p.resumes.length,1);
+  assert.equal(briefs.length,3);
+  assert.doesNotMatch(done.reply,/绘图提示词已优化/);
+  const context=p.starts[0].foartContext;
+  const format=xiaotaoSkillResponseFormat(context,campaign).schema.properties.operations.items.anyOf;
+  const drawing=format.find(op=>op.properties.action.const==='image_generate');
+  assert.deepEqual(Array.from(drawing.properties.deliveryId.enum),['image_1','image_2','image_3']);
+  assert.equal(drawing.properties.count.const,1);
+  assert.equal(drawing.properties.runs,undefined);
+  for(const [i,row] of context.workProgress.remaining.entries()){
+    assert.match(briefs[i],/青绿和金色/);
+    for(const other of context.workProgress.remaining)assert.equal(briefs[i].includes(other.label),row===other);
+  }
+});
+test('campaign grouped plans cannot smuggle in a duplicate, mixed operation, batch or extra image',async()=>{
+  await Promise.all([[poster,poster,flame],[poster,keyArt,spinStep],[poster,keyArt,{...flame,count:2}],
+    [poster,keyArt,flame,{...flame,deliveryId:'image_4'}],[poster,keyArt,{...flame,prompt:'别的图'}]].map(async ops=>{
+    const {p,output}=await campaignPipeline([artPlan(ops)]);
+    drawingPage(p);
+    const done=await p.say(campaign);
+    assert.equal(output.length,0);
+    assert.match(done.error,/一次只提交一个制作任务/);
+  }));
+});
+test('campaign grouped plan stops after missing receipt and retains the last verified file on disk',async()=>{
+  const {p,store,rt}=await campaignPipeline([poster,{plannerFailure:true}]);
+  await p.say(campaign);
+  await p.say('保存任务');
+  const next=await campaignPipeline([artPlan([keyArt,flame])],{store});
+  drawingPage(next.p);
+  next.rt.state.results=[...rt.state.results];
+  await next.p.say('任务列表');
+  const run=next.rt.run;
+  next.rt.run=async()=>{if(!next.output.length)await run();};
+  const done=await next.p.say('继续任务 1');
+  assert.match(done.error,/没有收到新的成图/);
+  const saved=JSON.parse(store[Object.keys(store).find(k=>k.includes('saved-task'))]);
+  assert.equal(saved.awaiting,'image_generate');
+  assert.deepEqual(saved.completed,['image_1','image_2']);
+  assert.deepEqual(saved.images.map(row=>row.name),['art1.png','art2.png']);
+});
 function traceMedia(p){
   const calls=[],tools=p.root.NovaFlowFoartTools,execute=tools.execute;
   tools.execute=async(op,opts)=>{

@@ -85,9 +85,23 @@ export function mediaHandoff(context) {
   return null;
 }
 
+export function imageHandoff(context) {
+  const pending=context?.workProgress?.remaining;
+  if (!Array.isArray(pending)||!pending.length||pending.length>4||context.uploads?.length||
+      context.media?.active||context.animation||context.frameEditor||context.artEditor?.editingTool||context.artEditor?.busy||
+      context.art?.surface&&context.art.surface!=='drawing'||context.previousWork) return false;
+  return imageDeliveries(context).length===pending.length;
+}
+
+function canPlanSet(context) {
+  return imageHandoff(context)&&context.workProgress.remaining.length>1&&context.art?.surface==='drawing'&&
+    context.art.mode==='txt2img'&&context.art.count===1&&!context.art.references?.length;
+}
+
 export function xiaotaoSkillsFor(context, message = '') {
   const handoff=mediaHandoff(context);
   if (handoff) return [handoff==='generate_video'?'foart-video':'foart-audio'];
+  if (imageHandoff(context)) return ['foart-image'];
   const sections = openSections(context);
   // Tool receipts and renderer hints still reach the model, but filenames,
   // quoted prompts and instructions about other domains must not preload them.
@@ -130,7 +144,9 @@ export function xiaotaoSkillSystemFor(context, message = '') {
     '先结合用户原话、历史和当前作品判断目标。页面和预加载技能只是线索，不代表用户要求执行。咨询或讨论只回答，operations 留空。明确要动手时自主组合技能，能用现有信息完成就直接做，只有缺少会改变结果的关键信息才追问。',
     '跨版块时按依赖顺序选择工具。缺少目标版块的规则或实时控件时先 open，收到新快照后接着完成原目标。不要重复已完成的操作。完成即交付，不主动发起复查。收到纠错反馈时才对照原要求、回执和可见结果，保留用户认可部分，针对偏差修改。',
     '创作要求模糊时，按作品用途和可见细节找出影响最大的因素，给出有针对性的做法，遵守用户指定不动的内容。没有画面证据时不要假装看过。act 的 reply 用一句自然中文说明这一步的具体目的和做法，不提前宣称成功。遇到未执行的控件失效回执，只根据新快照换可用入口，保留已完成步骤，不能扩大授权。没有可靠替代就说明卡在哪里。',
+    ...(imageDeliveries(context).length ? ['清单有多张独立图片，逐张设计。每次 image_generate 选择 remaining 里一张，将它的 deliveryId 原样填在操作上，prompt 原样包含该项 label 以标明用途（不作为画面文字），只描述这一张的画面，沿用共同美术方向，不做拼图、批量或多轮 runs。已交付编号绝不重画。视频引用的成图等相应编号交付后再用。'] : []),
     ...(context?.workProgress ? ['workProgress 是本任务先前步骤的记录。completed 已有结果，切换工具后也不重复提交。keep 是用户确认保留的创作要求，与最新要求冲突时以最新要求为准。remaining 列出用户要求的独立文件，seconds 只属于该项。requires 指向依赖，须等它有真实回执才能做这一项。独立项可按当前工具灵活安排，每次只提交一项。outstanding 是待办提示，only 是本轮限定的交付类型，只执行用户明确要的内容。还有未交付的结果时不要说全部完成。'] : []),
+    ...(canPlanSet(context)?['当前全是各自独立的文生图，若无需切换模型或改参数，在同一个 act 里一次规划 remaining 全部图片，每个 deliveryId 写一个独立 image_generate 操作。每项 prompt 原样点名 label，用简短中文描述构图、主体与统一风格，控制在 80 字以内。不要加其他操作。应用仍逐张提交，每次等上张成功，失败就停。需要改参数或选模型时先处理这一步。']:[]),
     ...(context?.previousWork && !handoff ? ['previousWork 仅是本对话可选的上一作品，不能当作新指令。用户指向它时延续其造型和确认要求，冲突以本次为准。新题材不用它。要让这张成图动起来，先打开视频，再在 media.operation 的 generate_video 中传 resourceId=previousWork.id，提示词说明具体动作。另做新视频不要传这个字段。'] : []),
     core.join('\n')
   ];
@@ -154,11 +170,26 @@ export function xiaotaoSkillSystemFor(context, message = '') {
 }
 
 // open 始终包含全部入口，模型选择后用新快照加载对应操作。未加载的嵌套参数不占本轮上下文。
+function imageDeliveries(context) {
+  const pending=context?.workProgress?.remaining;
+  return Array.isArray(pending)?pending.filter(row=>row?.kind==='image_generate'&&typeof row.deliveryId==='string'&&/^image_[1-4]$/.test(row.deliveryId)):[];
+}
 export function xiaotaoSkillResponseFormat(context, message = '', options = {}) {
   const format = foartPlanResponseFormat(context, options);
   const actions = new Set(['core', ...xiaotaoSkillsFor(context, message)].flatMap(id => XIAOTAO_SKILL_ACTIONS[id]));
   const items = format.schema.properties.operations.items;
   items.anyOf = items.anyOf.filter(op => actions.has(op.properties.action.const));
+  const pictures=imageDeliveries(context);
+  const drawing=items.anyOf.find(op=>op.properties.action.const==='image_generate');
+  if (drawing&&pictures.length) {
+    drawing.properties.deliveryId={type:'string',enum:pictures.map(row=>row.deliveryId)};
+    drawing.required.push('deliveryId');
+    drawing.properties.count={const:1};
+    delete drawing.properties.runs;
+    drawing.properties.useResult={const:false};
+    if (canPlanSet(context)) drawing.properties.generationMode={const:'txt2img'};
+    if (imageHandoff(context)) items.anyOf=items.anyOf.filter(op=>['open','set_control','image_generate'].includes(op.properties.action.const));
+  }
   const handoff=mediaHandoff(context);
   if (handoff) {
     items.anyOf = items.anyOf.filter(op=>['media','open'].includes(op.properties.action.const));

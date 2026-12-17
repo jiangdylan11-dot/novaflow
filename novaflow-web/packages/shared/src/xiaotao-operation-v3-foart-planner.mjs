@@ -9,7 +9,7 @@ import {companionPricingPolicy,COMPANION_OUTPUT_TOKENS} from './companion-pricin
 import {estimateXiaotaoOnlineCredits} from './feature-credits.mjs';
 import {xiaotaoCreditAmountPolicy} from './xiaotao-decimal-usage.mjs';
 import {readFoartPlan} from './foart-tool-plan.mjs';
-import {mediaHandoff,xiaotaoPlanResponseFormat} from './xiaotao-skill-loader.mjs';
+import {imageHandoff,mediaHandoff,xiaotaoPlanResponseFormat} from './xiaotao-skill-loader.mjs';
 import {createXiaotaoOperationV3Tickets} from './xiaotao-operation-v3-ticket.mjs';
 import {createXiaotaoOperationV3Ports,closeProviderFailedStage} from './xiaotao-operation-v3-ports.mjs';
 import {createXiaotaoV3FoartJournal} from './xiaotao-operation-v3-foart-journal.mjs';
@@ -73,7 +73,7 @@ export function createXiaotaoV3FoartPlanner({enabled=false,secret,loadProvider,r
     const compiled=companionInput(request);let posted;
     // Accept a streamed response for focused media steps. Keep every fragment
     // server-side. Only the complete, metered response can become a tool plan.
-    const stream=request.skillRules===true&&mediaHandoff(request.foartContext);
+    const stream=request.skillRules===true&&(mediaHandoff(request.foartContext)||imageHandoff(request.foartContext));
     try{posted=await infer({...(stream?{onDelta:()=>{}}:{}),body:{model:trusted.model,input:compiled.input,temperature:.4,reasoning:{effort:'low'},max_output_tokens:COMPANION_OUTPUT_TOKENS,
       text:{format:xiaotaoPlanResponseFormat(request)}},model:trusted.model,signal,maxRetries:0,includeBillingIntegrity:true});}
     catch(error){return closeFailed(error?.code||error?.message);}

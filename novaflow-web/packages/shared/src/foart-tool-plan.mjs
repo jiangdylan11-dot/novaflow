@@ -424,6 +424,7 @@ function cleanImageOperation(op,fields){
   const drop=key=>{console.warn('[Foart tools] ignored image field',op.action,key);delete op[key];};
   for(const key of Object.keys(op))if(key!=='action'&&!fields.includes(key))drop(key);
   const plainRow=row=>row&&typeof row==='object'&&!Array.isArray(row);
+  if(op.deliveryId!==undefined&&(typeof op.deliveryId!=='string'||!/^image_[1-4]$/.test(op.deliveryId)))drop('deliveryId');
   if(op.references!==undefined&&!(Array.isArray(op.references)&&op.references.length<=20&&op.references.every(row=>plainRow(row)&&refNumber(row.ref)&&IMAGE_ROLES.has(row.role)&&Object.keys(row).every(k=>['ref','role'].includes(k)))))drop('references');
   if(op.runs!==undefined&&!(Array.isArray(op.runs)&&op.runs.length>=1&&op.runs.length<=10&&op.runs.every(row=>plainRow(row)&&Array.isArray(row.refs)&&row.refs.every(refNumber)&&(row.prompt===undefined||typeof row.prompt==='string'&&row.prompt.length<=4000)&&Object.keys(row).every(k=>['refs','prompt'].includes(k)))))drop('runs');
 }
@@ -440,7 +441,7 @@ export function validateFoartPlan(plan,context){
   const controls=new Map(context.controls.map(c=>[c.id,c]));
   for(const op of plan.operations){
     need(plain(op)&&FOART_ACTIONS.includes(op.action),'Foart 工具类型无效');
-    const fields={open:['surface'],set_control:['controlId','value'],activate_control:['controlId'],assign_upload:['controlId','uploadId','uploadIds'],draw:['controlId','points'],frame_open:['resourceId'],frame_select:['startFrame','endFrame'],pose_select:['boneName'],image_generate:['prompt','generationMode','useResult','count',...IMAGE_INTENT_FIELDS],image_optimize:['prompt','generationMode','useResult',...IMAGE_INTENT_FIELDS],art_action:['name','uploadId','format','width','height','anchor','prompt'],art_transfer_place:['x','y','scale'],art_layer:['operation','layerId','layerIds','name','visible'],animation:['operation','effect','tone','time','scale','x','y','under','flip','rotation','motion','targets','duration','intensity','loop','delay','merge','facing','constraintKind','boneNames','targetName','kind','format','packed','version','mode','transparent','skinName','slotName','attachmentName','boneName','parentBoneName','name','values','keys','frame','percent','attachments','lock'],ui_select:['blockId'],ui_layout:['width','height','blocks'],ui_theme:['theme','layout','inventory','keepText','note','uploadIds'],media:['operation'],tool:['name','operation','inputIds'],particle:['operation','all','fps','seconds','width','height','scale','transparent','format','fileName'],effect_generate:['mode'],effect_export:['format'],use_result:[],psd:['uploadId','operation','layers'],spine_open:['uploadIds']}[op.action];
+    const fields={open:['surface'],set_control:['controlId','value'],activate_control:['controlId'],assign_upload:['controlId','uploadId','uploadIds'],draw:['controlId','points'],frame_open:['resourceId'],frame_select:['startFrame','endFrame'],pose_select:['boneName'],image_generate:['prompt','generationMode','useResult','count','deliveryId',...IMAGE_INTENT_FIELDS],image_optimize:['prompt','generationMode','useResult',...IMAGE_INTENT_FIELDS],art_action:['name','uploadId','format','width','height','anchor','prompt'],art_transfer_place:['x','y','scale'],art_layer:['operation','layerId','layerIds','name','visible'],animation:['operation','effect','tone','time','scale','x','y','under','flip','rotation','motion','targets','duration','intensity','loop','delay','merge','facing','constraintKind','boneNames','targetName','kind','format','packed','version','mode','transparent','skinName','slotName','attachmentName','boneName','parentBoneName','name','values','keys','frame','percent','attachments','lock'],ui_select:['blockId'],ui_layout:['width','height','blocks'],ui_theme:['theme','layout','inventory','keepText','note','uploadIds'],media:['operation'],tool:['name','operation','inputIds'],particle:['operation','all','fps','seconds','width','height','scale','transparent','format','fileName'],effect_generate:['mode'],effect_export:['format'],use_result:[],psd:['uploadId','operation','layers'],spine_open:['uploadIds']}[op.action];
     // A stray field on a picture request is not worth stopping for; what it cannot do is reach the tool.
     if(op.action.startsWith('image_'))cleanImageOperation(op,fields);
     need(Object.keys(op).every(k=>k==='action'||fields.includes(k)),'Foart 工具含未知参数（'+op.action+'）：'+Object.keys(op).filter(k=>k!=='action'&&!fields.includes(k)).join(',')+'；允许参数：'+fields.join(','));
@@ -610,7 +611,17 @@ export function validateFoartPlan(plan,context){
     if(op.format!==undefined&&!['effect_export','particle','animation'].includes(op.action))need(op.action==='art_action'&&op.name==='export'&&['psd','png','layer','json'].includes(op.format),'导出格式无效');
     if(op.action==='media')validateFoartMediaOperation(op.operation);
   }
-  need(plan.operations.filter(op=>['image_generate','art_action','tool','effect_generate','effect_export'].includes(op.action)||op.action==='media'&&op.operation.action.startsWith('generate_')||op.action==='particle'&&['export_config','export_sequence','export_video'].includes(op.operation)||op.action==='animation'&&['export_project','export_media'].includes(op.operation)).length<=1,'一次只提交一个制作任务，完成后再继续');
+  // One plan can describe separate requested files. Each is still a single
+  // native submission and requires its own receipt before starting the next.
+  const pending=context?.workProgress?.remaining;
+  const independent=Array.isArray(pending)&&pending.length>=2&&pending.length<=4&&
+    context.art?.surface==='drawing'&&context.art.mode==='txt2img'&&context.art.count===1&&
+    !context.art.references?.length&&!context.uploads?.length&&!context.media?.active&&
+    pending.every(row=>row?.kind==='image_generate'&&/^image_[1-4]$/.test(row.deliveryId)&&typeof row.label==='string'&&row.label)&&
+    plan.operations.length===pending.length&&new Set(plan.operations.map(op=>op.deliveryId)).size===pending.length&&
+    plan.operations.every(op=>op.action==='image_generate'&&op.generationMode==='txt2img'&&!op.useResult&&!op.runs&&
+      (op.count??1)===1&&pending.some(row=>row.deliveryId===op.deliveryId&&op.prompt.includes(row.label)));
+  need(independent||plan.operations.filter(op=>['image_generate','art_action','tool','effect_generate','effect_export'].includes(op.action)||op.action==='media'&&op.operation.action.startsWith('generate_')||op.action==='particle'&&['export_config','export_sequence','export_video'].includes(op.operation)||op.action==='animation'&&['export_project','export_media'].includes(op.operation)).length<=1,'一次只提交一个制作任务，完成后再继续');
   return plan;
 }
 export function readFoartPlan(text,context){
