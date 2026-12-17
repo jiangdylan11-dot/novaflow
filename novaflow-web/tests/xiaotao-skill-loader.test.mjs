@@ -47,12 +47,15 @@ test('打开一个版块时只带这个版块的技能，其余只列目录', ()
   assert.doesNotMatch(system,/create_slot/);
 });
 
-test('回答格式只列选中技能的操作', ()=>{
+test('预加载只影响说明，跨版块操作仍可选', ()=>{
   const format=xiaotaoSkillResponseFormat({productionTools:[{id:'png'}]},'压缩');
   const actions=new Set(format.schema.properties.operations.items.anyOf.map(s=>s.properties.action.const));
   for(const a of XIAOTAO_SKILL_ACTIONS.core)assert.ok(actions.has(a),a);
   assert.ok(actions.has('tool'));
-  assert.ok(!actions.has('animation')&&!actions.has('media')&&!actions.has('image_generate'));
+  assert.ok(actions.has('animation')&&actions.has('media')&&actions.has('image_generate'));
+  const {system}=xiaotaoSkillSystemFor({productionTools:[{id:'png'}]},'让它更有生命力');
+  assert.match(system,/骨骼架设：.*open.surface=animation/);
+  assert.match(system,/咨询或讨论只回答/);
 });
 
 test('每个技能都写明了能用的操作', ()=>{

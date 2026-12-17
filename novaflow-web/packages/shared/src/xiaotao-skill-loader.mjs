@@ -1,6 +1,4 @@
-// 桃子技能加载器（技能化第二步，默认不启用）：按当前打开的版块和这句话挑技能，拼出这一轮的说明和回答格式。
-// 规则全部来自 xiaotao-skills.generated.mjs（由 xiaotao-skills/*.md 生成）；这里只决定带哪几份。
-// 挑选宁多勿少：一个版块打开就带上它的全部技能；什么都判断不出来时带上全部技能。
+// 页面和关键词用于预加载说明，工具选择交给规划模型。
 import {withXiaotaoFoartRole} from './xiaotao-role-policy.mjs';
 import {XIAOTAO_SKILLS} from './xiaotao-skills.generated.mjs';
 import {foartPlanResponseFormat,foartToolSystemFor} from './foart-tool-plan.mjs';
@@ -15,7 +13,7 @@ export const XIAOTAO_SKILL_SECTIONS = Object.freeze({
 });
 // 工程文件规则在旧说明里属于每轮都带的部分，所以每轮都带。
 const ALWAYS = Object.freeze(['foart-project']);
-// 每个技能能用的操作；常驻技能的通用操作每轮都有。回答格式只列这些操作。
+// 每个技能能用的操作；常驻技能的通用操作每轮都有。目录用这些名称说明能力。
 export const XIAOTAO_SKILL_ACTIONS = Object.freeze({
   core: Object.freeze(['open', 'set_control', 'activate_control', 'assign_upload', 'draw']),
   'foart-image': Object.freeze(['image_generate', 'image_optimize', 'use_result']),
@@ -95,7 +93,11 @@ export function xiaotaoSkillSystemFor(context, message = '') {
   const listAt = byId.get('core').rules.filter((rule) => liveText(rule)).findIndex((rule) => rule.id === 'C10a');
   for (const rule of operationPieces) loadedRules.add(rule.id);
   core.splice(listAt + 1, 0, ...operationPieces.map(liveText).filter(Boolean));
-  const parts = [core.join('\n')];
+  const parts = [
+    '先结合用户原话、历史和当前作品判断目标。页面和预加载技能只是线索，不代表用户要求执行。咨询或讨论只回答，operations 留空。明确要动手时自主组合技能，能用现有信息完成就直接做，只有缺少会改变结果的关键信息才追问。',
+    '跨版块时按依赖顺序选择工具。缺少目标版块的规则或实时控件时先 open，收到新快照后接着完成原目标。不要重复已完成的操作。完成即交付，不主动发起复查。收到纠错反馈时才对照原要求、回执和可见结果，保留用户认可部分，针对偏差修改。',
+    core.join('\n')
+  ];
   const open = openSections(context);
   for (const id of skills) {
     const skill = byId.get(id);
@@ -105,18 +107,14 @@ export function xiaotaoSkillSystemFor(context, message = '') {
     if (texts.length) parts.push('【技能：' + skill.title + closed + '】\n' + texts.join('\n'));
   }
   const rest = ALL.filter((id) => !skills.includes(id));
-  if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description).join('\n')
+  if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description + '（open.surface=' + SKILL_SURFACES[id] + '，操作：' + XIAOTAO_SKILL_ACTIONS[id].join('/') + '）').join('\n')
     + '\n要用这些技能，先用一个 open 操作打开它所在的版块；它的规则会在下一步带上。');
   return { system: withXiaotaoFoartRole(parts.join('\n\n')), skills: ['core', ...skills], rules: [...loadedRules] };
 }
 
-// 回答格式只列选中技能能用的操作；其余字段、校验和旧格式完全一致。
-export function xiaotaoSkillResponseFormat(context, message = '', options = {}) {
-  const format = foartPlanResponseFormat(context, options);
-  const allowed = new Set(['core', ...xiaotaoSkillsFor(context, message)].flatMap((id) => XIAOTAO_SKILL_ACTIONS[id] || []));
-  const items = format.schema.properties.operations.items;
-  const anyOf = items.anyOf.filter((schema) => allowed.has(schema.properties?.action?.const));
-  return { ...format, schema: { ...format.schema, properties: { ...format.schema.properties, operations: { ...format.schema.properties.operations, items: { ...items, anyOf } } } } };
+// 预加载没有覆盖的操作仍可被模型选择。原有上下文约束和执行校验继续生效。
+export function xiaotaoSkillResponseFormat(context, _message = '', options = {}) {
+  return foartPlanResponseFormat(context, options);
 }
 
 // 开关：只有请求自己带了 skillRules:true（测试标记）才用技能方式，其余请求和原来完全一样。

@@ -153,14 +153,18 @@
   // picture or video offers three next changes. One short text request: the page, the last task and the feedback.
   // previous: 桃子's last proposal ({feedback, plan}) that `message` answers. The brain judges the answer itself: any way
   // of saying yes that adds no change is a yes (Dylan 2026-12-14: 确定/好/行/改吧 all mean 可以), a new view gets a new plan.
-  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null} = {}) {
+  function buildChangeQuestion({message = '', history = [], page = null, last = null, wantPlan = true, previous = null, hasPreview = false} = {}) {
     const talk = history.slice(-6).map(item => (item.role === 'user' ? '用户：' : '桃子：') + clip(item.content, 220)).join('\n');
+    const revisions = Array.isArray(last?.revisions) ? last.revisions.slice(-4).map(text => clip(text, 220)) : [];
     const plan = '一段给用户确认的修改意见：中文口语，40 到 100 字，像同事当面说的一样。只说这次要变的地方：哪个角色、物体或环境，怎么动、动几下、幅度多大；没变的用一句“镜头和构图照旧”带过。用户要去掉什么，就连同产生它的动作一起改掉，换成不会产生它的动作（例如不要气泡，就不再吹气，改成含着吸管轻轻吸），不要保留会把它带回来的动作。不要复述原来的提示词，不要写颜色代码、十六进制、英文、数字参数或时间点，不要提问，不要客套。';
     return [
       '你是 Foart 里的助手桃子，正在帮用户做' + ({video: '视频', image: '图片'}[page && page.surface] || '作品') + '。只输出一个 JSON，不要解释。',
       '',
       '【页面】' + describePage(page),
       '【上一个任务】' + describeLast(last),
+      hasPreview ? '附图是上次成图缩略图，结合可见细节对照用户反馈。' : '本轮没有成品预览，只依据用户描述和记录分析。',
+      ...(revisions.length ? ['【近期修改】' + JSON.stringify(revisions)] : []),
+      '先对照原始要求、近期修改、实际回执和最新反馈，找出偏差，保留已认可部分。没有看到成品时不可声称看过，推测要说明依据。相同问题反复未解决时换一种具体做法，可建议用户自行换模型，不能代用户切换。',
       talk ? '【之前的对话】\n' + talk : '【之前的对话】无',
       ...(previous ? ['【用户之前的修改要求】' + clip(previous.feedback, 400), '【桃子上一条修改意见，正在等用户确认】' + clip(previous.plan, 400), '【用户的回复】' + clip(message, 600)]
         : wantPlan ? ['【用户对刚做好的成品说】' + clip(message, 600)] : []),

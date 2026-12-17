@@ -1124,7 +1124,7 @@
         return canvas.toDataURL('image/jpeg',0.82);
       }catch{return dataUrl;}
     }
-    // The change 桃子 would make to the last result (wantPlan) and three next changes, from one short text request.
+    // Diagnose feedback in the proposal request itself. Never attach an unrelated selected image.
     async function askChange(message,{wantPlan=true,previous=null}={}){
       const reader=root.FoartXiaotaoIntent,chat=api()?.artAgentChat;
       if(!reader?.buildChangeQuestion||typeof chat!=='function'||state.provider!=='api')return null;
@@ -1133,10 +1133,25 @@
       const info=activePromptSource(),video=videoPage(),rt=root.__NovaFlowArtGenerate,task=state.activeTask;
       const page=!info?{surface:'other'}:info.surface==='video'?{surface:'video',mode:video?.genType,frames:(video?.referenceSlots||[]).map(slot=>slot.occupied?slot.name||'已有图片':''),
           seconds:video?.h3?.seconds,prompt:info.pagePrompt}:info.surface==='audio'?{surface:'audio'}:{surface:'image',mode:rt?.state?.mode,refs:Array.from(rt?.references?.()||[]).filter(Boolean).map(ref=>ref.name||'已有图片'),prompt:info.pagePrompt};
-      const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.baseRequest,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
+      const images=[];
+      const modelId=state.modelId;
+      if(task?.surface==='image'&&pricing.operationVisionBillingV3===true){
+        const outputId=task.outputs?.at(-1)?.id;
+        const result=outputId&&Array.from(rt?.state?.results||[]).find(item=>item?.id===outputId);
+        if(result?.imageUrl&&/^(data:image\/|blob:)/.test(result.imageUrl)){
+          try{
+            const thumb=await readerThumb(await resolveReferenceDataUrl({dataUrl:result.imageUrl}));
+            if(/^data:image\/(png|jpeg|webp);base64,/i.test(thumb)&&thumb.length<500000)
+              images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成图'});
+          }catch{} // Unavailable local preview: reason from the receipt only.
+        }
+      }
+      if(retired||!guard()||modelId!==state.modelId||task!==state.activeTask)return null;
+      const last=task?{surface:task.surface,mode:task.mode,loop:task.loop,request:task.baseRequest,revisions:task.revisions,outputs:(task.outputs||[]).map(output=>output?.name).filter(Boolean)}:null;
       const billing={id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
       const requestId=root.crypto.randomUUID(),call=Promise.resolve(chat({requestId,provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'en',
-        message:reader.buildChangeQuestion({message,history:state.history||[],page,last,wantPlan,previous}),history:[],artContext:{},readingOnly:true,images:[],uploads:[]})).catch(()=>null);
+        message:reader.buildChangeQuestion({message,history:state.history||[],page,last,wantPlan,previous,hasPreview:images.length>0}),history:[],artContext:{},readingOnly:true,images,uploads:[],
+        ...(images.length?{imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true}:{})})).catch(()=>null);
       let timer=null;const answer=await Promise.race([call,new Promise(resolve=>{timer=root.setTimeout(()=>resolve(null),20000);})]);root.clearTimeout(timer);
       if(!answer){await api()?.artAgentStop?.({requestId,provider:'api'});const late=await Promise.race([call,new Promise(resolve=>root.setTimeout(()=>resolve(null),30000))]);if(late)collectBilling(billing,late);return null;}
       collectBilling(billing,answer);
@@ -1975,7 +1990,7 @@
         // A PSD or a Spine project came with the sentence: the page hint ("draw this here") would send a layer name off to be painted.
         const projectFiles=lastUploads.filter(item=>item.summary);
         const wantsResult=!resultSurface||projectFiles.length?'':intent.go?'用户让你现在就开始：按页面上已有的提示词和素材直接生成，不要改写内容，也不要再询问。'
-          :intent.fromPage||intent.revision||intent.fromReading?'用户正停在'+({image:'绘图',video:'视频生成',audio:'音频生成'}[resultSurface])+'页面，这句话'+(intent.revision?'是对刚完成的结果提的修改':'没有点名别的功能，说的就是这个页面要出的内容')+'：直接用生成操作出结果，不要只优化提示词，也不要让用户自己点生成。'+(resultSurface==='image'?'该先问绘图线路时照常先问一次。':''):'';
+          :intent.fromPage&&!intent.revision&&!intent.fromReading?'当前'+({image:'绘图',video:'视频生成',audio:'音频生成'}[resultSurface])+'页面仅是上下文线索。结合原话判断要讨论、修改还是生成，不能仅凭页面推断用户授权生成。明确要成品时不要只优化提示词。':intent.revision||intent.fromReading?'用户正停在'+({image:'绘图',video:'视频生成',audio:'音频生成'}[resultSurface])+'页面，这句话'+(intent.revision?'是对刚完成的结果提的修改':'没有点名别的功能，说的就是这个页面要出的内容')+'：直接用生成操作出结果，不要只优化提示词，也不要让用户自己点生成。'+(resultSurface==='image'?'该先问绘图线路时照常先问一次。':''):'';
         // A picture brought after a finished task starts over: the earlier turns would only lend it their scene (live: a new toy picture kept the last picture's dusk).
         const ownPictureTask=turnBroughtFiles&&!!priorTask&&!intent?.revision&&resultSurface==='image';
         // "960*960，重新做": the size is set here, by the app, so no brain has to find the two fields.
@@ -2252,10 +2267,6 @@
             const offerNext=hasOutput&&!stuck&&['video','image'].includes(resultSurface),suggestions=offerNext?plannedNext:[];plannedNext=[];
             const reply={role:'assistant',content,...(downloads.length?{downloads}:{}),...(quota?{receipt:creditReceipt(quota)}:{}),...(suggestions.length?{suggestions}:{})};
             state.messages.push(reply);
-            // No proposal came before this result: the next changes are asked for once it is shown. The page runs one online
-            // request at a time, so the turn waits for it (a few seconds) instead of leaving it to block the next sentence.
-            if(offerNext&&!suggestions.length){notify();state.status='桃子正在想接下来可以怎么改…';const change=await askChange('',{wantPlan:false}).catch(()=>null);const at=state.messages.indexOf(reply);
-              if(!retired&&at>=0&&change?.next?.length)state.messages[at]={...reply,suggestions:change.next};}
             // The turn's charge line is the only place the amount shows; the reply's receipt field is not drawn (live 2.0.342 R9: 0.389846 shown nowhere).
             state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:content+'\n实际工具回执：'+JSON.stringify(receipts.map(compactFoartReceipt)).slice(-8000)}].slice(-12);state.conversationId='';
             const mediaFacts=receipts.flatMap(r=>r.results||[]),lastMedia=mediaFacts.at(-1),generatedMedia=mediaFacts.findLast(r=>r.action?.startsWith('generate_'));
@@ -3042,8 +3053,11 @@
       const operationVision=operationTextOnly && selectedPricingPayload().operationVisionBillingV3===true;
       const visionUploads=operationVision && invocationUploads.length>0 && invocationUploads.every(item=>item?.kind==='image');
       // Anything that is not a question or small talk is something to do: the planner reads it with the page in view.
-      const operationNeedsTools=!reverseImage&&!talkOnly&&(!!turnReading||includeResult||!task||task.surface!=='chat'||task.revision||state.activeTask||(!visionUploads&&invocationUploads.length)||!invocationUploads.length&&!task.discussion||
-        /打开|关闭|进入|切换|操作|执行|调用|生成|制作|设计|新建|创建|建立|添加|增加|配上|配个|配一|配齐|特效|光效|动效|扫光|刀光|背光|转光|金币|做(?:一|个|张|段|套)|来(?:一|个|张|段)|配乐|配音|转成|转换|合成|渲染|改|换|抠|去掉|去除|擦|放大|扩|拆|补|裁|压缩|画|加上|加个|调整|编辑|删除|导入|导出|保存|播放|暂停|选择|选中|移动|旋转|缩放|画布|图层|时间轴|当前(?:页面|作品|工程|画面|图片|视频)|放(?:进|到|入)|加(?:进|到|入)|作为.{0,4}(?:参考|素材)|参考图|用这|拿这|做成|变成|换成|换掉|替换|迁移|(?:图|第)\s*[1-9一二三四五六七八九].{0,12}(?:风格|画风)/.test(message));
+      // Keep explicit discussion and image Q&A on streaming chat. Let the planner
+      // decide whether ambiguous project requests need actions or just a reply.
+      const discussionOnly=task?.surface==='chat'&&!task.revision&&!turnReading&&!includeResult&&!state.activeTask&&
+        (visionUploads||(!invocationUploads.length&&task.discussion));
+      const operationNeedsTools=!reverseImage&&!talkOnly&&!discussionOnly;
       const operationGeneral=state.provider==='api'&&!capabilityOnly&&!!operationNeedsTools;
       deferDrawing=operationGeneral;
       if (!(await ensureStaged())) return false;

@@ -9,7 +9,8 @@ import {companionInput} from './companion-chat.mjs';
 import {companionPricingPolicy,COMPANION_OUTPUT_TOKENS} from './companion-pricing.mjs';
 import {estimateXiaotaoOnlineCredits} from './feature-credits.mjs';
 import {xiaotaoCreditAmountPolicy} from './xiaotao-decimal-usage.mjs';
-import {foartPlanResponseFormat,readFoartPlan} from './foart-tool-plan.mjs';
+import {readFoartPlan} from './foart-tool-plan.mjs';
+import {xiaotaoPlanResponseFormat} from './xiaotao-skill-loader.mjs';
 import {createXiaotaoOperationV3Tickets} from './xiaotao-operation-v3-ticket.mjs';
 import {createXiaotaoOperationV3Ports,closeProviderFailedStage} from './xiaotao-operation-v3-ports.mjs';
 import {createXiaotaoV3FoartJournal} from './xiaotao-operation-v3-foart-journal.mjs';
@@ -72,7 +73,7 @@ export function createXiaotaoV3FoartPlanner({enabled=false,secret,loadProvider,r
     const closeFailed=async reason=>({ok:false,errorCode:'provider-failed',receipt:await closeProviderFailedStage(ports,stage,{reason,outcome:stage.sequence===1?'refund':'cancel'})});
     const compiled=companionInput(request);let posted;
     try{posted=await infer({body:{model:trusted.model,input:compiled.input,temperature:.4,reasoning:{effort:'low'},max_output_tokens:COMPANION_OUTPUT_TOKENS,
-      text:{format:foartPlanResponseFormat(request.foartContext)}},model:trusted.model,signal,maxRetries:0,includeBillingIntegrity:true});}
+      text:{format:xiaotaoPlanResponseFormat(request)}},model:trusted.model,signal,maxRetries:0,includeBillingIntegrity:true});}
     catch(error){return closeFailed(error?.code||error?.message);}
     const data=posted?.data;if(!data||data.model!==trusted.model||!data.usage)return closeFailed('provider-answer-invalid');
     let recorded;try{recorded=await ports.recordAssessedUsage({...stage,usageRecords:[data.usage]});}catch(error){return closeFailed(error?.code||'usage-unrecorded');}

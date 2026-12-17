@@ -5,6 +5,7 @@ import {postRunningHubResponses} from './runninghub-llm.mjs';
 import {XIAOTAO_TEXT_SYSTEM,XIAOTAO_VISION_SYSTEM,estimateXiaotaoOnlineCredits,settleXiaotaoOnlineCredits,xiaotaoFileKind,tokenUsageRecord,xiaotaoOnlinePolicy,parseUsageUsd} from './feature-credits.mjs';
 import {FOART_TOOL_SYSTEM,foartToolSystemFor,validateFoartContext,readFoartPlan,foartPlanResponseFormat,foartUnsupportedMediaAnalysis} from './foart-tool-plan.mjs';
 import {isXiaotaoFlatRateModel} from './xiaotao-online-models.mjs';
+import {xiaotaoPlanSystem,xiaotaoPlanResponseFormat} from './xiaotao-skill-loader.mjs';
 import {COMPANION_OUTPUT_TOKENS,companionPricingPolicy,companionQuoteFingerprint,isNewPricedModel} from './companion-pricing.mjs';
 export class CompanionError extends Error {constructor(status,message,code='companion-failed'){super(message);this.status=status;this.code=code;}}
 const need=(ok,message)=>{if(!ok)throw new CompanionError(400,message);};
@@ -62,7 +63,7 @@ export function companionInput(payload){
   if(kind==='image'||kind==='video'||kind==='audio')hasMedia=true;
   if(kind==='video'||kind==='audio')content.push({type:'input_text',text:`参考${kind==='video'?'视频':'音频'}：${String(file.name||'未命名').slice(0,180)}`});
  }
- const system=foart?foartToolSystemFor(foart,payload.message):hasMedia?XIAOTAO_VISION_SYSTEM:XIAOTAO_TEXT_SYSTEM;
+ const system=foart?xiaotaoPlanSystem(payload,foart):hasMedia?XIAOTAO_VISION_SYSTEM:XIAOTAO_TEXT_SYSTEM;
  // Tool briefs enter the original Chinese semantic optimizer first. The
  // execution-language preference belongs to its later model compiler.
  const systemText=foart?system:artPromptLanguageSystem(system,payload.promptLanguage,{conversationOnly:true});
@@ -135,7 +136,7 @@ export function createCompanionChat({provider,fetchImpl=fetch,charge}){
   try{
    const charged=await charge({userId:user.id,feature,amount:1,usageKey:'xiaotao:'+payload.requestId,estimatedCredits:estimate.credits,metadata:{model:selectedModel,imageAnalysis:imageCount>0,estimate:estimate.credits,...(validatedPolicy?{pricing_version:validatedPolicy.version,pricing_policy:validatedPolicy.config}:{})},run:async()=>{
     let posted;
-    try{posted=await postRunningHubResponses({body:{model:selectedModel,input,temperature:.4,reasoning:{effort:'low'},max_output_tokens:MAX_OUTPUT_TOKENS,...(payload.mode==='foart'?{text:{format:foartPlanResponseFormat(payload.foartContext)}}:{})},config:{apiKey:provider.apiKey,baseUrl:provider.baseUrl,model:selectedModel},fetchImpl,timeoutMs:60000,maxRetries:0});}
+    try{posted=await postRunningHubResponses({body:{model:selectedModel,input,temperature:.4,reasoning:{effort:'low'},max_output_tokens:MAX_OUTPUT_TOKENS,...(payload.mode==='foart'?{text:{format:xiaotaoPlanResponseFormat(payload)}}:{})},config:{apiKey:provider.apiKey,baseUrl:provider.baseUrl,model:selectedModel},fetchImpl,timeoutMs:60000,maxRetries:0});}
     catch(error){error.chargedAmount=0;throw error;}
     let result=posted.data;
     if(payload.modelId && (result.model ? result.model !== payload.modelId : explicitlyEnabled))
@@ -154,7 +155,7 @@ export function createCompanionChat({provider,fetchImpl=fetch,charge}){
         // Repair a malformed plan once, before any operation is executed.
         // Missing user intent must still become a clarification, never a guess.
         const firstUsage=result.usage;
-        const repaired=await postRunningHubResponses({body:{model:selectedModel,input:[...input,{role:'assistant',content:[{type:'output_text',text:reply}]},{role:'user',content:[{type:'input_text',text:'The previous plan failed validation BEFORE execution: '+error.message+'. No tool was executed. Correct only the invalid JSON fields using the exact operation schema and currentFoart IDs. Do not repeat previously receipted work. image_generate/image_optimize require prompt, generationMode (txt2img or img2img), and useResult (boolean). Atlas conversion uses the whole native batch and cannot use inputIds. If user intent or a required material is missing, return status clarify with no operations.'}]}],temperature:.1,reasoning:{effort:'low'},max_output_tokens:MAX_OUTPUT_TOKENS,text:{format:foartPlanResponseFormat(payload.foartContext)}},config:{apiKey:provider.apiKey,baseUrl:provider.baseUrl,model:selectedModel},fetchImpl,timeoutMs:60000,maxRetries:0});
+        const repaired=await postRunningHubResponses({body:{model:selectedModel,input:[...input,{role:'assistant',content:[{type:'output_text',text:reply}]},{role:'user',content:[{type:'input_text',text:'The previous plan failed validation BEFORE execution: '+error.message+'. No tool was executed. Correct only the invalid JSON fields using the exact operation schema and currentFoart IDs. Do not repeat previously receipted work. image_generate/image_optimize require prompt, generationMode (txt2img or img2img), and useResult (boolean). Atlas conversion uses the whole native batch and cannot use inputIds. If user intent or a required material is missing, return status clarify with no operations.'}]}],temperature:.1,reasoning:{effort:'low'},max_output_tokens:MAX_OUTPUT_TOKENS,text:{format:xiaotaoPlanResponseFormat(payload)}},config:{apiKey:provider.apiKey,baseUrl:provider.baseUrl,model:selectedModel},fetchImpl,timeoutMs:60000,maxRetries:0});
         result=repaired.data;planningRepairUsed=true;usageRecords.push(result.usage);requestIds.push(String(repaired.requestId||result.id||'').slice(0,200));
         if(payload.modelId && (result.model ? result.model !== payload.modelId : explicitlyEnabled))
          throw Object.assign(new CompanionError(502,'在线服务返回的模型与所选模型不一致，本次未扣积分'),{chargedAmount:0});
