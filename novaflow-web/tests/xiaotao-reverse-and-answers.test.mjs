@@ -12,7 +12,7 @@ const MODEL='deepseek/deepseek-v4.1-flash';
 const png=name=>'data:image/png;base64,'+Buffer.from(name).toString('base64');
 const clarify=reply=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'clarify',reply,operations:[]}}});
 const done=reply=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'reply',reply,operations:[]}}});
-async function fixture({refs=[],prompt='',foart=[],chat=[]}={}) {
+async function fixture({refs=[],prompt='',foart=[],chat=[],onPreview}={}) {
   const root={console,crypto:webcrypto,AbortController,setTimeout,clearTimeout,btoa:value=>Buffer.from(value,'binary').toString('base64')};
   root.window=root;createContext(root);
   runInContext(read('xiaotao-prompt-source.js'),root);runInContext(read('xiaotao-upload.js'),root);runInContext(read('xiaotao-art-agent.js'),root);
@@ -28,15 +28,42 @@ async function fixture({refs=[],prompt='',foart=[],chat=[]}={}) {
   const extra={};const api=()=>({...extra,captureFoartBillingOwner:()=>({owner:'test-user',current:()=>true}),captureFoartSessionGuard:()=>()=>true,
     onlineBusinessAvailableSync:()=>true,artAgentStop:async()=>({ok:true}),artAgentStatus:async()=>({ok:true}),companionPricing:async()=>({ok:true,policy}),
     artAgentChat:async payload=>{chats.push(payload);const next=chat.shift();if(!next)throw Error('unexpected chat');
+      if(typeof next==='function')return next(payload);
       return {ok:true,data:{reply:next,history:[...payload.history,{role:'user',content:payload.message},{role:'assistant',content:next}].slice(-12)}};},
     foartOperationStart:async payload=>{starts.push(payload);const next=foart.shift();if(!next)throw Error('unexpected planner call');return next;}});
   const bridge={clearPrepared(){},hasResult:()=>false,async captureChat({drawingPreview,includeDrawingReferences}={}){
     return {artContext:{surface:'drawing'},images:includeDrawingReferences?refs.map((ref,i)=>({source:i+1,role:ref.drawingRole,dataUrl:ref.dataUrl,name:ref.name})):[],drawingPreview};}};
-  const c=root.NovaFlowXiaotaoArtAgent.createController({bridge,api});
+  const c=root.NovaFlowXiaotaoArtAgent.createController({bridge,api,onPreview});
   assert.equal(c.setModel('xai/grok-4.7'),true);await c.refreshPricingPolicy();
   return {c,chats,starts,root,tools:root.NovaFlowFoartTools,api:extra,setPrompt:value=>{rtState.prompt=value;}};
 }
 const refs=()=>[{name:'a.png',dataUrl:png('a'),drawingRole:'subject'},{name:'b.png',dataUrl:png('b'),drawingRole:'style'}];
+
+test('online chat previews are transient and a stopped turn ignores late chunks',{timeout:3000},async()=>{
+  for (const stop of [false,true]) {
+    const first=Promise.withResolvers(),finish=Promise.withResolvers(), previews=[];
+    const f=await fixture({refs:refs(),onPreview:text=>previews.push(text),chat:[async payload=>{
+      first.resolve(payload);
+      return finish.promise;
+    }]});
+    const pending=f.c.send('你好');
+    const payload=await first.promise;
+    assert.equal(payload.images.length,0);
+    payload.onDelta('你');
+    payload.onDelta('好');
+    assert.deepEqual(previews,['你','你好']);
+    assert.equal(f.c.state.messages.some(row=>row.role==='assistant'),false);
+    if(stop){
+      await f.c.stop();
+      payload.onDelta('迟到');
+      assert.equal(previews.at(-1),'');
+    }
+    finish.resolve({ok:true,data:{reply:'你好。',history:[]}});
+    assert.equal(await pending,!stop);
+    assert.equal(previews.at(-1),'');
+    assert.deepEqual(Array.from(f.c.state.messages.filter(row=>row.role==='assistant'),row=>row.content),stop?[]:['你好。']);
+  }
+});
 
 test('反推@参考图N sends only that picture through image chat, never the tool planner',async()=>{
   const f=await fixture({refs:refs(),chat:['一位女孩站在海边']});

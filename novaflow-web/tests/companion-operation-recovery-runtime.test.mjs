@@ -24,13 +24,75 @@ function setup({storage=new Map(),owner=accountA,failStorage=false,execute,statu
       if(path.endsWith('/pricing'))return pricing?pricing():Response.json({ok:false});
       if(path.endsWith('/quote'))return quote?quote():Response.json({ok:true,quote:{pricingVersion:version,quoteFingerprint:fingerprint,modelId:model,estimatedCredits:7}});
       if(path.endsWith('/operation/prepare'))return Response.json({ok:true,operation:{operationId,token:'SYNTHETIC.TICKET',model,policyVersion:version}});
-      if(path.endsWith('/operation/execute'))return execute?execute():Response.json({ok:true,reply:'ok',model,receipt:{status:'settled',outcome:'success',charged:1,uncollected:0}});
+      if(path.endsWith('/operation/execute'))return execute?execute(init):Response.json({ok:true,reply:'ok',model,receipt:{status:'settled',outcome:'success',charged:1,uncollected:0}});
       if(path.endsWith('/operation/status'))return status?status(init):Response.json({ok:true,operation:{operationId,status:'pending-reconciliation'}});
       return Response.json({ok:true});}});
   runInContext(readFileSync(new URL('../renderer/novaflow-web-runtime.js',import.meta.url),'utf8'),createContext(sandbox));
   return {api:sandbox.electronAPI,calls,storage};
 }
 const plain=value=>JSON.parse(JSON.stringify(value));
+
+test('chat reads fragmented Chinese SSE text before the terminal receipt and accepts JSON fallback',{timeout:3000},async()=>{
+  const seen=Promise.withResolvers(), parts=[];
+  let stream;
+  const final={ok:true,reply:'桃子',model,receipt:{status:'settled',outcome:'success',charged:1,uncollected:0}};
+  const f=setup({execute:init=>{
+    assert.equal(init.headers.Accept,'text/event-stream');
+    return new Response(new ReadableStream({start(controller){
+      stream=controller;
+      for(const byte of new TextEncoder().encode('data: {"delta":"桃"}\n\n')) controller.enqueue(Uint8Array.of(byte));
+    }}),{headers:{'content-type':'text/event-stream'}});
+  }});
+  const pending=f.api.artAgentChat({...payload(),onDelta:text=>{parts.push(text);seen.resolve();}});
+  await seen.promise;
+  assert.deepEqual(parts,['桃']);
+  stream.enqueue(new TextEncoder().encode('data: {"delta":"子"}\n\ndata: '+JSON.stringify({status:200,body:final})+'\n\n'));
+  stream.close();
+  const result=await pending;
+  assert.equal(result.data.reply,'桃子');
+  assert.equal(result.data.history.length,2);
+  assert.deepEqual(parts,['桃','子']);
+  const legacy=setup();
+  assert.equal((await legacy.api.artAgentChat({...payload(),onDelta:assert.fail})).data.reply,'ok');
+});
+
+test('a session switch suppresses later stream chunks and the final message',async()=>{
+  const received=[],storage=new Map();
+  const f=setup({storage,execute:()=>new Response([
+    {delta:'第一段'}, {delta:'第二段'},
+    {status:200,body:{ok:true,reply:'最终回复',model,receipt:{status:'settled',outcome:'success',charged:1,uncollected:0}}}
+  ].map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})});
+  const result=await f.api.artAgentChat({...payload(),onDelta:text=>{
+    received.push(text);
+    login(storage,accountB);
+  }});
+  assert.deepEqual(received,['第一段']);
+  assert.equal(result.ok,false);
+  assert.equal(result.data?.reply,undefined);
+});
+
+test('a tool turn reuses a fresh policy only in the same session and still validates the quote',async()=>{
+  const storage=new Map();
+  const policy={version,expiresAt:Date.now()+60000,models:[{id:model,available:true}],
+    config:{xiaotao_online:{billing_scope:'operation',minimum_positive_credits:1,operation_text_chat_v3:true,operation_foart_general_v3:true}}};
+  const f=setup({storage,pricing:()=>Response.json({ok:true,policy}),quote:()=>Response.json({ok:false})});
+  await f.api.companionPricing();
+  const tool={...payload(),mode:'foart',foartContext:{schema:'nf.foart.tool-plan.v1',controls:[]}};
+  const result=await f.api.foartOperationStart(tool);
+  assert.equal(result.errorCode,'companion-pricing-changed');
+  assert.deepEqual(f.calls.filter(row=>row.path.includes('/companion/')).map(row=>row.path.split('/').pop()),['pricing','quote']);
+  login(storage,accountB);
+  await f.api.foartOperationStart({...tool,requestId:'request_23456789'});
+  assert.equal(f.calls.filter(call=>call.path.endsWith('/pricing')).length,2);
+});
+
+test('a disconnected preview has no final answer and does not redispatch',async()=>{
+  const f=setup({execute:()=>new Response('data: {"delta":"部分"}\n\n',{headers:{'content-type':'text/event-stream'}})});
+  const result=await f.api.artAgentChat({...payload(),onDelta:()=>{}});
+  assert.equal(result.ok,false);
+  assert.equal(result.billingUnknown,true);
+  assert.equal(f.calls.filter(call=>call.path.endsWith('/execute')).length,1);
+});
 
 test('fractional operation quote, receipt, and recovered status preserve six-digit amounts',async()=>{
   const storage=new Map();

@@ -94,7 +94,7 @@ async function executeCombinedStyle({intent,compiled,intentHash,model,policy,ver
 export function createXiaotaoOperationV3Chat({enabled=false,visionEnabled=false,styleEnabled=false,styleVisionModels=[],videoRewriteEnabled=false,uiDraftEnabled=false,audioRewriteEnabled=false,secret,loadProvider,rpc,infer}={}) {
   if(enabled===true&&(!Buffer.isBuffer(secret)||secret.length<32||typeof loadProvider!=='function'||typeof rpc!=='function'||typeof infer!=='function'))fail('invalid-server-config',503);
   const key=enabled===true?Buffer.from(secret):null;
-  return async function executeXiaotaoOperationV3({user,sessionId,payload,signal,isCurrent}={}) {
+  return async function executeXiaotaoOperationV3({user,sessionId,payload,signal,isCurrent,onDelta}={}) {
     if(enabled!==true)fail('operation-billing-disabled',503);
     if(!user||typeof user.id!=='string'||typeof sessionId!=='string'||!sessionId||typeof isCurrent!=='function')fail('invalid-server-actor');
     if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length!==2||Object.keys(payload).some(k=>!['operationToken','intent'].includes(k)))fail('invalid-operation-terms');
@@ -153,7 +153,9 @@ export function createXiaotaoOperationV3Chat({enabled=false,visionEnabled=false,
     let posted;
     try {posted=await infer({body:{model,input:compiled.input,temperature:audioRewrite?.5:.4,reasoning:{effort:'low'},max_output_tokens:outputTokens,
       ...(videoRewrite?{text:{format:xiaotaoVideoResponseFormat(intent.h3Mode)}}:{})},
-      model,signal,maxRetries:0,includeBillingIntegrity:true,...(styleAnalysis&&['ui-layers','rig-layers'].includes(intent.kind)?{long:true}:styleAnalysis&&intent.kind==='ui-inventory'?{slow:true}:{})});}
+      model,signal,maxRetries:0,includeBillingIntegrity:true,
+      ...(intent.mode==='chat' && typeof onDelta==='function' ? {onDelta} : {}),
+      ...(styleAnalysis&&['ui-layers','rig-layers'].includes(intent.kind)?{long:true}:styleAnalysis&&intent.kind==='ui-inventory'?{slow:true}:{})});}
     catch(error) {return {ok:false,errorCode:'provider-failed',receipt:await closeProviderFailedStage(ports,stage,{reason:error?.code||error?.message})};}
     const data=posted?.data;
     if(!data||data.model!==model||!data.usage)return {ok:false,errorCode:'provider-failed',receipt:await closeProviderFailedStage(ports,stage,{reason:'provider-answer-invalid'})};

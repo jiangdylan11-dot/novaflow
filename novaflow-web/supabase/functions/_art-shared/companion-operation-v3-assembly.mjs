@@ -38,11 +38,11 @@ export function createCompanionOperationV3Assembly({foartGeneralEnabled=false,en
       // The selected model is verified again by the ticket, policy and ports.
       // Never accept a provider/config/usage supplied by the browser and never
       // automatically replay a request that may already have been charged.
-      const infer=({body,model,signal,long=false,slow=false})=>{
+      const infer=({body,model,signal,onDelta,long=false,slow=false})=>{
         const limit=long===true?LONG_ONLINE_MODEL_TIMEOUT_MS:slow===true?SLOW_ONLINE_MODEL_TIMEOUT_MS:ONLINE_MODEL_TIMEOUT_MS;
         if(!MODELS.has(model)||body?.model!==model)unavailable();
         const bounded=signal&&typeof AbortSignal.any==='function'?AbortSignal.any([signal,AbortSignal.timeout(limit)]):signal;
-        return postRunningHubResponses({body,config:{apiKey:snapshot.apiKey,baseUrl,model},
+        return postRunningHubResponses({body,onDelta,config:{apiKey:snapshot.apiKey,baseUrl,model},
           ...(fetchImpl?{fetchImpl}:{}),timeoutMs:limit,signal:bounded,maxRetries:0,includeBillingIntegrity:true});
       };
       const foart=foartOpenEnabled===true?createXiaotaoV3FoartPlanner({...options,infer,foartGeneralEnabled:foartGeneralEnabled===true}):undefined;

@@ -28,14 +28,14 @@ async function setup(fetchImpl){
   const ctx=await createCompanionPricingContext({provider,dbSnapshot,rpc:db.rpc,operationV3});
   const common={user,sessionId,isCurrent:async()=>true};
   const prepared=await ctx.prepareXiaotaoOperationV3({...common,payload:{nonce,model,intent}});
-  return {db,ctx,prepared,execute:()=>ctx.executeXiaotaoOperationV3({...common,payload:{operationToken:prepared.token,intent}})};
+  return {db,ctx,prepared,execute:onDelta=>ctx.executeXiaotaoOperationV3({...common,onDelta,payload:{operationToken:prepared.token,intent}})};
 }
 test('assembly stays closed unless trusted server explicitly opts in',async()=>{
   assert.deepEqual(createCompanionOperationV3Assembly(),{enabled:false});
   assert.throws(()=>createCompanionOperationV3Assembly({enabled:true,secret:Buffer.alloc(4)}),e=>e.code==='operation-billing-unavailable');
   assert.throws(()=>createCompanionOperationV3Assembly({enabled:true,secret,foartGeneralEnabled:true}),e=>e.code==='operation-billing-unavailable');
 });
-test('trusted assembly routes a prepared request to the selected model and records assessed usage once',async()=>{
+test('trusted assembly routes a prepared request to the selected model and records assessed usage once',{timeout:3000},async()=>{
   let calls=0,wire;
   const f=await setup(async(url,options)=>{calls++;assert.equal(url,'https://llm.runninghub.ai/v1/chat/completions');
     wire=JSON.parse(options.body);return new Response(JSON.stringify({model,choices:[{finish_reason:'stop',message:{role:'assistant',content:'整理完成'}}],
@@ -48,6 +48,36 @@ test('trusted assembly routes a prepared request to the selected model and recor
     'mark_xiaotao_operation_stage_dispatched_v3','record_xiaotao_operation_stage_usage_v3','finalize_xiaotao_operation_v3']);
   await assert.rejects(f.execute(),e=>e.code==='operation-status-unknown');assert.equal(calls,1);
 });
+test('streamed chat delivers only public text before settlement and records the trailing usage once',{timeout:3000},async()=>{
+  const first=Promise.withResolvers();
+  let writer, request;
+  const f=await setup(async(url,options)=>{
+    request=JSON.parse(options.body);
+    return new Response(new ReadableStream({start(controller){writer=controller;first.resolve();}}),
+      {headers:{'content-type':'text/event-stream; charset=utf-8'}});
+  });
+  const send=data=>writer.enqueue(new TextEncoder().encode('data: '+JSON.stringify({model,...data})+'\r\n\r\n'));
+  const preview=Promise.withResolvers(), deltas=[];
+  const result=f.execute(text=>{deltas.push(text);preview.resolve();});
+  await first.promise;
+  assert.equal(request.stream,true);
+  assert.equal(request.stream_options.include_usage,true);
+  send({choices:[{delta:{reasoning_content:'private'}}]});
+  send({choices:[{delta:{content:'整理'}}]});
+  await preview.promise;
+  assert.deepEqual(deltas,['整理']);
+  assert.equal(f.db.assessments.length,0);
+  send({choices:[{delta:{content:'完成'},finish_reason:'stop'}]});
+  send({choices:[],usage:{prompt_tokens:80,completion_tokens:20,total_tokens:100}});
+  writer.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+  writer.close();
+  const settled=await result;
+  assert.equal(settled.reply,'整理完成');
+  assert.equal(settled.receipt.charged,1);
+  assert.equal(f.db.assessments.length,1);
+  assert.deepEqual(deltas,['整理','完成']);
+});
+
 test('DeepSeek v3 requires the explicit server allowlist and settles one exact-model request',async()=>{
   const ds='deepseek/deepseek-v4.1-flash';let calls=0;
   const fetchImpl=async(_url,options)=>{calls++;assert.equal(JSON.parse(options.body).model,ds);

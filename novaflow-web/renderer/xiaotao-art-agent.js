@@ -834,7 +834,15 @@
     if(row.context?.selectedKeys)value.context={name:row.context.name,revision:row.context.revision,animation:row.context.animation,frame:row.context.frame,selectedBones:row.context.selectedBones,selectedKeys:row.context.selectedKeys};
     return value;
   }
-  function createController({bridge, api: getApi = () => root.electronAPI, onChange = () => {}, timers = root, uploadHost = null} = {}) {
+  const actionStatus = {
+    image_generate:'正在准备生图…', image_optimize:'正在优化绘图提示词…',
+    generate_video:'正在准备视频生成…', optimize_video_prompt:'正在优化视频提示词…',
+    generate_music:'正在准备音乐生成…', generate_sfx:'正在准备音效生成…',
+    effect_generate:'正在制作特效…', effect_export:'正在导出特效…',
+    assign_upload:'正在放置参考素材…', animation:'正在处理动画…'
+  };
+
+  function createController({bridge, api: getApi = () => root.electronAPI, onChange = () => {}, onPreview = () => {}, timers = root, uploadHost = null} = {}) {
     let retired = false;
     const api = () => retired ? null : getApi();
     const state = {provider:'api', modelId:DEFAULT_XIAOTAO_MODEL_ID, mode:'chat', activeTask:null,messages:[], history:[], conversationId:'', proposal:null, proposalSnapshot:null, applied:false, applying:false, pending:false, generating:false, uploading:false, staging:false, confirmation:null, samplingApproval:null, operation:null, status:'正在获取在线模型状态…', error:'', model:CHAT_MODELS[DEFAULT_XIAOTAO_MODEL_ID].label, toolTrace:[], localSession:null, localModelStatus:null, qwenExecutionDevice:null, qwen35CpuTrialChecked:false, pricingPolicy:null, pricingError:'',billingNotices:[]};
@@ -1656,6 +1664,10 @@
     function onlineEstimateInput(message, {includeResult:explicitIncludeResult=false}={}) {
       if(!explicitIncludeResult && !state.staged.length && qwenCapabilityQuestion(message))
         return {text:message,history:'',outputTokens:2048,contextText:'',files:[]};
+      if (!explicitIncludeResult && !state.staged.length && state.provider==='api' &&
+          selectedPricingPayload().operationBillingV3 && uploadApi()?.smallTalk?.(message)) {
+        return {text:message,history:memoryHistory(state.history || []).map(row=>row.content || '').join('\n'),outputTokens:2048,contextText:'',files:[]};
+      }
       const staged = state.staged.filter(item => item.status === 'ready');
       const placements = uploadApi()?.planRoutes?.(message, staged, null, pageTask())?.place || [];
       const destination = placements.at(-1)?.destination;
@@ -1784,7 +1796,11 @@
         :row.action==='effect_export'?row.message
         :row.action==='art_action'?row.plannerPrompt?row.message:row.fileName?'已发起文件下载：'+row.fileName:row.phase==='completed'?'已完成'+(row.label||row.name)+'，实际结果已更新':row.phase==='returned'?'美工工具已返回：'+row.message:'已打开'+(row.label||row.name)
         :row.action==='open'?row.message:row.action==='set_control'?'已设置'+row.control+'：'+row.value:row.action==='draw'?(row.surface==='animation'?row.message:'已绘制选区'):row.message||'已操作'+row.control);
-      const onStatus=text=>{state.status=text;notify();};
+      const onStatus=text=>{
+        if (operation!==serial || signal.aborted || retired) return;
+        state.status=text;
+        notify();
+      };
       const toolBinding=(context,controlIds)=>{
         const mediaActive=!!context.media?.active,audioOnly=mediaActive&&context.media.sub==='audio';
         const videoEditing=mediaEditIntent&&mediaActive&&context.media.sub==='video';
@@ -2099,8 +2115,8 @@
           if(!finishNow&&billing){billing.inFlight=true;publishBilling(billing);}
           const plannerSource=imageSourceBinding(snapshot),plannerImages=images.map(item=>({role:item?.role||'reference',dataUrl:item?.dataUrl}));
           const plannerImageGuard=()=>imageGuard()&&imageSourceBinding(tools.capture())===plannerSource&&sameImages(plannerImages,images.map(item=>({role:item?.role||'reference',dataUrl:item?.dataUrl})));
-          const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,session:foartOperationSession,previousContext:foartPreviousContext,receipt:receipts.at(-1),context:foartWireContext(snapshot,stalePrompt),signal})
-              :api()?.foartOperationStart?.({requestId:activeRequest,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask?[]:compactFoartHistory(previousHistory)),promptLanguage:'en',foartContext:foartWireContext(snapshot,stalePrompt),signal})
+          const responsePromise=finishNow?Promise.resolve({ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:receipts.find(r=>r?.plannerPrompt===true)?.message||summarize(terminalFacts.length?terminalFacts:receipts),operations:[]}}}):foartOperationSession?api()?.foartOperationResume?.({requestId:activeRequest,onProgress:onStatus,session:foartOperationSession,previousContext:foartPreviousContext,receipt:receipts.at(-1),context:foartWireContext(snapshot,stalePrompt),signal})
+              :api()?.foartOperationStart?.({requestId:activeRequest,onProgress:onStatus,modelId:state.modelId,...selectedPricingPayload(),message:planMessage,history:memoryHistory(ownPictureTask?[]:compactFoartHistory(previousHistory)),promptLanguage:'en',foartContext:foartWireContext(snapshot,stalePrompt),signal})
           if(!finishNow)startStatusPolling(operation,activeRequest);let response=await responsePromise;stopStatusPolling();
           // Refused because an earlier online request of this panel has not wound down yet: nothing was sent, so wait for it
           // and send again. The person is not shown a busy page that is about to be free.
@@ -2301,6 +2317,7 @@
               standingOnly++;continue;
             }
             if(signal.aborted||operation!==serial)fail('Foart 操作已停止');
+            onStatus(actionStatus[op.operation?.action || op.action] || (modeLabel ? '正在操作「'+modeLabel+'」…' : '正在执行工具操作…'));
             // "先画…再做成视频": the picture made earlier in this turn becomes the 图生视频 frame, the way an attached picture would.
             if(op.action==='media'&&op.operation?.action==='generate_video'&&!/文生视频/.test(positiveRequest)){
               const picture=receipts.findLast(r=>r.action==='image_generate'&&r.phase==='completed'&&r.outputs?.length),video=root.NovaFlowAiSequenceGeneration?.capture?.();
@@ -3033,7 +3050,7 @@
       if(operationGeneral){if(!root.NovaFlowFoartTools){state.error='工具尚未就绪，本次未提交。';notify();return false;}
         return sendFoart(message,{recordMessage,requestMessage,intent:task,animationIntent:task?.surface==='animation'});}
       if (recordMessage) {pushUser(message); recordMessage = false;}
-      const page=capabilityOnly?{artContext:{surface:'other'},images:[]}:await bridge.captureChat({includeDrawingReferences:!communityChatOnly}), artRequest=!capabilityOnly&&/提示词|提示框|绘图|生图|出图|重绘|画图|画一|画个|画张|生成|做图|操作软件|控制软件|调用软件|(?:制作|做|画|设计|修改|给我|来).{0,12}(?:图|海报|插画|画面)/.test(message);
+
       if(retired)return false;
       includeResult = chatRequestsCurrentResult(message, includeResult);
       const reverseResult=reverseImage&&/成图|出图|结果/.test(message);if(reverseResult)includeResult=true;
@@ -3050,9 +3067,15 @@
       const operation = ++serial; stopped = false; state.error = ''; state.operation = null; state.toolTrace = []; if(!communityChatOnly&&!capabilityOnly)bridge.clearPrepared(); state.proposal = null; state.proposalSnapshot = null; state.applied = false;
       const billing=state.provider==='api'?{id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()}:null;activeChatBilling=billing;
       try {
-        let snapshot, mode = 'chat';
-        if (!snapshot) snapshot = capabilityOnly?{artContext:{},images:[]}:await bridge.captureChat({includeResult,drawingPreview:reverseImage,includeDrawingReferences:!communityChatOnly || qwenWantsDrawingReferences});
-        if(retired || operation!==serial)return false;
+        state.pending = true;
+        state.status = '正在准备对话…';
+        notify();
+        const mode = 'chat';
+        const plainTalk = operationTextOnly && talkOnly && !turnReading && !includeResult && !reverseImage &&
+          !invocationUploads.length && !previousUploadIntent && !drawingReferenceIntent;
+        const snapshot = capabilityOnly || plainTalk ? {artContext:{},images:[]} :
+          await bridge.captureChat({includeResult,drawingPreview:reverseImage,includeDrawingReferences:!communityChatOnly || qwenWantsDrawingReferences});
+        if(retired || operation!==serial || stopped)return false;
         activeSnapshot = snapshot; activeMode = mode; state.mode = mode; state.pending = true;
         state.status = includeResult ? '正在查看实际成图…' : state.provider === 'api' ? '桃子正在连接在线智能…' : '正在连接 Foart…';
         lastRequestMessage = message; activeStartedAt = Date.now();
@@ -3085,8 +3108,22 @@
         const deviceEpoch=localCapabilityEpoch;
         if(state.provider==='local' && state.modelId==='qwen3.5-9b-heretic')state.qwenExecutionDevice=null;
         if(billing){billing.inFlight=true;publishBilling(billing);}
+        if (operationTextOnly) {
+          let preview = '';
+          payload.onDelta = delta => {
+            if (retired || stopped || operation !== serial || !state.pending) return;
+            if (!preview) {
+              state.status = '正在回复…';
+              notify();
+            }
+            preview += delta;
+            onPreview(preview);
+          };
+        }
         const responsePromise = api().artAgentChat(payload); startStatusPolling(operation, activeRequest);
-        const response = await responsePromise;
+        let response;
+        try { response = await responsePromise; }
+        finally { if (operationTextOnly && operation === serial) onPreview(''); }
         collectBilling(billing,response);
         if (operation !== serial || stopped) return false;
         if (!response?.ok) {
@@ -3707,7 +3744,7 @@
       if(mediaAbort) {state.status='正在停止本次视频/音频任务…';mediaAbort.abort();notify();return;}
       if (state.generating) {state.status = '正在停止生成…'; notify(); await bridge.cancelGeneration(); return;}
       if (!state.pending || stopped) return;
-      stopped = true; stopStatusPolling(); const requestId = activeRequest; if(activeChatBilling?.inFlight)publishBilling(activeChatBilling);state.localSession = null; state.status = state.provider === 'api' ? '正在停止等待在线回复…' : '正在停止桃子…'; notify();
+      stopped = true; onPreview(''); stopStatusPolling(); const requestId = activeRequest; if(activeChatBilling?.inFlight)publishBilling(activeChatBilling);state.localSession = null; state.status = state.provider === 'api' ? '正在停止等待在线回复…' : '正在停止桃子…'; notify();
       try {if (requestId) {const result = await api()?.artAgentStop?.({requestId,provider:state.provider}); if (!result?.ok) fail(result?.error || '停止尚未确认，请等待当前任务退出');} ++serial; state.pending = false; activeRequest = ''; activeSnapshot = null; state.status = '已停止';}
       catch (error) {state.error = String(error?.message || error); state.status = '停止尚未确认';}
       notify();
@@ -4083,9 +4120,38 @@
     const robotDrag = bindPanelDrag(fab, fab, {threshold:5,ignoreInteractive:false,onEnd:() => {if (open) anchorPanel();}});
     const bridge = createBridge(); let rendered = [], renderedCharges = '', renderedProposal = null, open = false, lastPricingKey=null,nodeRecheck=null;
     let controller, controllerEpoch=0, sessionRetired=false;
+    // Provisional text never enters message history, markdown actions or session storage.
+    const preview = el('div', 'nf-xiaotao-message nf-xiaotao-assistant');
+    preview.setAttribute('aria-busy', 'true');
+    const previewBody = el('div', 'nf-xiaotao-message-body');
+    previewBody.style.whiteSpace = 'pre-wrap';
+    preview.append(el('div', 'nf-xiaotao-message-label', '桃子'), previewBody);
     const makeController=()=>{
       const epoch=++controllerEpoch;
-      return createController({bridge,onChange:state=>{if(epoch===controllerEpoch)render(state);}});
+      let pendingFrame, pendingText;
+      const paintPreview = () => {
+        pendingFrame = undefined;
+        if (epoch !== controllerEpoch || !pendingText) return;
+        const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 60;
+        previewBody.textContent = pendingText;
+        if (!preview.parentNode) messages.append(preview);
+        if (follow) messages.scrollTop = messages.scrollHeight;
+      };
+      const onPreview = text => {
+        if (epoch !== controllerEpoch) return;
+        pendingText = text;
+        if (!text) {
+          if (pendingFrame !== undefined) root.cancelAnimationFrame?.(pendingFrame);
+          pendingFrame = undefined;
+          previewBody.textContent = '';
+          if (preview.parentNode) preview.remove();
+          return;
+        }
+        if (!preview.parentNode || !root.requestAnimationFrame) paintPreview();
+        else if (pendingFrame === undefined) pendingFrame = root.requestAnimationFrame(paintPreview);
+      };
+      onPreview('');
+      return createController({bridge,onPreview,onChange:state=>{if(epoch===controllerEpoch)render(state);}});
     };
     controller=makeController();
     // Signed in or out is what decides whether the conversation belongs to someone else now. The account label can
@@ -4104,6 +4170,8 @@
       if(sessionRetired)return;
       sessionRetired=true;
       ++controllerEpoch;
+      preview.remove();
+      previewBody.textContent = '';
       controller.retire();
     };
     const restoreSession=()=>{
@@ -4165,6 +4233,7 @@
           const amount = lastOfTurn.get(row.chargeTurn) === index ? charges.get(row.chargeTurn) : undefined;
           if (amount !== undefined && Number(amount) > 0) {const charge = el('div', 'nf-xiaotao-charge nf-xiaotao-charge-' + (row.role === 'user' ? 'user' : 'reply'), billingNoticeText({confirmed:amount})); charge.setAttribute('role','note'); messages.append(charge);}
         });
+        if (previewBody.textContent) messages.append(preview);
         messages.scrollTop = messages.scrollHeight;
       }
       const stagedItems = state.staged || []; if(stagedItems.length!==stagedRow.childElementCount)syncMentions(); stagedRow.hidden = !stagedItems.length; stagedRow.replaceChildren(); for (const item of stagedItems) {const card=el('div','nf-xiaotao-staged-item');card.setAttribute('data-status',item.status);if(item.status==='reading')card.setAttribute('aria-busy','true');const imagePreview=item.kind==='image' && item.previewUrl;const thumb=imagePreview?el('img','nf-xiaotao-staged-thumb'):el('div','nf-xiaotao-staged-fallback',item.kind==='video'?'视频':item.kind==='audio'?'音频':'文件');if(imagePreview){thumb.src=item.previewUrl;thumb.alt=item.name;thumb.setAttribute('alt',item.name);}if(item.status==='reading')card.append(el('span','nf-xiaotao-staged-spinner'));const remove=el('button','nf-xiaotao-staged-remove','×');remove.type='button';remove.setAttribute('aria-label','移除 '+item.name);remove.onclick=event=>{event.preventDefault?.();event.stopPropagation?.();controller.removeStaged(item.id);};card.append(thumb,remove);stagedRow.append(card);}

@@ -10,7 +10,7 @@ import {parseCompanionOnlineOverlay} from '../packages/shared/src/companion-pric
 // Exercise the actual request-plane closure without starting Deno, using a
 // synthetic provider, service-only RPC and in-memory environment. No network.
 const source=readFileSync(new URL('../supabase/functions/novaflow-companion/index.ts',import.meta.url),'utf8');
-const start=source.indexOf('const createRequestPlane=()=>{'),end=source.indexOf("const cors=",start);
+const start=source.indexOf('const createRequestPlane='),end=source.indexOf("const cors=",start);
 assert.ok(start>=0&&end>start,'request-local plane must exist');
 const script=ts.transpileModule(source.slice(start,end)+'\nglobalThis.make=createRequestPlane;',
   {compilerOptions:{module:ts.ModuleKind.None,target:ts.ScriptTarget.ES2022}}).outputText;

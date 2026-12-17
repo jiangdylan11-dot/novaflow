@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHmac} from 'node:crypto';
 import vm from 'node:vm';
+import ts from 'typescript';
 import {createControlPlane} from '../supabase/functions/_art-shared/control-plane.mjs';
 import {createCompanionPricingContext,parseCompanionOnlineOverlay} from '../supabase/functions/_art-shared/companion-pricing-context.mjs';
 import {mergeCapabilityOverrides,OPT_IN_KEYS} from '../supabase/functions/novaflow-companion/capability-overrides.mjs';
@@ -12,25 +13,29 @@ import {createXiaotaoV3ArtAdapter} from '../supabase/functions/_art-shared/xiaot
 import {createXiaotaoOperationV3Status} from '../supabase/functions/_art-shared/xiaotao-operation-v3-status.mjs';
 import {createOnlineAiCharge} from '../supabase/functions/_art-shared/online-ai-charge.mjs';
 import {createFeatureCreditPorts} from '../supabase/functions/_art-shared/feature-credits.mjs';
-import {createRunningHubLiveRates} from '../supabase/functions/_art-shared/runninghub-live-rates.mjs';
 import {xiaotaoModelRatePolicy} from '../supabase/functions/_art-shared/xiaotao-model-rates.mjs';
 
 const secret='synthetic-session-secret-0123456789';
 function auth(){const p=Buffer.from(JSON.stringify({sub:'u1',sid:'s1',exp:Math.floor(Date.now()/1000)+300})).toString('base64url');
   return 'Bearer nfs_'+p+'.'+createHmac('sha256',secret).update(p).digest('base64url');}
-async function entry({artOnly=false,v3WithoutRecovery=false}={}){
+async function entry({artOnly=false,v3WithoutRecovery=false,execute}={}){
   let handler;const calls=[];
   const client={rpc:async name=>{calls.push(name);return {data:null,error:null};},from:table=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:table==='users'?{id:'u1',status:'active'}:{id:'s1',user_id:'u1',revoked_at:null},error:null})})})})};
-  const Deno={env:{get:key=>key==='NOVAFLOW_SESSION_SECRET'?secret:''},serve:fn=>{handler=fn;}};
+  const env={NOVAFLOW_SESSION_SECRET:secret};
+  if(execute)env.NOVAFLOW_XIAOTAO_V3_CAPABILITIES=JSON.stringify({operation:true,recovery:true});
+  const Deno={env:{get:key=>env[key]},serve:fn=>{handler=fn;}};
   const file=await readFile(new URL('../supabase/functions/novaflow-companion/index.ts',import.meta.url),'utf8');
   // Execute the actual entry with Deno/network dependencies replaced by
   // isolated fakes. Its only TypeScript annotations are erased here.
   const withArt=artOnly?file.replace('const operationV3ArtEnabled=false;','const operationV3ArtEnabled=true;'):file;
   const source=(v3WithoutRecovery?withArt.replace('const operationV3Enabled=false;','const operationV3Enabled=true;'):withArt)
-    .replace(/^import .*;\s*$/gm,'').replace(/:(?:string|number|any)\b/g,'');
-  vm.runInNewContext(source,{Deno,createClient:()=>client,createControlPlane,createCompanionPricingContext,createRunningHubLiveRates,xiaotaoModelRatePolicy,parseCompanionOnlineOverlay,mergeCapabilityOverrides,OPT_IN_KEYS,createRecoveryOnly,createCompanionOperationV3Assembly,createXiaotaoV3ArtAdapter,createXiaotaoOperationV3Status,createOnlineAiCharge,createFeatureCreditPorts,
+    .replace(/^import .*;\s*$/gm,'');
+  const script=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+  vm.runInNewContext(script,{Deno,createClient:()=>client,createControlPlane,
+    createCompanionPricingContext:execute?async()=>({executeXiaotaoOperationV3:execute}):createCompanionPricingContext,
+    createRunningHubLiveRates:()=>({current:async()=>null}),xiaotaoModelRatePolicy,parseCompanionOnlineOverlay,mergeCapabilityOverrides,OPT_IN_KEYS,createRecoveryOnly,createCompanionOperationV3Assembly,createXiaotaoV3ArtAdapter,createXiaotaoOperationV3Status,createOnlineAiCharge,createFeatureCreditPorts,
     RELEASE_VERSION:'test',createRunningHubServerConfig:()=>({refresh:async()=>({model:'xai/grok-4.7',configured:false}),status:()=>({})}),
-    artBusinessDependencies:()=>({enabled:false,accountingReady:false}),Buffer,Response,Request,URL,TextEncoder,console});
+    artBusinessDependencies:()=>({enabled:false,accountingReady:false}),Buffer,ReadableStream,Response,Request,URL,TextEncoder,console});
   assert.equal(typeof handler,'function');return {handler,calls};
 }
 const payloads={
@@ -51,6 +56,29 @@ test('companion entry forwards exactly the new POST paths through auth and defau
   }
   assert.ok(calls.every(name=>name==='get_xiaotao_pricing_cap_v2'));
 });
+test('the companion HTTP entry delivers a delta while the final response is still pending',{timeout:3000},async()=>{
+  const end=Promise.withResolvers();
+  const {handler}=await entry({execute:async({onDelta})=>{
+    onDelta('开始');
+    await end.promise;
+    return {reply:'开始回复',receipt:{status:'settled'}};
+  }});
+  const response=await handler(new Request('https://example.test/functions/v1/novaflow-companion/api/web/companion/operation/execute',{
+    method:'POST',headers:{authorization:auth(),accept:'text/event-stream'},
+    body:JSON.stringify({operationToken:'fixture.signature',intent:{mode:'chat',message:'你好'}})
+  }));
+  assert.match(response.headers.get('content-type'),/^text\/event-stream/);
+  const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    assert.equal((await reader.read()).value,'data: {"delta":"开始"}\n\n');
+  } finally {end.resolve();}
+  const final=JSON.parse((await reader.read()).value.slice(6));
+  assert.equal(final.status,200);
+  assert.equal(final.body.receipt.status,'settled');
+  assert.equal(final.body.reply,'开始回复');
+  assert.ok((await reader.read()).done);
+});
+
 test('entry still rejects unknown routes without touching the provider or ledger',async()=>{
   const {handler,calls}=await entry();
   const response=await handler(new Request('http://localhost/functions/v1/novaflow-companion/api/web/companion/operation/unrelated',{method:'POST',headers:{authorization:auth()},body:'{}'}));

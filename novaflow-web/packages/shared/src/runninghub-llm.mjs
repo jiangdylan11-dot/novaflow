@@ -300,10 +300,54 @@ function defaultRetryDelay(attempt) {
   return new Promise((resolve) => setTimeout(resolve, 200 * (2 ** attempt)));
 }
 
-export async function postRunningHubResponses({ body, config, fetchImpl = fetch, timeoutMs = 60000, signal, maxRetries = 2, delay = defaultRetryDelay, includeBillingIntegrity = false } = {}) {
+// Chat only. Keep the final usage chunk for the same accounting checks as JSON.
+async function readChatStream(response, onDelta, expectedModel) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '', content = '', finish = '', model = '', id = '', usage;
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      pending += value || '';
+      const lines = pending.split('\n');
+      pending = done ? '' : lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload) continue;
+        if (payload === '[DONE]') {
+          return {id, model, usage, choices:[{finish_reason:finish, message:{role:'assistant', content}}]};
+        }
+        const chunk = JSON.parse(payload);
+        if (chunk.error || (chunk.model && chunk.model !== expectedModel)) throw Error('Invalid chat stream');
+        if (chunk.model) model = chunk.model;
+        if (chunk.id) id = chunk.id;
+        if (chunk.usage) usage = chunk.usage;
+        const choice = chunk.choices?.[0];
+        if (!choice) continue;
+        if (choice.delta?.tool_calls || choice.delta?.function_call) throw Error('Unexpected tool response');
+        const text = choice.delta?.content;
+        if (typeof text === 'string' && text) {
+          content += text;
+          onDelta(text);
+        }
+        if (choice.finish_reason) finish = choice.finish_reason;
+      }
+      if (done) throw Error('Incomplete chat stream');
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export async function postRunningHubResponses({ body, config, onDelta, fetchImpl = fetch, timeoutMs = 60000, signal, maxRetries = 2, delay = defaultRetryDelay, includeBillingIntegrity = false } = {}) {
   if (!config?.apiKey) throw Object.assign(new Error('在线模型尚未配置'), { statusCode: 503, providerCallStarted: false, retryable: false });
   if (!config.baseUrl || !config.model) throw Object.assign(new Error('在线模型配置无效'), { statusCode: 503, providerCallStarted: false, retryable: false });
   const wire = responsesToChatCompletions(body, config.model);
+  const streaming = typeof onDelta === 'function' && maxRetries === 0;
+  if (streaming) {
+    wire.stream = true;
+    wire.stream_options = {include_usage:true};
+  }
   const url = String(config.baseUrl).replace(/\/$/, '') + '/chat/completions';
   let started = false;
   let lastError;
@@ -328,8 +372,12 @@ export async function postRunningHubResponses({ body, config, fetchImpl = fetch,
     }
     let raw = null;
     try {
-      const text = await response.text();
-      raw = text ? JSON.parse(text) : null;
+      if (streaming && response.ok && response.headers?.get('content-type')?.includes('text/event-stream')) {
+        raw = await readChatStream(response, onDelta, config.model);
+      } else {
+        const text = await response.text();
+        raw = text ? JSON.parse(text) : null;
+      }
     } catch (error) {
       if(error?.name==='TimeoutError'||error?.name==='AbortError')throw Object.assign(new Error('在线模型响应超时'),{statusCode:504,code:'ETIMEDOUT',errorCode:'timeout',retryable:!signal?.aborted,providerCallStarted:true});
       raw = null;

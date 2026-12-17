@@ -349,19 +349,48 @@
     return headers;
   }
 
-  async function api(base, method, path, body, timeoutMs = 20000, signal) {
+  async function readCompanionEvents(response, onDelta) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = '';
+    try {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) throw Error(ONLINE_RESULT_UNCONFIRMED);
+        pending += decoder.decode(value, {stream:true});
+        const lines = pending.split('\n');
+        pending = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue;
+          const event = JSON.parse(line.slice(5));
+          if (typeof event.delta === 'string') onDelta(event.delta);
+          else if (Number.isInteger(event.status) && event.body) return event;
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  }
+
+  async function api(base, method, path, body, timeoutMs = 20000, signal, onDelta) {
     const res = await fetch(base.replace(/\/+$/, '') + path, {
       method: method,
       signal: signal || (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined),
-      headers: authHeaders(),
+      headers: authHeaders(onDelta ? {Accept:'text/event-stream'} : undefined),
       body: body === undefined ? undefined : JSON.stringify(body)
     });
-    const text = await res.text();
-    let parsed = {};
-    try { parsed = text ? JSON.parse(text) : {}; } catch (_) { parsed = { error: text.slice(0, 300) }; }
-    if (!res.ok) {
-      const error = new Error(String(parsed.error || (res.status === 546 ? '在线服务达到运行限制，本次未完成，请稍后重试' : res.status === 504 ? '在线服务响应超时，本次未完成' : 'request failed ' + res.status)));
-      error.status = res.status;
+    let parsed = {}, status = res.status;
+    if (onDelta && res.ok && res.headers?.get?.('content-type')?.includes('text/event-stream')) {
+      const event = await readCompanionEvents(res, onDelta);
+      status = event.status;
+      parsed = event.body;
+    } else {
+      const text = await res.text();
+      try { parsed = text ? JSON.parse(text) : {}; } catch (_) { parsed = { error: text.slice(0, 300) }; }
+    }
+    if (!res.ok || status >= 400) {
+      const error = new Error(String(parsed.error || (status === 546 ? '在线服务达到运行限制，本次未完成，请稍后重试' : status === 504 ? '在线服务响应超时，本次未完成' : 'request failed ' + status)));
+      error.status = status;
       error.code = parsed.code;
       throw error;
     }
@@ -1807,11 +1836,23 @@
   // estimate; the charge is settled from provider usage. Local chat never comes here.
   const companionCloudRequests = new Map();
   const companionCloudUsed = new Set();
-  async function companionPricing() {
+  // Only the tool planner can reuse the panel's quote policy. Its subsequent
+  // quote and signed prepare still verify the version against the server.
+  let plannerPricing;
+  async function companionPricing(reuseVersion) {
     if (!currentSession()?.token) return {ok:false,error:'请先登录 Foart 后查看在线积分价格'};
+    if (reuseVersion && plannerPricing?.policy.version === reuseVersion &&
+        plannerPricing.policy.expiresAt > Date.now() + 8000 && plannerPricing.current()) {
+      return {ok:true, policy:plannerPricing.policy};
+    }
+    plannerPricing = undefined;
     try {
+      const current = captureFoartSessionGuard();
       const base = CONFIG.companionUrl || CONFIG.authUrl.replace(/\/novaflow-backend\/?$/, '/novaflow-companion');
       const result = await api(base, 'GET', '/api/web/companion/pricing');
+      if (result?.ok === true && result.policy && current?.()) {
+        plannerPricing = {current, policy:JSON.parse(JSON.stringify(result.policy))};
+      }
       return result?.ok === true && result.policy ? result : {ok:false,error:'在线积分价格暂不可用'};
     } catch (error) {return {ok:false,error:String(error.message || error)};}
   }
@@ -1909,7 +1950,10 @@
         if(controller.signal.aborted||Date.now()>=payload.pricingExpiresAt)throw Object.assign(Error('在线积分价格已过期，本次未提交。'),{code:'companion-pricing-changed'});
         if(!accountOwner.current()||controller.signal.aborted)throw Object.assign(Error('登录会话已变化，本次未提交。'),{code:'assistant-selection-changed'});
         providerSubmitted=true;
-        result=await api(base,'POST','/api/web/companion/operation/execute',{operationToken:op.token,intent},65000,controller.signal);
+        const onDelta = typeof payload.onDelta === 'function' && !payload.readingOnly ? text => {
+          if (!controller.signal.aborted && accountOwner.current() && safeImageCurrent()) payload.onDelta(text);
+        } : undefined;
+        result=await api(base,'POST','/api/web/companion/operation/execute',{operationToken:op.token,intent},65000,controller.signal,onDelta);
         if(!accountOwner.current())throw Object.assign(Error('登录会话已变化，本次结果未显示。'),{code:'assistant-selection-changed'});
         const receipt=result?.receipt;
         if(receipt?.status!=='settled'||!['success','cancel'].includes(receipt.outcome)||!validCreditAmount(receipt.charged,true)||
@@ -2061,11 +2105,12 @@
       if(initialContext?.schema!=='nf.foart.tool-plan.v1'||!Array.isArray(initialContext.controls))throw Error('操作上下文无效');
       const originalIntent=foartOperationCopy({message:payload.message,history:payload.history,...(payload.promptLanguage!==undefined?{promptLanguage:payload.promptLanguage}:{}),...(skillRulesTest()?{skillRules:true}:{})});
       request=foartOperationRequest(payload.requestId,payload.signal,guard);
-      const policy=await companionPricing();
+      const policy=await companionPricing(payload.pricingVersion);
       if(!guard()||request.controller.signal.aborted)throw Object.assign(Error('登录会话已变化，未提交操作。'),{code:'assistant-selection-changed'});
       if(!foartOperationPolicy(policy?.policy,payload.pricingVersion,payload.pricingExpiresAt,initialContext)||!policy.policy.models?.some(x=>x.id===payload.modelId&&x.available===true))
         throw Object.assign(Error('操作级计费尚未开通或报价已变化，未提交。'),{code:'operation-billing-disabled'});
       const base=CONFIG.companionUrl||CONFIG.authUrl.replace(/\/novaflow-backend\/?$/,'/novaflow-companion');
+      payload.onProgress?.('正在估算工具用量…');
       const quoteRequest={requestId:payload.requestId,mode:'foart',modelId:payload.modelId,...originalIntent,foartContext:initialContext,images:[],uploads:[],artContext:{}};
       const quoted=await api(base,'POST','/api/web/companion/quote',quoteRequest,65000,request.controller.signal),quote=quoted?.quote;
       if(!guard()||request.controller.signal.aborted||Date.now()>=payload.pricingExpiresAt)throw Object.assign(Error('会话或报价已变化，未提交操作。'),{code:'assistant-selection-changed'});
@@ -2085,6 +2130,7 @@
       session=foartOperationHandle(record,'',initialContext,'unknown');
       if(!guard()||request.controller.signal.aborted||Date.now()>=payload.pricingExpiresAt)throw Object.assign(Error('会话或报价已变化，未提交操作。'),{code:'assistant-selection-changed'});
       providerSubmitted=true;
+      payload.onProgress?.('正在规划工具操作…');
       const result=await api(base,'POST','/api/web/companion/operation/foart/start',{operationToken:record.operationToken,originalIntent,initialContext},65000,request.controller.signal);
       if(!guard())throw Object.assign(Error('登录会话已变化，本次结果未显示。'),{code:'assistant-selection-changed'});
       return foartOperationResult(result,record,initialContext);
@@ -2109,6 +2155,7 @@
       request=foartOperationRequest(payload.requestId,payload.signal,record.guard);record.state='inflight';
       if(!record.guard()||request.controller.signal.aborted)throw Object.assign(Error('登录会话已变化，未提交下一步。'),{code:'assistant-selection-changed'});
       providerSubmitted=true;
+      payload.onProgress?.('正在读取上一步结果…');
       const result=await api(record.base,'POST','/api/web/companion/operation/foart/resume',{operationToken:record.operationToken,originalIntent:record.originalIntent,
         initialContext:record.initialContext,previousContext:record.previousContext,continuationToken:record.continuationToken,receipt,context},65000,request.controller.signal);
       if(!record.guard())throw Object.assign(Error('登录会话已变化，本次结果未显示。'),{code:'assistant-selection-changed'});
