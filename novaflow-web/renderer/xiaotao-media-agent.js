@@ -836,6 +836,26 @@
   }
   // Local H3 retakes: the caller supplies candidate takes in action order.
   // Measure silhouette travel, not a guessed skeleton, expression or beat.
+  // Explicit opt-in for a short, already localized notes pass. Keep the
+  // on-screen side separate from the character's anatomical left/right.
+  function motionRepairPlan(text){
+    const cue=/^\[motion-repair\s+F?(\d+)\s*[-–]\s*F?(\d+)\s+([^\[\]\n]{1,180})\s+允许换参考一次\]$/i.exec(text.trim());
+    if(!cue)fail('请指定精修帧范围、画面侧、动作和一次换参考授权。');
+    const first=Number(cue[1]),last=Number(cue[2]),note=cue[3];
+    const sides=[...new Set(Array.from(note.matchAll(/画面([左右])侧/g),m=>m[1]))];
+    const settle=/落定|收势|余动/.test(note),strike=/单翅|单臂|单侧发力/.test(note);
+    if(first<2||last-first<5||last-first>19||sides.length!==1||strike===settle)
+      fail('精修需要连续 6–20 帧、明确画面侧和一种动作。');
+    const side=sides[0]==='左'?'left':'right',opposite=side==='right'?'left':'right';
+    const action=settle?'settle':'strike';
+    const limb=note.includes('翅')?'wing':'arm';
+    const move=settle?
+      'The preceding hit is over. Keep both feet planted and the limbs tucked. The knees yield gently to the weight, the chest and head dip once then rise a little less. The shoulders relax, and loose accessories settle a fraction later. Hold the same eye line.':
+      'Stay in the original three-quarter view. Feet grip the same marks. Lead with the gaze, uncoil from the supporting leg, then drive only the screen-'+side+' '+limb+' into one compact accent. The screen-'+opposite+' '+limb+' remains tucked against the ribs throughout. Let the leading shoulder and the head settle in that order.';
+    const prompt='integrated_multimodal_description: [Shot 1] From <Picture 1> into <Picture 2>. '+
+      move+' Eyes remain visible and track the same target. Use <Video 1> for the first phase and <Video 2> for the follow-through. Fixed camera, same proportions, costume, light and solid background.';
+    return {first,last,side,action,retries:1,prompt};
+  }
   function motionSample(rgba){
     const size=96,rows=new Uint16Array(size),mask=new Uint8Array(size*size);
     const bg=[0,1,2].map(c=>rgba[c]);
@@ -1227,5 +1247,5 @@
       '仅按本地采样作等权风险估计。未试听，旋律、编配、情绪与实际听感不计分。'].join('\n');
   }
 
-  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,gestureReview,selectMotionWindows,motionReferenceWindows,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
+  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,gestureReview,motionRepairPlan,selectMotionWindows,motionReferenceWindows,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
 })(typeof window!=='undefined'?window:globalThis);

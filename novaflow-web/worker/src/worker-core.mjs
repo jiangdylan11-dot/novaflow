@@ -1205,13 +1205,18 @@ export function createWorker(options) {
     let retake;
     const localPhrase=intent?.module==='NovaFlowAiSequenceMiniMaxH3Workflow' &&
       intent.method==='buildWorkflow' && parameters.mode==='phrase_retake';
-    if (localPhrase && expectedRefs.length!==1) throw new Error('局部重拍缺少唯一原片，未执行。');
+    const motionRepair=localPhrase && !!parameters.motionRepair;
+    if (motionRepair && (!options.developmentMotionRepair ||
+        !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/?$/.test(controlUrl))) {
+      throw new Error('连续参考精修仅在本机开发节点可用。');
+    }
+    if (localPhrase && expectedRefs.length!==(motionRepair?3:1)) throw new Error('局部重拍缺少唯一原片，未执行。');
     if (expectedRefs.length) {
       await reportProgress(task.id, TASK_STATE.UPLOADING, 2, 'waiting for reference upload');
       const names = await waitForInputs(task.id, expectedRefs);
       if (localPhrase) {
         checkCancelled(task.id);
-        retake=await prepareRetake({parameters,refs:expectedRefs,taskDir:workerTaskDirectory(dataDir,task.id),
+        retake=await prepareRetake({parameters,allowMotionRepair:motionRepair,refs:expectedRefs,taskDir:workerTaskDirectory(dataDir,task.id),
           comfy,signal:activeTask.controller.signal});
         referenceFilenames.push(...retake.images);
       } else for (let i = 0; i < expectedRefs.length; i += 1) {
@@ -1283,20 +1288,25 @@ export function createWorker(options) {
     // 3. Run.
     const startedAt = Date.now();
     checkCancelled(task.id);
-    const promptId = await comfy.queuePrompt(graph);
-    idleReclaimer.noteGraph(comfy);
-    activeTask.comfy = comfy; activeTask.promptId = promptId;
-    if (activeTask.controller.signal.aborted || localTasks?.get(task.id)?.status === 'cancelled') await comfy.cancelPrompt(promptId);
-    checkCancelled(task.id);
-    await reportProgress(task.id, TASK_STATE.PROCESSING, 12, 'queued in ComfyUI', promptId);
+    let promptId;
+    const runGraph=async (graph,retry=false)=>{
+      checkCancelled(task.id);
+      promptId = await comfy.queuePrompt(graph);
+      idleReclaimer.noteGraph(comfy);
+      activeTask.comfy = comfy; activeTask.promptId = promptId;
+      if (activeTask.controller.signal.aborted || localTasks?.get(task.id)?.status === 'cancelled') await comfy.cancelPrompt(promptId);
+      checkCancelled(task.id);
+      await reportProgress(task.id, TASK_STATE.PROCESSING, retry?55:12, retry?'正在更换动作参考':'queued in ComfyUI', promptId);
 
-    // A cancel from the page reaches this render through the task's cancel watch (claimAndRun).
-    const history = await comfy.waitForPrompt(promptId, {
-      signal: activeTask.controller.signal,
-      onProgress: async (pct, note) => {
-        await reportProgress(task.id, TASK_STATE.PROCESSING, pct, note, promptId);
-      }
-    });
+      // A cancel from the page reaches this render through the task's cancel watch (claimAndRun).
+      return comfy.waitForPrompt(promptId, {
+        signal: activeTask.controller.signal,
+        onProgress: async (pct, note) => {
+          await reportProgress(task.id, TASK_STATE.PROCESSING, motionRepair?Math.min(98,(retry?55:12)+Math.round(pct*.42)):pct, note, promptId);
+        }
+      });
+    };
+    const history=await runGraph(graph);
 
     // 4. Pull results out of ComfyUI and into this task's folder, so the
     //    browser fetches them from the gateway and never touches ComfyUI.
@@ -1308,11 +1318,25 @@ export function createWorker(options) {
     const outputs = [];
     for (let i = 0; i < produced.length; i += 1) {
       checkCancelled(task.id);
-      const item = produced[i];
+      let item = produced[i];
       let bytes = await comfy.viewFile(item);
       if (retake) {
         checkCancelled(task.id);
-        const verified=await retake.finish(bytes);
+        let verified=await retake.finish(bytes);
+        if(motionRepair && verified.retry){
+          checkCancelled(task.id);
+          log('H3 changing motion references',{taskId:task.id,issues:verified.issues});
+          const host=await workflowHost(runtime);
+          const next=await host.buildGraph({module:intent.module,method:intent.method,options:verified.retry});
+          assertGraphLoadsTaskInputs(next,referenceFilenames);
+          assertSupportedDrawingGraph(intent,next,task);
+          await loraCatalog.validateGraph(next,parameters);
+          const retryFiles=collectOutputs(await runGraph(next,true));
+          checkCancelled(task.id);
+          if(retryFiles.length!==1 || !/\.mp4$/i.test(retryFiles[0].filename))throw new Error('局部精修重试未产生单条视频。');
+          item=retryFiles[0];
+          verified=await retake.finish(await comfy.viewFile(item));
+        }
         checkCancelled(task.id);
         bytes=verified.bytes;
         log('H3 retake verified',{taskId:task.id,...verified.metrics});

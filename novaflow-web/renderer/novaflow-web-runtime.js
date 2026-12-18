@@ -2318,6 +2318,28 @@
       throw new Error('请在原版多参 24 FPS 中按首帧、尾帧、各中间姿态的顺序上传图片，并逐张给出帧号。');
     intent.options={...o,poseFrames:frames,prompt};
   }
+  async function stageMotionRepair(intent){
+    const o=intent.options;
+    if(!retakeDevelopment||!/\[motion-repair\b/i.test(o?.prompt))return;
+    const {prompt,...repair}=root.NovaFlowMediaAgent.motionRepairPlan(o.prompt);
+    if(o.profile!=='h3_original'||o.mode!=='r2v'||o.steps!==6||o.fps!==24||o.loras?.length||
+       o.referenceAudios?.length||o.referenceImages?.length||o.referenceVideos?.length!==3||
+       new Set(o.referenceVideos).size!==3||o.poseFrames||o.motionWindows)
+      throw new Error('请在原版多参 24 FPS、6 步下按原片、两条同角色候选片的顺序上传视频。');
+    const epoch=foartSessionEpoch,node=computeNodeEpoch,files=o.referenceVideos.map(name=>uploads.get(name));
+    const hashes=await Promise.all(files.map(async f=>{
+      if(f?.kind!=='video'||!(f.bytes?.byteLength||f.bytes?.size))throw new Error('缺少原片或参考。');
+      const buf=await new Blob([f.bytes]).arrayBuffer();
+      const hash=await root.crypto.subtle.digest('SHA-256',buf);
+      return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+    }));
+    if(epoch!==foartSessionEpoch||node!==computeNodeEpoch||armedRetake||
+       files.some((f,i)=>uploads.get(o.referenceVideos[i])!==f))throw new Error('精修素材已变化，未生成。');
+    const [source,...candidates]=o.referenceVideos;
+    intent.options={mode:'phrase_retake',profile:o.profile,steps:6,fps:24,durationSeconds:o.durationSeconds,
+      width:o.width,height:o.height,seed:o.seed,acceleration:o.acceleration,prompt,source,
+      motionRepair:{...repair,candidates,hashes}};
+  }
   async function stageMotionFeedback(intent){
     const o=intent.options;
     if(!retakeDevelopment||typeof o?.prompt!=='string'||!/\[motion-feedback\b/i.test(o.prompt))return;
@@ -3055,6 +3077,7 @@
 
     const h3=intent.module==='NovaFlowAiSequenceMiniMaxH3Workflow'&&intent.method==='buildWorkflow';
     if(h3&&retakeDevelopment&&!armedRetake){
+      if(/\[motion-repair\b/i.test(intent.options?.prompt))await stageMotionRepair(intent);
       stagePoseFrames(intent);
       if(/\[motion-feedback\b/i.test(intent.options?.prompt))await stageMotionFeedback(intent);
     }

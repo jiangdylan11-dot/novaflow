@@ -305,18 +305,18 @@ def single_accent_frames(render, length, count, side):
     return np.r_[0:i+1, i+extra+1:length]
 
 
-def join(source, directory, render, flat, preserve_motion=False, single_accent=None):
+def join(source, directory, render, flat, preserve_motion=False, single_accent=None, motion_indices=None):
     target = directory/'review.mp4'
     require(not target.exists(), 'Review already exists')
     # A late anchor mismatch must never leave a plausible review behind.
     with tempfile.TemporaryDirectory(dir=directory) as temp:
         result = Path(temp)/target.name
-        metrics = encode(source, directory, render, flat, result, preserve_motion, single_accent)
+        metrics = encode(source, directory, render, flat, result, preserve_motion, single_accent, motion_indices)
         result.rename(target)
         return metrics
 
 
-def encode(source, directory, render, flat, result, preserve_motion=False, single_accent=None):
+def encode(source, directory, render, flat, result, preserve_motion=False, single_accent=None, motion_indices=None):
     meta = read_json(directory/'source.json')
     require(meta['source'] == digest(source), 'Source file changed')
     lo, hi, count = meta['lo'], meta['hi'], meta['frames']
@@ -330,7 +330,14 @@ def encode(source, directory, render, flat, result, preserve_motion=False, singl
     changed = 0
     with av.open(str(source)) as a, av.open(str(render)) as b:
         require(a.streams.video[0].frames == count and b.streams.video[0].frames == length, 'Wrong frame count')
-        if single_accent:
+        if motion_indices is not None:
+            require(flat and preserve_motion and single_accent is None and
+                    len(motion_indices)==hi-lo+1 and all(type(v) is int for v in motion_indices) and
+                    motion_indices[0]==0 and motion_indices[-1]==length-1 and
+                    all(i<j for i,j in zip(motion_indices,motion_indices[1:])),
+                    '局部动作采样帧越界或乱序')
+            outputs = np.asarray(motion_indices)
+        elif single_accent:
             require(flat and not preserve_motion, '单次发力仅用于纯色背景，不能与其他抽帧策略混用')
             outputs = single_accent_frames(render, length, hi-lo+1, single_accent)
         elif preserve_motion:

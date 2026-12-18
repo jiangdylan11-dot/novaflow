@@ -81,6 +81,20 @@ class TestRetake(unittest.TestCase):
         self.assertEqual(len(metrics['sampled']),19)
         self.assertEqual(metrics['anchors'],[35,53])
 
+    def test_worker_selected_frames_require_both_endpoints_and_forward_time(self):
+        clip(self.render,self.frames)
+        chosen = [*range(17),20,21]
+        for invalid in (chosen[:-1], [*range(19)], [0,0,*chosen[2:]], [1,0,*chosen[2:]]):
+            with self.assertRaisesRegex(ValueError,'越界或乱序'):
+                api['join'](self.source,self.directory,self.render,True,True,motion_indices=invalid)
+            self.assertFalse((self.directory/'review.mp4').exists())
+        with self.assertRaisesRegex(ValueError,'动作跳变'):
+            api['join'](self.source,self.directory,self.render,True,True,motion_indices=[*range(18),21])
+        self.assertFalse((self.directory/'review.mp4').exists())
+        result = api['join'](self.source,self.directory,self.render,True,True,motion_indices=chosen)
+        self.assertEqual(result['sampled'],chosen)
+        self.assertEqual(result['retained'],90)
+
     def test_single_accent_keeps_native_cadence_and_refuses_a_bad_cut(self):
         self.frames[2:20] = self.frames[0].copy()
         self.frames[4:7,38:52,60:80] = [32,10,180]
