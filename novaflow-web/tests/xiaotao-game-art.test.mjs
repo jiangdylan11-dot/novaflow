@@ -761,3 +761,24 @@ test('drawing copy excludes a second background colour where it meets the subjec
   assert.ok(reader.editDrawing(data,200,200,{mode:'relight',isolated:true,x:50,y:50,radius:11,percent:45})>0);
   for(let i=0;i<data.length;i+=4)if(original[i]!==170)assert.equal(data[i],original[i]);
 });
+
+test('a delegated visual goal permits different model choices without naming a symptom or an operation',()=>{
+  const img={naturalWidth:960,naturalHeight:540};
+  const goal='这张参考图放进商店后第一眼没记忆点，保留配色和布局，你自己判断，直接改一版。';
+  const capability=reader.drawingCapability(img,goal);
+  const report={surface:'image',message:goal,capability,names:['活动页'],diagnostic:true,last:{constraints:[]}};
+  for(const name of ['tone','clarity','relight'])assert.match(reader.buildRatingQuestion(report),new RegExp(name));
+  const choose=(next,edit,canEdit=true)=>reader.readRating(JSON.stringify({works:[{
+    canEdit,diagnosis:'奖励高光和背景混在一起',check:'缩小仍能分辨奖励',next,edit
+  }]}),report).items[0].edit;
+  assert.equal(choose('拉开明暗对比',{tool:'tone',percent:30}).mode,'tone');
+  assert.equal(choose('增强材质层次',{tool:'clarity',percent:35}).mode,'clarity');
+  const point={tool:'relight',x1000:420,y1000:570,radius:7,percent:50};
+  assert.equal(choose('局部提亮奖励高光',point).x,42);
+  assert.ok(!choose('局部提亮奖励高光',{...point,y1000:987}));
+  assert.ok(!choose('拉开明暗对比',{...point,tool:'tone'}));
+  assert.ok(!choose('局部提亮奖励高光',point,false));
+  assert.ok(!choose('重新画一份',{tool:'image_generate'}));
+  for(const limit of ['只是举例，先别做。','不上传。','先给建议。','保持背景不变。','先等我确认。'])
+    assert.equal(reader.drawingCapability(img,goal+limit),null,limit);
+});

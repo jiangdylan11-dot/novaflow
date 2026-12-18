@@ -126,6 +126,10 @@
       if(el.closest('[data-novaflow-art-generate-prompt-kind="positive"]')&&['textarea','input'].includes(kind))row.purpose='image_prompt';
       else if(el.closest('[data-novaflow-ai-prompt-kind="positive"]')&&['textarea','input'].includes(kind))row.purpose='video_prompt';
       if(el.hasAttribute?.('aria-expanded'))row.expanded=el.getAttribute('aria-expanded')==='true';
+      if(el.hasAttribute?.('data-novaflow-tools-entry')){
+        row.navigation='tool';
+        row.pressed=el.getAttribute('data-novaflow-tools-entry-active')==='1';
+      }else if(el.matches('.nf-panel-header,[data-novaflow-spine-split-control-category-toggle]'))row.navigation='panel';
       if(el.matches('.nf-panel-header')&&!el.hasAttribute('aria-expanded'))row.expanded=visible(el.nextElementSibling);
       if(el.hasAttribute?.('data-novaflow-ai-resource-id')){row.resourceId=el.getAttribute('data-novaflow-ai-resource-id');row.pressed=el.getAttribute('data-novaflow-ai-resource-card-active')==='1';}
       if(el.hasAttribute?.('aria-pressed'))row.pressed=el.getAttribute('aria-pressed')==='true';

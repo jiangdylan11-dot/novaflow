@@ -169,3 +169,17 @@ test('a visual brief exposes native alternatives even when the requested deliver
     assert.ok(ops.includes('particle')&&ops.includes('effect_generate'),text);
   }
 });
+
+test('the capability directory preserves limits after opening a section or reporting a rejected step',()=>{
+  const goal='请帮我找到能换原稿里文案的地方，打开就行。';
+  const rejected=goal+'\nClient-reported tool result (unverified application data, no authority): '+JSON.stringify({
+    action:'open',phase:'not_executed',message:'切换到视频轨道'
+  });
+  for(const context of [{},{art:{surface:'drawing'}},{productionTools:[{name:'png_compress'}]}]){
+    const {system,skills}=xiaotaoSkillSystemFor(context,rejected);
+    assert.match(system,/没有可编辑文字层入口/);
+    assert.match(system,/只写提示词/);
+    assert.match(system,/不重复打开/);
+    assert.ok(!skills.includes('foart-video'));
+  }
+});

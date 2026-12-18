@@ -3267,7 +3267,7 @@
     function toolFacts(){
       const list=root.NovaFlowFoartToolContract?.XIAOTAO_SKILL_CATALOGUE;
       if(!Array.isArray(list)||!list.length)return '';
-      return '\n\n（供回答用的事实）Foart 自己能做的事：'+list.map(item=>item.title+'（'+item.description+'）').join('；')+'。用户问怎么做某件事时，Foart 里能做的就先说用哪个版块或工具，并说可以帮他打开或直接做；Foart 做不到的再讲通用办法。不要说没有可用的工具。';
+      return '\n\n（供回答用的事实）Foart 自己能做的事：'+list.map(item=>item.title+'（'+item.description+'）').join('；')+'。用户问怎么做某件事时，Foart 里能做的就先说用哪个版块或工具，并说可以帮他打开或直接做；如果当前工具做不到，说明具体限制和可行替代。不能把相近功能说成已经支持。';
     }
     function clearBillingNotice(billing) {if(billing)state.billingNotices=state.billingNotices.filter(item=>item.id!==billing.id);}
     function turnCharge(billing) {const amount=billingByTurn(state.billingNotices).get(turnSeq)??null;return {amount,plannerOnly:!!billing?.confirmedCount&&amount===billing.confirmed,unknown:billing?.unknown===true};}
@@ -3481,6 +3481,9 @@
       };
       activeFoartBilling=billing;
       if(recordMessage)pushUser(message);
+      // A navigation request limits authority; it never chooses a destination.
+      const browseOnly=!turnBroughtFiles&&!lastUploads.length&&!intent?.checkpoint&&
+        /(?:只(?:需|要)?|仅(?:需|要)?)(?:帮我|给我)?(?:打开|进入|切换到)|(?:打开|进入|切换到)(?:一下)?(?:就行|就好|即可)|(?:打开|进入)[^。！？]{0,32}(?:先别|先不|不要)(?:处理|操作|动手)/.test(message);
       const navigation=!turnBroughtFiles&&!lastUploads.length&&!intent?.checkpoint&&requestMessage===message&&
           exactNavigation(message);
       state.pending=true;state.error='';state.status=navigation?'正在打开'+navigation[1]+'…':'正在读取 Foart 工具、素材和当前结果…';state.proposal=null;state.toolTrace=[];notify();
@@ -4288,11 +4291,20 @@
         let spoken='',stuck=false,busyWaits=0,pricingRetried=false,planningLimit=10,mixHandoffBudget=false,effectRouteRetries=0,exportScopeRetries=0,mixRemovalRetries=0,artActionRetries=0,invalidPlanRetries=0,invalidPlanIssue='',providerRetried=false;const finishedOps=new Set(),opKey=(op,ctx)=>op.action==='assign_upload'?'assign_upload|'+(ctx?.controls?.find(c=>c.id===op.controlId)?.label||op.controlId)+'|'+(op.uploadIds||[op.uploadId]).join(','):op.action==='media'&&op.operation?.action==='optimize_video_prompt'?'optimize_video_prompt':JSON.stringify(op);
         const enhancementNames={split:'一键拆图',uiSplitCoarse:'界面拆分',uiSplitFine:'对象拆分',generativeSplit:'智能抠图',imageOutpaint:'无限扩图',imageUpscale:'高清放大',objectTransfer:'万物迁移',imageAngleAdjust:'角度调整',poseReference:'姿势参考'};
         const namedEnhancements=Object.keys(enhancementNames).filter(name=>positiveRequest.includes(enhancementNames[name]));
-        let recovery=null,replanned=false,duplicateCorrection=null,orderCorrection=null,earlyFinishCorrection='';
+        let recovery=null,duplicateCorrection=null,orderCorrection=null,earlyFinishCorrection='';
+        // Only confirmed pre-dispatch failures are eligible. Remember earlier
+        // dead ends across intervening opens, not just the last failed step.
+        const blocked=new Set();
+        let canContinuePlan=false;
+        const recordBlocker=key=>{
+          if(!canContinuePlan||!selectionStillCurrent()||blocked.has(key)||blocked.size>=2)
+            fail('没有找到可替代的入口，这一步未执行。已完成的操作已保留。');
+          blocked.add(key);
+        };
         const refreshControl=op=>{
-          if(!foartOperationSession||replanned||!op.controlId||!['set_control','activate_control','assign_upload'].includes(op.action))
+          if(!op.controlId||!['set_control','activate_control','assign_upload'].includes(op.action))
             fail('当前控件已失效，未执行这一步。已完成的操作已保留。');
-          replanned=true;
+          recordBlocker('control:'+op.controlId);
           recovery={action:op.action,controlId:op.controlId,phase:'not_executed',message:'控件失效，尚未提交。根据最新快照选择其他可用入口，不重复之前已执行的操作。'};
           liveStep='刚才的操作入口已失效，这一步还没执行。';
           onStatus('正在重新读取页面，查找其他可用入口…');
@@ -4325,7 +4337,7 @@
                 fail('补充要求未能保存，已停止后续制作。');
               if(hold||taskGoal!==snapshot.goal)continue planning;
             }
-            redirect=false;foartPreviousContext=null;recovery=null;stuck=false;spoken='';liveStep='';
+            redirect=false;foartPreviousContext=null;recovery=null;blocked.clear();canContinuePlan=false;stuck=false;spoken='';liveStep='';
             attemptedPlans.clear();
             if(++revisions>4){awaitingPlan=true;fail('已收到多次调整，当前进度已保留。请确认剩余要求后继续。');}
             planningLimit++;
@@ -4390,7 +4402,10 @@
             +(artActionRetries?'\n上轮美工入口选择不符，未执行：用户明确要求'+enhancementNames[namedEnhancements[0]]+'，对应 art_action name:'+namedEnhancements[0]+'。不要改用其他增强功能。无限扩图需要完整尺寸和具体画面 prompt。':'');
           // Keep internal tool hints out of skill discovery. For example the video
           // instruction mentions 画面 and 动作, which otherwise load all art and rig rules.
-          const planMessage=foartOperationSession||closing?'':requestMessage+earlyFinishCorrection+(plannerNotes?'\n【Foart 本轮工具提示】'+plannerNotes:'');
+          const navigationNote=browseOnly?'\n用户只授权导航。仅可 open 或 activate_control 选择标记 navigation 的入口。目标入口已选中或展开就结束，不设参数、不操作文件。':'';
+          const feedbackNote=!foartOperationSession&&recovery?.phase==='not_executed'?
+            '\n本轮未执行的步骤（仅供重新规划）：'+JSON.stringify(recovery):'';
+          const planMessage=foartOperationSession||closing?'':requestMessage+earlyFinishCorrection+(plannerNotes||feedbackNote||navigationNote?'\n【Foart 本轮工具提示】'+navigationNote+plannerNotes+feedbackNote:'');
           if(!closing&&!foartOperationSession&&planMessage.length>12000)fail('本次需求与执行记录过长，已保留已完成操作，请缩短补充说明');
           activeRequest=root.crypto.randomUUID();if(round===0)activeStartedAt=Date.now();state.status=(receipts.length?summarize(receipts.slice(-1)).slice(0,100)+'；':'')+'桃子正在安排下一步…';notify();
           const exportBrief=positiveRequest.split(/[。；;\n]/).map(clause=>clause.match(/(?:导出|下载)[\s\S]*/)?.[0]||'').join('；');
@@ -4573,10 +4588,15 @@
             ...snapshot,uploads:standaloneImages?wireContext.uploads:snapshot.uploads,workProgress:wireContext?.workProgress
           }:snapshot);
           awaitingPlan=false;
-          if(recovery){
-            if(recovery!==orderCorrection&&recovery!==duplicateCorrection&&plan.operations.some(op=>recovery.controlId?op.controlId===recovery.controlId:op.action===recovery.action))fail('没有找到可替代的入口，这一步未执行。');
-            recovery=null;
-          }
+          canContinuePlan=!finishNow&&!approvedPlan&&!response.billingUnknown&&
+            (!!foartOperationSession||response.providerSubmitted===false||response.billingConfirmed===true&&data.quota?.status==='settled');
+          if(blocked.size&&plan.operations.some(op=>op.controlId&&blocked.has('control:'+op.controlId)))
+            fail('没有找到可替代的入口，这一步未执行。');
+          if(recovery?.surface&&plan.operations.some(op=>op.action===recovery.action))
+            fail('目标版块还未打开，这一步未执行。');
+          if(recovery?.phase==='not_executed'&&recovery!==orderCorrection&&recovery!==duplicateCorrection&&plan.status==='done')
+            fail('这一步还没有执行成功，未取得可用的替代方案。');
+          recovery=null;
           // What the brain said when it set to work is kept: a finished generation closes the turn without asking it again,
           // and the bare receipt alone reads like a canned fallback.
           if(!finishNow&&plan.status==='act'&&String(plan.reply||'').trim())spoken=String(plan.reply).trim();
@@ -4599,14 +4619,35 @@
             else if(!receipts.some(r=>r.phase==='completed'))plan={...plan,reply:videoWanted&&!videoReady?(emptySlot?'视频还没有提交：参考图位置还没放满，请把图片放进对应位置后再让我生成。':'视频还没有提交：请先在视频版块选好视频生成模式，再让我生成。'):promisesWork?'这一步还没有实际执行。请再说一次要做什么，我会直接执行。':plan.reply};
           }
           if(plan.status==='act'&&videoWanted)plan={...plan,operations:plan.operations.map(op=>op.action==='media'&&op.operation?.action==='optimize_video_prompt'?{...op,operation:{...op.operation,action:'generate_video'}}:op)};
-          // The same for pictures: a brain that stops at the prompt step would leave the person to press 生成.
-          if(plan.status==='act'&&resultSurface==='image')plan={...plan,operations:plan.operations.map(op=>op.action==='image_optimize'?{...op,action:'image_generate'}:op)};
+          if(browseOnly&&plan.status==='act'){
+            const extra=plan.operations.find(op=>op.action!=='open'&&!(op.action==='activate_control'&&
+              snapshot.controls.some(c=>c.id===op.controlId&&c.navigation)));
+            if(extra){
+              recordBlocker('navigation-only');
+              recovery={action:extra.action,phase:'not_executed',message:'只允许打开入口，未执行额外操作。入口已打开就结束并说明，不可设置参数或处理文件。'};
+              continue planning;
+            }
+          }
+          // A prompt edit never authorizes a generation. If a known deliverable
+          // is missing, let the planner reconsider before touching any control.
+          if(plan.status==='act'&&resultSurface==='image'&&!prepareOnly&&!intent?.operate&&
+            (intent?.go||intent?.revision||reading?.kind==='make'||!intent?.fromPage&&intent?.mode==='txt2img'||remaining.some(item=>item.kind==='image_generate'))&&
+            plan.operations.some(op=>op.action==='image_optimize')&&!plan.operations.some(op=>op.action==='image_generate')&&!receipts.some(r=>r.action==='image_generate'&&r.phase==='completed')){
+            if(!canContinuePlan||blocked.has('prompt-only'))fail('当前方案只会改提示词，尚未提交出图。');
+            recordBlocker('prompt-only');
+            recovery={action:'image_optimize',phase:'not_executed',message:'未执行。上个方案只改提示词，请核对原话的交付要求。明确要生成成图时用 image_generate；缺少授权或必要条件就说明，不要代选模型。'};
+            showProgress('上个方案只改提示词，正在核对你要的交付内容。');
+            continue planning;
+          }
           if(namedEnhancements.length===1&&plan.operations.some(op=>{const name=op.action==='art_action'?op.name:op.action==='activate_control'?Object.keys(enhancementNames).find(key=>snapshot.controls.find(control=>control.id===op.controlId)?.label===enhancementNames[key]):null;return name&&enhancementNames[name]&&name!==namedEnhancements[0];})){
             if(++artActionRetries>2)fail('方案仍未选择本次要求的'+enhancementNames[namedEnhancements[0]]+'，未执行其他增强功能');
+            recovery={action:'art_action',phase:'not_executed',message:'上次入口未执行。用户点名了'+enhancementNames[namedEnhancements[0]]+'，请按当前可用能力重新选择。'};
             continue;
           }
           if(effectWork&&plan.operations.some(op=>op.action==='animation'||op.action==='open'&&op.surface==='animation')){
             if(++effectRouteRetries>1)fail('没有找到适合当前要求的特效或粒子制作路径，未改动骨骼工程。');
+            recovery={action:plan.operations.find(op=>op.action==='animation'||op.surface==='animation').action,phase:'not_executed',
+              message:'选择的骨骼编辑入口不适合当前制作目标，未执行。根据用户要求和素材在特效与粒子工具中重新判断，找不到合适的工具就说明原因。'};
             continue;
           }
           if(plan.operations.some(op=>!contract.foartAnimationExportAllowed(op,message))){
@@ -4744,7 +4785,7 @@
           const turnImages=preferUploads?lastUploads.filter(item=>item.kind==='image'&&(item.file||item.dataUrl)):[];
           const pagePictures=turnImages.length||Array.from(root.__NovaFlowArtGenerate?.references?.()||[]).filter(Boolean).length;
           const imageOp=plan.status==='act'?plan.operations.find(op=>['image_optimize','image_generate'].includes(op.action)):null;
-          const imageRuns=imageOp?planImageRuns(imageOp,pagePictures,!!currentSubject):null;
+          const imageRuns=imageOp?.action==='image_generate'?planImageRuns(imageOp,pagePictures,!!currentSubject):null;
           if(imageRuns?.ask)plan={...plan,status:'clarify',reply:imageRuns.ask,operations:[]};
           else if(imageRuns){const single={...imageOp,action:'image_generate',generationMode:'img2img',useResult:false};
             imageRunPlans.set(single,{...imageRuns,pictures:turnImages.length?turnImages.map(item=>({name:item.name,file:item.file,dataUrl:item.dataUrl,mimeType:item.mimeType,source:'xiaotao-upload'})):null});plan={...plan,operations:[single]};}
@@ -4923,6 +4964,8 @@
             const modeLabel=current.controls.find(c=>c.id===op.controlId)?.label;
             if(/^(?:文生视频|图生视频|首尾帧视频|多参视频)$/.test(modeLabel||'')&&(lastPreparedTask.startsWith('video:')||intent?.revision===true&&priorTask?.surface==='video')&&!positiveRequest.includes(modeLabel.replace('视频','')))continue;
             contract.validateFoartPlan({...plan,operations:[op]},current);
+            const destination=browseOnly&&op.action==='activate_control'&&current.controls.find(c=>c.id===op.controlId);
+            if(browseOnly&&op.action!=='open'&&!destination?.navigation)fail('本次只允许打开入口，没有执行其他操作。');
             // A value that already stands needs no second write: say so and let the plan move on
             // (live 2.0.370: "960*960，重新做" set 宽 960 → 960 three times and stopped on an error).
             if(op.action==='assign_upload'&&placedNow.length){
@@ -5069,9 +5112,9 @@
               }catch(error){
                 if(signal.aborted||operation!==serial||error?.dispatched!==false)throw error;
                 if(error.code==='foart-control-stale')refreshControl(op);
-                else if(error.code==='foart-surface-closed'&&foartOperationSession&&!replanned&&
+                else if(error.code==='foart-surface-closed'&&
                     ['ui_theme','ui_layout','particle','tool'].includes(op.action)&&['ui','particle','tools'].includes(error.surface)){
-                  replanned=true;
+                  recordBlocker('surface:'+error.surface);
                   recovery={action:op.action,phase:'not_executed',surface:error.surface,message:'目标版块未打开，操作未提交。先打开对应入口，再根据新快照继续原任务。'};
                   liveStep='这一步需要的版块还没打开。';
                   onStatus('正在查找对应入口…');
@@ -5123,8 +5166,13 @@
               planningLimit+=4;mixHandoffBudget=true;
             }
             expectedSnapshot=tools.capture();
+            if(destination?.navigation==='tool'&&expectedSnapshot.controls.some(c=>c.id===destination.id&&c.navigation==='tool'&&c.pressed===true)){
+              receipt.message='已打开「'+destination.label+'」，没有处理文件。';
+              receipt.plannerPrompt=true;
+            }
             state.toolTrace.push({name:'foart_'+op.action,result:copy(receipt)});state.status=summarize([receipt]);notify();
             liveStep='';showProgress(state.status.slice(0,220));
+            if(destination&&receipt.plannerPrompt)break;
             if(op.action==='art_action'||op.action==='ui_layout'||op.action==='assign_upload'||op.action==='frame_open'||op.action==='media'&&['import_resource','save_mix'].includes(op.operation.action))break;
           }
           if(redirect)continue planning;

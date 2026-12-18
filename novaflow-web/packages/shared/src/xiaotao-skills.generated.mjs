@@ -222,7 +222,7 @@ export const XIAOTAO_SKILLS = Object.freeze([
  {
   "id": "foart-image-edit",
   "title": "图片编辑",
-  "description": "无限扩图、画布尺寸、高清放大、局部编辑、蒙版、钢笔、万物迁移、图层选中改名显隐。",
+  "description": "无限扩图、画布尺寸、高清放大、局部重绘、蒙版、钢笔、万物迁移。art_layer 只支持图层选择、改名和显隐，不能直接改源文件文字内容或字体。局部重绘只能改像素，不能当成可编辑的文字替换。",
   "uses": [],
   "rules": [
    {
@@ -289,7 +289,7 @@ export const XIAOTAO_SKILLS = Object.freeze([
  {
   "id": "foart-image",
   "title": "生图",
-  "description": "文生图、图生图、多张参考图分工、绘图线路选择、结果尺寸核对。",
+  "description": "文生图、图生图、多张参考图分工、绘图线路选择、结果尺寸核对。image_optimize 只写提示词。明确要生成成图时用 image_generate，应用会处理提示词。禁止把准备工作或询问当作生成授权。",
   "uses": [],
   "rules": [
    {
@@ -354,7 +354,7 @@ export const XIAOTAO_SKILLS = Object.freeze([
  {
   "id": "foart-project",
   "title": "工程文件",
-  "description": "PSD/Spine 工程问答、取图层、打开工程、美工导出格式。",
+  "description": "PSD 可读结构、提取或打开图层像素，导入后为位图。Spine 工程问答、打开工程、美工导出格式。要求修改源文件中的文字内容时，说明没有可编辑文字层入口，上传 PSD 也无法直接改字，不要为此索要文件或打开近似入口。可以建议在原设计软件改字，或经同意后另做像素版本。",
   "uses": [],
   "rules": [
    {

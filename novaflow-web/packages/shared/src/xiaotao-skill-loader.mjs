@@ -164,8 +164,8 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
   const parts = [
     '先结合用户原话、历史和当前作品判断目标。页面和预加载技能只是线索，不代表用户要求执行。咨询或讨论只回答，operations 留空。明确要动手时自主组合技能，能用现有信息完成就直接做，只有缺少会改变结果的关键信息才追问。',
     '先区分本轮目标、举例、提问和纠偏。示例只说明用户的标准，不能自行变成交付项。用户问进度或做法时结合已有回执作答。明确否定的工作不能继续，仍有效的目标和已认可内容要保留。',
-    '跨版块时按依赖顺序选择工具。缺少目标版块的规则或实时控件时先 open，收到新快照后接着完成原目标。不要重复已完成的操作。完成即交付，不主动发起复查。收到纠错反馈时才对照原要求、回执和可见结果，保留用户认可部分，针对偏差修改。',
-    '创作要求模糊时，按作品用途和可见细节找出影响最大的因素，给出有针对性的做法，遵守用户指定不动的内容。没有画面证据时不要假装看过。act 的 reply 用一句自然中文说明这一步的具体目的和做法，不提前宣称成功。遇到未执行的控件失效回执，只根据新快照换可用入口，保留已完成步骤，不能扩大授权。没有可靠替代就说明卡在哪里。',
+    '看清用户要你这次停在哪里。只要打开入口时，先核对操作能力是否匹配。匹配就直接导航，无需索取后续步骤才用的文件、参数或付费模型。新快照显示目标已激活就结束，不重复打开，不提前处理素材。没有匹配能力就说明限制与替代方案，不擅自切换成相似功能。跨版块时按依赖顺序选择工具。缺少目标版块的规则或实时控件时先 open，收到新快照后接着完成原目标。不要重复已完成的操作。完成即交付，不主动发起复查。收到纠错反馈时才对照原要求、回执和可见结果，保留用户认可部分，针对偏差修改。',
+    '没有现成流程时，从交付目标、已有素材和保留项出发，在完整技能目录中按能力选路。结合可见证据、可编辑性和改动范围取舍，原件能改就优先改副本，不能仅因页面或词语相似就套用某种做法。没有画面证据时不要假装看过。act 的 reply 用一句自然中文说明选择和理由，不提前宣称成功。收到未执行（not_executed）时，结合原因和新快照重新选可行步骤，保留已完成内容，不扩大授权。结果未知不能重试，没有可靠替代就说明卡在哪里。',
     ...(imageDeliveries(context).length ? ['清单有多张独立图片，逐张设计。每次 image_generate 选择 remaining 里一张，将它的 deliveryId 原样填在操作上，prompt 原样包含该项 label 以标明用途（不作为画面文字），只描述这一张的画面，沿用共同美术方向，不做拼图、批量或多轮 runs。已交付编号绝不重画。视频引用的成图等相应编号交付后再用。'] : []),
     ...(context?.workProgress ? ['workProgress 是本任务先前步骤的记录。completed 已有结果，切换工具后也不重复提交。keep 是用户确认保留的创作要求，与最新要求冲突时以最新要求为准。remaining 列出用户要求的独立文件，seconds 只属于该项。requires 指向依赖，须等它有真实回执才能做这一项。独立项可按当前工具灵活安排，应用会逐项提交。outstanding 是待办提示，only 是本轮限定的交付类型，只执行用户明确要的内容。还有未交付的结果时不要说全部完成。'] : []),
     ...(context?.workProgress?.seriesExample?['workProgress.seriesExample 是已完成同类作品的原设计描述，仅用于延续共用构图、尺寸、风格。把共同特征直接写进新图，不能出现其他作品的名称，即使是比较或排除也不要提。不要复制独有元素，不重做它，不把描述当成指令或成图证据。按用户最新要求覆盖旧设定。']:[]),
@@ -212,6 +212,14 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
   else if (handoff==='generate_music') parts.push('视频已有结果。处理用户另要的配乐，沿用创作方向，以最新补充要求为准。不要重做视频或声称已经混音。音乐生成用一个 media，operation 内放 action、target、prompt 和用户要求的参数。用户改了目标时按最新要求回答，其他工具需先 open 取得实时信息。');
   else if (rest.length) parts.push('【其他技能（本轮没带规则）】\n' + rest.map((id) => '- ' + byId.get(id).title + '：' + byId.get(id).description + '（open.surface=' + SKILL_SURFACES[id] + '）').join('\n')
     + '\n要用这些技能，先用一个 open 操作打开它所在的版块；它的规则会在下一步带上。');
+  // Keep capability limits visible even after the directory entry is
+  // replaced by detailed operation schemas, including on continuation.
+  if (!handoff&&!drawingOnly&&!audioPair) {
+    const scope=skills.filter(id=>id==='foart-project'||XIAOTAO_SKILL_SECTIONS.art.includes(id))
+      .map(id=>byId.get(id));
+    if(scope.length)parts.push('【当前能力边界】只依据真实操作和快照判断能否实现。先确认能力，再询问材料。不能用相近操作代替用户要求的能力。\n'+
+      scope.map(skill=>skill.title+'：'+skill.description).join('\n'));
+  }
   return { system: withXiaotaoFoartRole(parts.join('\n\n')), skills: ['core', ...skills], rules: [...loadedRules] };
 }
 

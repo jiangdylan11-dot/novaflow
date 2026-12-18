@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {FOART_TOOL_SCHEMA} from '../packages/shared/src/foart-tool-plan.mjs';
 import {probe} from './helpers/xiaotao-route-probe.mjs';
 
 const scene=async({retry='second',dispatched=false}={})=>{
@@ -66,4 +67,86 @@ test('vague art feedback compares the matched output with prior constraints with
   assert.doesNotMatch(p.questions[0],/动几下/);
   assert.deepEqual(result.ops,[]);
   assert.equal(p.starts.length,0);
+});
+
+test('a settled start without a continuation passes the blocker to the same model, never retries unknown billing',async()=>{
+  for(const settled of [true,false]){
+    const controls=['first','second'].map(id=>({id,kind:'input',label:'透明度',value:'1'}));
+    const set=controlId=>({action:'set_control',controlId,value:'50'});
+    const start=()=>({ok:true,billingConfirmed:settled,billingUnknown:!settled,data:{
+      toolPlan:{schema:FOART_TOOL_SCHEMA,status:'act',reply:'调整透明度',operations:[set('first')]},
+      ...(settled?{quota:{status:'settled',settled_credits:1}}:{})
+    }});
+    const p=await probe({page:'effects',controls,plans:[start,set('second')]});
+    const tools=p.root.NovaFlowFoartTools,execute=tools.execute;
+    tools.execute=async(op,opts)=>{
+      if(op.controlId==='first')throw Object.assign(Error('入口失效'),{code:'foart-control-stale',dispatched:false});
+      return execute(op,opts);
+    };
+    const result=await p.say('把光效透明度调到一半');
+    assert.equal(p.starts.length,settled?2:1);
+    if(settled){
+      assert.equal(p.starts[1].modelId,p.starts[0].modelId);
+      assert.match(p.starts[1].message,/【Foart 本轮工具提示】[\s\S]*first[\s\S]*not_executed/);
+      assert.deepEqual(result.ops,['set_control']);
+    }else{
+      assert.ok(result.error);
+      assert.deepEqual(result.ops,[]);
+    }
+  }
+});
+
+test('a second distinct blocker may be resolved but the planner cannot cycle through stale controls',async()=>{
+  for(const last of ['third','first']){
+    const controls=['first','second','third'].map(id=>({id,kind:'input',label:'透明度',value:'1'}));
+    const plans=['first','second',last].map(controlId=>({action:'set_control',controlId,value:'50'}));
+    const p=await probe({page:'effects',controls,plans}),tools=p.root.NovaFlowFoartTools,execute=tools.execute,calls=[];
+    tools.execute=async(op,opts)=>{
+      calls.push(op.controlId);
+      if(op.controlId!=='third')throw Object.assign(Error('控件失效'),{code:'foart-control-stale',dispatched:false});
+      return execute(op,opts);
+    };
+    const result=await p.say('把光效透明度调到一半');
+    assert.deepEqual(p.resumes.slice(0,2).map(row=>row.receipt.controlId),['first','second']);
+    assert.deepEqual(calls,last==='third'?['first','second','third']:['first','second']);
+    assert.equal(!!result.error,last==='first');
+  }
+});
+
+test('the planner must choose generation itself and cannot report a rejected prompt edit as done',async()=>{
+  for(const second of [null,'repeat','clarify']){
+    const draft={action:'image_optimize',prompt:'海边风景',generationMode:'txt2img',useResult:false};
+    const question=()=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'clarify',reply:'请确认绘图线路。',operations:[]}}});
+    const p=await probe({page:'drawing',plans:[draft,second==='repeat'?draft:second==='clarify'?question:null]});
+    const result=await p.say('给我画一张海边风景');
+    assert.equal(p.resumes.length,1);
+    assert.equal(p.resumes[0].receipt.action,'image_optimize');
+    assert.equal(p.resumes[0].receipt.phase,'not_executed');
+    assert.deepEqual(result.ops,[]);
+    if(second==='clarify')assert.match(result.reply,/绘图线路/);
+    else assert.ok(result.error);
+  }
+});
+
+test('explicit navigation stops on verified tool selection and refuses non-navigation controls',async()=>{
+  const activate=controlId=>({action:'activate_control',controlId});
+  for(const first of ['choose','run']){
+    const controls=[{id:'choose',kind:'button',label:'格式转换',navigation:'tool',pressed:false},
+      {id:'run',kind:'button',label:'开始转换'}];
+    const p=await probe({page:'tools',controls,plans:[activate(first),activate(first==='choose'?'run':'choose')]});
+    const tools=p.root.NovaFlowFoartTools,execute=tools.execute;
+    const clicks=[];
+    tools.execute=async(op,opts)=>{
+      clicks.push(op.controlId);
+      const receipt=await execute(op,opts);
+      controls[0].pressed=true;
+      return receipt;
+    };
+    const result=await p.say('一批小图要交给渠道，找到能转换格式的地方，打开就行。');
+    assert.equal(result.error,'');
+    assert.deepEqual(clicks,['choose']);
+    assert.match(result.reply,/格式转换/);
+    assert.equal(p.resumes.length,first==='run'?1:0);
+    if(first==='run')assert.equal(p.resumes[0].receipt.phase,'not_executed');
+  }
 });

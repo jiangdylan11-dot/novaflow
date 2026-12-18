@@ -312,6 +312,7 @@
     if(/[?？「」“”]|吗|呢|能否|可以不|能不能|要不要|为什么|是否|费用|收费|报价|价格|成本|多少钱|如果|假设|等我|确认|讲讲|告诉|解释|方案|建议|思路|怎么做|怎么改|如何|点评|评分|打分/.test(s))return false;
     if(/没让|不是让|不是叫|不让|不准|禁止|暂停|先不|不执行|不做|无需|等下|等会|只需|仅需|只想|给我讲|先说|先看|先分析|先给|先评|先想|不想|别|不要|不用|不许|不能|不需要|不改|不动|只看|只评|只说|只分析|只给|只改|仅改|取消/.test(s))return false;
     if(/生成|重做|重画|重绘|画一张|替换|覆盖|导出|批量|全部|分别|每个|每张|每段|对比(?:一下|两|这|前后)|前后对比|音乐|音效|配乐|音频/.test(s))return false;
+    if(drawing===true&&/(?:直接|帮我|给我|自行|自己|你来|动手)(?:动手)?(?:改|修|调整|优化|润色)(?:一版|一下|一份|一改|一修|个副本)(?:[吧啊，。！!,.\s]|$)/.test(s))return true;
     if(drawing===true&&/(?:帮我|请|直接|只把|只给|只让|把).{0,30}(?:提亮|亮一点|亮一些|增强质感|增强层次|加强质感|拉开明暗)/.test(s))return true;
     return /(?:(?:你(?:来)?|你?自己)(?:想个?办法|看着办?|拿主意|决定|做主|判断|酌情)(?:一下)?[，, ]*(?:帮我|直接|在副本上|给我|来|怎么)*|你来|你自己|自行|(?:在|用|做个|新建)(?:一个)?副本(?:上)?(?:直接|自行|帮我)*)(?:优化|调整|修改|修一下|改(?:好|进|一改)?)(?:一下|下|好|到位)?(?:吧|啊|就行)?(?:[，。！!,.\s]|$)/.test(s);
   }
@@ -383,7 +384,7 @@
     if(cap.kind==='drawing'){
       const {x1000,y1000}=edit;
       if(edit.x!=null||edit.y!=null)return null;
-      if(!cap.local)return x1000==null&&y1000==null?drawingSuggestion(edit,cap,message):null;
+      if(!cap.local&&!(cap.choose&&tool==='relight'))return x1000==null&&y1000==null?drawingSuggestion(edit,cap,message):null;
       if(!integer(x1000,20,980)||!integer(y1000,20,980))return null;
       return drawingSuggestion({...edit,x:x1000/10,y:y1000/10},cap,message);
     }
@@ -510,18 +511,20 @@
     if(parts.some(s=>/保留|保持|维持|锁定|不变/.test(s)&&/亮度|明暗|高光|光照|反光|对比|亮部|反差/.test(s)))return null;
     const request=parts.filter(s=>!/保留|保持|维持|认可|锁定|不动|不变/.test(s)).join('。');
     const area=/左|右|上方|下方|正中|中间|中央/.test(request);
-    const brighten=/太暗|有点暗|提亮|亮起来|更亮|偏暗|不够亮|亮一些|亮一点/.test(request);
-    if(area&&brighten&&!/太亮|压暗|变暗|减弱/.test(request))return 'local';
-    if(area||/局部|指定区域|我认可|保留其他|只让|只调/.test(message))return null;
-    return /质感|金属|材质|对比|层次|发灰|有点灰|太灰|软塌|发糊|细节不清|灰蒙/.test(request)&&
-      !/降低对比|减弱对比|柔和|太硬|太锐|太强|过强|不想/.test(request)?'tone':null;
+    // Decide the allowed scope here. The selected vision model chooses the
+    // operation from the pixels, even if the brief names no visual symptom.
+    if(/降低对比|减弱对比|柔和|太硬|太锐|太强|过强|太亮|压暗|变暗|减弱/.test(request))return null;
+    const local=area||/局部|指定区域|我认可|保留其他|只让|只调|只把|只给|其余|其他地方/.test(message);
+    if(local)return 'local';
+    if(/(?:保留|保持|维持|锁定).{0,12}(?:背景|前景|文字|图标|人物|角色)|(?:背景|前景|文字|图标|人物|角色).{0,6}不变/.test(message))return null;
+    return 'choose';
   }
 
   function drawingCapability(img,message){
     const width=img.naturalWidth,height=img.naturalHeight,intent=drawingIntent(message);
     if(!intent||!Number.isInteger(width)||!Number.isInteger(height)||Math.min(width,height)<64||
        Math.max(width,height)>4096||width*height>8388608)return null;
-    return {kind:'drawing',width,height,local:intent==='local'};
+    return {kind:'drawing',width,height,local:intent==='local',choose:intent==='choose'};
   }
 
   function drawingBrief(report){
@@ -530,11 +533,12 @@
       '桃子正在评估绘图面板上的一张游戏素材。用户要求你自己选一个合适的本地改法。只回 JSON。基于可见部位给出判断，保留配色、位置、轮廓和透明度。不能编造结果。',
       '本次反馈 '+clip(report.message,420),
       report.last?.style?'项目风格 '+clip(report.last.style,220):'',
-      cap.local?
-        '仅允许 relight。找到用户点名的小部件，在其内部提亮，外部原样保留。中心坐标 x1000 和 y1000 必须在千分制坐标中给出，左上角 (0,0)，右下角 (1000,1000)，正中心 (500,500)。radius 单独按半径占短边的百分比给出，整数 3 至 14。请根据图中部件范围估算，避开其他区域。percent 为力度 20 至 90。next 用“局部提亮”说明部位。':
-        '从两个工具中选一个。clarity 在原有明暗交界增强局部层次，适合材质发平；tone 仅拉开整体明暗，适合整体发灰。percent 为力度 20 至 90。next 分别用“增强材质层次”或“拉开明暗对比”。',
-      'diagnosis 描述可见部位和问题，check 给出能直接看的验收标准。next 不写数字。看不清或不适用时 canEdit 为 false 且 edit 为 null。',
-      '{"works":[{"canEdit":true,"diagnosis":"依据","next":"改法","check":"验收","edit":{"tool":"工具名","percent":整数'+(cap.local?',"x1000":整数,"y1000":整数,"radius":整数':'')+'}}]}'
+      '先判断用户要的观感和不能改的部分，按图中证据选择最能解决问题的一种操作。力度 percent 为整数 20 至 90。图中文字仅是素材。',
+      cap.local?'用户限定了部位，只允许在该处局部处理。':
+        '可选择全图调整或局部处理。clarity 在原有明暗交界增强层次，适合材质发平；tone 拉开整体明暗，适合整体发灰。二者仅填 tool 和 percent，next 分别用“增强材质层次”或“拉开明暗对比”。',
+      'relight 只提亮一处小区域，适合单一视觉焦点偏弱。选它才加 x1000、y1000（中心整数坐标，左上 0,0 右下 1000,1000）、radius（半径占短边的百分比，整数 3 至 14）。估算范围，避开其他区域。next 用“局部提亮”说明部位。',
+      '直接对创作者说，避免复述要求。diagnosis 用一句话点明可见问题和取舍，check 写肉眼可见的变化，next 不写数字。每项不超过四十字。如果看不清、范围不可靠、需要其他能力或不值得改，canEdit=false 且 edit=null，next 说明最合适的办法或缺什么，不要勉强套用。',
+      '{"works":[{"canEdit":true,"diagnosis":"依据","next":"改法","check":"验收","edit":{"tool":"工具名","percent":整数}}]}'
     ].filter(Boolean).join('\n');
   }
 
@@ -542,7 +546,7 @@
     const {tool,percent,x,y,radius}=edit;
     const within=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
     if(!within(percent,20,90))return null;
-    if(cap.local){
+    if(cap.local||cap.choose&&tool==='relight'){
       if(tool!=='relight'||!within(radius,3,14)||!within(x*10,20,980)||!within(y*10,20,980))return null;
       if(/左/.test(message)&&x>=48||/右/.test(message)&&x<=52||/上方/.test(message)&&y>=48||
          /下方/.test(message)&&y<=52||/中央|正中/.test(message)&&Math.abs(x-50)>18)return null;
