@@ -611,3 +611,43 @@ test('a free interruption after import can plan the rest, never import the same 
     }
   }
 });
+
+test('an untagged visual choice uses the original look and asks once without paying for a second plan',async()=>{
+  for(const [plain,expected] of [
+    ['请先确认留前面的圆标还是后排的横幅，我再隐藏另一层并导出。','请先确认留前面的圆标还是后排的横幅？'],
+    ['你希望哪一个留在画面里？','你希望哪一个留在画面里？'],
+    ['请您选择左侧还是右侧。','请您选择左侧还是右侧？']
+  ]){
+    const p=await projectProbe([null]);let calls=0;
+    p.api().artAgentChat=async req=>{
+      calls++;
+      req.onDelta(plain.slice(0,-1));
+      assert.ok(!p.c.state.canAnswerProject);
+      req.onDelta(plain.slice(-1)+'\n');
+      assert.equal(p.c.state.canAnswerProject,true);
+      req.onDelta('L5:金色标记\nL6:蓝色横幅');
+      return {ok:true,data:{reply:plain+'\nL5:金色标记\nL6:蓝色横幅'}};
+    };
+    const first=await p.say('这两个只保留一个，先问我，其他别动。');
+    assert.equal(first.reply,expected);
+    assert.equal(p.starts.length,0);
+    assert.deepEqual(first.ops,[]);
+    await p.say('留左边那个。');
+    assert.equal(calls,1);
+    assert.equal(p.starts.length,1);
+    assert.match(p.starts[0].message,/左边/);
+  }
+});
+test('layer text, instructions and observations are not untagged project choices',async()=>{
+  for(const first of ['L5:左还是右？','请确认支付哪个套餐？','标题还是蓝色。','判断：背景还是蓝色。','已隐藏左侧，保留哪一个？']){
+    const p=await projectProbe([null]);
+    p.api().artAgentChat=async req=>{
+      const reply=first+'\nL6:蓝色横幅';
+      req.onDelta(reply);
+      return {ok:true,data:{reply}};
+    };
+    const result=await p.say('把左边横幅隐藏，其他别动。');
+    assert.equal(p.starts.length,1,first+JSON.stringify(result));
+    assert.notEqual(result.reply,first);
+  }
+});

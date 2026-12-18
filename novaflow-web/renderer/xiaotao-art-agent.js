@@ -871,10 +871,24 @@
   }
   // A model can identify one asset and ask about a different one in the same reply.
   // An unresolved choice takes precedence over the finding, even on the second line.
-  function projectFindingLine(text){
+  function projectFindingLine(text,streaming=false){
     const lines=text.trimStart().replace(/\*\*/g,'').split('\n').map(s=>s.trim());
     const question=lines.find(s=>/^问[：:]/.test(s));
-    if(!question)return lines.find(s=>/^判断[：:]/.test(s))||lines[0]||'';
+    if(!question){
+      const first=lines[0]||'',finding=lines.find(s=>/^判断[：:]/.test(s));
+      // A model can ask a perfectly good question without the protocol
+      // prefix. Accept a complete choice only as a read-only clarification.
+      // Never expose a layer description or a promise of future execution.
+      if(finding||streaming&&lines.length===1||first.length>200||
+         /^(?:[-•\d. ]*)L\d+\b|[<>{}]|https?:|data:|已(?:经)?(?:完成|生成|导出|保存|提交|隐藏|下载|修改|删除)|扣费|支付|充值|登录|授权/i.test(first))
+        return finding||first;
+      const choice=first.split(/[，,。；;]\s*(?:我|我们|之后|随后|确认后|选定后)/,1)[0].trim();
+      if(/(?:还是|哪[个张一套种位款]|二选一)/.test(choice)&&
+         (/^[^。！？?!]{3,158}[？?]$/.test(choice)||
+          /^(?:请(?:你|您)?(?:先)?(?:确认|选择|选定|指定)|请问)[^。！？?!]{3,145}[。.]?$/.test(choice)))
+        return '问：'+choice.replace(/[。.?？]$/,'')+'？';
+      return first;
+    }
     // Keep the first decision. A second question is not an answer to the first.
     const end=question.search(/[？?]/);
     return end>=0&&/[？?]/.test(question.slice(end+1))?question.slice(0,end+1):question;
@@ -4546,7 +4560,7 @@
               const observed=await lookAt([{name:sheet.dataUrl.startsWith('data:image/webp;')?'工程可见图层.webp':'工程可见图层.jpg',dataUrl:sheet.dataUrl}],visualBrief+'\n'+question,delta=>{
                 if(!valid()||retired||stopped||buffer.length>1800||typeof delta!=='string')return;
                 buffer+=delta;
-                const line=projectFindingLine(buffer);
+                const line=projectFindingLine(buffer,true);
                 const completeLine=projectFindingLine(buffer.slice(0,Math.max(0,buffer.lastIndexOf('\n'))))===line;
                 const publicLine=!completeLine&&line.startsWith('问')?line.replace(/([？?]).*$/,'$1'):line;
                 const visible=advice?buffer.trim():publicLine.match(/^(?:问|判断|观察)[：:]\s*(.*)$/)?.[1];

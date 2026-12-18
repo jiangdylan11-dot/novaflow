@@ -1223,8 +1223,12 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       const requestedFormat=op.name==='export'&&requestedFormats.length===1?requestedFormats[0]:undefined;
       const exportFormat=op.format==='layer'?'layer':requestedFormat||(op.format||'psd');
       await open('drawing');
-      const category=['imageUpscale','imageOutpaint','imageAngleAdjust','objectTransfer','poseReference'].includes(op.name)?'enhance':['split','cutout','generativeSplit','penCutout','uiSplitCoarse','uiSplitFine'].includes(op.name)?'split':'edit';
-      const panel=root.document.querySelector('[data-novaflow-spine-split-control-category="'+category+'"]');if(panel?.getAttribute('data-open')==='0'){const heading=panel.querySelector('.nf-panel-header');if(heading)click(heading);await sleep(80);}
+      // Export reads the current canvas directly. Opening the edit panel
+      // triggers a workspace render and changes the user's panel layout.
+      if(op.name!=='export'){
+        const category=['imageUpscale','imageOutpaint','imageAngleAdjust','objectTransfer','poseReference'].includes(op.name)?'enhance':['split','cutout','generativeSplit','penCutout','uiSplitCoarse','uiSplitFine'].includes(op.name)?'split':'edit';
+        const panel=root.document.querySelector('[data-novaflow-spine-split-control-category="'+category+'"]');if(panel?.getAttribute('data-open')==='0'){const heading=panel.querySelector('.nf-panel-header');if(heading)click(heading);await sleep(80);}
+      }
       const bridge=root.NovaFlowSpineSplitBridge;if(typeof bridge?.agentAction!=='function')fail('美工工具控制入口尚未更新');
       const imageUploads=[...materials.values()].filter(item=>item.id.startsWith('upload-')&&item.kind==='image');
       const referenceOnly=op.name==='objectTransfer'&&bridge.getState?.()?.source?.dataUrl&&/参考物|迁移到当前|放入当前/.test(latestRequirements);

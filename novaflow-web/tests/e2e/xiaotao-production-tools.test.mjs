@@ -611,3 +611,30 @@ test('a project layer reference belongs to exactly one verified import and canno
    else assert.throws(bind,/未核实/);
  }
 });
+
+test('exporting a confirmed drawing leaves the edit panel collapsed and waits for its own receipt',async()=>{
+ const root=load(),state={source:{dataUrl:'data:image/png;base64,board'},parts:[]};
+ root.crypto={randomUUID:()=> 'board-export'};
+ root.__NovaFlowArtGenerate={captureContext:()=>({generationSurface:'drawing'}),state:{}};
+ let calls=0;
+ root.document.querySelector=selector=>selector.includes('split-control-category')
+   ?{getAttribute:()=> '0',querySelector(){assert.fail('export must not open the edit tools');}}:null;
+ root.NovaFlowSpineSplitBridge={
+   getState:()=>state,
+   async agentAction(name,options){
+     calls++;
+     assert.equal(name,'export');
+     assert.equal(options.format,'png');
+     return {phase:'completed',fileName:'preview.png',downloadInitiated:true};
+   }
+ };
+ const tools=root.NovaFlowFoartTools;
+ const op={action:'art_action',name:'export',format:'png'};
+ await assert.rejects(tools.execute(op,{requirements:'看下构图'}),/未额外导出/);
+ await tools.execute(op,{requirements:'导出整张 PNG'});
+ const receipt=await tools.settlePending();
+ assert.equal(receipt.fileName,'preview.png');
+ assert.equal(receipt.phase,'completed');
+ assert.equal(await tools.settlePending(),null);
+ assert.equal(calls,1);
+});
