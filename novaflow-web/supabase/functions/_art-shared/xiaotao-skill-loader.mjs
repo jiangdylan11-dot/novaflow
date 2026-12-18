@@ -128,7 +128,13 @@ function visualEditContext(context){
       (file.id.startsWith('source-')||linked.some(layer=>file.id.startsWith('layer-'+layer.id+'-'))))))return false;
   return context.projectImport?.sourceId===projects[0]||linked.length>0;
 }
+function focusedBoard(context){
+  const editor=context?.artEditor;
+  return ['canvas','board'].includes(editor?.revisionScope)&&!context.controls?.length&&
+    editor.layers?.length>0&&editor.layers.every(p=>p.sourceLayerId)&&!context.projectImport&&visualEditContext(context);
+}
 export function xiaotaoSkillsFor(context, message = '') {
+  if(focusedBoard(context))return ['foart-project','foart-image-edit'];
   const handoff=mediaHandoff(context);
   if (handoff) return [handoff==='generate_video'?'foart-video':'foart-audio'];
   if (imageHandoff(context)) return ['foart-image'];
@@ -275,6 +281,11 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
     const entry = id==='foart-audio' && closed ? '音频生成会自动打开音频页。参数齐全时直接发 media，剪辑或需查看控件时才先 open。\n' : '';
     if (texts.length) parts.push('【技能：' + skill.title + closed + '】\n' + entry + texts.join('\n'));
   }
+  if(focusedBoard(context)){
+    parts.push('当前编辑的是同一份分层稿。用 projectViews 的内容与 artEditor.layers.sourceLayerId 核对身份，以画板内最新的几何、tone、可见性为准。只处理本轮要改的部分，其他已认可内容不要重做。对已完成的要求不要重复执行。工具只用当前画板 ID。明确要操作且能定位时直接安排可执行的编辑，有关键歧义时只问一处。'+
+      (context.artEditor.revisionScope==='canvas'?'只在当前画板编辑，不下载或生成。':'有文件要求时在编辑后使用 art_action export。')+
+      '本轮交付安排完整时 remainingGoals 设为 []，不要为了汇报、检查或重复导出增加步骤。');
+  }
   if(context?.artEditor?.canPlace&&skills.some(id=>XIAOTAO_SKILL_ACTIONS[id]?.includes('art_layer')))parts.push('仅在本轮明确要调整布局或位置时，可用 art_layer operation="place" 移动 movable 的可见图层。用当前 layerId 和图层左上角绝对整数像素 x,y，依据 artEditor.size 和每层宽高留出边距，别挡住其他内容，尺寸不变。允许移动的边界由最新要求决定。不要重新导入。');
   const sourceIds=projectSourceIds(context);
   if((context?.artEditor?.canPlace||context?.projectImport?.rects)&&/居中|对齐|中心|居画布中|居画面中|正中|居于中央|center/i.test(message)){
@@ -363,6 +374,15 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   const items = format.schema.properties.operations.items;
   items.anyOf = items.anyOf.filter(op => actions.has(op.properties.action.const));
   const projects=projectSourceIds(context);
+  if(focusedBoard(context)){
+    // Bind the scope both in the schema and at execution, never infer
+    // authorization to export from the history of a previous version.
+    const file=context.artEditor.revisionScope==='board';
+    items.anyOf=items.anyOf.filter(op=>op.properties.action.const==='art_layer'||
+      file&&op.properties.action.const==='art_action');
+    const output=items.anyOf.find(op=>op.properties.action.const==='art_action');
+    if(output)output.properties.name={type:'string',const:'export'};
+  }
   const project=items.anyOf.find(op=>op.properties.action.const==='psd');
   if(project&&projects.length)project.properties.uploadId={type:'string',enum:projects};
   if(project&&projects.includes(context?.projectImport?.sourceId)){

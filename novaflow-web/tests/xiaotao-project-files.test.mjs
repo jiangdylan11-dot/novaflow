@@ -357,3 +357,25 @@ test('alignment can use locked reference bounds, never edits them or silently su
   assert.throws(()=>read(swapped.map(p=>({...p,centerX:'canvas'}))),/方向冲突/);
   layers[0].visible=false;assert.throws(()=>read(steps));
 });
+
+test('a board-only correction can complete from its edits, without repeating the previous file delivery',async()=>{
+ const {completeProjectEdit}=await import('../packages/shared/src/xiaotao-operation-v3-foart-journal.mjs');
+ const layer={id:'live',sourceLayerId:'L1',name:'drawing'};
+ const context={schema:FOART_TOOL_SCHEMA,controls:[],artEditor:{revisionScope:'canvas',layers:[layer]},
+   uploads:[{id:'source',name:'sample.psd',summary:'source'}],projectViews:[{sourceId:'source',layers:[{id:'L1'}]}]};
+ const hide={action:'art_layer',operation:'visibility',layerId:'live',visible:false};
+ const file={action:'art_action',name:'export',format:'png'};
+ const read=(ops,goals=[])=>readFoartPlan(JSON.stringify({schema:FOART_TOOL_SCHEMA,status:'act',reply:'调整后下载 PNG',operations:ops,remainingGoals:goals}),context);
+ const edited=read([hide,file]);
+ assert.deepEqual(edited.operations,[hide]);
+ assert.doesNotMatch(edited.reply,/下载/);
+ assert.equal(completeProjectEdit(edited,context),true);
+ assert.equal(completeProjectEdit({...edited,remainingGoals:['something else']},context),false);
+ assert.equal(completeProjectEdit(edited,{...context,projectViews:[]}),false);
+ assert.equal(completeProjectEdit(edited,{...context,artEditor:{...context.artEditor,layers:[]}}),false);
+ assert.throws(()=>read([{...hide,layerId:'other'},file]));
+ assert.deepEqual(read([hide,file],['还要制作其他稿件']).operations,[hide,file]);
+ context.artEditor.revisionScope='board';
+ assert.deepEqual(read([hide,file]).operations,[hide,file]);
+ assert.equal(completeProjectEdit(edited,context),false);
+});

@@ -1082,7 +1082,16 @@ function readFoartPlan(text,context){
       value={...value,operations:value.operations.slice(0,boundary+1)};
     }
   }
-  return validateFoartPlan(value,context);
+  const checked=validateFoartPlan(value,context);
+  // A non-strict provider can echo the previous file request. An independent
+  // tail grants no authority over a canvas-only revision. Keep the
+  // validated edits, never run the download or advertise it as delivered.
+  if(context.artEditor?.revisionScope==='canvas'&&checked.status==='act'&&
+     Array.isArray(checked.remainingGoals)&&!checked.remainingGoals.length&&checked.operations.length>1&&
+     checked.operations.at(-1).action==='art_action'&&checked.operations.at(-1).name==='export'&&
+     checked.operations.slice(0,-1).every(op=>op.action==='art_layer'))
+    return validateFoartPlan({...checked,reply:'只修改当前画板。',operations:checked.operations.slice(0,-1)},context);
+  return checked;
 }
 
 root.NovaFlowFoartToolContract=Object.freeze({XIAOTAO_SKILL_CATALOGUE,FOART_TOOL_SCHEMA,FOART_ACTIONS,FOART_ART_ACTIONS,FOART_TOOL_SYSTEM,foartAnimationExportAllowed,foartUnsupportedMediaAnalysis,validateFoartContext,validateFoartPlan,validateFoartMediaOperation,communityBoneSelectionResponseFormat,readCommunityBoneSelection,qwenReadonlyFoartResponseFormat,validateQwenReadonlyFoartPlan,readQwenReadonlyFoartPlan,QWEN_SEEK_CANDIDATE_SCHEMA,explicitQwenSeekFrame,qwenSeekCandidateResponseFormat,validateQwenSeekCandidate,readQwenSeekCandidate,readFoartPlan});

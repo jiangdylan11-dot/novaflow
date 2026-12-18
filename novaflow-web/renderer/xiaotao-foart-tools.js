@@ -36,6 +36,35 @@
     const live=new Set(active.parts.map(p=>p.id));
     return new Map([...source.ids].filter(([,id])=>live.has(id)));
   }
+  // Resolve only explicit references to a complete version here. Leave the
+  // actual art direction and choice of edits to the selected planner.
+  function layerRevisionRequest(message){
+    const s=String(message||'').trim().replace(/[。！!\s]+$/u,'');
+    if(!s||/如果|假如|能否|能不能|是否|可以吗|怎么|建议|考虑|先别|先不|暂不|不要恢复|不要回|不想|别回|[?？]|吗$/.test(s))return null;
+    const version='这(?:一)?[稿版]';
+    const approval=new RegExp('^'+version+'(?:我)?(?:通过|认可|满意|定了|确认了|就这样定了|可以了|OK)$','i');
+    const remember=new RegExp('^(?:请|帮我|我|就|先)*(?:记住|记下|保留|用|选|认可|确认)(?:现在的|当前的?)?'+version+'(?:作为基准|为准|吧|了)?$');
+    const clauses=s.split(/[，,。！!\s]+/).filter(Boolean);
+    if(approval.test(s)||remember.test(clauses.at(-1))&&clauses.slice(0,-1).every(part=>
+      approval.test(part)||/^(?:好的?|可以|就这样|没问题|这(?:一)?[稿版](?:可以|挺好|不错|我确认))$/.test(part)))return {action:'approve'};
+    const match=s.match(/^(?:好[的吧]?[，, ]*|我想|帮我|请|那就|还是|先|给我|直接)*(回到|退回到?|恢复到?|还原到?|切回到?|换回|用回|按|基于|对比一下|对比|比较)(?:刚才|之前|我|已经|已|最早|刚刚)*(认可|确认|选定|通过|满意|定好|接受|保留|批准|上一|上上|上|最初|原来|第一|第[一二三四五六七八九十两\d]{1,3})(?:了?的)?(?:那|这)?(?:一)?[版稿](.*)$/u);
+    if(!match)return null;
+    const [,verb,name,tail]=match;
+    const rest=tail.replace(/^(?:的基础上|吧)?[，,。；;：:\s]*/u,'');
+    const compare=/^(?:对比|比较)/.test(verb);
+    if(compare&&rest&&!/^(?:和|跟|与)(?:现在|这|当前)(?:的|这一)?(?:版|稿)?(?:的变化|的区别|的差别)?$/.test(rest))return null;
+    if(!compare&&(/^(?:按|基于)$/.test(verb)&&!rest||/^(?:的|里|中|里面|上面)/.test(rest)||
+       tail&&!/^(?:[，,。；;：:\s]|吧|的基础上|再|继续|接着|只|然后|并)/.test(tail)))return null;
+    if(rest&&/(?:只看|只说|只讨论|先问|先分析|不要执行|别执行|不执行|不操作|不要动手|先看看|只需分析|不改稿|不改动|不做改动|不要动|别动手|先不动|只是问|仅供参考|讨论一下|先等|先确认|等我确认|是举例)/.test(rest))return null;
+    if(!compare&&/(?:还是|或者|或|和|跟|与|回到|退回|切回).{0,8}(?:第[一二三四五六七八九十两\d]+|上一?|认可的那)[稿版]/.test(rest))
+      return {action:'choose'};
+    const number=name.slice(1);
+    const digit=s=>!s?0:s==='两'?2:'一二三四五六七八九十'.indexOf(s)+1;
+    const chinese=/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(number);
+    const index=/^第/.test(name)?(Number(number)||(chinese?(digit(chinese[1])||1)*10+digit(chinese[2]):digit(number))):
+      /^(原来|最初)$/.test(name)?1:null;
+    return {action:compare?'compare':'restore',index,back:name==='上上'?2:name.startsWith('上')?1:0,rest};
+  }
   // Distinguish an invitation to design the whole composition from a
   // request about a particular property, a critique, or a locked layout.
   function projectDesignBrief(text){
@@ -415,6 +444,26 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
   // An exact rail navigation requires no editable controls, thumbnails or timeline data.
   function navigationSnapshot(){
     return {schema:contract().FOART_TOOL_SCHEMA,controls:[],pending:nativePending?{state:nativePending.state}:null};
+  }
+  // An imported layer can also be exposed as a gallery image, an upload,
+  // a button and a PSD row. For local revisions send just one live identity
+  // plus its original visual description. Keep the complete source locally.
+  function focusLayerRevision(context,view,canvasOnly){
+    const editor=context.artEditor,source=context.uploads?.find(f=>f.id===view?.sourceId);
+    if(!source||!editor?.layers?.length||editor.busy||editor.editingTool||!view?.layers?.length||
+       context.previousWork||context.workProgress||context.projectImport||context.pending)return view;
+    const ids=new Set(editor.layers.map(p=>p.sourceLayerId));
+    if(ids.has(undefined)||ids.size!==editor.layers.length)return view;
+    const layers=view.layers.filter(l=>ids.has(l.id));
+    if(layers.length!==ids.size)return view;
+    editor.revisionScope=canvasOnly?'canvas':'board';
+    context.controls=[];
+    context.uploads=[{...source,summary:'分层工程，当前画板 '+editor.layers.length+' 层。图层内容见 projectViews，位置和状态以 artEditor 为准。'}];
+    delete context.productionTools;
+    delete context.projectTools;
+    delete context.mediaActions;
+    delete context.shortcuts;
+    return {sourceId:view.sourceId,layers};
   }
   // The planner can address these rows by stable art_layer IDs instead of
   // hundreds of visually identical row buttons. Keep the full local snapshot.
@@ -951,7 +1000,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
   function missingSurface(surface,message){
     throw Object.assign(new Error(message),{code:'foart-surface-closed',surface,dispatched:false});
   }
-  async function execute(op,{snapshot,toneBatch,placeBatch,projectDoc,fingerprint,signal,reviewed,requirements='',optimizerRequirements=requirements,projectDownload=false,onStatus=()=>{},provider='local',modelId,selectionStillCurrent,onlineBusiness,currentDrawingTextOnly,currentDrawingVisionOnly,referenceSource,projectStillCurrent,referenceRoles,uploadReferences,attachmentStillCurrent,replacePageReferencesConfirmed}={}){
+  async function execute(op,{snapshot,toneBatch,placeBatch,previousAdjustments,projectDoc,fingerprint,signal,reviewed,requirements='',optimizerRequirements=requirements,projectDownload=false,onStatus=()=>{},provider='local',modelId,selectionStillCurrent,onlineBusiness,currentDrawingTextOnly,currentDrawingVisionOnly,referenceSource,projectStillCurrent,referenceRoles,uploadReferences,attachmentStillCurrent,replacePageReferencesConfirmed}={}){
     if(currentDrawingTextOnly===true&&op?.action!=='image_optimize')
       fail('该入口只支持当前绘图的纯文字提示词优化，未提交或扣费。');
     if(signal?.aborted)fail('Foart 操作已停止');
@@ -1359,11 +1408,21 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       const bridge=root.NovaFlowSpineSplitBridge;if(typeof bridge?.agentLayerAction!=='function')fail('图层操作入口尚未更新');
       if(op.operation==='tone'){
         const latest=String(optimizerRequirements||requirements).split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
+        const steps=toneBatch||[op];
+        const soften=/(?:往回|稍微|再|回)(?:收|退)|(?:收|退)(?:回|敛|一[点些]|点)|回调|减弱|减轻|柔和|弱化|缓和|降一点|轻一点|过(?:头|火)|太重|太狠|太强/.test(latest)&&
+          !/[?？]|建议|先别|只看|分析|只说|不要改|先不|只挪|只移动|只隐藏|只显示|别调整|不调整/.test(latest);
+        // Model-selected intensity is allowed to move back between the
+        // verified branch value and neutral, never across it or onto a new layer.
+        const easing=soften&&previousAdjustments&&steps.every(step=>step.layerIds?.every(id=>{
+          const original=previousAdjustments.get(id),actual=snapshot?.artEditor?.layers?.find(l=>l.id===id)?.tone;
+          const keys=['lightness','contrast'];
+          return original&&actual&&keys.every(k=>actual[k]===original[k]&&
+            step[k]>=Math.min(0,original[k])&&step[k]<=Math.max(0,original[k]))&&keys.some(k=>step[k]!==original[k]);
+        }));
         if(/(?:只|仅)(?:允许|要|需)?(?:调整|改变|改|移动|挪动|动)[^，。；]{0,8}(?:位置|间距|布局|排版)/.test(latest)||
-           (!projectDesignBrief(latest)&&!/明暗|亮度|压暗|提亮|太亮|太暗|太灰|对比|层次|反差|调色|深浅|显眼|醒目|突出/.test(latest))||
+           (!easing&&!projectDesignBrief(latest)&&!/明暗|亮度|压暗|提亮|太亮|太暗|太灰|对比|层次|反差|调色|深浅|显眼|醒目|突出/.test(latest))||
            /(?:不|别|禁止)(?:再|要)?(?:调色|修改|改变|动|调整|改)(?:[^，。；]{0,10})?(?:明暗|亮度|颜色|原色|对比|色调)|(?:明暗|亮度|颜色|原色|对比度|色调)(?:不变|别动)/.test(latest))
           fail('本轮没有确认调整图层明暗，未应用。');
-        const steps=toneBatch||[op];
         if(steps[0]!==op||!steps.every(s=>s.action==='art_layer'&&s.operation==='tone'&&Array.isArray(s.layerIds)&&
           s.layerIds.length&&[s.lightness,s.contrast].every(v=>Number.isInteger(v)&&Math.abs(v)<=60)))fail('调色方案无效。');
         const edits=steps.flatMap(s=>s.layerIds.map(id=>({id,lightness:s.lightness,contrast:s.contrast})));
@@ -1376,6 +1435,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
           return !signal?.aborted&&(!selectionStillCurrent||selectionStillCurrent())&&live.activeSplitSetId===set&&ids.every(id=>{
             const expected=prior.find(p=>p.id===id),layer=live.parts.find(p=>p.id===id);
             return expected?.visible&&!expected.locked&&expected.tone!==undefined&&layer&&!layer.locked&&layer.visible!==false&&
+              (!easing||['lightness','contrast'].every(k=>expected.tone[k]===layer.metadata?.legacyUiLayer?.toneAdjustment?.[k]))&&
               expected.identity===imageIdentity(layer)&&['x','y','width','height'].every(k=>expected[k]===layer[k]);
           });
         };
@@ -1794,5 +1854,5 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;
     pendingImageReview.uploadTransaction?.cancel();pendingImageReview=null;return true;
   }
-  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,projectDesignBrief,requestedArchive,requestedProjectPreview,includeDraft,stalledLayout,checkedLayout,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
+  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,layerRevisionRequest,projectDesignBrief,requestedArchive,requestedProjectPreview,includeDraft,stalledLayout,checkedLayout,projectControls,focusLayerRevision,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
 })(typeof window!=='undefined'?window:globalThis);

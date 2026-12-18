@@ -22,11 +22,14 @@ export function completeProjectEdit(plan,context){
   const steps=plan.operations,last=steps.at(-1);
   if(plan.status==='act'&&!context.pending&&!context.workProgress&&Array.isArray(plan.remainingGoals)&&
      !plan.remainingGoals.length&&steps.every(step=>step.download===true)&&independentImageJobs(steps,context))return true;
+  const canvas=context.artEditor?.revisionScope==='canvas';
   if(plan.status!=='act'||!Array.isArray(plan.remainingGoals)||plan.remainingGoals.length||
      context.pending||context.workProgress||context.artEditor?.busy||context.artEditor?.editingTool||
-     last?.action!=='art_action'||last.name!=='export'||!['png','psd','json'].includes(last.format))return false;
+     (!canvas&&(last?.action!=='art_action'||last.name!=='export'||!['png','psd','json'].includes(last.format))))return false;
   const open=steps[0]?.action==='psd'&&steps[0].operation==='open';
-  const edits=steps.slice(open?1:0,-1);
+  const edits=canvas?steps:steps.slice(open?1:0,-1);
+  if(canvas&&(!context.artEditor.layers?.length||!edits.every(op=>
+    (op.layerIds||[op.layerId]).every(id=>context.artEditor.layers.some(l=>l.id===id&&l.sourceLayerId)))))return false;
   if(!edits.length||!edits.every(op=>op.action==='art_layer'))return false;
   const source=open?steps[0].uploadId:null;
   return Array.isArray(context.projectViews)&&context.projectViews.some(view=>

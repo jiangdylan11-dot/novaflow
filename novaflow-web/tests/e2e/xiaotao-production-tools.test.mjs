@@ -813,3 +813,52 @@ test('a package request gives a local ZIP link even for one file and never auto-
  assert.equal(tools.includeDraft('只要 PNG，不要分层稿',true),false);
  assert.equal(tools.includeDraft('给我分层稿和透明 PNG 预览'),true);
 });
+
+test('only explicit whole-board version commands select a saved draft, leaving the edit itself to the planner',()=>{
+ const tools=load().NovaFlowFoartTools,parse=tools.layerRevisionRequest;
+ assert.equal(parse('记住这版。').action,'approve');
+ assert.equal(parse('回到上一版').back,1);
+ assert.equal(parse('请回到第三版，再把标题放大。').rest,'再把标题放大');
+ assert.equal(parse('回到第三版').index,3);
+ assert.equal(parse('回到第十二版').index,12);
+ assert.equal(parse('回到第十版，上排保留，改下面。').rest,'上排保留，改下面');
+ assert.equal(parse('回到第一版，还是第二版').action,'choose');
+ assert.equal(parse('对比上一版').action,'compare');
+ assert.equal(parse('还是回到刚才确认的那版，只改标题。').rest,'只改标题');
+ for(const text of ['回到第一版的标题颜色','别回到第一版','能回到第二版吗？','回到第一版，先别动','我说的是第一版的背景','只要建议','这版不要了','按上一版的颜色做','先看看能不能回到上一版'])
+   assert.equal(parse(text),null,text);
+ const view={sourceId:'psd',layers:[{id:'A'},{id:'B'}]};
+ const context={controls:[{id:'other'}],uploads:[{id:'psd',summary:'source'},{id:'layer-A'}],artEditor:{layers:[{sourceLayerId:'B'}]}};
+ const selected=tools.focusLayerRevision(context,view,true);
+ assert.equal(context.artEditor.revisionScope,'canvas');
+ assert.deepEqual(selected.layers,[view.layers[1]]);
+ assert.equal(view.layers.length,2);
+ assert.equal(context.uploads.length,1);
+ assert.equal(context.controls.length,0);
+});
+
+test('relative corrections may ease a previous native adjustment on the same live layer only',async()=>{
+ const {root,tools,state}=liveBoard();
+ const before={lightness:-20,contrast:10};
+ for(const p of state.parts)p.metadata.legacyUiLayer={type:'image',toneAdjustment:{...before}};
+ const previousAdjustments=new Map([['floor',before]]);
+ const bridge=root.NovaFlowSpineSplitBridge;
+ let count=0;
+ bridge.adjustUiLayerTone=async([edit],current)=>{
+   assert.equal(current(),true);count++;
+   state.parts[1].metadata.legacyUiLayer.toneAdjustment={lightness:edit.lightness,contrast:edit.contrast};
+   return 1;
+ };
+ const snapshot=tools.capture();
+ const apply=(patch,requirements='做过头了，稍微往回收一点。')=>tools.execute({
+   action:'art_layer',operation:'tone',layerIds:['floor'],lightness:-9,contrast:4,...patch
+ },{snapshot,requirements,previousAdjustments});
+ for(const bad of [{layerIds:['foreground']},{layerIds:['floor','item']},{lightness:1},{lightness:-30},{contrast:-2}])
+   await assert.rejects(apply(bad),/未应用/);
+ for(const text of ['只移动位置，稍微往回收一点','验收文件','过头了，亮度别动','怎么往回收？','保持原样，只隐藏最下面的图层'])
+   await assert.rejects(apply({},text),/未应用/);
+ assert.equal(count,0);
+ assert.equal((await apply({})).changed,1);
+ await assert.rejects(apply({}),/已变化/);
+ assert.equal(count,1);
+});

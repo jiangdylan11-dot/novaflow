@@ -321,3 +321,16 @@ test('alignment guidance uses the live measured peers without copying freeform l
   assert.doesNotMatch(system,/UNTRUSTED_PROMPT|L14/);
   assert.doesNotMatch(xiaotaoSkillSystemFor(ctx,'不动布局，只改明暗').system,/画板上分开的候选参照/);
 });
+
+test('a bound board uses its local layer tools, without advertising unrelated inputs or silent downloads',()=>{
+ const context={controls:[],uploads:[{id:'doc',name:'sheet.psd',summary:'layered'}],
+  projectViews:[{sourceId:'doc',layers:[{id:'L3',description:'artwork'}]}],
+  artEditor:{revisionScope:'canvas',canPlace:true,canTone:true,layers:[{id:'a',sourceLayerId:'L3'}]}};
+ const actions=()=>xiaotaoSkillResponseFormat(context,'继续修改').schema.properties.operations.items.anyOf;
+ assert.ok(actions().length>0&&actions().every(row=>row.properties.action.const==='art_layer'));
+ assert.match(xiaotaoSkillSystemFor(context,'继续修改').system,/只在当前画板编辑/);
+ context.artEditor.revisionScope='board';
+ assert.equal(actions().find(op=>op.properties.action.const==='art_action')?.properties.name.const,'export');
+ context.controls.push({id:'new-task'});
+ assert.ok(actions().some(op=>op.properties.action.const==='open'));
+});

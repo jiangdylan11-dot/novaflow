@@ -12551,6 +12551,64 @@
     state.activeSplitSetId = set.id; state.parts = set.parts; state.activePartId = selectedId || ''; state.selectedPartIds = selectedId ? [selectedId] : []; state.viewMode = 'parts'; set.expanded = true
     normalizeSelection(); await refreshSplitPreview(); syncActiveSplitSet(); render(); updatePreviewOverlay(); syncSplitWorkspace(); emitUiLayerState()
   }
+  // A revision is one delivered board, not one step of the undo stack.
+  // Only tokens issued here can restore it. Never accept parts from chat.
+  const layerRevisions = new WeakMap()
+  function captureUiLayerRevision() {
+    const set = activeSplitSet(), source = state.activeSourceResourceId
+    if (!set?.uiLayerProject || !isUiLayerMode() || !state.parts.length || uiLayerGeneration || uiLayerMutation || state.busy ||
+        set.sourceResourceId !== source || isSplitEditToolActive()) return null
+    const context = splitLayerHistoryContextSignature()
+    const sameBoard = () => isUiLayerMode() && activeSplitSet() === set && state.activeSourceResourceId === source &&
+      context === splitLayerHistoryContextSignature()
+    const parts = JSON.stringify(state.parts)
+    const matches = () => sameBoard() && JSON.stringify(state.parts) === parts
+    const revision = Object.freeze({ matches, sameBoard, size: parts.length })
+    layerRevisions.set(revision, { set, parts })
+    return revision
+  }
+  function compareUiLayerRevisions(before, after, namesById) {
+    const a = layerRevisions.get(before), b = layerRevisions.get(after)
+    if (!a || !b || a.set !== b.set || !after.matches()) return ''
+    const prior = new Map(JSON.parse(a.parts).map(p => [p.id, p]))
+    const changes = new Map()
+    const note = (key, part) => {
+      if (!changes.has(key)) changes.set(key, [])
+      changes.get(key).push(String(namesById?.get(part.id) || part.name || '未命名图层').slice(0, 48))
+    }
+    for (const p of JSON.parse(b.parts)) {
+      const old = prior.get(p.id)
+      if (!old) { note('新增', p); continue }
+      prior.delete(p.id)
+      if ((old.visible !== false) !== (p.visible !== false)) note(p.visible === false ? '隐藏' : '显示', p)
+      if (old.x !== p.x || old.y !== p.y) note('移动', p)
+      if (old.width !== p.width || old.height !== p.height) note('尺寸改变', p)
+      if (old.layer !== p.layer) note('层级改变', p)
+      if (old.dataUrl !== p.dataUrl || old.opacity !== p.opacity) note('图像或透明度改变', p)
+    }
+    for (const p of prior.values()) note('移除', p)
+    return Array.from(changes, ([key, names]) => key + ' ' + names.length + ' 层（' + names.slice(0, 5).join('、') + (names.length > 5 ? '等' : '') + '）').join('，') || '图像、位置、尺寸、层级和可见性相同。'
+  }
+  async function restoreUiLayerRevision(target, expected) {
+    assertUiLayerMutation()
+    const saved = layerRevisions.get(target), current = layerRevisions.get(expected)
+    if (!saved || !current || saved.set !== current.set || !expected.matches() || !target.sameBoard())
+      throw new Error('画板或内容已变化，未覆盖当前编辑。')
+    if (target.matches()) return false
+    const parts = JSON.parse(saved.parts)
+    const existing = new Map(state.parts.map(p => [p.id, p]))
+    if (parts.length !== existing.size || parts.some(p => {
+      const live = existing.get(p.id)
+      return !live || ((live.locked || p.locked) && JSON.stringify(live) !== JSON.stringify(p))
+    })) throw new Error('图层或锁定状态已变化，未覆盖当前编辑。')
+    return runUiLayerMutation(async () => {
+      if (!expected.matches()) throw new Error('画板已变更，未执行恢复。')
+      pushSplitLayerUndoSnapshot('ui layer revision', '')
+      await commitUiLayerParts(saved.set, parts, state.activePartId)
+      if (!target.matches()) throw new Error('恢复结果与存档不一致，请检查画板或撤销。')
+      return true
+    })
+  }
   async function addUiLayer(value) {
     return runUiLayerMutation(async () => {
       const set = await ensureUiLayerSet(), project = uiLayerProjectForSet(set, state.parts)
@@ -36581,6 +36639,7 @@
     },
     supportsSilentSourceResourceRegistration: true,
     getUiLayerEditingSnapshot, subscribeUiLayerState, getUiLayerToolbarHost, addUiLayer, patchUiLayer, placeUiLayers, adjustUiLayerTone, removeUiLayer, moveUiLayer, exportUiLayerProject, getUiLayerExport, regenerateUiLayer, cancelUiLayerGeneration,
+    captureUiLayerRevision, restoreUiLayerRevision, compareUiLayerRevisions,
     undoUiLayerEdit: undoSplitLayerEdit, redoUiLayerEdit: redoSplitLayerEdit,
     importUiLayerProject,
     async extractUiObject(dataUrl, options = {}) {
