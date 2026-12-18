@@ -1,4 +1,5 @@
 // GENERATED COPY - source: packages/shared/src/companion-art-business.mjs
+import {gameArtDirection} from './xiaotao-game-art.mjs';
 // Default-closed online art workflow. Injected ports are server-owned; a node
 // or browser must never supply compiler, billing, model, or policy functions.
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
@@ -214,7 +215,14 @@ export function createTrustedArtPhases({secret,models,visionModels=[],compiler,p
       if(parsed.length&&!vision.has(model))fail('model-vision-unavailable');
       // A hold this account left behind when a worker died is refunded before new work starts; a sweep failure never blocks the quote.
       if(useV3&&typeof operationV3.ports?.sweepStale==='function'){try{await operationV3.ports.sweepStale({userId:actor?.userId});}catch{/* best effort */}}
-      return makeQuote(actor,model,'structure',structureBody(input,model,policyFor,compiler,parsed),null,intentId,parsed);
+      const prepared=structureBody(input,model,policyFor,compiler,parsed);
+      // Apply before hashing and metering. Native edits and style transfers have a strict preservation contract.
+      if(!prepared.nativeEdit){
+        const system=prepared.body.input[0];
+        const direction=gameArtDirection([input.requirements,input.currentPrompt].filter(Boolean).join('\n'),{stage:'brief'});
+        if(direction&&system?.role==='system'&&system.content?.[0]?.type==='input_text')system.content[0].text+='\n'+direction;
+      }
+      return makeQuote(actor,model,'structure',prepared,null,intentId,parsed);
     },
     async quoteEnglish({actor,stageToken}) {
       const boundActor=frozenCopy(actor);

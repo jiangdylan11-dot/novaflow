@@ -73163,6 +73163,10 @@
     }
     // \u7f8e\u5de5\u751f\u6210\u9762\u677f\u5f00\u7740\u65f6\u753b\u677f\u4ecd\u7136\u662f\u62c6\u56fe\u753b\u677f\uff0c
     // \u6240\u4ee5\u5148\u6309\u753b\u677f\u5bfc\u51fa\uff0c\u751f\u6210\u7ed3\u679c\u53ea\u505a\u5175\u5e95\u3002
+    const copy = document.querySelector('[data-local-drawing-copy]');
+    if (copy && isNovaflowArtGenerateExportSurfaceActive() && copy.dataset.localDrawingCopy === selectedArtGenerateResult()?.id) {
+      return selectedNovaflowArtGenerateImageSource();
+    }
     const splitSource = await novaflowArtSplitExportImageSource(state);
     if (splitSource) return splitSource;
     const selected = selectedNovaflowArtGenerateImageSource();
@@ -73437,7 +73441,9 @@
         result = await saveNovaflowArtPsdFile(baseName, psdDataUrl);
       } else {
         const source = await getNovaflowArtExportImageSource();
-        const blob = await encodeNovaflowArtImageBlob(source.dataUrl, fmt);
+        const edited = fmt === 'png' && selectedArtGenerateResult();
+        const blob = edited?.beforeId && edited.imageUrl === source.dataUrl
+          ? await novaflowArtDataUrlToBlob(source.dataUrl) : await encodeNovaflowArtImageBlob(source.dataUrl, fmt);
         result = await saveNovaflowArtBlobFile(baseName, fmt, blob);
       }
       if (result?.canceled) {
@@ -83238,6 +83244,16 @@
 
   function renderArtGenerateSurfaces(options = {}) {
     ensureArtGenerateStyle();
+    // Importing the last result may defer a full repaint. A price preview
+    // can read the mounted fields immediately, before that repaint runs.
+    if (options?.syncAgentPrompt && ART_GENERATE_STATE.active) {
+      for (const key of ['prompt', 'negativePrompt']) {
+        for (const field of mountedArtGeneratePromptFields(key)) {
+          const value = String(ART_GENERATE_STATE[key] || '');
+          if (field.value !== value) field.value = value;
+        }
+      }
+    }
     const forceBottomRender = !!(options && options.forceBottom) || ART_GENERATE_FORCE_BOTTOM_RENDER;
     ART_GENERATE_FORCE_BOTTOM_RENDER = forceBottomRender;
     if (ART_GENERATE_STATE.active && !isArtGenerateRouteReady()) {
@@ -83475,11 +83491,52 @@
     }, label);
   }
 
+  let hiddenDrawingCopy = '';
   function renderArtGenerateStage() {
-    return createArtEl("div", {
+    const stage = createArtEl("div", {
       className: "novaflow-art-generate-stage",
       "data-novaflow-art-generate-stage": "1"
     });
+    const result = selectedArtGenerateResult();
+    if (!result?.beforeId || result.source !== 'local-edit' || hiddenDrawingCopy === result.id ||
+        ART_GENERATE_STATE.running || window.NovaFlowUiDesignDrawing?.isActive?.()) return stage;
+    const original = ART_GENERATE_STATE.results.find(r => r.id === result.beforeId);
+    const chat = document.querySelector('#nf-xiaotao-art-panel:not([hidden])')?.getBoundingClientRect();
+    const rect = getArtGenerateWorkspaceRect();
+    const right = chat && chat.left > rect.left + 360 ? Math.max(0,rect.left + rect.width - chat.left + 12) : 0;
+    const left = chat && chat.right > rect.left && chat.right < rect.left + rect.width - 360 && !right ? chat.right - rect.left + 12 : 0;
+    const panel = createArtEl('section', { 'data-local-drawing-copy': result.id,
+      style: { width:'calc(96% - '+(right+left)+'px)', marginRight:right+'px',marginLeft:left+'px',flexShrink:'0', height:'92%', color:'#eee', display:'flex', flexDirection:'column', pointerEvents:'auto',
+        background:'#17191c', border:'1px solid #363a40', borderRadius:'12px', padding:'14px', boxSizing:'border-box' } });
+    const body = createArtEl('div', {style:{display:'flex', flex:'1', minHeight:'0', gap:'12px'}});
+    const add = (item,label,after) => {
+      const picture = createArtEl('img', {src:item.imageUrl,alt:label,...(after?{'data-after':'1'}:{}),
+        style:{maxWidth:'100%',maxHeight:'100%',width:'100%',height:'100%',objectFit:'contain',minHeight:'0'}});
+      const column=createArtEl('div',{style:{minWidth:'0',flex:'1',display:'flex',flexDirection:'column',gap:'8px'}},[
+        createArtEl('strong',{text:label,style:{fontSize:'14px',color:after?'#8de7ce':'#dfdfdf'}}),
+        createArtEl('div',{style:{minHeight:'0',flex:'1',background:'#101113',borderRadius:'8px'}},picture)
+      ]);
+      // Always show both details at the same scale and position.
+      const focus=result.editFocus;
+      if(focus&&focus.scale>2){
+        const crop=createArtEl('div',{style:{position:'relative',flex:'.85',minHeight:'0',overflow:'hidden',background:'#101113',borderRadius:'8px'}});
+        const detail=createArtEl('img',{src:item.imageUrl,alt:label+'局部放大',style:{position:'absolute',
+          left:'50%',top:'50%',maxWidth:'none',maxHeight:'none',width:100*focus.scale+'%',height:'auto',
+          transform:'translate('+(-100*focus.x)+'%,'+(-100*focus.y)+'%)'}});
+        crop.append(detail);
+        column.append(crop);
+      }
+      body.append(column);
+    };
+    if(original)add(original,'改前',false);
+    add(result,result.editLabel,true);
+    const link = createArtEl('a',{text:'下载副本 PNG',download:result.name,href:result.imageUrl,
+      style:{color:'#8de7ce',fontSize:'14px',cursor:'pointer',textDecoration:'underline'}});
+    const close = createArtEl('button',{type:'button',text:'收起对照',style:{background:'transparent',color:'#ddd',border:'0',cursor:'pointer'},
+      onclick:()=>{hiddenDrawingCopy=result.id;panel.remove();}});
+    panel.append(body,createArtEl('div',{style:{display:'flex',justifyContent:'space-between',marginTop:'12px'}},[link,close]));
+    stage.append(panel);
+    return stage;
   }
 
   function renderArtGenerateBottomPanel() {
@@ -84032,6 +84089,8 @@
   function releaseArtReferenceObjectUrl(item) {
     const url = String(item?.dataUrl || "");
     if (!url.startsWith("blob:")) return;
+    // References borrowed from the result gallery do not own their URLs.
+    if (ART_GENERATE_STATE.results?.some(result => result.imageUrl === url)) return;
     try {
       if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
     } catch {}
@@ -85163,11 +85222,15 @@
     ]);
   }
 
-  function readMountedArtGeneratePromptValue(key) {
+  function mountedArtGeneratePromptFields(key) {
     const kind = key === "negativePrompt" ? "negative" : "positive";
-    const candidates = Array.from(document.querySelectorAll(
+    return Array.from(document.querySelectorAll(
       `#${ART_GENERATE_WORKSPACE_ID} [data-novaflow-art-generate-prompt-kind="${kind}"] textarea`
     )).filter((node) => node instanceof HTMLTextAreaElement && node.isConnected);
+  }
+
+  function readMountedArtGeneratePromptValue(key) {
+    const candidates = mountedArtGeneratePromptFields(key);
     const visible = candidates.find((node) => {
       const style = window.getComputedStyle?.(node);
       return style?.display !== "none" && style?.visibility !== "hidden" && node.getClientRects().length > 0;
@@ -85236,7 +85299,7 @@
   }
 
   function renderArtGenerateResultSet(result, index) {
-    const title = `${artGenerateModeTitle(result.mode)} ${index}-1\u5c42`;
+    const title = result.source === "local-edit" ? result.editLabel || "透明切角修复" : `${artGenerateModeTitle(result.mode)} ${index}-1\u5c42`;
     const set = createArtEl("div", { style: { display: "grid", gap: "8px", padding: "0 0 2px" } });
     set.appendChild(createArtEl("div", { className: "novaflow-art-generate-set-card" }, [
       createArtEl("div", { className: "novaflow-art-generate-set-preview" }, createArtEl("img", { src: result.imageUrl, alt: title })),
@@ -85252,6 +85315,7 @@
       "data-selected": ART_GENERATE_STATE.selectedResultId === result.id ? "1" : "0",
       onclick: () => {
         ART_GENERATE_STATE.selectedResultId = result.id;
+        hiddenDrawingCopy = '';
         renderArtGenerateSurfaces({ forceBottom: true });
       }
     }, [
@@ -85714,13 +85778,19 @@
     }
   }
 
-  async function resolveGptDeliveredImage(imageUrl, settings) {
+  async function resolveGptDeliveredImage(imageUrl, settings, reviewedSize) {
     const image=await loadNovaflowArtExportImage(imageUrl);
     let width=image.naturalWidth||image.width,height=image.naturalHeight||image.height;
-    const requestedWidth=Math.round(Number(settings.gptCustomWidth)||0),requestedHeight=Math.round(Number(settings.gptCustomHeight)||0);
+    // A reviewed edit should keep the original pixel grid when it agrees
+    // with the selected preset. Leave auto, custom sizes and larger tiers alone.
+    const preset=/^(\d{3,4})x(\d{3,4})$/.exec(settings.gptSize);
+    const matchOriginal=preset&&reviewedSize?.width===Number(preset[1])&&reviewedSize.height===Number(preset[2])&&
+      width>=reviewedSize.width&&height>=reviewedSize.height;
+    const requestedWidth=matchOriginal?reviewedSize.width:Math.round(Number(settings.gptCustomWidth)||0);
+    const requestedHeight=matchOriginal?reviewedSize.height:Math.round(Number(settings.gptCustomHeight)||0);
     // RunningHub accepts resolution tiers rather than exact custom dimensions.
     // A matching aspect can be resampled without cropping or distorting content.
-    const custom=settings.gptSize==='Custom'&&requestedWidth>=480&&requestedHeight>=480;
+    const custom=(settings.gptSize==='Custom'||matchOriginal)&&requestedWidth>=480&&requestedHeight>=480;
     const sameAspect=custom&&Math.abs(width/height-requestedWidth/requestedHeight)<0.001;
     let customSizeApplied=false;
     if(sameAspect&&(width!==requestedWidth||height!==requestedHeight)){
@@ -86997,6 +87067,8 @@
   let artOwnerPreparationEpoch = 0;
   async function runArtGenerate(options = {}) {
     if (ART_GENERATE_STATE.running) return;
+    // A queued delivery must never submit a manual fallback if its own draft expires.
+    const requiredDraft = options.requireAgentDraft ? pendingArtAgentPreparation : null;
     // Preserve the initiating session through asynchronous preparation.
     let ownerGuard = options.ownerGuard || null;
     if (!ownerGuard) {
@@ -87031,6 +87103,7 @@
       } catch (error) { setArtGenerateStatus(String(error?.message || error), true); return; }
       finally { ART_GENERATE_STATE.nsfwLoraChecking = false; }
     }
+    if (options.requireAgentDraft && (!requiredDraft?.agentRun || requiredDraft !== pendingArtAgentPreparation)) return {phase:'stale-draft'};
     pendingArtAgentRevision += 1n;
     if (!options.uiPrepared && !options.drawingPrepared && pendingArtAgentPreparation) {
       const agentPrepared = pendingArtAgentPreparation;
@@ -87042,10 +87115,11 @@
       let preparedCurrent = true;
       try { agentPrepared.assertCurrent(); }
       catch (error) {
+        if (options.requireAgentDraft) return {phase:'stale-draft'};
         if (agentPrepared.promptOnlyOptimization === true) preparedCurrent = false;
         else { setArtGenerateStatus(String(error?.message || '桃子建议已失效，请重新分析'), true); return; }
       }
-      if (preparedCurrent) return runArtGenerate({ drawingPrepared: agentPrepared, ownerGuard, artConfirmationTicket:options.artConfirmationTicket });
+      if (preparedCurrent) return runArtGenerate({ drawingPrepared: agentPrepared, ownerGuard, artConfirmationTicket:options.artConfirmationTicket, reviewedSize:options.reviewedSize, onCloudSubmitted:options.onCloudSubmitted });
     }
     const ui = window.NovaFlowUiDesignDrawing;
     const getCurrentContext = () => ({ state: ART_GENERATE_STATE, references: artGenerateReferences(), referenceLimit: artGenerateReferenceLimit(),
@@ -87059,7 +87133,7 @@
         const prepared = await ui.prepare({ ...getCurrentContext(), getCurrentContext, isOwnerCurrent: ownerCurrent });
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
         ART_GENERATE_STATE.running = false;
-        return await runArtGenerate({ uiPrepared: prepared, ownerGuard });
+        return await runArtGenerate({ uiPrepared: prepared, ownerGuard, onCloudSubmitted:options.onCloudSubmitted });
       } catch (error) {
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
         ART_GENERATE_STATE.running = false;
@@ -87081,7 +87155,7 @@
         const drawingPrepared = await window.NovaFlowArtPrepare.prepare({ ...getCurrentContext(), isOwnerCurrent: ownerCurrent });
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
         ART_GENERATE_STATE.running = false;
-        return await runArtGenerate({ drawingPrepared, ownerGuard });
+        return await runArtGenerate({ drawingPrepared, ownerGuard, onCloudSubmitted:options.onCloudSubmitted });
       } catch (error) {
         if (!ownerCurrent()) { releaseStalePreparation(); return; }
         ART_GENERATE_STATE.running = false;
@@ -87151,6 +87225,7 @@
           if (item.role === "style") return `图${number}只提供画风、笔触和渲染语言，不复制其中的主体或布局。`;
           if (item.role === "color") return `图${number}只提供配色关系，不复制其中的主体或布局。`;
           if (item.role === "material") return `图${number}只提供材质与表面质感，不复制其中的主体或布局。`;
+          if (item.role === "reference") return `图${number}仅对照用户指定的特征，其余部分沿用主体图，不混入参考图的其他内容。`;
           return `图${number}只作为${item.role || "指定"}约束。`;
         }).join("\n")
       : "";
@@ -87222,6 +87297,7 @@
         setArtGenerateStatus(failure.label, !declined);
         clearArtGenerateRunIfCurrent(runToken);
         if(declined)return {phase:'cancelled-before-dispatch'};
+        if(error?.generationFailed)return {phase:'provider-failed'};
       } finally {
         try { authorizationContext?.release?.(); } catch {}
       }
@@ -87571,6 +87647,57 @@
     return sent;
   }
 
+  function cloudArtReceipt(promptId,delivered,mode,settings,payload,startedAt){
+    const chargedCredits = payload.billing?.chargedCredits ?? payload.charged;
+    const balanceAfter = payload.billing?.balanceAfter ?? payload.remaining;
+    const settle=isOwnerCurrent=>window.NovaFlowArtGenerateCreditPricing?.recordSettlement?.({
+      isOwnerCurrent,
+      promptId,
+      settlement: { status: Number(chargedCredits) > 0 ? "settled" : "not_charged", charge_amount: chargedCredits },
+      credits: { deducted: chargedCredits, balance: balanceAfter },
+      pricing: payload.billing || null
+    });
+    const result = {
+      id: `artgen_${Date.now().toString(36)}`,
+      kind: "original",
+      source: "generate",
+      mode,
+      provider: "gpt",
+      nsfw: !!settings.nsfw,
+      name: `${promptId}.png`,
+      imageUrl:delivered.imageUrl,
+      width:delivered.width,height:delivered.height,
+      ...(delivered.requestedWidth?{requestedWidth:delivered.requestedWidth,requestedHeight:delivered.requestedHeight,customSizeApplied:delivered.customSizeApplied}:{}),
+      createdAt: new Date().toISOString(),
+      ...(startedAt?{generationElapsedSec:Math.max(1,Math.round((Date.now()-startedAt)/1000))}:{}),
+      workflow: "runninghub-gpt-image",
+      charged: Number(chargedCredits) || 0,
+      remaining: balanceAfter,
+      billing: payload.billing || null
+    };
+    return {result,settle};
+  }
+
+  // Decode against the original size, never the current canvas settings.
+  // The caller must verify the saved revision before publishing this image.
+  async function recoverCloudImage(ref,binding){
+    const payload=await window.electronAPI?.pollSavedCloudImage?.(ref,binding);
+    if(!payload?.image)return payload;
+    const {image,settings}=payload;
+    const delivered=await resolveGptDeliveredImage(image.imageDataUrl,settings);
+    const {result,settle}=cloudArtReceipt(image.taskId,delivered,settings.mode,settings,payload);
+    result.id='artgen_rh_'+image.taskId;
+    result.placedInSource=false;
+    return {result,publish(current){
+      if(!current())return;
+      const index=ART_GENERATE_STATE.results.findIndex(item=>item.id===result.id);
+      if(index<0)ART_GENERATE_STATE.results.unshift(result);
+      else ART_GENERATE_STATE.results[index]=result;
+      settle(current);
+      renderArtGenerateSurfaces({forceBottom:true});
+    }};
+  }
+
   async function runArtGenerateOnRunningHub(ctx) {
     const api = window.electronAPI;
     if (!api || typeof api.runningHubGptImage !== "function") throw new Error("云端出图接口未就绪，请刷新页面后重试");
@@ -87615,7 +87742,11 @@
         count: 1,
         width: ctx.settingsSnapshot.width,
         height: ctx.settingsSnapshot.height
-      });
+      },batchCount===1&&ctx.options?.onCloudSubmitted?{
+        onCloudSubmitted:ctx.options.onCloudSubmitted,
+        recoverySettings:{mode:ctx.runMode,nsfw:!!ctx.settingsSnapshot.nsfw,gptSize:ctx.settingsSnapshot.gptSize,
+          gptCustomWidth:ctx.settingsSnapshot.gptCustomWidth,gptCustomHeight:ctx.settingsSnapshot.gptCustomHeight}
+      }:undefined);
       if (ctx.ownerGuard?.() !== true) {
         // Only finish the run that owns this token; never alter a newer run.
         if (ART_GENERATE_STATE.runToken === ctx.runToken) {
@@ -87626,11 +87757,16 @@
         return;
       }
       const payload = sent?.result && typeof sent.result === "object" ? sent.result : sent;
-      if (!sent || sent.ok === false || payload?.ok === false) throw new Error(String(payload?.error || sent?.error || "云端出图失败"));
+      if (!sent || sent.ok === false || payload?.ok === false) {
+        const error=new Error(String(payload?.error || sent?.error || "云端出图失败"));
+        if(sent?.generationFailed===true && ctx.batchCount===1)error.generationFailed=true;
+        throw error;
+      }
       const image = Array.isArray(payload.images) ? payload.images[0] : null;
       let imageUrl = String(image?.imageDataUrl || payload?.imageDataUrl || "");
       if (!imageUrl) throw new Error(String(payload?.error || "云端出图没有返回图片"));
-      const delivered=await resolveGptDeliveredImage(imageUrl,ctx.settingsSnapshot);imageUrl=delivered.imageUrl;
+      const delivered=await resolveGptDeliveredImage(imageUrl,ctx.settingsSnapshot,
+        ctx.runMode==='img2img'&&ctx.prepared?.agentRun===true?ctx.options?.reviewedSize:null);imageUrl=delivered.imageUrl;
       if (ctx.ownerGuard?.() !== true) {
         if (ART_GENERATE_STATE.runToken === ctx.runToken) {
           ART_GENERATE_STATE.running = false;
@@ -87641,33 +87777,8 @@
       }
       const promptId = String(image?.taskId || payload?.promptId || `rh_${Date.now()}`);
       lastPromptId = promptId;
-      const chargedCredits = payload.billing?.chargedCredits ?? payload.charged;
-      const balanceAfter = payload.billing?.balanceAfter ?? payload.remaining;
-      window.NovaFlowArtGenerateCreditPricing?.recordSettlement?.({
-        isOwnerCurrent: ctx.ownerGuard,
-        promptId,
-        settlement: { status: Number(chargedCredits) > 0 ? "settled" : "not_charged", charge_amount: chargedCredits },
-        credits: { deducted: chargedCredits, balance: balanceAfter },
-        pricing: payload.billing || null
-      });
-      const result = {
-        id: `artgen_${Date.now().toString(36)}`,
-        kind: "original",
-        source: "generate",
-        mode: ctx.runMode,
-        provider: "gpt",
-        nsfw: !!ctx.settingsSnapshot.nsfw,
-        name: `${promptId}.png`,
-        imageUrl,
-        width:delivered.width,height:delivered.height,
-        ...(delivered.requestedWidth?{requestedWidth:delivered.requestedWidth,requestedHeight:delivered.requestedHeight,customSizeApplied:delivered.customSizeApplied}:{}),
-        createdAt: new Date().toISOString(),
-        generationElapsedSec: Math.max(1, Math.round((Date.now() - artImageStartedAt) / 1000)),
-        workflow: "runninghub-gpt-image",
-        charged: Number(chargedCredits) || 0,
-        remaining: balanceAfter,
-        billing: payload.billing || null
-      };
+      const {result,settle}=cloudArtReceipt(promptId,delivered,ctx.runMode,ctx.settingsSnapshot,payload,artImageStartedAt);
+      settle(ctx.ownerGuard);
       artImageStartedAt = Date.now();
       const placementCurrent = () => {
         try { return ctx.ownerGuard() === true && (ctx.prepared?.assertCurrent?.(), true); }
@@ -87824,11 +87935,33 @@
       setMode: setArtGenerateMode,
       setNsfw: setArtGenerateNsfwEnabled,
       run: runArtGenerate,
+      recoverCloudImage,
       references: artGenerateReferences,
       referenceLimit: artGenerateReferenceLimit,
       isReferenceSizePending: (index, dataUrl) => ART_GENERATE_REFERENCE_SIZE_PENDING.has(artGenerateReferenceSizeToken(index, dataUrl)),
       setReference: setArtGenerateReference,
       refreshReferences: refreshArtGenerateReferences,
+      publishCornerRepair(id, originalUrl, imageUrl, mode='corners', reference=null, focus=null) {
+        const editLabel = {corners:'透明切角',center:'还原中心',outline:'透明轮廓',subject:'主体合成',rim:'边缘压暗',contrast:'中心对比',clarity:'材质层次',relight:'局部提亮',tone:'明暗对比'}[mode];
+        if(typeof editLabel!=='string')return null;
+        const state=ART_GENERATE_STATE;
+        const isDrawing=['clarity','relight','tone'].includes(mode);
+        if(reference&&(!isDrawing||!reference.current()||reference.url!==originalUrl||reference.id!==id))return null;
+        const original=reference?{id,name:reference.name,imageUrl:originalUrl,kind:'original',source:'local-edit',mode:'img2img',
+          editLabel:'参考原图',createdAt:new Date().toISOString()}:state.results.find(row=>row.id===id&&row.imageUrl===originalUrl);
+        if(!original||!state.active||state.running||!imageUrl?.startsWith('data:image/png;base64,')||
+          window.__NovaFlowArtGenerate.captureContext().generationSurface!=='drawing')return null;
+        const next={id:'artgen_'+window.crypto.randomUUID(),kind:'original',source:'local-edit',mode:'img2img',
+          name:String(original.name||'icon').replace(/\.[^.]+$/,'')+'-'+editLabel+'.png',editLabel,
+          nsfw:!!original.nsfw,imageUrl,createdAt:new Date().toISOString()};
+        if(reference)state.results.unshift(original);
+        if(isDrawing)next.beforeId=original.id;
+        if(mode==='relight'&&focus&&[focus.x,focus.y,focus.scale].every(Number.isFinite))next.editFocus={...focus};
+        state.results.unshift(next);
+        state.selectedResultId=next.id;
+        renderArtGenerateSurfaces({forceBottom:true});
+        return next;
+      },
       capturePrompt: captureArtGeneratePromptSnapshot,
       captureContext: () => ({ state: ART_GENERATE_STATE, references: artGenerateReferences(), referenceLimit: artGenerateReferenceLimit(), routeRevision: PRIMARY_SWITCH_TOKEN, referenceRevision: ART_GENERATE_REFERENCE_REVISION,
         generationSurface: document.body?.classList.contains('novaflow-primary-target-art') ? window.NovaFlowUiDesignDrawing?.isActive?.() ? 'ui' : 'drawing' : 'other' }),

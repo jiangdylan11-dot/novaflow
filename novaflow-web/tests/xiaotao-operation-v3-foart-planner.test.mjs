@@ -1,4 +1,6 @@
+import {createHash} from 'node:crypto';
 import test from 'node:test';
+import {postRunningHubResponses} from '../packages/shared/src/runninghub-llm.mjs';
 import assert from 'node:assert/strict';
 import {createXiaotaoV3FoartPlanner as create} from '../packages/shared/src/xiaotao-operation-v3-foart-planner.mjs';
 import {ceilXiaotaoLedgerCredit} from '../packages/shared/src/xiaotao-decimal-usage.mjs';
@@ -68,6 +70,48 @@ async function fixture(plans=[planOpen(),planDone()],initialContext=context(),op
   const prepared=await service.prepare({...shared,nonce,model:selectedModel});
   return {db,service,shared,prepared,get providerCalls(){return providerCalls;}};
 }
+test('a scoped media plan waits for a complete RunningHub response and final usage before releasing actions',async()=>{
+  const originalIntent={...intent(),skillRules:true,message:'取消配乐，只做2秒光弧音效'};
+  const initialContext={schema,controls:[],media:{active:true,sub:'audio'},mediaActions:['generate_sfx'],
+    resumeAfter:'scope_change',workProgress:{completed:['generate_video'],only:'generate_sfx',outstanding:'generate_sfx'}};
+  const plan={schema,status:'act',reply:'补音效。',operations:[{action:'media',operation:{action:'generate_sfx',target:'audio',prompt:'光弧掠过',seconds:2}}]};
+  for(const outcome of ['complete','truncated','missing usage','json']){
+    const db=ledger(),sent=[],started=Promise.withResolvers();
+    let writer;
+    const fetchImpl=async(url,options)=>{
+      sent.push(JSON.parse(options.body));
+      if(outcome==='json')return Response.json({model,choices:[{message:{content:JSON.stringify(plan)},finish_reason:'stop'}],
+        usage:{prompt_tokens:80,completion_tokens:20,total_tokens:100}});
+      return new Response(new ReadableStream({start(controller){writer=controller;started.resolve();}}),
+        {headers:{'content-type':'text/event-stream'}});
+    };
+    const service=create({enabled:true,foartGeneralEnabled:true,secret,loadProvider:async()=>provider(),rpc:db.rpc,
+      infer:request=>postRunningHubResponses({...request,fetchImpl,config:{apiKey:'fixture',baseUrl:'https://llm.runninghub.ai/v1',model}})});
+    const shared={actor,originalIntent,initialContext,isCurrent:async()=>true};
+    const prepared=await service.prepare({...shared,nonce,model});
+    const running=service.start({...shared,operationToken:prepared.token});
+    if(outcome!=='json'){
+      await started.promise;
+      const send=chunk=>writer.enqueue(new TextEncoder().encode('data: '+JSON.stringify({model,...chunk})+'\n\n'));
+      const text=JSON.stringify(plan);
+      send({choices:[{delta:{content:text.slice(0,40)}}]});
+      send({choices:[{delta:{content:text.slice(40)},finish_reason:'stop'}]});
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.ok(!db.calls.some(c=>c.name==='record_xiaotao_foart_plan_v3'));
+      if(outcome!=='missing usage')send({choices:[],usage:{prompt_tokens:80,completion_tokens:20,total_tokens:100}});
+      if(outcome!=='truncated')writer.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+      writer.close();
+    }
+    const reply=await running;
+    assert.equal(sent.length,1);
+    assert.equal(sent[0].stream,true);
+    assert.equal(sent[0].stream_options.include_usage,true);
+    const valid=outcome==='complete'||outcome==='json';
+    assert.equal(reply.ok,valid,outcome);
+    assert.equal(db.calls.filter(c=>c.name==='record_xiaotao_foart_plan_v3').length,valid?1:0);
+    if(!valid)assert.equal(reply.receipt.charged,0);
+  }
+});
 test('operation planner remains closed without trusted server assembly',async()=>{
   await assert.rejects(create().prepare({}),e=>e.code==='operation-billing-disabled');
 });
@@ -163,5 +207,142 @@ test('general operation stays closed unless both the server switch and the polic
   for(const options of [{general:false},{provider:{...provider(),operationFoartGeneralV3:false}}]){
     const f=await fixture([write],initial,options),result=await f.service.start({...f.shared,operationToken:f.prepared.token});
     assert.equal(result.ok,false);assert.equal(result.errorCode,'foart-operation-unsupported');assert.equal(result.toolPlan,undefined);
+  }
+});
+
+const files=['冰霜箭技能图标','火焰箭技能图标','闪电箭技能图标'].map((label,i)=>({
+  kind:'image_generate',deliveryId:'image_'+(i+1),label,role:'图标'
+}));
+const imageContext=()=>({schema,controls:[{id:'model',kind:'select',value:'gpt',options:[{value:'gpt'},{value:'local'}]}],
+  art:{surface:'drawing',mode:'txt2img',modelControlId:'model',count:1,references:[]},
+  workProgress:{completed:[],remaining:files}});
+const imageIntent={...intent(),skillRules:true,message:'分开交付三个文件：一张冰霜箭技能图标、一张火焰箭技能图标、一张闪电箭技能图标。'};
+const drawings=()=>({schema,status:'act',reply:'逐张制作。',operations:files.map(({deliveryId,label})=>({
+  action:'image_generate',generationMode:'txt2img',deliveryId,prompt:label+'，石板底切角金边',useResult:false
+}))});
+test('complete image list settles one planning phase with all independent drawings and no open ticket',async()=>{
+  for(const echo of [false,true]){
+    const plan=drawings();
+    if(echo)plan.operations.unshift({action:'set_control',controlId:'model',value:'gpt'});
+    const f=await fixture([plan],imageContext(),{intent:imageIntent});
+    const first=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(first.ok,true,JSON.stringify(first));
+    assert.deepEqual(first.toolPlan.operations,drawings().operations);
+    assert.equal(first.receipt.outcome,'success');
+    assert.equal(first.receipt.status,'settled');
+    assert.equal(first.continuationToken,undefined);
+    assert.equal(f.providerCalls,1);
+    const rows=f.db.calls.filter(row=>row.name==='record_xiaotao_foart_plan_v3');
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].args.p_surface,'drawing');
+    assert.equal(rows[0].args.p_plan_hash,createHash('sha256').update(JSON.stringify(first.toolPlan)).digest('hex'));
+    assert.doesNotMatch(JSON.stringify(rows),/石板底|冰霜箭/);
+    assert.equal(f.db.calls.filter(r=>r.name==='finalize_xiaotao_operation_v3').length,1);
+  }
+});
+test('only a complete independent set may finish planning early, invalid sets do not release any step',async()=>{
+  for(const change of [
+    p=>p.operations.splice(1,1),
+    p=>p.operations[1]=p.operations[0],
+    p=>p.operations[2].count=2,
+    p=>p.operations[0].prompt='无法识别的作品',
+    p=>p.operations.unshift({action:'set_control',controlId:'model',value:'local'}),
+    p=>p.operations.unshift({action:'set_control',controlId:'model',value:'gpt',extra:'invalid'}),
+  ]){
+    const plan=drawings();change(plan);
+    const f=await fixture([plan],imageContext(),{intent:imageIntent});
+    const response=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(response.errorCode,'operation-planner-incomplete',JSON.stringify(response));
+    assert.equal(response.toolPlan,undefined);
+    assert.equal(response.receipt.charged,0);
+    assert.equal(f.db.calls.some(r=>r.name==='record_xiaotao_foart_plan_v3'),false);
+  }
+});
+test('drawing lists preserve the normal single step path without Skills or with dependent tools',async()=>{
+  for(const options of [{intent:intent()},{intent:imageIntent,single:true}]){
+    const plan=drawings();
+    if(options.single)plan.operations=plan.operations.slice(0,1);
+    const f=await fixture([plan],imageContext(),options);
+    const first=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(first.toolPlan.operations.length,1);
+    assert.equal(first.billing.status,'pending');
+    assert.ok(first.continuationToken);
+  }
+});
+
+test('a declared audio pair settles one planner phase without a continuation ticket and rejects unrelated steps',async()=>{
+  const ctx={schema,controls:[],media:{active:true,sub:'video'},mediaActions:['generate_music','generate_sfx'],resumeAfter:'audio_list',
+    workProgress:{planAudioPair:true,completed:['generate_video'],remaining:[
+      {kind:'generate_music',label:'配乐',seconds:30},{kind:'generate_sfx',label:'音效',seconds:2}]}};
+  const plan={schema,status:'act',reply:'制作两份独立音频。',operations:ctx.workProgress.remaining.map(row=>({
+    action:'media',operation:{action:row.kind,target:'audio',prompt:row.label,seconds:row.seconds,count:1,...(row.kind==='generate_music'?{bpm:90,loop:false}:{})}
+  }))};
+  const input={...intent(),skillRules:true,message:'分开交付一段30秒配乐和2秒音效。'};
+  for(const change of [null, c=>delete c.workProgress.planAudioPair,c=>c.workProgress.completed.push('generate_music'),
+    c=>c.workProgress.remaining[1].requires='generate_music',(c,p)=>p.operations[1].operation.loop=true,(c,p)=>p.operations.reverse().at(0).operation.count=3,
+    (c,p)=>p.operations[1]=p.operations[0]]){
+    const snap=structuredClone(ctx),answer=structuredClone(plan);
+    change?.(snap,answer);
+    const f=await fixture([answer],snap,{intent:input});
+    const first=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    const records=f.db.calls.filter(row=>row.name==='record_xiaotao_foart_plan_v3');
+    assert.equal(f.providerCalls,1);
+    assert.equal(first.continuationToken,undefined);
+    if(change){
+      assert.equal(first.ok,false);
+      assert.equal(records.length,0);
+    }else{
+      assert.equal(first.ok,true,JSON.stringify(first));
+      assert.equal(first.receipt.outcome,'success');
+      assert.deepEqual(first.toolPlan.operations,plan.operations);
+      assert.equal(records.length,1);
+      assert.equal(records[0].args.p_surface,'audio');
+      assert.equal(records[0].args.p_plan_hash,createHash('sha256').update(JSON.stringify(first.toolPlan)).digest('hex'));
+    }
+  }
+});
+
+test('only a terminal project edit with a verified source can return all local steps after settlement',async()=>{
+  const sourceId='upload-0';
+  const base={...context(),uploads:[{id:sourceId,name:'design.psd',kind:'tool',summary:'PSD 2 layers'}],
+    projectImport:{sourceId,layerIds:['L1','L2']},projectViews:[{sourceId,layers:[{id:'L2',description:'蓝色图案'}]}]};
+  for(const mode of ['import','native','missing','more','legacy','unrelated']){
+    const ctx=structuredClone(base);
+    const operations=[{action:'psd',operation:'open',uploadId:sourceId},
+      {action:'art_layer',operation:'visibility',layerId:'L2',visible:false},
+      {action:'art_action',name:'export',format:'png'}];
+    if(mode==='native'){
+      operations.shift();operations[0].layerId='native2';
+      ctx.artEditor={busy:false,layers:[{id:'native2',visible:true}]};delete ctx.projectImport;
+    }
+    if(mode==='missing')delete ctx.projectViews;
+    if(mode==='unrelated')ctx.projectViews[0].sourceId='upload-2';
+    const input={...intent(),message:'隐藏蓝色图层再导出 PNG。',...(mode==='legacy'?{}:{skillRules:true})};
+    let streaming;
+    const f=await fixture([{schema,status:'act',reply:'隐藏蓝色图层再导出。',operations,remainingGoals:mode==='more'?['再导出工程']:[]}],
+      ctx,{intent:input,onInfer:req=>{streaming=typeof req.onDelta==='function';}});
+    const first=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(streaming,mode!=='legacy'&&mode!=='missing',mode);
+    const complete=mode==='import'||mode==='native';
+    assert.equal(first.toolPlan.operations.length,complete?operations.length:1,mode);
+    assert.equal(!!first.continuationToken,!complete);
+    assert.equal(f.providerCalls,1);
+    assert.equal(f.db.calls.filter(r=>r.name==='finalize_xiaotao_operation_v3').length,complete?1:0);
+  }
+});
+
+test('only complete independent local packages can share a single terminal planner stage',async()=>{
+  const sourceId='upload-0',ctx={...context(),uploads:[{id:sourceId,name:'local.psd',kind:'tool'}],
+    projectImport:{sourceId,layerIds:['L1','L2','L3']},projectTools:[{name:'image_format_convert',formats:['webp','png']}]};
+  for(const done of [true,false]){
+    const operations=['webp','png'].map((targetFormat,i)=>({action:'psd',operation:'extract',uploadId:sourceId,
+      layers:i?['L3']:['L1','L2'],nextTool:'image_format_convert',targetFormat,download:true}));
+    const input={...intent(),message:'分开打包给我。',skillRules:true};
+    const f=await fixture([{schema,status:'act',reply:'按组处理。',operations,remainingGoals:done?[]:['继续做样张']}],ctx,{intent:input});
+    const result=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(result.toolPlan.operations.length,done?2:1);
+    assert.equal(!!result.continuationToken,!done);
+    assert.equal(f.providerCalls,1);
+    assert.equal(f.db.calls.filter(r=>r.name==='finalize_xiaotao_operation_v3').length,done?1:0);
   }
 });

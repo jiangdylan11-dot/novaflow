@@ -48,3 +48,31 @@ test('manual prompt input preserves Chinese and clears a stale staged Agent acti
   textarea.attrs.oninput({currentTarget:{value:'保留暖色肤色，背景稍暗，招牌写 OPEN。'}});
   assert.equal(state.prompt,'保留暖色肤色，背景稍暗，招牌写 OPEN。');assert.equal(clears,1);assert.equal(state.negativePrompt,'原负向');assert.equal(state.samplingOverrides['qwen-2.1-turbo:img2img'].cfg,3);
 });
+
+test('a deferred editor repaint cannot put the previous delivery back into the next prompt',()=>{
+  const source=readFileSync(new URL('../../renderer/novaflow-brand-runtime.js',import.meta.url),'utf8');
+  const part=(from,to)=>source.slice(source.indexOf('  function '+from+'('),source.indexOf('  function '+to+'('));
+  class Field{
+    isConnected=true;
+    constructor(value){this.value=value;}
+    getClientRects(){return [1];}
+  }
+  const positive=new Field('冰霜箭'),negative=new Field('旧负向');
+  const state={active:true,prompt:'火焰箭',negativePrompt:''};
+  let deferred=0;
+  const ctx={
+    ART_GENERATE_WORKSPACE_ID:'drawing',ART_GENERATE_STATE:state,ART_GENERATE_FORCE_BOTTOM_RENDER:false,
+    HTMLTextAreaElement:Field,window:{},ensureArtGenerateStyle(){},isArtGenerateRouteReady:()=>true,
+    isSplitSourceImportPriorityActiveForArtGenerate:()=>true,scheduleArtGenerateSyncAfterSourceImport(){deferred++;},
+    document:{querySelectorAll:q=>q.includes('positive')?[positive]:[negative]}
+  };
+  vm.runInNewContext(part('renderArtGenerateSurfaces','getArtGenerateWorkspaceDirectChild')+
+    part('mountedArtGeneratePromptFields','renderArtGenerateRightPanel'),ctx);
+  ctx.renderArtGenerateSurfaces({forceBottom:true,syncAgentPrompt:true});
+  assert.equal(deferred,1);
+  assert.equal(ctx.captureArtGeneratePromptSnapshot().prompt,'火焰箭');
+  assert.equal(negative.value,'');
+  positive.value='手动修改的火焰箭';
+  ctx.renderArtGenerateSurfaces({forceBottom:true});
+  assert.equal(ctx.captureArtGeneratePromptSnapshot().prompt,'手动修改的火焰箭');
+});

@@ -28,7 +28,7 @@ window.__xt=(function(){
   const A=window.NovaFlowXiaotaoArtAgent;
   let c=null;
   return {calls,stubs,api:real,
-    async make(){c=A.panel?.controller;if(!c)throw Error('no panel controller');if(!c.setModel(MODEL))throw Error('setModel failed');await c.refreshPricingPolicy();return true;},
+    async make(){c=A.panel?.controller;if(!c)throw Error('no panel controller');if(c.state.modelId!==MODEL&&!c.setModel(MODEL))throw Error('setModel failed');await c.refreshPricingPolicy();return true;},
     get c(){return c;},
     async send(text){const r=await c.send(text);return r;},
     state(){const s=c.state;return {status:s.status,error:s.error,pending:s.pending,messages:s.messages.map(m=>({role:m.role,content:String(m.content).slice(0,600)})),staged:(s.staged||[]).length};},

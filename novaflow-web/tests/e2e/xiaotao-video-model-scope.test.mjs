@@ -60,3 +60,24 @@ test('video executor propagates scope, checks before writing, and does not reuse
   ctx.__NovaFlowSmartAI.optimizeForAgent=async()=>{valid=false;return {prompt:'old',displayPrompt:'old'};};
   await assert.rejects(run('changed'),/模型选择已变化/);assert.equal(prompt,'draft');
 });
+
+test('a reference or model switch during the native prompt render cannot start a video',async()=>{
+  for(const phase of ['render','handoff','model']){
+    const ctx={setTimeout:fn=>fn()};
+    vm.createContext(ctx);vm.runInContext(mediaSource,ctx);
+    const page={mode:'local',genType:'image_video',prompt:'old',referenceSlots:[{name:'frame.png',sourceId:'one'}]};
+    let submits=0;
+    ctx.NovaFlowAiSequenceGeneration={capture:()=>page,optimizationContext:async()=>({mode:'image_video'}),
+      status:()=>({state:'idle'}),resources:()=>[],setRequest(op){
+        page.prompt=op.prompt;
+        if(phase==='render')page.referenceSlots[0].sourceId='two';
+        if(phase==='model')page.mode='cloud';
+      },submit(){submits++;throw Error('unexpected submission');}};
+    ctx.__NovaFlowSmartAI={optimizeForAgent:async()=>({prompt:'draft'})};
+    const media=ctx.NovaFlowMediaAgent;
+    await assert.rejects(media.execute({planId:phase,contextFingerprint:'same',operations:[{action:'generate_video',target:'video',prompt:'draft'}]},
+      {snapshot:media.capture(),fingerprint:async()=>'same',assistantSelectionScope:'xiaotao',selectionStillCurrent:()=>true,
+        onOptimizationStatus:()=>{if(phase==='handoff')page.referenceSlots[0].sourceId='changed';}}),/未开始生成/);
+    assert.equal(submits,0);
+  }
+});

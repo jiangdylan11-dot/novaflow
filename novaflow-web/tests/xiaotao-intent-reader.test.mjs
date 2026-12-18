@@ -68,7 +68,7 @@ test('the turn follows the reading: a follow-up keeps its frames, talk is answer
   await talk.say('为什么变成了文生视频');
   assert.equal(talk.starts.length,0);
   const tool=await probe({page:'video',prompt:P,task:made,reading:{kind:'operate',surface:'audio'}});
-  await tool.say('打开音频');assert.equal(tool.starts.length,1);
+  assert.deepEqual((await tool.say('打开音频')).ops,['open']);assert.equal(tool.starts.length,0);
 });
 test('not sure what is meant: one short question, then the answer is read together with the request',async()=>{
   const read=data=>reader.parseReading(JSON.stringify(data),{pictureCount:1});
@@ -121,6 +121,7 @@ test('a change to a result is proposed first and made only after the person agre
   assert.equal(p.starts.length,0);assert.deepEqual(first.ops,[]);
   assert.match(first.reply,/猛吹两口[\s\S]*要按这个方向改吗？$/);
   assert.match(p.questions[0],/【用户对刚做好的成品说】不够生动/);
+  assert.match(p.questions[0],/实际回执和最新反馈/);
   const other=await p.say('腮帮别那么夸张');
   assert.equal(p.starts.length,0);assert.match(other.reply,/微微鼓起[\s\S]*要按这个方向改吗？$/);
   assert.match(p.questions[1],/【用户之前的修改要求】不够生动[\s\S]*猛吹两口[\s\S]*【用户的回复】腮帮别那么夸张/);
@@ -132,13 +133,12 @@ test('a change to a result is proposed first and made only after the person agre
   assert.equal(p.questions.length,2);
 });
 
-test('a first video gets three next changes after it is made, with no proposal',async()=>{
+test('a first video returns immediately without a speculative model call',async()=>{
   const generate={action:'media',operation:{action:'generate_video',target:'video',prompt:'小狗奔跑'}};
   const p=await probe({page:'video',plans:[generate],reading:()=>({next:['跑得再快一点','加点尘土','尾巴摇起来']}),readingOff:true});
   const r=await p.say('做一个小狗在草地上奔跑的视频');
   assert.deepEqual(r.ops,['generate_video']);
-  assert.equal(p.questions.length,1);assert.doesNotMatch(p.questions[0],/plan/);
-  assert.equal(JSON.stringify(p.c.state.messages.at(-1).suggestions),JSON.stringify(['跑得再快一点','加点尘土','尾巴摇起来']));
+  assert.equal(p.questions.length,0);
 });
 
 // Dylan 2026-12-14 (live 2.0.610): 「确定」 was read as a new change and the same plan came back. Any yes is a yes.
@@ -156,3 +156,33 @@ test('a yes in other words makes the proposed change',async()=>{
   }
 });
 
+
+test('feedback compares only the matching output, never a different picture',async()=>{
+  for(const matched of [true,false]){
+    const task={surface:'image',mode:'txt2img',baseRequest:'画一只猫',revisions:['背景变暗'],outputs:[{id:'cat',name:'cat.png'}]};
+    const p=await probe({page:'drawing',task,reading:()=>({plan:'保留背景，把猫的眼睛调整为绿色。',next:[]}),readingOff:true});
+    p.root.__NovaFlowArtGenerate.state.results=[{id:matched?'cat':'other',imageUrl:'data:image/png;base64,AAAA'}];
+    await p.say('左边那个颜色还是不对，右边别动。你看看具体错在哪，怎么改？');
+    assert.match(p.questions[0],/背景变暗/);
+    assert.match(p.questions[0],matched?/附图是上次成图/:/本轮没有成品预览/);
+    assert.equal(p.starts.length,0);
+  }
+});
+
+test('a slow feedback response survives the old cutoff and failure never starts a generation',async()=>{
+  const task={surface:'image',mode:'txt2img',baseRequest:'画一只猫',outputs:[{id:'cat',name:'cat.png'}]};
+  for(const success of [true,false]){
+    let calls=0;
+    const p=await probe({page:'drawing',task,chatHandler:async()=>{
+      calls++;
+      await new Promise(resolve=>setTimeout(resolve,25));
+      return success?{ok:true,data:{reply:JSON.stringify({plan:'把猫的眼睛改成绿色，其他不动。',next:[]})}}:{ok:false,error:'HTTP 502'};
+    }});
+    p.root.setTimeout=(fn,ms)=>setTimeout(fn,ms/1000);
+    const result=await p.say('眼睛改成绿色');
+    assert.equal(calls,1);
+    assert.equal(p.starts.length,0);
+    if(success)assert.match(result.reply,/眼睛改成绿色/);
+    else assert.match(result.error,/未完成/);
+  }
+});

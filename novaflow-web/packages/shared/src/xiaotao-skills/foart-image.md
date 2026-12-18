@@ -1,7 +1,7 @@
 ---
 id: foart-image
 title: 生图
-description: 文生图、图生图、多张参考图分工、绘图线路选择、结果尺寸核对。
+description: 文生图、图生图、多张参考图分工、绘图线路选择、结果尺寸核对。image_optimize 只写提示词。明确要生成成图时用 image_generate，应用会处理提示词。禁止把准备工作或询问当作生成授权。
 uses: []
 ---
 

@@ -189,15 +189,16 @@
   const makeCanvas = (width, height) => {
     const canvas = root.document.createElement('canvas'); canvas.width = Math.max(1, width); canvas.height = Math.max(1, height); return canvas
   }
-  async function paintLayer(doc, layer) {
+  async function paintLayer(doc, layer, onLayer) {
     const pixels = await layerRgba(doc, layer.id)
     if (!pixels.width) return null
     const canvas = makeCanvas(pixels.width, pixels.height)
     canvas.getContext('2d').putImageData(new root.ImageData(pixels.data, pixels.width, pixels.height), 0, 0)
+    onLayer?.(layer,canvas,pixels.data)
     return canvas
   }
   /** Draw the children (top first in the list) onto ctx, whose origin is (originX, originY) in document pixels. */
-  async function paintChildren(doc, children, ctx, originX, originY, everything) {
+  async function paintChildren(doc, children, ctx, originX, originY, everything, onLayer) {
     for (let index = children.length - 1; index >= 0; index--) {
       const child = children[index]
       if (child.clipping) continue                                 // drawn with the layer it is clipped to
@@ -206,14 +207,16 @@
       if (child.kind === 'group') {
         if (!child.width || !child.height) continue
         picture = makeCanvas(child.width, child.height)
-        await paintChildren(doc, child.children, picture.getContext('2d'), child.left, child.top, false)
-      } else picture = await paintLayer(doc, child)
+        await paintChildren(doc, child.children, picture.getContext('2d'), child.left, child.top, false, onLayer)
+      } else {
+        picture = await paintLayer(doc, child, onLayer)
+      }
       if (!picture) continue
       // the layers above it that are clipped to it only show where it has pixels
       for (let above = index - 1; above >= 0 && children[above].clipping; above--) {
         const clip = children[above]
         if (!clip.visible || clip.kind !== 'layer') continue
-        const top2 = await paintLayer(doc, clip)
+        const top2 = await paintLayer(doc, clip, onLayer)
         if (!top2) continue
         const pc = picture.getContext('2d')
         pc.globalAlpha = clip.opacity / 255; pc.globalCompositeOperation = 'source-atop'
@@ -236,9 +239,9 @@
     return { canvas, left: layer.left, top: layer.top, layer }
   }
   /** The whole picture as Photoshop saved it (needs "maximise compatibility", else the layers are composited here). */
-  async function renderWhole(doc) {
+  async function renderWhole(doc, {onLayer}={}) {
     const canvas = makeCanvas(doc.width, doc.height)
-    await paintChildren(doc, doc.children || [], canvas.getContext('2d'), 0, 0, false)
+    await paintChildren(doc, doc.children || [], canvas.getContext('2d'), 0, 0, false, onLayer)
     return { canvas, left: 0, top: 0, layer: null }
   }
 
@@ -275,5 +278,150 @@
     return text
   }
 
-  root.FoartPsd = Object.freeze({ read, layerRgba, render, renderWhole, find, summary })
+  // The numbered contact sheet uses the same IDs as find(). Names and screen
+  // position alone cannot distinguish two visually different numbered layers.
+  function visibleLayers(doc) {
+    const out = []
+    const walk = children => {
+      for (const item of children || []) {
+        if (!item.visible) continue
+        if (item.kind === 'group') walk(item.children)
+        else if (item.width && item.height && !item.clipping && item.left < doc.width && item.top < doc.height &&
+          item.left + item.width > 0 && item.top + item.height > 0) out.push(item)
+      }
+    }
+    walk(doc.children)
+    return out
+  }
+
+  function needsVisualIndex(doc, request) {
+    const visible = visibleLayers(doc)
+    if (!visible.length || /不(?:要|用|必|许)?(?:上传|看图|外发)|仅看图层名|只看图层名|只读结构|只列图层/i.test(request)) return false
+    if (/看(?:一下|看)?(?:画面|图)|图案|视觉|长什么样|长啥样|颜色|外形|样式/.test(request)) return true
+    if (/\bL\d+\b/i.test(request)) return false
+    const counts = new Map()
+    const stems = visible.map(layer => layer.name.toLowerCase().replace(/[\d\s_./-]+/g,''))
+    for (const stem of stems) counts.set(stem,(counts.get(stem)||0)+1)
+    return stems.filter(stem => !stem || counts.get(stem)>1).length*2 >= visible.length
+  }
+
+  // Group by centers on the original canvas. The layer stack is paint order,
+  // often the reverse of reading order. Never use it to assign a neighbor.
+  function alignment(doc) {
+    const visible=visibleLayers(doc).filter(l=>l.width<doc.width*.8&&l.height<doc.height*.8)
+    const lines=(axis,size,order)=>{
+      const center=l=>l[axis]+l[size]/2, groups=[]
+      for(const item of visible.sort((a,b)=>center(a)-center(b))){
+        const group=groups.find(row=>row.every(l=>Math.abs(center(item)-center(l))<=Math.min(item[size],l[size])*.33))
+        if(group)group.push(item)
+        else groups.push([item])
+      }
+      return groups.filter(row=>row.length>1).map(row=>row.sort((a,b)=>a[order]-b[order]).map(l=>l.id))
+    }
+    return {leftToRight:lines('top','height','left'),topToBottom:lines('left','width','top')}
+  }
+
+  // A bounding box can overlap an asset that was cut around its neighbour.
+  // Inspect the original alpha planes, never the contact sheet or layer names.
+  // This is a composition fact only. It cannot select an object for an edit.
+  function layerContact(doc) {
+    const area=l=>l.width*l.height
+    const eligible=doc.layers.filter(l=>l.shown&&l.kind==='layer'&&!l.clipping&&!l.parentId&&
+      l.blend==='norm'&&l.opacity===255&&l.left>=0&&l.top>=0&&l.left+l.width<=doc.width&&
+      l.top+l.height<=doc.height&&area(l)>=doc.width*doc.height*.04&&area(l)<=doc.width*doc.height*.6)
+    if(eligible.length>12||doc.layers.some(l=>l.shown&&l.clipping))return null
+    // Only describe one unambiguous, substantial intersection of peer layers.
+    let pair
+    for(const [i,front] of eligible.entries())for(const back of eligible.slice(i+1)){
+      const x=Math.max(front.left,back.left),y=Math.max(front.top,back.top)
+      const w=Math.min(front.left+front.width,back.left+back.width)-x
+      const h=Math.min(front.top+front.height,back.top+back.height)-y
+      const ratio=w*h/Math.min(area(front),area(back))
+      if(w<8||h<8||ratio<.15||ratio>.9)continue
+      if(pair)return null
+      pair={front,back,x,y,w,h}
+    }
+    if(!pair)return null
+    const {front,back,x,y,w,h}=pair
+    if(w*h>2000000)return null
+    let alpha,contact
+    // Painting is back to front. Retain only one byte per shared pixel.
+    function sample(layer,data) {
+      if(layer!==front&&layer!==back)return
+      if(layer===back)alpha=new Uint8Array(w*h)
+      if(!alpha)return
+      let shared=0,near=0,frontArea=0,backArea=0
+      for(let j=0;j<h;j++){
+        let offset=((y+j-layer.top)*layer.width+x-layer.left)*4+3
+        for(let i=0;i<w;i++,offset+=4){
+          const k=j*w+i,opaque=data[offset]>=128
+          if(layer===back){alpha[k]=opaque;continue}
+          backArea+=alpha[k]
+          if(!opaque)continue
+          frontArea++
+          if(alpha[k])shared++
+          else if(i>=2&&alpha[k-2]||i+2<w&&alpha[k+2]||j>=2&&alpha[k-2*w]||j+2<h&&alpha[k+2*w])near++
+        }
+      }
+      if(layer===back)return
+      alpha=null
+      const smaller=Math.min(frontArea,backArea)
+      if(smaller<w*h*.03||near<Math.max(16,Math.min(w,h)*.35)||shared>smaller*.01)return
+      const middle=(x+w/2)/doc.width
+      contact={front:front.id,back:back.id,shared,near,side:middle<.36?'左侧':middle>.64?'右侧':'中间'}
+    }
+    return {sample,result:()=>contact}
+  }
+
+  async function visualIndex(doc, current, {overviewOnly=false}={}) {
+    const layers = visibleLayers(doc).sort((a,b)=>a.top-b.top||a.left-b.left)
+    // The editor's mutation limit is not a limit on what we can inspect.
+    // Fit a larger inventory in the same sheet, keeping labels legible and
+    // the independent source/decode budgets. Never silently omit layers.
+    const width=1152, row=114
+    const columns=overviewOnly?6:Math.max(6, Math.ceil(layers.length/10))
+    if (!layers.length || width/columns<112 || doc.width*doc.height>12000000 ||
+      doc.layers.reduce((n,l)=>n+l.width*l.height,0)>32000000 || !current()) return null
+    const step=width/columns
+    const scale=Math.min(width/doc.width,620/doc.height,1)
+    const h=Math.ceil(doc.height*scale)
+    const canvas=makeCanvas(width,h+(overviewOnly?0:row*Math.ceil(layers.length/columns)))
+    const ctx=canvas.getContext('2d')
+    ctx.fillStyle='#151924';ctx.fillRect(0,0,canvas.width,canvas.height)
+    // Encode only the reference sheet. Preserve every label and pixel dimension;
+    // the original document is still used for extraction, never this preview.
+    const snapshot=()=>{
+      const webp=canvas.toDataURL('image/webp',0.92)
+      return webp.startsWith('data:image/webp;')?webp:canvas.toDataURL('image/jpeg',0.91)
+    }
+    const pending=new Map(layers.map((layer,i)=>[layer.id,i]))
+    ctx.textAlign='center';ctx.font='bold 20px sans-serif'
+    const contact=overviewOnly?null:layerContact(doc)
+    const drawTile=(layer,tile,pixels)=>{
+      if(pixels)contact?.sample(layer,pixels)
+      const i=pending.get(layer.id)
+      if(i===undefined)return
+      pending.delete(layer.id)
+      const x=i%columns*step, y=h+Math.floor(i/columns)*row
+      ctx.fillStyle='#465160';ctx.fillRect(x+2,y+2,step-4,row-31)
+      const k=Math.min((step-8)/tile.width,(row-35)/tile.height,2)
+      ctx.drawImage(tile,x+(step-k*tile.width)/2,y+(row-27-k*tile.height)/2,k*tile.width,k*tile.height)
+      ctx.fillStyle='#fff';ctx.fillText(layer.id,x+step/2,y+row-7)
+    }
+    const whole=await renderWhole(doc,{onLayer:overviewOnly?undefined:drawTile})
+    ctx.drawImage(whole.canvas,(width-doc.width*scale)/2,0,doc.width*scale,h)
+    whole.canvas.width=1
+    if(overviewOnly)return current()?{ids:[],dataUrl:snapshot()}:null
+    // A visible layer may have no visible clipping base in the composite.
+    for(const id of pending.keys()){
+      if(!current())return null
+      const {layer,canvas:tile}=await render(doc,id)
+      drawTile(layer,tile)
+      tile.width=1
+    }
+    const edge=contact?.result()
+    return current()?{ids:layers.map(layer=>layer.id),dataUrl:snapshot(),...(edge?{edge}:{})}:null
+  }
+
+  root.FoartPsd = Object.freeze({ read, layerRgba, render, renderWhole, find, summary, needsVisualIndex, alignment, layerContact, visualIndex })
 })(typeof window === 'undefined' ? globalThis : window)

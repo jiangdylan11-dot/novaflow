@@ -2,9 +2,40 @@
 // Browser-supplied plans, prices and provider usage must never call this API.
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
-import {readFoartPlan,validateFoartContext} from './foart-tool-plan.mjs';
+import {completeAudioPair,independentImageJobs,readFoartPlan,validateFoartContext} from './foart-tool-plan.mjs';
 import {xiaotaoCreditAmountPolicy,isXiaotaoCreditAmount} from './xiaotao-decimal-usage.mjs';
 import {XIAOTAO_ONLINE_MODEL_IDS} from './xiaotao-online-models.mjs';
+
+// Call only after readFoartPlan has checked the one-to-one mapping, labels,
+// count, input mode and references. A drawing set is a single planning result,
+// never a batch of native tool submissions or an authorization to resume.
+export function completeDrawingSet(plan,context){
+  const rows=context?.workProgress?.remaining,done=context?.workProgress?.completed;
+  return plan.status==='act'&&plan.operations.length>1&&plan.operations.length===rows?.length&&
+    Array.isArray(done)&&!context.pending&&!context.art?.running&&
+    plan.operations.every(op=>op.action==='image_generate'&&!done.includes(op.deliveryId));
+}
+
+// Called only on a parsed plan. These edits run locally, in order, with
+// receipt and live target checks at the editor. No second provider job.
+export function completeProjectEdit(plan,context){
+  const steps=plan.operations,last=steps.at(-1);
+  if(plan.status==='act'&&!context.pending&&!context.workProgress&&Array.isArray(plan.remainingGoals)&&
+     !plan.remainingGoals.length&&steps.every(step=>step.download===true)&&independentImageJobs(steps,context))return true;
+  const canvas=context.artEditor?.revisionScope==='canvas';
+  if(plan.status!=='act'||!Array.isArray(plan.remainingGoals)||plan.remainingGoals.length||
+     context.pending||context.workProgress||context.artEditor?.busy||context.artEditor?.editingTool||
+     (!canvas&&(last?.action!=='art_action'||last.name!=='export'||!['png','psd','json'].includes(last.format))))return false;
+  const open=steps[0]?.action==='psd'&&steps[0].operation==='open';
+  const edits=canvas?steps:steps.slice(open?1:0,-1);
+  if(canvas&&(!context.artEditor.layers?.length||!edits.every(op=>
+    (op.layerIds||[op.layerId]).every(id=>context.artEditor.layers.some(l=>l.id===id&&l.sourceLayerId)))))return false;
+  if(!edits.length||!edits.every(op=>op.action==='art_layer'))return false;
+  const source=open?steps[0].uploadId:null;
+  return Array.isArray(context.projectViews)&&context.projectViews.some(view=>
+    view?.sourceId&&(!open||view.sourceId===source&&source===context.projectImport?.sourceId)&&
+    context.uploads?.some(file=>file.id===view.sourceId&&/\.psd$/i.test(file.name||'')));
+}
 
 const fail=(code,statusCode=400)=>{throw Object.assign(new Error(code),{code,statusCode});};
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -42,12 +73,11 @@ export function createXiaotaoV3FoartJournal({enabled=false,rpc}={}) {
       ready();const id=identity(actor);sequence(seq);
       if(!phase(phaseId)||!hex(requestHash))fail('invalid-foart-stage');
       const contextText=canonicalContext(context);
-      // readFoartPlan may truncate an actionable prefix; this limited journal
-      // authorizes only a provider response that originally contains one open.
-      if(!plan||typeof plan!=='object'||Array.isArray(plan)||plan.status!=='act'||!Array.isArray(plan.operations)||plan.operations.length!==1)
-        fail('foart-continuation-unsupported',409);
+      // Never record only a truncated prefix of the server's plan.
+      if(!plan||plan.status!=='act'||!Array.isArray(plan.operations))fail('foart-continuation-unsupported',409);
       const parsed=readFoartPlan(JSON.stringify(plan),context);
-      if(parsed.status!=='act'||parsed.operations.length!==1)fail('foart-continuation-unsupported',409);
+      if(parsed.status!=='act'||parsed.operations.length!==plan.operations.length||
+        (parsed.operations.length!==1&&!completeDrawingSet(parsed,context)&&!completeAudioPair(parsed,context)&&!completeProjectEdit(parsed,context)))fail('foart-continuation-unsupported',409);
       const planText=JSON.stringify(parsed);if(Buffer.byteLength(planText,'utf8')>60000)fail('invalid-foart-plan');
       const planHash=hash(planText),contextHash=hash(contextText);
       const common={...id,p_sequence:seq,p_phase_id:phaseId,p_request_hash:requestHash,p_plan_hash:planHash,p_context_hash:contextHash};

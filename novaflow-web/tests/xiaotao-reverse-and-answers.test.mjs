@@ -132,12 +132,12 @@ test('a rewrite plus generate goes to the tools as one request',async()=>{
   assert.equal(f.starts.length,1);assert.equal(f.c.state.error,'');
 });
 test('a rejected plan is retried with the rules, then explained plainly',async()=>{
-  const rejected={ok:false,errorCode:'operation-planner-incomplete',error:'操作未完成，请查看实际扣分。'};
+  const rejected={ok:false,providerSubmitted:true,billingConfirmed:true,data:{quota:{status:'settled',settled_credits:0}},errorCode:'operation-planner-incomplete',error:'操作未完成，请查看实际扣分。'};
   const f=await fixture({refs:refs(),foart:[rejected,done('好的')]});
-  await f.c.send('打开音频');
+  await f.c.send('帮我找一下配音工具');
   assert.equal(f.starts.length,2);assert.match(f.starts[1].message,/不符合工具规则/);assert.equal(f.c.state.error,'');
   const g=await fixture({refs:refs(),foart:[rejected,rejected,rejected]});
-  await g.c.send('打开音频');
+  await g.c.send('帮我找一下配音工具');
   assert.equal(g.starts.length,3);assert.match(g.c.state.error,/换个说法/);
 });
 test('a mask tool hands the brush to the user instead of failing',async()=>{

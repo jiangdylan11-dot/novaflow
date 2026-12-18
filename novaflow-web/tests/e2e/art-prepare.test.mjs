@@ -155,6 +155,18 @@ await test('the Generate entry submits a typed edit once, with no review on the 
   assert.equal(d.state.results.length,1);assert.equal(d.state.results[0].artDirection,undefined);assert.equal(d.state.running,false);assert.equal(d.statuses.some(s=>s.error),false);
 });
 
+await test('reviewed deliveries never fall back to the previous prompt when a draft expires',async()=>{
+  const d=drawingRun();d.refs.length=0;d.state.mode='txt2img';d.state.prompt='冰霜箭';
+  assert.equal((await d.run({requireAgentDraft:true})).phase,'stale-draft');
+  runInContext("pendingArtAgentPreparation={agentRun:true,promptOnlyOptimization:true,assertCurrent(){throw Error('changed')}}",d.e.sandbox);
+  assert.equal((await d.run({requireAgentDraft:true})).phase,'stale-draft');
+  assert.equal(d.builds.length,0);
+  assert.equal(d.uploads.length,0);
+  d.state.prompt='用户后来手动输入的火焰箭';await d.run();
+  assert.equal(d.builds.length,1);
+  assert.equal(d.builds[0][4],d.state.prompt);
+});
+
 await test('the Generate entry runs text to image twice the same way',async()=>{
   const d=drawingRun();d.refs.length=0;d.state.mode='txt2img';d.state.prompt='冰系女剑客';
   await d.run();await d.run();assert.equal(d.builds.length,2);assert.equal(d.builds[0][4],'冰系女剑客');

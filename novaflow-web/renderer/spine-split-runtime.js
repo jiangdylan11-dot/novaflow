@@ -12551,6 +12551,64 @@
     state.activeSplitSetId = set.id; state.parts = set.parts; state.activePartId = selectedId || ''; state.selectedPartIds = selectedId ? [selectedId] : []; state.viewMode = 'parts'; set.expanded = true
     normalizeSelection(); await refreshSplitPreview(); syncActiveSplitSet(); render(); updatePreviewOverlay(); syncSplitWorkspace(); emitUiLayerState()
   }
+  // A revision is one delivered board, not one step of the undo stack.
+  // Only tokens issued here can restore it. Never accept parts from chat.
+  const layerRevisions = new WeakMap()
+  function captureUiLayerRevision() {
+    const set = activeSplitSet(), source = state.activeSourceResourceId
+    if (!set?.uiLayerProject || !isUiLayerMode() || !state.parts.length || uiLayerGeneration || uiLayerMutation || state.busy ||
+        set.sourceResourceId !== source || isSplitEditToolActive()) return null
+    const context = splitLayerHistoryContextSignature()
+    const sameBoard = () => isUiLayerMode() && activeSplitSet() === set && state.activeSourceResourceId === source &&
+      context === splitLayerHistoryContextSignature()
+    const parts = JSON.stringify(state.parts)
+    const matches = () => sameBoard() && JSON.stringify(state.parts) === parts
+    const revision = Object.freeze({ matches, sameBoard, size: parts.length })
+    layerRevisions.set(revision, { set, parts })
+    return revision
+  }
+  function compareUiLayerRevisions(before, after, namesById) {
+    const a = layerRevisions.get(before), b = layerRevisions.get(after)
+    if (!a || !b || a.set !== b.set || !after.matches()) return ''
+    const prior = new Map(JSON.parse(a.parts).map(p => [p.id, p]))
+    const changes = new Map()
+    const note = (key, part) => {
+      if (!changes.has(key)) changes.set(key, [])
+      changes.get(key).push(String(namesById?.get(part.id) || part.name || '未命名图层').slice(0, 48))
+    }
+    for (const p of JSON.parse(b.parts)) {
+      const old = prior.get(p.id)
+      if (!old) { note('新增', p); continue }
+      prior.delete(p.id)
+      if ((old.visible !== false) !== (p.visible !== false)) note(p.visible === false ? '隐藏' : '显示', p)
+      if (old.x !== p.x || old.y !== p.y) note('移动', p)
+      if (old.width !== p.width || old.height !== p.height) note('尺寸改变', p)
+      if (old.layer !== p.layer) note('层级改变', p)
+      if (old.dataUrl !== p.dataUrl || old.opacity !== p.opacity) note('图像或透明度改变', p)
+    }
+    for (const p of prior.values()) note('移除', p)
+    return Array.from(changes, ([key, names]) => key + ' ' + names.length + ' 层（' + names.slice(0, 5).join('、') + (names.length > 5 ? '等' : '') + '）').join('，') || '图像、位置、尺寸、层级和可见性相同。'
+  }
+  async function restoreUiLayerRevision(target, expected) {
+    assertUiLayerMutation()
+    const saved = layerRevisions.get(target), current = layerRevisions.get(expected)
+    if (!saved || !current || saved.set !== current.set || !expected.matches() || !target.sameBoard())
+      throw new Error('画板或内容已变化，未覆盖当前编辑。')
+    if (target.matches()) return false
+    const parts = JSON.parse(saved.parts)
+    const existing = new Map(state.parts.map(p => [p.id, p]))
+    if (parts.length !== existing.size || parts.some(p => {
+      const live = existing.get(p.id)
+      return !live || ((live.locked || p.locked) && JSON.stringify(live) !== JSON.stringify(p))
+    })) throw new Error('图层或锁定状态已变化，未覆盖当前编辑。')
+    return runUiLayerMutation(async () => {
+      if (!expected.matches()) throw new Error('画板已变更，未执行恢复。')
+      pushSplitLayerUndoSnapshot('ui layer revision', '')
+      await commitUiLayerParts(saved.set, parts, state.activePartId)
+      if (!target.matches()) throw new Error('恢复结果与存档不一致，请检查画板或撤销。')
+      return true
+    })
+  }
   async function addUiLayer(value) {
     return runUiLayerMutation(async () => {
       const set = await ensureUiLayerSet(), project = uiLayerProjectForSet(set, state.parts)
@@ -12564,6 +12622,61 @@
       await commitUiLayerParts(set, [...parts, part], id); return id
     })
   }
+  async function adjustUiLayerTone(edits, current) {
+    assertUiLayerMutation()
+    const set = activeSplitSet(), ids = new Map(edits.map(({ id, lightness, contrast }) => [id, { lightness, contrast }]))
+    const targets = state.parts.filter(part => ids.has(part.id))
+    if (!set?.uiLayerProject || !isUiLayerMode() || !ids.size || ids.size !== edits.length || ids.size > 60 ||
+        targets.length !== ids.size || new Set(targets.map(p => p.id)).size !== ids.size ||
+        targets.some(p => p.locked || p.visible === false || p.metadata?.legacyUiLayer?.type !== 'image') ||
+        targets.reduce((n, p) => n + p.width * p.height, 0) > 16777216 ||
+        !edits.every(e => [e.lightness, e.contrast].every(v => Number.isInteger(v) && Math.abs(v) <= 60)))
+      throw new Error('请核对画板、图层状态与调色范围，没有改动')
+    return runUiLayerMutation(async () => {
+      const prior = state.parts, project = uiLayerProjectForSet(set, targets)
+      const layers = project.layers.map(layer => ({ ...layer, toneAdjustment: ids.get(layer.id) }))
+      const prepared = await window.NovaFlowUiDesignLayers.prepareProject({ ...project, layers }, document, { partsOnly: true })
+      const byId = new Map(prepared.parts.map(part => [part.id, part]))
+      if (activeSplitSet() !== set || state.parts !== prior || state.busy || !current() ||
+          targets.some(p => !byId.has(p.id) || ['x', 'y', 'width', 'height'].some(k => p[k] !== byId.get(p.id)[k])))
+        throw new Error('画板或目标已变化，未应用调色')
+      const changed = targets.filter(p => p.dataUrl !== byId.get(p.id).dataUrl).length
+      if (!changed) throw new Error('调整没有改变画面，未生成新稿')
+      const next = prior.map(part => {
+        const raster = byId.get(part.id)
+        return raster ? { ...part, dataUrl: raster.dataUrl, imageDataUrl: raster.imageDataUrl,
+          metadata: { ...part.metadata, ...raster.metadata, legacyLayerIndex: part.metadata.legacyLayerIndex } } : part
+      })
+      pushSplitLayerUndoSnapshot('ui layer tone', '')
+      await commitUiLayerParts(set, next, targets[0].id)
+      return changed
+    })
+  }
+  // Match the native canvas move: retain the original rasters and apply
+  // only positions. Commit the checked set once, with one undo snapshot.
+  async function placeUiLayers(edits, current) {
+    assertUiLayerMutation()
+    const set = activeSplitSet(), prior = state.parts
+    const positions = new Map(edits.map(({ id, x, y }) => [id, { x, y }]))
+    const targets = prior.filter(p => positions.has(p.id))
+    const width = state.sourceSize?.width, height = state.sourceSize?.height
+    if (!set?.uiLayerProject || !isUiLayerMode() || !positions.size || positions.size > 60 ||
+        positions.size !== edits.length || targets.length !== positions.size || new Set(targets.map(p => p.id)).size !== positions.size ||
+        !targets.every(p => {
+          const { x, y } = positions.get(p.id)
+          return !p.locked && p.visible !== false && [width, height, x, y, p.width, p.height].every(Number.isSafeInteger) &&
+            x >= 0 && y >= 0 && p.width > 0 && p.height > 0 && x + p.width <= width && y + p.height <= height
+        })) throw new Error('请核对画板、图层状态和位置，没有移动')
+    return runUiLayerMutation(async () => {
+      if (activeSplitSet() !== set || state.parts !== prior || !current()) throw new Error('画板或目标已变化，未应用移动')
+      const changed = targets.filter(p => p.x !== positions.get(p.id).x || p.y !== positions.get(p.id).y)
+      if (!changed.length) throw new Error('这些图层已经在目标位置，未重复移动')
+      const next = prior.map(p => positions.has(p.id) ? { ...p, ...positions.get(p.id) } : p)
+      pushSplitLayerUndoSnapshot('ui layer move', '')
+      await commitUiLayerParts(set, next, changed.at(-1).id)
+      return changed.length
+    })
+  }
   async function patchUiLayer(id, patch) {
     const part = state.parts.find(item => item.id === id)
     if (!part) throw new Error('请选择右侧图层')
@@ -12573,7 +12686,7 @@
       const next = { ...layer, ...patch, id }
       for (const key of ['x', 'y', 'width', 'height', 'opacity', ...(next.type === 'text' ? ['fontSize'] : [])]) if (!Number.isFinite(Number(next[key]))) throw new Error('图层数值无效，原图层保留')
       if (next.width < 1 || next.height < 1 || next.width > 8192 || next.height > 8192 || next.opacity < 0 || next.opacity > 1) throw new Error('图层尺寸或透明度无效，原图层保留')
-      const project = uiLayerProjectForSet(set, state.parts), prepared = await window.NovaFlowUiDesignLayers.prepareProject({ ...project, layers: [next] }, document)
+      const project = uiLayerProjectForSet(set, state.parts), prepared = await window.NovaFlowUiDesignLayers.prepareProject({ ...project, layers: [next] }, document, { partsOnly: true })
       const replacement = { ...part, ...prepared.parts[0], layer: part.layer, manualLayer: true, metadata: { ...part.metadata, ...prepared.parts[0].metadata } }
       pushSplitLayerUndoSnapshot('ui layer properties', '')
       await commitUiLayerParts(set, state.parts.map(item => item.id === id ? replacement : item), id)
@@ -13875,7 +13988,7 @@
     if(typeof deliverFile==='function')delivered=await deliverFile({name:fileName,blob})
     else{const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=fileName;document.body.appendChild(link);link.click();link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),10000)}
     setMessage('已发起文件下载：'+fileName);render();syncSplitWorkspace()
-    return {...delivered,fileName,bytes:blob.size,format,downloadInitiated:true,saved:false}
+    return {...delivered,fileName,bytes:delivered?.bytes||blob.size,format,downloadInitiated:true,saved:false}
   }
 
   async function exportPsd() {
@@ -36461,6 +36574,29 @@
       if (state.selectedPartIds.length !== layerIds.length || layerIds.some(id => !state.selectedPartIds.includes(id))) throw new Error('图层选择未实际应用')
       return {phase:'applied',selectedLayerIds:state.selectedPartIds.slice(),selectedLayerNames:state.selectedPartIds.map(id=>state.parts.find(part=>part.id===id)?.name || id)}
     },
+    // Preflight every target before changing any layer. One history entry and
+    // one preview refresh keep a group edit reversible as a single gesture.
+    agentLayerVisibility(layerIds, visible) {
+      assertUiLayerMutation()
+      if (window.__NovaFlowArtGenerate?.state.running || !Array.isArray(layerIds) ||
+          !layerIds.length || layerIds.length > 60 || typeof visible !== 'boolean' ||
+          layerIds.some(id => typeof id !== 'string' || !id)) throw new Error('当前图层批量显隐无效')
+      const ids = new Set(layerIds)
+      const targets = state.parts.filter(part => ids.has(part.id))
+      if (ids.size !== layerIds.length || targets.length !== ids.size || new Set(targets.map(part => part.id)).size !== ids.size ||
+          targets.some(part => part.locked)) throw new Error('目标图层缺失、重复或已锁定，未改变显隐')
+      const changed = targets.filter(part => (part.visible !== false) !== visible).length
+      if (!changed) return 0
+      if (isMaskStencilActive()) resetMaskStencil({ silent: true, render: false })
+      if (isUiLayerMode() && activeSplitSet()?.uiLayerProject) pushSplitLayerUndoSnapshot('ui layer visibility', '')
+      state.parts = state.parts.map(part => ids.has(part.id) && (part.visible !== false) !== visible ? { ...part, visible } : part)
+      markSplitPreviewStale(activeSplitSet())
+      syncActiveSplitSet()
+      normalizeSelection()
+      scheduleSplitPreviewRefresh({ delayMs: 40, idle: false })
+      syncSplitWorkspace()
+      return changed
+    },
     agentLayerAction({operation,layerId,name,visible} = {}) {
       if (state.busy || window.__NovaFlowArtGenerate?.state.running || isSplitEditToolActive()) throw new Error('已有美工编辑运行中，请先完成当前操作')
       const part = state.parts.find(item => item.id === layerId)
@@ -36502,7 +36638,8 @@
       return {ok:true,action,sourceChanged,layersChanged,resources:addedResources,...(fileName?{fileName,output:{name:fileName,...exportResult}}:{}),message:state.message || '',phase:state.maskEditor?.active||state.selectionTool?.active||state.penTool?.active||state.objectTransfer?.active?'opened':sourceChanged || layersChanged || addedResources.length || exported?'completed':'returned'}
     },
     supportsSilentSourceResourceRegistration: true,
-    getUiLayerEditingSnapshot, subscribeUiLayerState, getUiLayerToolbarHost, addUiLayer, patchUiLayer, removeUiLayer, moveUiLayer, exportUiLayerProject, getUiLayerExport, regenerateUiLayer, cancelUiLayerGeneration,
+    getUiLayerEditingSnapshot, subscribeUiLayerState, getUiLayerToolbarHost, addUiLayer, patchUiLayer, placeUiLayers, adjustUiLayerTone, removeUiLayer, moveUiLayer, exportUiLayerProject, getUiLayerExport, regenerateUiLayer, cancelUiLayerGeneration,
+    captureUiLayerRevision, restoreUiLayerRevision, compareUiLayerRevisions,
     undoUiLayerEdit: undoSplitLayerEdit, redoUiLayerEdit: redoSplitLayerEdit,
     importUiLayerProject,
     async extractUiObject(dataUrl, options = {}) {

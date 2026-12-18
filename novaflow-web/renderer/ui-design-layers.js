@@ -70,6 +70,34 @@
     return g
   }
   const load = (url, documentRef) => new Promise((resolve, reject) => { const image = new (documentRef.defaultView || root).Image(); image.onload = () => resolve(image); image.onerror = () => reject(new Error('图片读取失败')); image.src = url })
+  // Keep the original image in the layer. Adjust luminance in the render
+  // pass so moving, reopening or resetting never applies a curve twice.
+  function layerTone(image, layer, doc) {
+    const tone = layer.toneAdjustment
+    if (!tone) return image
+    if (![tone.lightness, tone.contrast].every(v => Number.isInteger(v) && Math.abs(v) <= 60))
+      throw new Error('图层明暗和对比度应为 -60 到 60 的整数')
+    if (!tone.lightness && !tone.contrast) return image
+    const canvas = doc.createElement('canvas')
+    canvas.width = Math.ceil(layer.width); canvas.height = Math.ceil(layer.height)
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height), rgba = pixels.data
+    // S-shaped curve in log odds. Preserve the endpoints, the original
+    // hue line and alpha, even at partially transparent contours.
+    const scale = 2 ** (tone.contrast / 50), bias = 2 ** (-tone.lightness / 20)
+    const curve = Array.from({ length: 256 }, (_, y) => 255 / (1 + bias * ((255 - y) / y) ** scale))
+    for (let i = 0; i < rgba.length; i += 4) {
+      if (!rgba[i + 3]) continue
+      const y = (54 * rgba[i] + 183 * rgba[i + 1] + 19 * rgba[i + 2] + 128) >> 8
+      const delta = curve[y] - y
+      if (Math.abs(delta) < 0.5) continue
+      const end = delta > 0 ? 255 : 0, mix = delta / (end - y)
+      for (let k = i; k < i + 3; k++) rgba[k] += (end - rgba[k]) * mix
+    }
+    ctx.putImageData(pixels, 0, 0)
+    return canvas
+  }
   async function composite(model, doc, omit) {
     const canvas = doc.createElement('canvas'); canvas.width = model.width; canvas.height = model.height
     const ctx = canvas.getContext('2d')
@@ -77,7 +105,7 @@
       if (!layer.visible || layer.id === omit) continue
       ctx.save(); ctx.globalAlpha = layer.opacity
       if (layer.type === 'text') { ctx.font = layer.fontWeight + ' ' + layer.fontSize + 'px ' + layer.fontFamily; ctx.fillStyle = layer.color; ctx.textBaseline = 'top'; ctx.textAlign = layer.textAlign; const textX = layer.x + (layer.textAlign === 'center' ? layer.width / 2 : layer.textAlign === 'right' ? layer.width : 0); layer.text.split('\n').forEach((line, i) => ctx.fillText(line, textX, layer.y + i * layer.fontSize * 1.2, layer.width)) }
-      else if (layer.dataUrl) ctx.drawImage(await load(layer.dataUrl, doc), layer.x, layer.y, layer.width, layer.height)
+      else if (layer.dataUrl) ctx.drawImage(layerTone(await load(layer.dataUrl, doc), layer, doc), layer.x, layer.y, layer.width, layer.height)
       ctx.restore()
     }
     return canvas
@@ -147,7 +175,7 @@
     return next
   }
   // Compatibility is data-only. The existing resource tree, canvas and export own the UI.
-  async function prepareProject(value, doc) {
+  async function prepareProject(value, doc, { partsOnly = false } = {}) {
     const project = validateProject(value), parts = []
     for (let index = 0; index < project.layers.length; index++) {
       const layer = project.layers[index], bounds = { x: Math.floor(layer.x), y: Math.floor(layer.y), width: Math.ceil(layer.x + layer.width) - Math.floor(layer.x), height: Math.ceil(layer.y + layer.height) - Math.floor(layer.y) }
@@ -155,6 +183,9 @@
       const dataUrl = raster.toDataURL('image/png')
       parts.push({ id: layer.id, name: layer.name, label: layer.name, prompt: layer.prompt, x: bounds.x, y: bounds.y, width: raster.width, height: raster.height, layer: index, manualLayer: true, visible: layer.visible, locked: layer.locked, pivot: { x: 0.5, y: 0.5 }, dataUrl, imageDataUrl: dataUrl, needsInpaint: false, metadata: { kind: 'legacy-ui-project', legacyLayerIndex: index, legacyUiLayer: clone(layer), legacyNativeBounds: bounds, legacyRenderedDataUrl: dataUrl } })
     }
+    // A native patch composites the full board on commit. A preview of
+    // just these replacement layers would be discarded without being shown.
+    if (partsOnly) return { parts }
     return { width: project.width, height: project.height, parts, previewDataUrl: (await composite(project, doc)).toDataURL('image/png'), originalProject: clone(value) }
   }
   function projectFromParts(project, parts) {
@@ -163,6 +194,7 @@
       const base = clone(part.metadata?.legacyUiLayer || { id: part.id, type: 'image', opacity: 1, dataUrl: part.dataUrl })
       if (part.metadata?.legacyRenderedDataUrl !== part.dataUrl) {
         base.provenance = { ...(base.provenance || {}), legacySource: clone(base), kind: 'shared-layer-edit' }
+        delete base.toneAdjustment
         base.type = 'image'; base.dataUrl = part.dataUrl; base.opacity = 1
       }
       const bounds = part.metadata?.legacyNativeBounds, originalRaster = part.metadata?.legacyRenderedDataUrl === part.dataUrl
@@ -211,6 +243,14 @@
       slider.addEventListener('input', () => { value.textContent = Math.round(Number(slider.value) * 100) + '%' })
       slider.addEventListener('change', async () => { const id = snapshot?.selected?.id; if (!id) return; try { await bridge().patchUiLayer(id, { opacity: Number(slider.value) }); error = ''; status.textContent = ''; refresh() } catch (reason) { report(reason); signature = ''; refresh() } })
       opacity.append(slider, value); fieldBody.append(opacity)
+      if (selected.type === 'image' && selected.toneAdjustment) {
+        for (const [axis, title] of [['lightness', '明暗'], ['contrast', '对比度']]) {
+          const label = make('label', title)
+          const input = numberField(axis, selected.toneAdjustment[axis], (id, value) => bridge().patchUiLayer(id, { toneAdjustment: { ...selected.toneAdjustment, [axis]: value } }))
+          input.min = '-60'; input.max = '60'; input.step = '1'; input.setAttribute('aria-label', title)
+          label.append(input); fieldBody.append(label)
+        }
+      }
     }
     function refresh(next) {
       if (!alive) return
@@ -221,7 +261,7 @@
       const layoutOpen = !!doc.querySelector?.('[data-novaflow-ui-layout-section="1"][data-open="1"]')
       section.style.display = snapshot.selected && !layoutOpen ? 'block' : 'none'
       status.style.display = error ? 'block' : 'none'; status.textContent = error
-      const selected = snapshot.selected, nextSignature = JSON.stringify({ setId: snapshot.setId, busy: snapshot.busy, selected: selected ? { id: selected.id, x: selected.x, y: selected.y, width: selected.width, height: selected.height, opacity: selected.opacity, locked: selected.locked } : null })
+      const selected = snapshot.selected, nextSignature = JSON.stringify({ setId: snapshot.setId, busy: snapshot.busy, selected: selected ? { id: selected.id, x: selected.x, y: selected.y, width: selected.width, height: selected.height, opacity: selected.opacity, toneAdjustment: selected.toneAdjustment, locked: selected.locked } : null })
       if (signature !== nextSignature) { signature = nextSignature; fields() }
     }
     function bind() {

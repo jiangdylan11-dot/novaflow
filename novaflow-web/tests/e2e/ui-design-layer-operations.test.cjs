@@ -12,7 +12,7 @@ function environment(generate) {
  Object.assign(root,{invalidateArtAgentWorkspace(){},state:{parts:set.parts,source:{dataUrl:'data:image/png;base64,source',fileName:'source.png'},sourceSize:{width:640,height:480},activeSourceResourceId:'source',splitSets:[set],activeSplitSetId:'set',activePartId:'t',selectedPartIds:['t'],viewMode:'parts',busy:false},document:doc,activeSplitSet:()=>set,sourceCanvasSizeSync:()=>({width:640,height:480}),normalizeSpineLayerOrder:a=>a.map(p=>({...p})).sort((a,b)=>a.layer-b.layer),normalizeLayerRecord:p=>p,activeSplitEditToolKind:()=>'',uniquePartIdForSet:(id,parts)=>parts.some(p=>p.id===id)?id+'_2':id,render(){},updatePreviewOverlay(){},syncSplitWorkspace(){},normalizeSelection(){},async refreshSplitPreview(){},async cacheTempSplitPackage(){},setMessage(){},safeDownloadFileName:s=>s,movePartLayer(id,offset){const parts=root.state.parts.slice().sort((a,b)=>a.layer-b.layer),i=parts.findIndex(p=>p.id===id),j=i+offset;if(j<0||j>=parts.length)return;const a=parts[i].layer,b=parts[j].layer;root.state.parts=root.state.parts.map(p=>p.id===parts[i].id?{...p,layer:b}:p.id===parts[j].id?{...p,layer:a}:p)},__NovaFlowArtGenerate:{state:{running:false,randomSeed:false,seed:1},references:()=>[],render(){}},async previewDataUrl(){return 'data:image/png;base64,preview'},async psdDataUrl(){return 'data:image/vnd.adobe.photoshop;base64,OEJQUw=='}});
  const history=nativeSource.slice(nativeSource.indexOf('  function splitLayerHistoryContextSignature()'),nativeSource.indexOf('  function handleSplitToolUndo()'));
  const operations=nativeSource.slice(nativeSource.indexOf('  const uiLayerProjectListeners = new Set()'),nativeSource.indexOf('  function pruneEmptySplitSets('));
- vm.runInContext('let splitLayerUndoStack=[],splitLayerRedoStack=[];\n'+history+'\n'+operations+'\nfunction isSplitEditToolActive(){return !!(uiLayerMutation||uiLayerGeneration||activeSplitEditToolKind())}\nthis.api={patchUiLayer,addUiLayer,removeUiLayer,moveUiLayer,regenerateUiLayer,cancelUiLayerGeneration,getUiLayerEditingSnapshot,exportUiLayerProject,getUiLayerExport,undoSplitLayerEdit,redoSplitLayerEdit,subscribeUiLayerProjects};',root);
+ vm.runInContext('let splitLayerUndoStack=[],splitLayerRedoStack=[];\n'+history+'\n'+operations+'\nfunction isSplitEditToolActive(){return !!(uiLayerMutation||uiLayerGeneration||activeSplitEditToolKind())}\nthis.api={captureUiLayerRevision,restoreUiLayerRevision,compareUiLayerRevisions,patchUiLayer,placeUiLayers,addUiLayer,removeUiLayer,moveUiLayer,regenerateUiLayer,cancelUiLayerGeneration,getUiLayerEditingSnapshot,exportUiLayerProject,getUiLayerExport,undoSplitLayerEdit,redoSplitLayerEdit,subscribeUiLayerProjects};',root);
  return {root,api:root.api,set,project};
 }
 const tick=()=>new Promise(setImmediate),plain=v=>JSON.parse(JSON.stringify(v));
@@ -44,4 +44,47 @@ test('cancel then retry rejects the late result and old finally cannot clear the
  const first=e.api.regenerateUiLayer('i');await tick();assert.equal(e.api.cancelUiLayerGeneration(),true);assert.equal(resolvers[0].signal.aborted,true);
  const second=e.api.regenerateUiLayer('i');await tick();assert.equal(e.api.getUiLayerEditingSnapshot().generating,true);resolvers[0].resolve({dataUrl:'data:image/png;base64,late'});await assert.rejects(first);assert.equal(e.api.getUiLayerEditingSnapshot().generating,true);assert.equal(e.root.__NovaFlowArtGenerate.state.running,true);
  resolvers[1].resolve({dataUrl:'data:image/png;base64,accepted',provenance:{promptId:'own'}});await second;assert.equal(e.api.getUiLayerEditingSnapshot().generating,false);assert.equal(e.root.__NovaFlowArtGenerate.state.running,false);assert.equal(e.api.exportUiLayerProject().layers.find(l=>l.id==='i').dataUrl,'data:image/png;base64,accepted');assert.equal(e.api.exportUiLayerProject().layers.find(l=>l.id==='t').text,'before');
+});
+
+test('placing independent layers preserves rasters, commits one undo and refuses the entire stale or out-of-bounds batch',async()=>{
+ const e=environment(),before=plain(e.api.exportUiLayerProject().layers);
+ Object.assign(e.root,{ART_DRAWING_HOST_SELECTOR:'[data-novaflow-art-drawing-host]',ART_UI_HOST_SELECTOR:'[data-novaflow-ui-host]'});
+ const moves=[{id:'t',x:100,y:95},{id:'i',x:165,y:200}];
+ for(const bad of [[moves[0],moves[0]],[moves[0],{...moves[1],x:620}],[moves[0],{...moves[1],id:'missing'}]])
+   await assert.rejects(e.api.placeUiLayers(bad,()=>true));
+ await assert.rejects(e.api.placeUiLayers(moves,()=>false));
+ e.root.state.parts[1].locked=true;await assert.rejects(e.api.placeUiLayers(moves,()=>true));e.root.state.parts[1].locked=false;
+ assert.deepEqual(plain(e.api.exportUiLayerProject().layers),before);
+ assert.equal(await e.api.placeUiLayers(moves,()=>true),2);
+ const after=plain(e.api.exportUiLayerProject().layers);
+ assert.deepEqual(after,before.map((layer,i)=>({...layer,...moves[i]})));
+ await e.api.undoSplitLayerEdit();assert.deepEqual(plain(e.api.exportUiLayerProject().layers),before);
+ await e.api.redoSplitLayerEdit();assert.deepEqual(plain(e.api.exportUiLayerProject().layers),after);
+});
+
+test('a delivered board restores several edits in one undoable step and protects manual changes',async()=>{
+ const e=environment(),{api,root}=e;
+ Object.assign(root,{ART_DRAWING_HOST_SELECTOR:'[data-ui-layer-host]',ART_UI_HOST_SELECTOR:'[data-ui-host]'});
+ const saved=api.captureUiLayerRevision(),original=plain(api.exportUiLayerProject());
+ await api.patchUiLayer('t',{text:'different'});
+ await api.patchUiLayer('i',{visible:false});
+ const draft=api.captureUiLayerRevision();
+ assert.equal(saved.matches(),false);
+ assert.match(api.compareUiLayerRevisions(saved,draft),/隐藏/);
+ await assert.rejects(api.restoreUiLayerRevision({matches:()=>true},draft),/画板/);
+ await api.restoreUiLayerRevision(saved,draft);
+ assert.deepEqual(plain(api.exportUiLayerProject()),original);
+ assert.equal(saved.matches(),true);
+ assert.equal(api.undoSplitLayerEdit(),true);await tick();
+ assert.equal(draft.matches(),true);
+ root.state.parts[0].x++;
+ await assert.rejects(api.restoreUiLayerRevision(saved,draft),/变化/);
+ assert.equal(root.state.parts[0].x,9);
+ root.state.parts[0].x--;
+ root.state.activeSourceResourceId='another-source';
+ await assert.rejects(api.restoreUiLayerRevision(saved,draft),/变化/);
+ root.state.activeSourceResourceId='source';
+ root.state.parts[1].locked=true;
+ await assert.rejects(api.restoreUiLayerRevision(saved,api.captureUiLayerRevision()),/锁定/);
+ assert.equal(root.state.parts[1].visible,false);
 });

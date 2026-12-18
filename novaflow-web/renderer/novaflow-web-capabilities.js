@@ -4090,6 +4090,27 @@
     }
     return out;
   }
+  // Keep straight-alpha samples, including the hidden RGB used for texture
+  // padding. Canvas round-trips would change even the unedited pixels.
+  root.NovaFlowDrawingPng = Object.freeze({
+    async open(bytes, width, height) {
+      const header = readHeader(bytes.subarray(16, 29));
+      if (header.width !== width || header.height !== height || Math.max(width, height) > 4096 ||
+          header.bitDepth > 8 || header.interlace) throw new Error('需要常规的 8 位 PNG');
+      const png = await decode(bytes);
+      const data = new Uint8ClampedArray(header.colorType === 6 ? png.raw.buffer : pngToRgba(png).buffer);
+      const ihdr = png.chunks[0].data.slice();
+      ihdr[8] = 8;
+      ihdr[9] = 6;
+      const chunks = [{ type: 'IHDR', data: ihdr }, ...png.chunks.filter(c =>
+        ['sRGB', 'gAMA', 'cHRM', 'iCCP'].includes(c.type))];
+      return { data, async encode() {
+        const filtered = refilter(data, readHeader(ihdr), 4);
+        return buildPng(chunks, await deflate(filtered));
+      } };
+    }
+  });
+
   function countOverAlpha(rgba) {
     let count = 0;
     for (let i = 0; i < rgba.length; i += 4) {

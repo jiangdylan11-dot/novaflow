@@ -162,6 +162,18 @@
   const MAKES_VIDEO=/(?:生成|制作|做)(?:一段|一个|一条|个|段|条)?[^，。；,;\n]{0,12}(?:视频|动画|动效|片子)(?![^，。；,;\n]*提示词)/;
   // "特效" alone names the AI特效 panel unless the request makes a video: in
   // "生成一段中奖动画，按 slot 特效表现" it describes that video, and the video gets the pictures.
+  // The production planner chooses a workspace from the skills it actually
+  // has. Exporting an animation project does not imply editing bones.
+  function effectAuthoring(message){
+    const text=positiveTaskText(message);
+    if(/视频|镜头|首尾帧|多参|音频|音乐|音效|蒙皮|骨骼绑定|(?:编辑|调整|修改|移动).{0,10}(?:骨骼|骨架|关键帧|插槽|权重)/.test(text))return false;
+    // In a still-image commission an effect can describe the artwork.
+    if(/(?:画|生成|制作|设计|做)(?:一张|一幅|个)?[^，。；,;\n]{0,18}(?:海报|插画|原画|静态图|封面)/.test(text)&&
+      !/单独|分开|另做|叠加层|透明序列/.test(text))return false;
+    const overlay=/透明|原位|叠加|叠回/.test(text)&&/动效|特效|叠加动画/.test(text);
+    return overlay||/粒子(?:编辑|特效|系统)|发射器|发射率/.test(text)||
+      /特效/.test(text)&&!MAKES_VIDEO.test(text);
+  }
   function effectsPanelRequest(message){
     const text=positiveTaskText(message);
     return /AI\s*特效|特效(?:版块|板块|模块|面板)/i.test(text)||/特效/.test(text)&&!/粒子特效/.test(text)&&!MAKES_VIDEO.test(text);
@@ -180,8 +192,8 @@
   function latestRequest(message){return String(message||'').split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);}
   function videoRequestKind(message){
     const raw=latestRequest(message),text=positiveTaskText(raw);
-    if(effectsPanelRequest(raw))return '';
-    const forbids=/(?:不要|不用|不需要|不必|无需|别|先不|暂不)(?:再|实际|立即|直接|马上|自动|开始|继续|重新|帮我|给我|\s)*(?:生成|出片|制作)/.test(raw);
+    if(effectAuthoring(raw)||effectsPanelRequest(raw))return '';
+    const forbids=/(?:不要|不用|不需要|不必|无需|(?<!分)别|先不|暂不)(?:再|实际|立即|直接|马上|自动|开始|继续|重新|帮我|给我|\s)*(?:生成|出片|制作)/.test(raw);
     const promptWords=/提示词/.test(text);
     if(forbids)return promptWords||VIDEO_OUTPUT.test(raw)?'prompt':'';
     if(promptWords&&!VIDEO_GO.test(text))return /视频|首尾帧|多参|图生|文生|动画/.test(text)?'prompt':'';
@@ -198,7 +210,7 @@
   // A complaint that the result never came ("怎么没有生成视频") is a request to produce it now.
   function missedResultRequest(message){
     const text=latestRequest(message);
-    return /(?:怎么|为什么|为啥|咋|怎么还|还)(?:还)?(?:是)?(?:没|没有|不)(?:有)?(?:开始|帮我|给我|直接)?(?:生成|出片|出图|出来|出结果|结果|动静|反应|制作|提交|做)/.test(text)&&!/(?:不要|不用|别|先不|暂不)(?:再)?(?:生成|制作|提交)/.test(text);
+    return /(?:怎么|为什么|为啥|咋|怎么还|还)(?:还)?(?:是)?(?:没|没有|不)(?:有)?(?:开始|帮我|给我|直接)?(?:生成|出片|出图|出来|出结果|结果|动静|反应|制作|提交|做)/.test(text)&&!/(?:不要|不用|(?<!分)别|先不|暂不)(?:再)?(?:生成|制作|提交)/.test(text);
   }
   // Words that carry no request of their own: a greeting, thanks, a bare "好的".
   function smallTalk(message){
@@ -223,11 +235,15 @@
     const kinds = Array.from(files || []).map(file => file.kind),positive=positiveTaskText(text),previousSurface=previous?.surface || previous?.kind;
     // 图生视频 holds one picture: two pictures ending on the second are 首尾帧, more go to 多参.
     const imageCount=kinds.filter(kind=>kind==='image').length;
-    let discussion = question(text) || /怎么|如何|为什么|是什么|能不能|可不可以|能否|是否|多少(?:积分|钱|分|秒|时间)|要多久|哪(?:个|些|种|条)(?:模型|模式|线路)|什么(?:模式|模型|意思|情况|原因|时候)|(?:只|仅).{0,8}(?:分析|看看|提示词|方案|讨论|解释)|(?:不要|不用|别|先不|暂不).{0,8}(?:生成|执行|制作|修改)/.test(text);
+    let discussion = question(text) || /怎么|如何|为什么|是什么|能不能|可不可以|能否|是否|多少(?:积分|钱|分|秒|时间)|要多久|哪(?:个|些|种|条)(?:模型|模式|线路)|什么(?:模式|模型|意思|情况|原因|时候)|(?:只|仅).{0,8}(?:分析|看看|提示词|方案|讨论|解释)|(?:不要|不用|(?<!分)别|先不|暂不).{0,8}(?:生成|执行|制作|修改)/.test(text);
     const promptEdit=/(?:提示词.{0,6}(?:优化|修改|调整|改|写入|填入)|(?:优化|修改|调整|写入|填入).{0,6}提示词)/.test(text);
+    // A ban on rendering leaves explicitly requested editor settings in scope.
+    const settings=/(?:设置|调节|调整|修改|改成|设成|设为).{0,8}(?:宽度|高度|分辨率|时长|帧率|尺寸)|(?:宽度|高度|分辨率|时长|帧率|尺寸).{0,5}(?:设成|设为|改为|调到|改成)/.test(positive);
+    if(settings&&/(?:不要|不用|(?<!分)别|先不|暂不)(?:再|直接|自动)?生成/.test(text)&&!question(text)&&
+        !/怎么|如何|为什么|能不能|可不可以|能否|是否|(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|(?<!分)别|先不|暂不).{0,6}(?:执行|修改|操作|调整|设置)/.test(text))discussion=false;
     const editing=new RegExp(VIDEO_EDIT_WORDS+'|音量|淡入|淡出|循环\\s*\\d+\\s*次|导出|时间轴|帧编辑','i').test(positiveTaskText(text));
-    if(editing&&!question(text)&&!/(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|别|先不|暂不).{0,6}(?:执行|制作|修改|处理)/.test(text))discussion=false;
-    if(promptEdit && !question(text) && !/怎么|如何|为什么|能不能|可不可以|能否|是否|(?:不要|不用|别|先不|暂不).{0,6}(?:优化|修改|写入|填入)|(?:只|仅).{0,6}(?:分析|讨论|解释)/.test(text))discussion=false;
+    if(editing&&!question(text)&&!/(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|(?<!分)别|先不|暂不).{0,6}(?:执行|制作|修改|处理)/.test(text))discussion=false;
+    if(promptEdit && !question(text) && !/怎么|如何|为什么|能不能|可不可以|能否|是否|(?:不要|不用|(?<!分)别|先不|暂不).{0,6}(?:优化|修改|写入|填入)|(?:只|仅).{0,6}(?:分析|讨论|解释)/.test(text))discussion=false;
     // "怎么没有生成视频" asks for the missing result, not for an explanation.
     const missedResult=missedResultRequest(text);
     if(missedResult)discussion=false;
@@ -246,8 +262,9 @@
     const pictureWork=previousSurface==='video'||!previous&&page?.surface==='video'?'video':'image';
     let surface = imageEdit && !/视频|片段/.test(positive) ? 'image' : DRAW_PICTURE.test(positive)&&!VIDEO_OUTPUT.test(positive)&&!audio ? 'image' : audio&&!/视频|动画|动效|动态|首尾帧|多参/.test(positive)?'audio':video ? 'video' : audio ? 'audio'
       : /生图|出图|做图|画图|绘图|静态图|海报|插画|(?:画|做|生成|制作|设计).{0,8}(?:图片|一张图|张图)/.test(positive) ? 'image' : kinds.includes('image') && /换|改|加|做|生成|制作|设计|变成/.test(positive) ? pictureWork : 'chat';
-    if(imageEdit&&!video&&!audio&&/调用|请|帮我|换|改|抠图|去背|拆图|放大|扩图|裁切|导出/.test(positive)&&!question(text)&&!/怎么|如何|为什么|能否|是否|(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|别|先不|暂不|不)执行/.test(text))discussion=false;
+    if(imageEdit&&!video&&!audio&&/调用|请|帮我|换|改|抠图|去背|拆图|放大|扩图|裁切|导出/.test(positive)&&!question(text)&&!/怎么|如何|为什么|能否|是否|(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|(?<!分)别|先不|暂不|不)执行/.test(text))discussion=false;
     if(animationAuthoring)surface='animation';
+    if(effectAuthoring(text))surface='foart';
     if (discussion) surface = 'chat';
     // Work on another part of the app is never a change to the task that just finished.
     const elsewhere=/打开|进入|切换|关闭|主题|换皮|拆图|拆分|拆一下|压缩|去黑|图集|查看器|粒子(?:特效|编辑|系统|版块|板块|面板)|骨骼|积分|价格|多少钱/.test(positive);
@@ -255,7 +272,7 @@
     const fromPage=unnamed&&!!page?.surface&&(!previous||(previous.surface||previous.kind)===page.surface);
     if(fromPage)surface=page.surface;
     const newTask=/新建|新的任务|另一个任务|另外做|重新开始|不要原来|独立制作/.test(text);
-    const feedback=missedResult||/不符合|不满意|性格|凶悍|凶一点|需要|重新做|重做|换|改|调整|优化|提示词|表情|动作|呲牙|龇牙|刚才|这个|再来|继续|导出|还是|不对|效果|更.{0,8}(?:点|一些|一点)/.test(text);
+    const feedback=missedResult||unnamed&&/保留|保持/.test(text)||/不符合|不满意|性格|凶悍|凶一点|需要|重新做|重做|换|改|调整|优化|提示词|表情|动作|呲牙|龇牙|刚才|这个|再来|继续|导出|还是|不对|效果|更.{0,8}(?:点|一些|一点)/.test(text);
     const explicitImage=artTool||DRAW_PICTURE.test(positive)&&!VIDEO_OUTPUT.test(positive)||/图生图|生图|出图|静态图|(?:画|生成|制作).{0,5}(?:一张|图片|张图)/.test(positive);
     const explicitVideo=!animationAuthoring&&/视频|动画|动效|动态/.test(positive)&&!(previousSurface==='animation'&&!/视频|首尾帧|多参|图生|文生/.test(positiveTaskText(text)));
     // "把音频1换成这个" inside a 多参 task swaps a slot; it is not a new audio job.
@@ -267,7 +284,7 @@
     // those pictures again ("再做一个1秒的循环动画…"): the mode and the frames stay unless the words say otherwise
     // (live 2.0.376: it was read as a new 文生视频 and the page lost its frames).
     const sameMaterial=previousSurface==='video'&&['first_last','image_video','multi_reference'].includes(previous?.mode)&&surface==='video'&&!kinds.length&&!elsewhere&&!animationAuthoring&&!/文生|不要图|不用图|不带图|纯文字/.test(positive);
-    const revision=!!previous && !discussion && !newTask && !ownPictures && (feedback&&!elsewhere||fromPage&&!kinds.length||sameMaterial) && (swapsMaterial || (!explicitImage || previousSurface==='image') && (!explicitVideo || previousSurface==='video') && (!(audio&&!explicitVideo)||previousSurface==='audio'));
+    const revision=!!previous && surface!=='foart' && !discussion && !newTask && !ownPictures && (feedback&&!elsewhere||fromPage&&!kinds.length||sameMaterial) && (swapsMaterial || (!explicitImage || previousSurface==='image') && (!explicitVideo || previousSurface==='video') && (!(audio&&!explicitVideo)||previousSurface==='audio'));
     if(revision)surface=previousSurface;
     // A loop is also what the page shows: the same picture at both ends of a 首尾帧 task being continued.
     const loop = surface === 'video' && (/循环|无缝|loop/i.test(positive) || revision && (previous.loop===true || page?.sameFrames===true));
@@ -620,7 +637,7 @@
 
   const api = Object.freeze({
     FORMATS, DESTINATIONS, EXTENSIONS, MULTI_LIMITS, IMAGE_MAX_BYTES, MEDIA_MAX_BYTES,
-    switchMode, dialogFilters, fileAccept, inspectUpload, inspectWorkerUpload, inferTask, planRoutes, routeTo, toolRequest, smallTalk, goAhead, positiveTaskText, missedResultRequest, effectsPanelRequest, videoRequestKind, bareGenerateCommand, destinationById, choiceList, askText, acceptsKind, filesFromIpc, createUploadHost, ownFile
+    switchMode, dialogFilters, fileAccept, inspectUpload, inspectWorkerUpload, inferTask, planRoutes, routeTo, toolRequest, smallTalk, goAhead, positiveTaskText, missedResultRequest, effectAuthoring, effectsPanelRequest, videoRequestKind, bareGenerateCommand, destinationById, choiceList, askText, acceptsKind, filesFromIpc, createUploadHost, ownFile
   });
   root.NovaFlowXiaotaoUpload = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

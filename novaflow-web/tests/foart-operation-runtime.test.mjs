@@ -5,7 +5,7 @@ import {createContext,runInContext} from 'node:vm';
 
 const source=await readFile(new URL('../renderer/novaflow-web-runtime.js',import.meta.url),'utf8');
 const creditHelpers=source.slice(source.indexOf('  // Operation-v3 can use'),source.indexOf('  const XIAOTAO_ONLINE_ART_RELEASE_ENABLED'));
-const statusHelpers=source.slice(source.indexOf('  // Said when a request may have reached'),source.indexOf('  // Standalone text rewrite only.'));
+const statusHelpers=source.slice(source.indexOf('  // Said when a request may have reached'),source.indexOf('  async function aifxLocalRead('));
 const begin=source.indexOf('  // Foart operation-level billing is default closed'),end=source.indexOf('  // ------------------------------------------------------- workflow intents',begin);
 assert.ok(begin>0&&end>begin);
 const plain=value=>JSON.parse(JSON.stringify(value));
@@ -147,4 +147,61 @@ test('general tools need the advertised policy, strip media and carry earlier st
  assert.equal(second.ok,true);assert.deepEqual(f.calls.at(-1).body.receipt,{action:'set_control',phase:'applied',message:'done',earlierSteps:[]});
  const final=await f.scope.resume({requestId:'request_789',session:second.data.foartOperationSession,previousContext:context(),context:context(),receipt:{action:'set_control',phase:'applied'}});
  assert.equal(final.ok,true);assert.deepEqual(f.calls.at(-1).body.receipt.earlierSteps,[{action:'set_control',phase:'applied',message:'done'}]);
+});
+
+test('settled drawing lists arrive intact without a continuation handle and unpaid plans are withheld',async()=>{
+  const ops=['冰霜箭技能图标','火焰箭技能图标'].map((prompt,i)=>({action:'image_generate',deliveryId:'image_'+(i+1),
+    prompt,generationMode:'txt2img',useResult:false}));
+  const plan={schema:context().schema,status:'act',reply:'分别制作两个图标。',operations:ops};
+  const foartContext={...context(),art:{surface:'drawing',mode:'txt2img',count:1,references:[]},
+    workProgress:{completed:[],remaining:ops.map(row=>({kind:row.action,label:row.prompt,deliveryId:row.deliveryId}))}};
+  for(const uncollected of [0,1]){
+    const f=fixture({'/api/web/companion/operation/foart/start':()=>({ok:true,toolPlan:plan,
+      receipt:{status:'settled',outcome:'success',charged:1,uncollected}})});
+    const reply=await f.scope.start({...f.startPayload(),foartContext});
+    assert.equal(reply.ok,!uncollected);
+    assert.equal(reply.data?.foartOperationSession,undefined);
+    if(uncollected){
+      assert.equal(reply.data?.toolPlan,undefined);
+      assert.equal(reply.data.quota.uncollected_credits,1);
+    }
+    else {
+      assert.equal(reply.data.quota.settled_credits,1);
+      assert.deepEqual(plain(reply.data.toolPlan.operations),ops);
+    }
+    assert.equal(f.calls.length,3);
+  }
+});
+
+test('a provider error cannot override a successful, paid or outstanding planning receipt',async()=>{
+  for(const receipt of [{outcome:'success',charged:0,uncollected:0},{outcome:'cancel',charged:1,uncollected:0},{outcome:'cancel',charged:0,uncollected:1}]){
+    const f=fixture({'/api/web/companion/operation/foart/start':()=>({ok:false,errorCode:'provider-failed',receipt:{status:'settled',...receipt}})});
+    const result=await f.scope.start(f.startPayload());
+    assert.equal(result.retryable,false);
+    assert.equal(result.billingConfirmed,true);
+    assert.equal(f.calls.filter(row=>row.path.endsWith('/foart/start')).length,1);
+  }
+});
+test('a transient preflight failure is safe to retry without creating a planning operation',async()=>{
+  const f=fixture({'/api/web/companion/quote':()=>{throw Object.assign(new Error('offline'),{status:503});}});
+  const failure=await f.scope.start(f.startPayload());
+  assert.equal(failure.providerSubmitted,false);
+  assert.equal(failure.retryable,true);
+  assert.equal(f.calls.some(row=>row.path.includes('/foart/')),false);
+});
+
+test('a project preparation deadline cannot abort the parent turn or reach the provider',async()=>{
+  for(const userStop of [false,true]){
+    const turn=new AbortController(),f=fixture({
+      '/api/web/companion/operation/foart/prepare':(body,signal)=>new Promise((_,reject)=>{
+        signal.addEventListener('abort',()=>reject(new Error('interrupted')),{once:true});
+        if(userStop)turn.abort();
+      })
+    });
+    const result=await f.scope.start({...f.startPayload(),signal:turn.signal,foartContext:{...context(),projectViews:[{sourceId:'u-1',layers:[]}]}});
+    assert.equal(result.providerSubmitted,false);
+    assert.equal(turn.signal.aborted,userStop);
+    assert.equal(result.retryable===true,!userStop);
+    assert.ok(!f.calls.some(row=>row.path.endsWith('/start')));
+  }
 });

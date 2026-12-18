@@ -392,6 +392,10 @@
       const error = new Error(String(parsed.error || (status === 546 ? '在线服务达到运行限制，本次未完成，请稍后重试' : status === 504 ? '在线服务响应超时，本次未完成' : 'request failed ' + status)));
       error.status = status;
       error.code = parsed.code;
+      if(path==='/api/client/runninghub/gpt-image/poll'&&parsed.ok===false&&parsed.pending===false){
+        error.pollFinished=true;
+        error.generationFailed=parsed.generationFailed===true&&parsed.charged===0;
+      }
       throw error;
     }
     noteChargeBalance(path, parsed);
@@ -630,14 +634,41 @@
   // Said when a request may have reached the model and no settlement came back: no amount is claimed and nothing is asked of the person.
   const ONLINE_RESULT_UNCONFIRMED='这次没有拿到在线结果，可以再试一次。';
   const ONLINE_MODEL_NO_ANSWER='在线模型这次没有返回结果，本次未扣费，可以再试一次。';
-  // A lost response is not a lost settlement: the server may have closed the operation, so read it a few times before saying anything about money.
+  // Transport failures before dispatch are safe to retry. After dispatch
+  // only a verified terminal receipt can authorize a new attempt.
+  const transientCompanionError=error=>['AbortError','TimeoutError'].includes(error?.name)||
+    [408,502,503,504,546].includes(error?.status)||error?.name==='TypeError'&&/fetch|network/i.test(error.message);
+  // api() uses an external signal instead of its fallback timer. Give each
+  // unbilled project preflight its own deadline, without aborting the turn.
+  // Never use this for start, execute or resume: those can incur charges.
+  async function companionPreflight(base,path,body,signal,limited){
+    if(!limited)return api(base,'POST',path,body,65000,signal);
+    const step=new AbortController(),stop=()=>step.abort();
+    if(signal.aborted)stop();
+    else signal.addEventListener('abort',stop,{once:true});
+    const timer=setTimeout(stop,10000);
+    try{
+      const result=await api(base,'POST',path,body,10000,step.signal);
+      if(step.signal.aborted)throw Error('本次请求已停止。');
+      return result;
+    }catch(error){
+      if(step.signal.aborted&&!signal.aborted)throw Object.assign(Error('提交前等待超时，尚未调用模型。'),{name:'TimeoutError',code:'timeout'});
+      throw error;
+    }finally{
+      clearTimeout(timer);
+      signal.removeEventListener('abort',stop);
+    }
+  }
+  const cancelledWithoutCharge=receipt=>receipt?.status==='settled'&&receipt.outcome==='cancel'&&
+    receipt.charged===0&&receipt.uncollected===0;
+  // A lost response may still have a settlement. Only poll the original operation.
   async function settledOperation(base,operationId,isCurrent,decimal,waits=[0,2000,4000]) {
     for(const wait of waits){
       if(wait)await new Promise(done=>setTimeout(done,wait));
       if(!isCurrent())return null;
       try {
         const status=await api(base,'POST','/api/web/companion/operation/status',{operationId},10000),op=status?.ok===true?status.operation:null;
-        if(op?.operationId===operationId&&op.status==='settled'&&validCreditAmount(op.charged,decimal)&&(op.uncollected===undefined||validCreditAmount(op.uncollected,decimal)))return op;
+        if(isCurrent()&&op?.operationId===operationId&&op.status==='settled'&&validCreditAmount(op.charged,decimal)&&(op.uncollected===undefined||validCreditAmount(op.uncollected,decimal)))return op;
       }catch{/* the next look decides */}
     }
     return null;
@@ -1042,12 +1073,7 @@
   }
 
   // Online art is intentionally closed until billing and real-page acceptance.
-  // The person picks the model. When its line answers nothing, a style redraw's one retry goes through this one.
-  const STYLE_REDRAW_BACKUP_MODEL='deepseek/deepseek-v4.1-flash';
-  // DeepSeek is the default pick, so its own retry needs another line: 豆包 answers on a separate provider route.
-  const STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL='bytedance/doubao-seed-2.1-lite';
-  // A style redraw cut off mid-call is sent once more by the tool layer; that send goes straight to the backup line.
-  let styleLineInterruptedAt=0;
+  // The person picks the model. Retries retain that selection and never affect later requests.
   async function selectedOnlineBusinessPrompt(action,payload,selected,controller) {
     const no=(errorCode,error)=>({ok:false,errorCode,error});
     const textOnly=payload.currentDrawingTextOnly===true && typeof XIAOTAO_ONLINE_TEXT_ART_RELEASE_ENABLED!=='undefined' && XIAOTAO_ONLINE_TEXT_ART_RELEASE_ENABLED===true;
@@ -1125,8 +1151,7 @@
     let timer;companionCloudRequests.set(requestId,abort);
     const base=CONFIG.companionUrl||CONFIG.authUrl.replace(/\/novaflow-backend\/?$/,'/novaflow-companion');
     const notice=(id,quota,unknown)=>{try{return payload.onBillingNotice({requestId:id,modelId:selected.modelId,submitted:true,quota,unknown})===true;}catch{return false;}};
-    const styleRun=nativeQwen&&images.length>=2&&images[0]?.role==='subject'&&images.slice(1).every(image=>image?.role==='style');
-    let artModel=selected.modelId;
+    const artModel=selected.modelId;
     try {
       if(!current())return no('assistant-selection-changed','模型或会话已变，未提交。');
       // The server's hashed policy is the trusted discriminator; omitting both
@@ -1141,8 +1166,6 @@
         (payload.currentDrawingVisionOnly===true&&(operationTerms.operation_vision_chat_v3!==true||!images.length)) ||
         !Array.isArray(policy.models) || !policy.models.some(m=>m.id===artModel&&m.available===true))
         return no('online-business-unavailable','\u5728\u7ebf\u7f8e\u5de5\u8ba1\u8d39\u7b56\u7565\u672a\u5f00\u901a\uff0c\u672a\u63d0\u4ea4\u6216\u6263\u8d39\u3002');
-      if(styleRun&&Date.now()-styleLineInterruptedAt<30000){const backup=artModel===STYLE_REDRAW_BACKUP_MODEL?STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL:STYLE_REDRAW_BACKUP_MODEL;if(policy.models.some(m=>m.id===backup&&m.available===true))artModel=backup;}
-      styleLineInterruptedAt=0;
       if(images.length){
         const accepted=await payload.confirmImageUpload({count:images.length,images});
         if(!current())return no('assistant-selection-changed','模型或会话已变，未提交。');
@@ -1201,12 +1224,11 @@
           return no('operation-incomplete',incompleteSettlementMessage({charged:result.settlement.settledCredits,uncollected:result.settlement.uncollectedCredits}),{quota,billingUnknown:true});
         if(result?.errorCode==='provider-failed'&&settled&&result.settlement.settledCredits===0&&stage==='structure'&&!retried&&current()){
           console.warn('[NovaFlow] Xiaotao art model answered nothing, retrying once');
-          if(styleRun){const backup=artModel===STYLE_REDRAW_BACKUP_MODEL?STYLE_REDRAW_DEEPSEEK_BACKUP_MODEL:STYLE_REDRAW_BACKUP_MODEL;if(policy.models.some(m=>m.id===backup&&m.available===true))artModel=backup;}
-          retried=true;recoveryId='';pendingId='';stageToken='';intentId=(root.crypto||crypto).randomUUID();si--;continue;
+          retried=true;recoveryId='';pendingId='';stageToken='';v3FinalSettled=false;lastQuota=null;intentId=(root.crypto||crypto).randomUUID();si--;continue;
         }
         if(result?.ok!==true||!settled){
           console.warn('[NovaFlow] Xiaotao art phase rejected',stage,result?.errorCode||'assistant-business-invalid-result',result?.validationIssue||'');
-          const message=({'structure-invalid':'模型返回的绘图提示词未通过完整性校验。','english-invalid':'模型返回的英文执行稿未通过校验。','provider-incomplete':'模型回复未完整返回。','provider-failed':ONLINE_MODEL_NO_ANSWER})[result?.errorCode]||'本阶段未完成。';
+          const message=({'structure-invalid':'模型返回的绘图提示词未通过完整性校验。','english-invalid':'模型返回的英文执行稿未通过校验。','provider-incomplete':'模型回复未完整返回。','provider-failed':settled&&result.settlement.settledCredits===0?ONLINE_MODEL_NO_ANSWER+(retried?' 连续两次没有收到回复，也可以手动换个模型。':''):'模型未返回结果，请查看本次用量。'})[result?.errorCode]||'本阶段未完成。';
           return no(result?.errorCode||'assistant-business-invalid-result',message,{...(quota?{quota}:{}),billingUnknown:!settled});
         }
         if(stage==='structure'){
@@ -1241,7 +1263,6 @@
       if(!pendingId)return no(error?.code||'assistant-business-unavailable',String(error?.message||'在线美工暂不可用，未提交当前阶段。'),{...(lastQuota?{quota:lastQuota}:{})});
       // The request died in flight (gateway cut, network, our own timer). The server settles the hold on its own; read that
       // settlement instead of guessing, so the person sees what happened and the ledger shows no open hold.
-      if(styleRun&&!cancelled)styleLineInterruptedAt=Date.now();
       const closed=recoveryId?await settledOperation(base,recoveryId,()=>sessionGuard()===true&&currentSession()?.token===session,decimalCreditPolicy(operationTerms),cancelled?[0]:undefined):null;
       if(closed){
         const quota={status:'settled',settled_credits:closed.charged};notice(pendingId,quota,false);pendingId='';v3FinalSettled=true;
@@ -1251,8 +1272,8 @@
       // (live 2.0.341: settled 69 s later). Look again past the server's model limit so a late charge still reaches the bill.
       if(recoveryId&&pendingId){const lateId=pendingId,lateTerms=decimalCreditPolicy(operationTerms);
         void settledOperation(base,recoveryId,()=>sessionGuard()===true&&currentSession()?.token===session,lateTerms,[30000,30000,30000]).then(op=>{if(op)notice(lateId,{status:'settled',settled_credits:op.charged},false);});}
-      // The caller may try once more; the next quote sweeps a hold a dead worker left.
-      return no('assistant-business-interrupted','在线请求中断，本次未完成，可以再试一次。',{...(lastQuota?{quota:lastQuota}:{}),billingUnknown:true});
+      // A late settlement remains possible. Do not replay this operation.
+      return no('assistant-business-interrupted','在线请求中断，结算还未确认。请先查看本次用量，未自动重发。',{billingUnknown:true});
     } finally {
       // A known first stage can be closed without issuing another provider
       // request. Once English dispatch begins its result may be unknown, so
@@ -1827,6 +1848,44 @@
   }
   // Background, opt-in, method-only upload. The rollout flag stays false until
   // cloud acceptance; no feedback or generation call waits for this network work.
+
+  // A signed receipt can only be polled by its original account. Keep it out
+  // of saved briefs, chat history and planner requests. Purge stale receipts
+  // on access, and remove live ones as soon as the checkpoint is consumed.
+  async function imageReceiptStore(action,ref,value){
+    const db=await new Promise((resolve,reject)=>{
+      const req=root.indexedDB.open('foart-cloud-receipts',1);
+      req.onupgradeneeded=()=>req.result.createObjectStore('images');
+      req.onerror=req.onblocked=()=>reject(Error('receipt-store-unavailable'));
+      req.onsuccess=()=>resolve(req.result);
+    });
+    try{
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction('images','readwrite'),store=tx.objectStore('images');
+        tx.onabort=()=>reject(Error('receipt-storage-failed'));
+        const cursor=store.openCursor();
+        cursor.onsuccess=()=>{
+          const item=cursor.result;
+          if(!item)return;
+          if(!(item.value.expiresAt>Date.now()))item.delete();
+          item.continue();
+        };
+        const req=action==='save'?store.add(value,ref):action==='forget'?store.delete(ref):store.get(ref);
+        tx.oncomplete=()=>resolve(req.result);
+      });
+    }finally{db.close();}
+  }
+  function cloudImageSubmission(started,owner,settings){
+    const {expiresAt,taskId,ticket}=started;
+    if(!owner?.current()||!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()||
+       typeof taskId!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(taskId)||!ticket)return null;
+    return {expiresAt,async remember(binding){
+      if(!owner.current()||expiresAt<=Date.now()||typeof binding!=='string'||!binding)return null;
+      const ref=root.crypto.randomUUID();
+      await imageReceiptStore('save',ref,{owner:owner.owner,binding,ticket,taskId,expiresAt,settings});
+      return ref;
+    }};
+  }
   const auth = (method, path, body, timeoutMs) => api(CONFIG.authUrl, method, path, body, timeoutMs);
   // Grok reads reference frames for 反推 and 多参 compiles; the 20 s that suits a credit read is what
   // used to end those with "signal timed out".
@@ -1926,7 +1985,8 @@
         // User has explicitly submitted this message. Quote the same payload on
         // our own service first; this does not invoke a model or reserve credits.
         if(!safeImageCurrent()||controller.signal.aborted)throw Object.assign(Error('会话或参考素材已变，未上传图片。'),{code:'assistant-selection-changed'});
-        const quoted = await api(base, 'POST', '/api/web/companion/quote', request, 65000, controller.signal);
+        const quoted=await companionPreflight(base,'/api/web/companion/quote',request,controller.signal,
+          guardedImages&&payload.projectLook===true);
         if(!safeImageCurrent()||controller.signal.aborted)throw Object.assign(Error('会话或参考素材已变，未提交模型请求。'),{code:'assistant-selection-changed'});
         if (quoted?.ok !== true || quoted.quote?.pricingVersion !== payload.pricingVersion || quoted.quote?.modelId !== payload.expectedModelId || !/^sha256:[a-f0-9]{64}$/.test(quoted.quote?.quoteFingerprint || '') || !validCreditAmount(quoted.quote?.estimatedCredits,operationV3))
           throw Object.assign(Error('在线积分价格已变化，请刷新价格后重新发送；本次未扣积分'),{code:'companion-pricing-changed'});
@@ -1943,14 +2003,22 @@
         if(!accountOwner.current())throw Object.assign(Error('登录会话已变化，本次未提交。'),{code:'assistant-selection-changed'});
         const intent={mode:'chat',requestId:id,message:payload.message,history,...(payload.promptLanguage!==undefined?{promptLanguage:payload.promptLanguage}:{}),
           ...(guardedImages?{images:requestImages.map(({dataUrl,role,source})=>({dataUrl,...(role!==undefined?{role}:{}),...(source!==undefined?{source}:{})}))}:{})};
-        const prepared=await api(base,'POST','/api/web/companion/operation/prepare',{nonce:root.crypto.randomUUID(),model:payload.expectedModelId,intent},65000,controller.signal);
+        const prepared=await companionPreflight(base,'/api/web/companion/operation/prepare',
+          {nonce:root.crypto.randomUUID(),model:payload.expectedModelId,intent},controller.signal,guardedImages&&payload.projectLook===true);
         const op=prepared?.operation;chatRecovery={base,operationId:op?.operationId,quote:pricingQuote};
         if(prepared?.ok!==true||op?.model!==payload.expectedModelId||op?.policyVersion!==payload.pricingVersion||!validOperationId(op?.operationId)||typeof op?.token!=='string'||op.token.length>4096)
           throw Object.assign(Error('操作级计费信息不匹配，本次未提交。'),{code:'companion-pricing-changed'});
         if(controller.signal.aborted||Date.now()>=payload.pricingExpiresAt)throw Object.assign(Error('在线积分价格已过期，本次未提交。'),{code:'companion-pricing-changed'});
         if(!accountOwner.current()||controller.signal.aborted)throw Object.assign(Error('登录会话已变化，本次未提交。'),{code:'assistant-selection-changed'});
         providerSubmitted=true;
-        const onDelta = typeof payload.onDelta === 'function' && !payload.readingOnly ? text => {
+        // Structured feedback can signal progress, but partial JSON must never
+        // reach the chat transcript or become an executable suggestion.
+        let announced=false;
+        const onDelta = payload.readingOnly===true && typeof payload.onResponseStarted==='function' ? text=>{
+          if(announced||!text.trim()||controller.signal.aborted||!accountOwner.current()||!safeImageCurrent())return;
+          announced=true;
+          payload.onResponseStarted();
+        } : typeof payload.onDelta === 'function' && !payload.readingOnly ? text => {
           if (!controller.signal.aborted && accountOwner.current() && safeImageCurrent()) payload.onDelta(text);
         } : undefined;
         result=await api(base,'POST','/api/web/companion/operation/execute',{operationToken:op.token,intent},65000,controller.signal,onDelta);
@@ -1966,6 +2034,7 @@
         notifyAccountBalance(undefined,'companion-operation');
         if(result.ok!==true||receipt.outcome!=='success'||receipt.uncollected>0){
           return {ok:false,providerSubmitted:true,billingConfirmed:true,data:{quota},errorCode:result.errorCode||'operation-incomplete',
+            ...(!cancelledWithoutCharge(receipt)||controller.signal.aborted||!safeImageCurrent()?{retryable:false}:{}),
             error:receipt.uncollected>0?incompleteSettlementMessage(receipt):receipt.charged===0&&result.errorCode==='provider-failed'?ONLINE_MODEL_NO_ANSWER:'本次回复未完成，已按实际用量结算。'};
         }
         result={...result,quota};
@@ -1986,11 +2055,18 @@
         const closed=validOperationId(chatRecovery?.operationId)?await settledOperation(chatRecovery.base,chatRecovery.operationId,()=>accountOwner.current()===true,true,payload.signal?.aborted?[0]:undefined):null;
         if(closed){
           notifyAccountBalance(undefined,'companion-operation');
-          return {ok:false,providerSubmitted:true,billingConfirmed:true,data:{quota:{status:'settled',settled_credits:closed.charged,billing_mode:'token',...(chatRecovery.quote?{quote_estimated_credits:chatRecovery.quote.estimatedCredits}:{})}},errorCode:'operation-incomplete',error:closed.charged===0?ONLINE_MODEL_NO_ANSWER:'本次回复未完成，已按实际用量结算。'};
+          const free=cancelledWithoutCharge(closed);
+          return {ok:false,providerSubmitted:true,billingConfirmed:true,
+            retryable:free&&!controller.signal.aborted&&accountOwner.current()===true&&safeImageCurrent(),
+            data:{quota:{status:'settled',settled_credits:closed.charged,billing_mode:'token',
+              ...(closed.uncollected>0?{uncollected_credits:closed.uncollected}:{}),
+              ...(chatRecovery.quote?{quote_estimated_credits:chatRecovery.quote.estimatedCredits}:{})}},
+            errorCode:'operation-incomplete',error:closed.uncollected>0?incompleteSettlementMessage(closed):
+              closed.charged===0?ONLINE_MODEL_NO_ANSWER:'本次回复未完成，已按实际用量结算。'};
         }
         return {ok:false,providerSubmitted:true,billingUnknown:true,errorCode:error.code||'operation-status-unknown',error:ONLINE_RESULT_UNCONFIRMED};
       }
-      return { ok: false, ...((guardedImages||operationV3)&&!providerSubmitted?{providerSubmitted:false}:{}), ...(error.code ? {errorCode:error.code} : {}), error: controller.signal.aborted ? ((!guardedImages&&!operationV3)||providerSubmitted?'本次在线回复等待已结束；用量以服务器实际结算为准':'本次请求已停止，尚未提交模型。') : String(error.message || error) };
+      return { ok: false, ...((guardedImages||operationV3)&&!providerSubmitted?{providerSubmitted:false,...(!controller.signal.aborted&&transientCompanionError(error)?{retryable:true}:{})}:{}), ...(error.code ? {errorCode:error.code} : {}), error: controller.signal.aborted ? ((!guardedImages&&!operationV3)||providerSubmitted?'本次在线回复等待已结束；用量以服务器实际结算为准':'本次请求已停止，尚未提交模型。') : String(error.message || error) };
     }
     finally { clearTimeout(timer); companionCloudRequests.delete(id);if(guardedImages)foartSessionObservers.delete(onFoartSessionChange); }
   }
@@ -2058,7 +2134,10 @@
     if(quota){
       notifyAccountBalance(undefined,'companion-operation');
       if(result?.ok!==true||(result.receipt||result).outcome!=='success'||(result.receipt||result).uncollected>0)
-        return {ok:false,providerSubmitted:true,billingConfirmed:true,data:{quota},errorCode:result?.errorCode||'operation-incomplete',planIssue:String(result?.planIssue||'').slice(0,200),error:(result.receipt||result).uncollected>0?incompleteSettlementMessage(result.receipt||result):result?.errorCode==='provider-failed'?ONLINE_MODEL_NO_ANSWER:'操作未完成。'};
+        return {ok:false,providerSubmitted:true,billingConfirmed:true,data:{quota},errorCode:result?.errorCode||'operation-incomplete',
+          ...(!cancelledWithoutCharge(result.receipt||result)?{retryable:false}:{}),planIssue:String(result?.planIssue||'').slice(0,200),
+          error:(result.receipt||result).uncollected>0?incompleteSettlementMessage(result.receipt||result):
+            result?.errorCode==='provider-failed'&&quota.settled_credits===0?ONLINE_MODEL_NO_ANSWER:'操作未完成。'};
       return {ok:true,data:{toolPlan:result.toolPlan,quota}};
     }
     const plan=result?.toolPlan,action=foartOperationAction(plan);
@@ -2075,7 +2154,9 @@
     const quota=closed&&foartOperationQuota({status:'settled',outcome:closed.outcome,charged:closed.charged,uncollected:closed.uncollected??0},record.quote,record.creditTerms);
     if(!quota)return null;
     notifyAccountBalance(undefined,'companion-operation');
-    return {ok:false,providerSubmitted:true,billingConfirmed:true,data:{quota},errorCode:'provider-failed',error:closed.charged===0?ONLINE_MODEL_NO_ANSWER:'在线请求中断，本次未完成，可以再试一次。'};
+    return {ok:false,providerSubmitted:true,billingConfirmed:true,data:{quota},errorCode:'provider-failed',
+      retryable:cancelledWithoutCharge(closed)&&!signal?.aborted&&record.guard(),
+      error:closed.uncollected>0?incompleteSettlementMessage(closed):closed.charged===0?ONLINE_MODEL_NO_ANSWER:'在线请求中断，本次未完成，可以再试一次。'};
   }
   function foartOperationRequest(id,signal,guard) {
     if(typeof id!=='string'||!/^[A-Za-z0-9_-]{8,128}$/.test(id)||companionCloudRequests.size||companionCloudUsed.has(id)||companionCloudUsed.size>=1024)
@@ -2112,7 +2193,8 @@
       const base=CONFIG.companionUrl||CONFIG.authUrl.replace(/\/novaflow-backend\/?$/,'/novaflow-companion');
       payload.onProgress?.('正在估算工具用量…');
       const quoteRequest={requestId:payload.requestId,mode:'foart',modelId:payload.modelId,...originalIntent,foartContext:initialContext,images:[],uploads:[],artContext:{}};
-      const quoted=await api(base,'POST','/api/web/companion/quote',quoteRequest,65000,request.controller.signal),quote=quoted?.quote;
+      const project=Array.isArray(initialContext.projectViews)&&initialContext.projectViews.length>0;
+      const quoted=await companionPreflight(base,'/api/web/companion/quote',quoteRequest,request.controller.signal,project),quote=quoted?.quote;
       if(!guard()||request.controller.signal.aborted||Date.now()>=payload.pricingExpiresAt)throw Object.assign(Error('会话或报价已变化，未提交操作。'),{code:'assistant-selection-changed'});
       if(quoted?.ok!==true||quote?.pricingVersion!==payload.pricingVersion||quote?.modelId!==payload.modelId||
         !/^sha256:[a-f0-9]{64}$/.test(quote?.quoteFingerprint||'')||!validCreditAmount(quote?.estimatedCredits,decimalCreditPolicy(policy.policy.config.xiaotao_online)))
@@ -2120,7 +2202,8 @@
       const pricingQuote={requestId:payload.requestId,estimatedCredits:quote.estimatedCredits};
       if(typeof payload.onPricingQuote==='function')payload.onPricingQuote(pricingQuote);
       if(!guard()||request.controller.signal.aborted)throw Object.assign(Error('会话已变化，未提交操作。'),{code:'assistant-selection-changed'});
-      const prepared=await api(base,'POST','/api/web/companion/operation/foart/prepare',{nonce:root.crypto.randomUUID(),model:payload.modelId,originalIntent,initialContext},65000,request.controller.signal);
+      const prepared=await companionPreflight(base,'/api/web/companion/operation/foart/prepare',
+        {nonce:root.crypto.randomUUID(),model:payload.modelId,originalIntent,initialContext},request.controller.signal,project);
       if(prepared?.ok!==true||prepared.model!==payload.modelId||prepared.policyVersion!==payload.pricingVersion||!validOperationId(prepared.operationId)||typeof prepared.token!=='string'||prepared.token.length>4096)
         throw Object.assign(Error('操作票据与报价不一致，未提交。'),{code:'companion-pricing-changed'});
       if(!guard()||!accountOwner.current())throw Object.assign(Error('登录会话已变化，未提交操作。'),{code:'assistant-selection-changed'});
@@ -2138,7 +2221,9 @@
       const known=FOART_OPERATION_MESSAGES[error?.code]||FOART_OPERATION_MESSAGES[error?.message];
       const closed=providerSubmitted&&record&&!known?await foartClosedOperation(record,payload.signal):null;
       if(closed)return closed;
-      return {ok:false,providerSubmitted,billingUnknown:providerSubmitted,...(providerSubmitted&&session?{session}:{}),errorCode:error?.code||'operation-unavailable',error:providerSubmitted?(known||ONLINE_RESULT_UNCONFIRMED):foartOperationMessage(error)};
+      return {ok:false,providerSubmitted,billingUnknown:providerSubmitted,
+        ...(!providerSubmitted&&!request?.controller.signal.aborted&&transientCompanionError(error)?{retryable:true}:{}),
+        ...(providerSubmitted&&session?{session}:{}),errorCode:error?.code||'operation-unavailable',error:providerSubmitted?(known||ONLINE_RESULT_UNCONFIRMED):foartOperationMessage(error)};
     } finally {request?.close();}
   }
   async function foartOperationResume(payload={}) {
@@ -3552,6 +3637,31 @@
     // One picture: the server reserves the hold and submits (/start), then this side asks /poll
     // every few seconds until RunningHub finishes, so a slow line is not cut off by one request's
     // limit. A server without the two-step routes (404) still takes the single request.
+    async forgetSavedCloudImage(ref){
+      if(validOperationId(ref))await imageReceiptStore('forget',ref);
+    },
+    async pollSavedCloudImage(ref,binding){
+      const owner=captureFoartBillingOwner();
+      if(!owner?.current()||!validOperationId(ref))return null;
+      try{
+        const row=await imageReceiptStore('read',ref);
+        if(!row||row.owner!==owner.owner||row.binding!==binding||row.expiresAt<=Date.now()||!owner.current())return null;
+        let data;
+        try{data=await auth('POST','/api/client/runninghub/gpt-image/poll',{ticket:row.ticket},30000);}
+        catch(error){
+          if(!owner.current())return null;
+          if(error?.generationFailed===true)return {failed:true};
+          if(!error?.pollFinished&&(!error?.status||error.status>=500))return {offline:true};
+          return null;
+        }
+        if(!owner.current()||data?.ok!==true)return null;
+        if(data.pending===true)return {pending:true};
+        const image=data.images?.[0];
+        if(data.pending!==false||data.images?.length!==1||image?.taskId!==row.taskId||
+           !/^data:image\/(?:png|jpeg|webp);base64,/i.test(image.imageDataUrl))return null;
+        return {image,settings:row.settings,billing:data.billing,charged:data.charged,remaining:data.remaining};
+      }catch{return null;}
+    },
     async runningHubGptImage(payload, options={}) {
       try {
         if(payload?.contract==='confirmed-reference-v1'){
@@ -3561,10 +3671,15 @@
         }
         const count=Math.round(Number(payload?.count)||1);
         if(count===1){
+          const receiptOwner=options.onCloudSubmitted?captureFoartBillingOwner():null;
           let started=null;
           try{started=await auth('POST','/api/client/runninghub/gpt-image/start',payload||{},120000);}
           catch(error){if(Number(error?.status)!==404)throw error;}
           if(started&&typeof started.ticket==='string'){
+            if(receiptOwner){
+              const receipt=cloudImageSubmission(started,receiptOwner,options.recoverySettings);
+              if(receipt)try{options.onCloudSubmitted(receipt);}catch{} // Still poll an accepted order.
+            }
             const deadline=Date.now()+8*60*1000;
             let pollErrors=0;
             while(Date.now()<deadline){
@@ -3573,7 +3688,7 @@
               try{polled=await auth('POST','/api/client/runninghub/gpt-image/poll',{ticket:started.ticket},30000);pollErrors=0;}
               catch(error){
                 // A refusal (审核、超时、积分) is final; a transport slip is retried a few times.
-                if(Number(error?.status)>=400&&Number(error?.status)<500)throw error;
+                if(error?.pollFinished||Number(error?.status)>=400&&Number(error?.status)<500)throw error;
                 if(++pollErrors>=5)throw error;
                 continue;
               }
@@ -3584,7 +3699,7 @@
           }
         }
         return {ok:true,result:await auth('POST','/api/client/runninghub/gpt-image',payload||{},180000)};
-      }catch(error){return {ok:false,error:String(error.message||error)};}
+      }catch(error){return {ok:false,error:String(error.message||error),...(error?.generationFailed?{generationFailed:true}:{})};}
     },
 
     async qwenLoraCatalog(payload = {}) {

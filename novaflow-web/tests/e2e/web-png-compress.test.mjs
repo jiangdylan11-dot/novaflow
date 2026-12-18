@@ -27,7 +27,7 @@ function boot() {
   };
   sandbox.window = sandbox;
   runInContext(source, createContext(sandbox));
-  return sandbox.electronAPI;
+  return sandbox;
 }
 
 // ---------------------------------------------------------------- fixtures
@@ -159,7 +159,20 @@ function decode(bytes) {
 
 const asDataUrl = (bytes) => 'data:image/png;base64,' + Buffer.from(bytes).toString('base64');
 
-const api = boot();
+const {electronAPI:api, NovaFlowDrawingPng:drawing} = boot();
+
+{
+  const raw = Buffer.from([211, 52, 77, 0, 234, 190, 27, 17, 177, 105, 32, 255]);
+  const input = makePng({ width: 3, height: 1, raw });
+  const copy = await drawing.open(input, 3, 1);
+  copy.data[8] = 203;
+  const output = decode(Buffer.from(await copy.encode()));
+  const expected = Buffer.from(raw);
+  expected[8] = 203;
+  equal(Buffer.compare(output.raw, expected), 0, 'drawing copy preserves hidden RGB, edge colour and every alpha sample');
+  await assert.rejects(drawing.open(input, 3, 2));
+  await assert.rejects(drawing.open(makePng({ width: 3, height: 1, raw, interlace: 1 }), 3, 1));
+}
 ok(typeof api.compressSpineAtlasSafe === 'function', 'the Web build answers compressSpineAtlasSafe');
 
 // ------------------------------------------- an RGBA page keeps every sample

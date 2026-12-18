@@ -159,3 +159,97 @@ test('the 2.5 line that fell back at submit settles its hold at the official GPT
   assert.equal(settle[4], 4);
   assert.equal(done.charged, 4);
 });
+
+test('a terminal resource failure is actionable only after the hold has been released',async()=>{
+  for(const releaseFailure of [false,true]){
+    const p=ports(),rh=provider({finalStatus:'FAILED',failPayload:{taskId:'t-77',status:'FAILED',errorCode:1015,errorMessage:'Resource exhausted. Please try again later.'}});
+    if(releaseFailure)p.release=async()=>{throw Error('ledger unreachable');};
+    const args={ports:p,config:config(),fetchImpl:rh.fetchImpl};
+    const {ticket}=await beginChargedGptImage({...args,request:request()});
+    assert.equal((await finishChargedGptImage({...args,ticket})).pending,true);
+    const result=await finishChargedGptImage({...args,ticket});
+    assert.match(result.error,/模型资源暂时不足/);
+    assert.equal(result.generationFailed,!releaseFailure);
+    assert.equal(p.events.some(([event])=>event==='settle'),false);
+  }
+});
+
+test('the website stops on a final 502 but still polls through transient gateway failures',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {runInNewContext}=await import('node:vm');
+  const src=readFileSync(new URL('../../renderer/novaflow-web-runtime.js',import.meta.url),'utf8');
+  const api=src.slice(src.indexOf('  async function api(base,'),src.indexOf('  // A charge or a refund'));
+  const method=src.slice(src.indexOf('    async runningHubGptImage('),src.indexOf('    async qwenLoraCatalog('));
+  for(const kind of ['released','unknown','temporary']){
+    let polls=0,waits=0;
+    const context={AbortSignal,authHeaders:()=>({}),noteChargeBalance(){},setTimeout:f=>{waits++;f();},
+      fetch:async url=>{
+        if(url.endsWith('/start'))return Response.json({ticket:'test'});
+        polls++;
+        if(kind==='temporary')return polls===1?new Response('gateway',{status:502}):Response.json({ok:true,pending:false});
+        return Response.json({ok:false,pending:false,charged:0,generationFailed:kind==='released',error:'模型资源暂时不足'},{status:502});
+      }};
+    const runtime=runInNewContext(api+'\nconst auth=(...args)=>api("",...args);({'+method+'})',context);
+    const res=await runtime.runningHubGptImage({count:1});
+    assert.equal(res.ok,kind==='temporary');
+    assert.equal(!!res.generationFailed,kind==='released');
+    assert.equal(polls,kind==='temporary'?2:1);
+    assert.equal(waits,polls);
+  }
+});
+
+test('saved RunningHub image receipt polls only its original order and account',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {runInNewContext}=await import('node:vm');
+  const src=readFileSync(new URL('../../renderer/novaflow-web-runtime.js',import.meta.url),'utf8');
+  const helper=src.slice(src.indexOf('  function cloudImageSubmission('),src.indexOf('  const auth = (method'));
+  const methods=src.slice(src.indexOf('    async forgetSavedCloudImage('),src.indexOf('    async qwenLoraCatalog('));
+  let current=true,account='original',ref,binding='binding',mode='pending',accepted;
+  const receipt={ticket:'signed-opaque',taskId:'rh-task-42',expiresAt:Date.now()+500000};
+  const owner=()=>({owner:account,current:()=>current});
+  const store=new Map(),calls=[];
+  const runtime=runInNewContext(helper+'\n({'+methods+'})',{
+    captureFoartBillingOwner:owner,validOperationId:key=>key==='private-key',
+    root:{crypto:{randomUUID:()=> 'private-key'}},setTimeout:f=>f(),
+    async imageReceiptStore(action,key,row){
+      if(action==='save')store.set(key,row);
+      if(action==='forget')store.delete(key);
+      return store.get(key);
+    },
+    async auth(method,url,payload){
+      calls.push(url.split('/').at(-1));
+      if(url.endsWith('/start'))return receipt;
+      assert.deepEqual(Object.keys(payload),['ticket']);
+      assert.equal(payload.ticket,receipt.ticket);
+      if(mode==='unknown')throw Error('sensitive provider message');
+      if(mode==='failed')throw Object.assign(Error('released'),{generationFailed:true});
+      if(mode==='switched')current=false;
+      return {ok:true,pending:mode==='pending',images:[{taskId:mode==='wrong'?'other':receipt.taskId,imageDataUrl:'data:image/png;base64,iVBORw0KGgo='}]};
+    }
+  });
+  mode='unknown';
+  await runtime.runningHubGptImage({count:1},{onCloudSubmitted:info=>{accepted=info;},recoverySettings:{gptSize:'Custom'}});
+  assert.ok(accepted);
+  assert.doesNotMatch(JSON.stringify(accepted),/signed-opaque/);
+  ref=await accepted.remember(binding);
+  const poll=()=>runtime.pollSavedCloudImage(ref,binding);
+  calls.length=0;
+  account='other';
+  assert.equal(await poll(),null);
+  account='original';
+  assert.equal(await runtime.pollSavedCloudImage(ref,'other task'),null);
+  assert.equal(calls.length,0);
+  mode='unknown';assert.equal((await poll()).offline,true);
+  for(mode of ['wrong','switched']){
+    assert.equal(await poll(),null);current=true;
+  }
+  mode='pending';assert.equal((await poll()).pending,true);
+  mode='failed';assert.equal((await poll()).failed,true);
+  mode='done';const result=await poll();
+  assert.equal(result.image.taskId,receipt.taskId);
+  assert.equal(result.settings.gptSize,'Custom');
+  assert.doesNotMatch(JSON.stringify(result),/signed-opaque/);
+  await runtime.forgetSavedCloudImage(ref);
+  assert.equal(await poll(),null);
+  assert.deepEqual(calls,Array(6).fill('poll'));
+});

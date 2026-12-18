@@ -11353,7 +11353,7 @@ async function handleRunningHubGptImagePoll(req, res) {
     const ports = createFeatureCreditPorts((name, args) => adminData.callFeatureCreditRpc(name, args));
     const outcome = await image.finishChargedGptImage({ ports, config, ticket });
     if (outcome.pending) { sendJson(res, 200, { ok: true, pending: true, status: outcome.status }); return; }
-    if (outcome.ok === false) { sendJson(res, outcome.moderation ? 400 : 502, { ok: false, pending: false, error: outcome.error, moderation: outcome.moderation === true, timeout: outcome.timeout === true, charged: 0 }); return; }
+    if (outcome.ok === false) { sendJson(res, outcome.moderation ? 400 : 502, { ok: false, pending: false, error: outcome.error, generationFailed: outcome.generationFailed === true, moderation: outcome.moderation === true, timeout: outcome.timeout === true, charged: 0 }); return; }
     sendJson(res, 200, { ok: true, pending: false, charged: outcome.charged, remaining: outcome.remaining, billing: outcome.billing, quota: outcome.quota, message: outcome.billing?.message, images: [outcome.image] });
   } catch (err) {
     imageRouteFailure(res, err);

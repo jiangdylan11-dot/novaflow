@@ -423,6 +423,17 @@
     frameRoot = null; frameRootPending = null; frameThumbs.clear()
     state.frameBone = state.json.bones.some((b) => b.name === 'root') ? 'root' : (state.json.bones[0] || {}).name || ''
     state.anim = Object.keys(state.json.animations || {})[0] || ''
+    // A delivered accent keeps the approved take first. Restore the delivered
+    // take and its visible opening pose, including after loading a pending job.
+    const accent = state.json.foartAccent
+    if (accent?.version === 1 && /^[0-9a-f]{64}$/.test(accent.fingerprint) &&
+        ['Accent','Refined'].includes(accent.anim) && state.json.animations?.[accent.anim] &&
+        Number.isInteger(accent.duration) && accent.duration >= 14 && accent.duration <= 45 &&
+        Number.isInteger(accent.hold) && accent.hold >= 2 && accent.hold < accent.duration - 2) {
+      state.anim = accent.anim
+      state.mode = 'animate'
+      state.frame = accent.hold
+    }
     // big rigs open readable: deep bones and every slot start collapsed (Spine opens at the root)
     for (const b of state.json.bones) if (depthOf(b.name) >= 2) state.collapsed.add('b:' + b.name)
     for (const s of state.json.slots) state.collapsed.add('s:' + s.name)
@@ -432,6 +443,7 @@
       projects.push({ id: ++projectSerial, snap: null, visible: p.visible !== false, exported: p.exported !== false, open: true })
       activeProject = projects.length - 1
     }
+    if (p.operation !== 'refresh') projects[activeProject].bouncePeak = approvedBounce(p.bouncePeak)
     if (p.replace && p.operation !== 'refresh') { projects[activeProject].exported = p.exported !== false; projects[activeProject].visible = p.visible !== false }
     fit()
     $('#dropHint').hidden = true
@@ -923,6 +935,12 @@
     await folderDbDo('readwrite', (store) => store.put({ handle: folder.handle, projectDirectory: directory || s.projectDirectory || null, projectAccessRoot: s.projectAccessRoot, name: folder.name, imagePath, at: Date.now() }, s.folderKey)).catch(() => {})
     return { images, imagePath, externalFolder, missing }
   }
+  // Store only an explicitly accepted numeric peak in this .foart entry.
+  // Nothing is written to account memory or to the exported Spine JSON.
+  function approvedBounce(value) {
+    return Number.isSafeInteger(value) && value >= 105 && value <= 160 ? value : null
+  }
+
   async function projectFileBytes(directory, sameFile) {
     const list = [], missing = []
     for (let i = 0; i < projects.length; i++) {
@@ -930,7 +948,8 @@
       if (!s || !s.json) continue
       const { images, imagePath, externalFolder, missing: unavailable } = await projectReferences(s, directory, sameFile)
       missing.push(...unavailable)
-      list.push({ name: s.name, fileName: s.fileName, atlasName: s.atlasName, atlasText: s.atlasText, json: s.json, audio: [...(s.audio || [])], audioPath: s.audioFolder?.path || '', images, imagePath, ...(externalFolder ? { externalFolder: true } : {}), pma: !!s.pma, offset: s.offset || { x: 0, y: 0 }, visible: projects[i].visible !== false, exported: projects[i].exported !== false, folderKey: s.folderKey || '' })
+      const bouncePeak = approvedBounce(projects[i].bouncePeak)
+      list.push({ ...(bouncePeak ? { bouncePeak } : {}), name: s.name, fileName: s.fileName, atlasName: s.atlasName, atlasText: s.atlasText, json: s.json, audio: [...(s.audio || [])], audioPath: s.audioFolder?.path || '', images, imagePath, ...(externalFolder ? { externalFolder: true } : {}), pma: !!s.pma, offset: s.offset || { x: 0, y: 0 }, visible: projects[i].visible !== false, exported: projects[i].exported !== false, folderKey: s.folderKey || '' })
     }
     if (!list.length) throw new Error('没有可保存的工程')
     const text = JSON.stringify({ format: PROJECT_FILE_FORMAT, version: 2, active: Math.max(0, activeProject), projects: list, ...(artboard ? { artboard: { ...artboard } } : {}) })
@@ -1508,7 +1527,7 @@
         projectAccessContext: { data, handle },
         pendingFolder: !folder && !ignoreCache && recordAlive && (record.imagePath == null || record.imagePath === imagePath) ? record.handle : null,
         audio: p.audio || [], imageRefs: (p.images || []).map((im) => ({ fileName: im.fileName, path: im.path || im.fileName, pma: im.pma })), imagePath, externalFolder: !!p.externalFolder, pma: p.pma,
-        label: p.name, offset: p.offset, visible: p.visible, exported: p.exported, folderKey, operation: imported.length ? 'append' : operation,
+        label: p.name, offset: p.offset, visible: p.visible, exported: p.exported, bouncePeak: p.bouncePeak, folderKey, operation: imported.length ? 'append' : operation,
         replace: operation === 'replace' && imported.length === 0 && !!state.json })
       if (typeof restoreAudioDirectory === 'function') { try { await restoreAudioDirectory(state, p.audioPath || p.json?.skeleton?.audio, p.folderKey) } catch { /* audio folder moved: the rig still opens */ } }
       imported.push(activeProject)
@@ -4864,7 +4883,128 @@
     status(`已分别导出 ${results.length} 个工程，文件名和图集名使用工程名`, 'ok')
     return { canceled: false, projects: results }
   }
-  function createMediaRenderer(entries, board) {
+  function agentBouncePreference(action) {
+    const entry = projects[activeProject]
+    if (!entry || !communitySeekStable()) throw new Error('请在当前动画暂停后再操作')
+    if (action === 'forget') {
+      delete entry.bouncePeak
+      return '已移除本工程的弹跳标准。保存工程后生效。'
+    }
+    if (action === 'remember') {
+      const peak = Ops.poseControls(state.json, state.anim).pulse?.peak
+      const percent = approvedBounce(Math.round(peak * 100))
+      if (!percent) throw new Error('当前动画没有可单独确认的主体弹跳峰值')
+      entry.bouncePeak = percent
+      return '已记住当前动画的主体弹跳峰值 ' + percent + '%。仅随这个工程保存，保存 .foart 后可说“按工程标准复用弹跳力度”。'
+    }
+    const percent = approvedBounce(entry.bouncePeak)
+    if (!percent) return '这个工程还没有记住弹跳力度。没有修改动画。'
+    if (action === 'show') return '本工程认可的弹跳峰值为 ' + percent + '%。'
+    if (action !== 'apply') throw new Error('未知的工程偏好操作')
+    const made = agentPoseCopy({ mode: 'bounce', percent })
+    return '已按本工程认可的弹跳峰值 ' + percent + '% 新建「' + made.name + '」，原动作保留。'
+  }
+  function agentPoseCopy(action) {
+    if (!communitySeekStable()) throw new Error('请暂停播放，结束拖动或编辑，再调整当前动画')
+    const name = state.anim
+    const next = Ops.poseCopy(state.json, name, action)
+    const applied = edit('桃子动画副本 ' + next.animation, () => next, result => {
+      state.anim = result.animation
+      state.sel = { kind: 'anim', name: result.animation }
+      state.dope.keySel = []
+      if (result.frame != null) state.frame = result.frame
+    })
+    if (!applied) throw new Error('创建动画副本失败')
+    return { original: name, name: next.animation, keys: next.keys, lights: next.lights, frame: next.frame }
+  }
+
+  function agentRetimeCopy(timing) {
+    if (!communitySeekStable()) throw new Error('请暂停播放，结束拖动或编辑，再调整当前动画')
+    const name = state.anim
+    const next = Ops.retimeCopy(state.json, name, timing)
+    if (Math.abs(next.from - duration()) > 0.001) throw new Error('当前播放时长与轨道不符，未创建变速副本')
+    const frame = Math.round(next.mapTime ? next.mapTime(state.frame / FPS) * FPS : state.frame * next.seconds / next.from)
+    const applied = edit('桃子调时副本 ' + next.animation, () => next, result => {
+      state.anim = result.animation
+      state.sel = { kind: 'anim', name: result.animation }
+      state.dope.keySel = []
+      state.frame = Math.min(frame, Math.round(result.seconds * FPS))
+    })
+    if (!applied) throw new Error('创建调时副本失败')
+    return { original: name, name: next.animation, from: next.from, seconds: next.seconds, keys: next.keys }
+  }
+
+  // Package only the active scene. Never include other open projects, their
+  // folders, or unrelated artwork in a delegated delivery.
+  function agentSceneSource() {
+    const json = state.json, meta = json?.foartAccent, anim = state.anim
+    if (meta?.version !== 1 || !['Accent', 'Refined'].includes(anim) || !json.animations?.[anim]) return null
+    const width = meta.size, height = meta.frameHeight ?? width
+    if (!Number.isInteger(height) || height < 32 || height > 1024) return null
+    if (!Number.isInteger(width) || width < 32 || width > 1024 || meta.anim !== anim) return null
+    const source = agentRatingSource()
+    if (!source) return null
+    const pictures = []
+    for (const {fileName, blob} of state.images.values()) {
+      if (!/^(?:accent|context|fx_guide_drop|fx_layer_\d{1,2}|fx_(?:sparkle|burst|backlight|rays)_[a-zA-Z0-9_-]+)\.png$/.test(fileName) || !blob?.size) return null
+      pictures.push({fileName, blob})
+    }
+    const project = {name:'Accent', fileName:'Accent.json', json, atlasText:state.atlasText, atlasName:'Accent.atlas',
+      images:pictures.map(({fileName})=>({fileName,path:fileName,pma:false})), imagePath:'textures', pma:false,
+      offset:{x:0,y:0}, visible:true, exported:true}
+    const current = () => source.unchanged() && json.foartAccent === meta
+    return {project, pictures, current,
+      open(track=anim) {
+        if (!current() || (track !== anim && track !== 'Accent') || !json.animations[track]) throw Error('工程已切换')
+        return createMediaRenderer([{src:{json:Ops.exportable(json), anim:track, skin:state.skin, offset:{x:0,y:0},
+          atlasText:state.atlasText, images:new Map(state.images), projectImageRefs:state.projectImageRefs}}], {w:width,h:height})
+      },
+      bytes() {
+        if (!current()) throw Error('工程已切换')
+        const data = JSON.stringify({format:PROJECT_FILE_FORMAT, version:2, active:0, projects:[project],artboard:{w:width,h:height}})
+        return new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+      },
+      update(next) {
+        if (!current() || next.foartAccent?.version!==1 || !next.animations[next.foartAccent.anim]) throw Error('改稿已失效')
+        if (!edit('已更新动效工程', () => ({json:next}))) throw Error('动效未写入')
+        state.anim=next.foartAccent.anim
+        setMode('animate'); gotoFrame(next.foartAccent.hold); refresh()
+      }
+    }
+  }
+
+  // Read-only sampling uses a separate skeleton. Never seek, pause or save
+  // the working project, or include other projects selected for export.
+  function agentRatingSource() {
+    if (!state.json?.animations?.[state.anim] || !rt.skeleton) return null
+    const { json, anim, skin, atlasText, images } = state
+    const board = artboard, source = Ops.exportable(json)
+    const offset = { x: state.offset.x, y: state.offset.y }
+    const fingerprint = JSON.stringify(source)
+    const current = () => state.json === json && state.anim === anim && state.skin === skin &&
+      state.atlasText === atlasText && state.images === images && board === artboard &&
+      state.offset.x === offset.x && state.offset.y === offset.y
+    const { pulse, lights } = Ops.poseControls(source, anim)
+    const end = duration() * FPS
+    const keyFrames = [...new Set(Ops.keyTracks(json, anim).flatMap(track => track.times)
+      .map(time => time * FPS).filter(n => n > .5 && n < end - .5 && Math.abs(n - Math.round(n)) < .003)
+      .map(Math.round))].sort((a, b) => a - b)
+    return {
+      name: anim, current,
+      timing: { kind: 'animation', fps: FPS, frames: Math.round(end),
+        ...(pulse ? { bounce: { peak: pulse.peak, frame: pulse.frame } } : {}), ...(lights.length ? { backlights: lights.length } : {}),
+        keys: keyFrames.length <= 32 ? keyFrames : Array.from({ length: 32 }, (_, i) => keyFrames[Math.round(i * (keyFrames.length - 1) / 31)]) },
+      unchanged: () => current() && JSON.stringify(Ops.exportable(state.json)) === fingerprint,
+      open() {
+        if (!current()) return null
+        const scene = createMediaRenderer([{ src: { json: source, anim, skin, offset, atlasText, images: new Map(images), projectImageRefs: state.projectImageRefs } }], board, 12)
+        return { width: scene.canvas.width, height: scene.canvas.height, count: scene.count,
+          frame: i => scene.render(i / FPS), time: i => i / FPS, dispose: scene.dispose }
+      },
+    }
+  }
+
+  function createMediaRenderer(entries, board, previewSamples = 0) {
     const canvas = document.createElement('canvas')
     const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true })
     if (!gl) throw new Error('无法创建导出画布')
@@ -4902,8 +5042,8 @@
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
       // 画板：输出就是画板的尺寸和位置，画板外的内容不出现
       if (board) { const c = boardCenter(entries); x0 = c.x - board.w / 2; x1 = c.x + board.w / 2; y0 = c.y - board.h / 2; y1 = c.y + board.h / 2 }
-      else for (let f = 0; f <= count; f++) {
-        poseAt(f / FPS)
+      else for (let f = 0; f <= (previewSamples ? previewSamples - 1 : count); f++) {
+        poseAt((previewSamples ? Math.round(f * (count - 1) / (previewSamples - 1)) : f) / FPS)
         for (const a of actors) {
           const p = new spine.Vector2(), size = new spine.Vector2(); a.skeleton.getBounds(p, size, [])
           if (!Number.isFinite(p.x) || !Number.isFinite(size.x) || size.x <= 0 || size.y <= 0) continue
@@ -16534,10 +16674,10 @@
   }
 
   window.NovaFlowSkeletonEditorAPI = {
-    agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
+    agentRetimeCopy, agentPoseCopy, agentBouncePreference, agentRatingSource, agentContext, agentInspectProject, agentInspectBones, agentPrepareCommunitySeek, agentValidateCommunitySeek, agentCancelCommunitySeek, agentDiscardCommunitySeekUndo, agentCommitCommunitySeek, agentUndoCommunitySeek,
     agentPrepareSingleBoneRotation, agentValidateSingleBoneRotation, agentDiscardSingleBoneRotation, agentDiscardSingleBoneRotationUndo, agentCancelSingleBoneRotation, agentCommitSingleBoneRotation, agentUndoSingleBoneRotation,
     agentPrepareIdleAnimation, agentValidateIdleAnimation, agentDiscardIdleAnimation, agentCancelIdleAnimation, agentCommitIdleAnimation, agentUndoIdleAnimation,
-    agentPreview: agentPreviewImage, agentAction,
+    agentPreview: agentPreviewImage, agentAction, agentSceneSource,
     on(fn) { hostListeners.add(fn); return () => hostListeners.delete(fn) },
     /**
      * AI 特效送来一组透明序列帧（2026-11-26：特效层要能直接进骨骼动画）：进图片文件夹的 fx/<名字>/，

@@ -34,6 +34,9 @@
 :is(#nf-xiaotao-art-root, .nf-xiaotao-model-host) .nf-xiaotao-model-backdrop { position:fixed; inset:0; z-index:0; background:transparent; }
 .nf-xiaotao-header { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:13px 12px 10px; border-bottom:1px solid #3e3e3e; cursor:grab; touch-action:none; user-select:none; }
 .nf-xiaotao-header > div { flex:1; min-width:0; }
+#nf-xiaotao-art-root .nf-xiaotao-job-list { flex:none; padding:4px 9px; border:1px solid #464646; border-radius:7px; font-size:12px; color:#ddd; background:transparent; cursor:pointer; }
+#nf-xiaotao-art-root .nf-xiaotao-job-list:hover { border-color:#757575; background:#333; color:white; }
+#nf-xiaotao-art-root .nf-xiaotao-job-list:disabled { opacity:.5; cursor:default; }
 .nf-xiaotao-header.nf-xiaotao-dragging { cursor:grabbing; }
 .nf-xiaotao-header strong { display:block; font-size:16px; color:#eaeaea; }
 .nf-xiaotao-header small { color:#aaaaaa; font-size:11px; }
@@ -71,6 +74,13 @@
 .nf-xiaotao-pricing-details > summary { padding:6px 15px; cursor:pointer; color:#c9c9c9; }
 .nf-xiaotao-pricing-details > summary:focus-visible { outline:2px solid #9cc7ff; outline-offset:-2px; }
 .nf-xiaotao-pricing { padding:0 15px 7px; line-height:1.5; white-space:pre-line; overflow-y:auto; overscroll-behavior:contain; max-height:min(190px,32vh); }
+.nf-xiaotao-project-inspect { align-self:flex-start; flex:none; margin:0 14px 6px; padding:5px 10px; border:1px solid #78604d; border-radius:8px; background:#332a23; color:#ffc592; cursor:pointer; font-size:12px; }
+.nf-xiaotao-project-inspect:hover { background:#513822; }
+.nf-xiaotao-sheet { width:min(1160px,94vw); max-height:90dvh; margin:auto; padding:0; border:1px solid #555; border-radius:12px; background:#17191d; color:#eee; overflow:auto; overscroll-behavior:contain; }
+.nf-xiaotao-sheet::backdrop { background:#000b; }
+.nf-xiaotao-sheet header { position:sticky; top:0; display:flex; align-items:center; justify-content:space-between; padding:10px 14px; background:#232529; font-size:13px; }
+.nf-xiaotao-sheet button { background:#ffc592; color:#201711; border:none; border-radius:7px; padding:6px 12px; cursor:pointer; }
+.nf-xiaotao-sheet img { display:block; width:100%; }
 .nf-xiaotao-status { color:#cccccc; min-height:18px; padding:0 15px 6px; font-size:11px; flex-shrink:0; }
 .nf-xiaotao-tools { color:#a0a0a0; padding:0 15px 5px; font-size:10px; }
 .nf-xiaotao-error { color:#ffd4ca; background:#4d2f2a; border-left:2px solid #df8f82; border-radius:4px; margin:0 12px 8px; padding:8px 10px; font-size:12px; white-space:pre-wrap; }
@@ -187,3 +197,10 @@
 #nf-xiaotao-art-root .nf-xiaotao-suggestions { display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin-top:10px; }
 #nf-xiaotao-art-root .nf-xiaotao-suggestion { max-width:100%; min-height:26px; padding:3px 10px; border:1px solid #3a3a3a; border-radius:13px; font-size:12px; line-height:18px; text-align:left; color:#d6d6d6; background:#262626; cursor:pointer; outline:none; }
 #nf-xiaotao-art-root .nf-xiaotao-suggestion:hover { border-color:#1EA672; color:#ffffff; background:#2c2c2c; }
+
+.nf-xiaotao-work-log { margin-top:10px; border-top:1px solid #ffffff20; padding-top:7px; font-size:12px; line-height:1.6; }
+.nf-xiaotao-work-log summary { cursor:pointer; opacity:.82; }
+.nf-xiaotao-work-log summary:hover, .nf-xiaotao-work-log summary:focus-visible { opacity:1; }
+.nf-xiaotao-message .nf-xiaotao-work-log p { margin:6px 0; }
+.nf-xiaotao-work-log ol { padding-left:20px; margin:6px 0 0; }
+.nf-xiaotao-work-log li + li { margin-top:4px; }

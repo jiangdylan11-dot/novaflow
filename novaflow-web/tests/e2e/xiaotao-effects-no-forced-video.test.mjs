@@ -28,7 +28,7 @@ test('a sentence about adding an effect to a video reads as a video task AND as 
 test('an effects turn never counts as wanting a video, so nothing submits a 文生视频 after the effect', () => {
   assert.match(agent, /const effectsTurn=intent\?\.surface==='video'&&uploadApi\(\)\?\.effectsPanelRequest\?\.\(message\)===true;/)
   assert.match(agent, /const resultSurface=!intent\?\.discussion&&!promptOnly&&!effectsTurn&&/)
-  assert.match(agent, /const videoWanted=!effectsTurn&&\(/)
+  assert.match(agent, /const videoWanted=!effectsTurn&&!prepareOnly&&\(/)
   // both auto-submit paths (a promise in the reply, and the planner closing without the video) hang on videoWanted
   assert.match(agent, /if\(videoWanted&&videoReady&&!madeVideo\)/)
   assert.match(agent, /resultSurface==='video'&&videoWanted&&!madeNow&&!forcedVideo/)

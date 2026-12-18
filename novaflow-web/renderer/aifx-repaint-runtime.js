@@ -4155,14 +4155,20 @@
     }
   }
 
+  // Scrubbing across revisions should compare the same instant. Unrelated
+  // candidates and other resources still start at frame zero.
+  const revisionFamilies = new WeakMap()
   const selectCandidate = async (index) => {
     const candidate = state.candidates[index]
     if (!candidate) return
+    const family = revisionFamilies.get(candidate)
+    const aligned = family && family === revisionFamilies.get(state.candidates[state.selectedCandidate]) &&
+      state.resultFrames.length === candidate.frames.length
     stopPlayback()
     state.selectedCandidate = index
     state.result = candidate.result
     state.resultFrames = candidate.frames
-    state.playhead = 0
+    if (!aligned) state.playhead = 0
     syncPreviewMode()
     renderCandidates()
     // The strip is the memory of what was tried: picking a candidate puts its
@@ -5502,7 +5508,7 @@
         const title = document.createElement('div')
         title.className = 'aifx-res-name'
         const made = String(entry.name || '').replace(/\.[a-z0-9]+$/i, '') + '_特效' + (index + 1)
-        title.textContent = candidate.savedName || made
+        title.textContent = candidate.savedName || made + (candidate.localEdit ? ' · ' + candidate.localEdit : '')
         title.title = (candidate.savedName ? '仓库里的文件：' + candidate.savedName + ' · ' : '') + made + ' · seed ' + candidate.seed
         const facts = document.createElement('div')
         facts.className = 'aifx-res-meta'
@@ -7693,6 +7699,10 @@
       ctx.translate(-width / 2, -height / 2)
     }
 
+    drawBoard(ctx, width, height, ratio, state)
+  }
+
+  const drawBoard = (ctx, width, height, ratio, state, sourceOnly = false) => {
     const pickFrame = (frames) => {
       if (!frames.length) return null
       // The two sequences can differ in length (the source is sampled for
@@ -7759,6 +7769,7 @@
           ctx.drawImage(under, left + made.place.x * drawWidth, top + made.place.y * drawHeight, made.place.w * drawWidth, made.place.h * drawHeight)
           ctx.restore()
         }
+        if (sourceOnly) { ctx.restore(); return }
         // 实心的（正常混合）按遮盖抠好直接盖上去，和交出去的一样；光是相加
         const solidLayer = made.blend === 'normal' && state.boardView !== 'effect' && layer ? keySolidFrame(layer) : null
         ctx.save()
@@ -7809,6 +7820,10 @@
         const scale = Math.min(boxWidth / frameWidth, boxHeight / frameHeight)
         const drawWidth = frameWidth * scale, drawHeight = frameHeight * scale
         const left = inset + (boxWidth - drawWidth) / 2, top = inset + (boxHeight - drawHeight) / 2
+        if (sourceOnly) {
+          ctx.drawImage(state.icon.cut || state.icon.image, left + place.x * drawWidth, top + place.y * drawHeight, place.w * drawWidth, place.h * drawHeight)
+          return
+        }
         // 摆明在图下面的特效：先画特效，再把图盖在上面（特效是完整的一层，没有挖空）
         // 实心的（正常混合）按遮盖抠好直接盖，和交出去的一样；光是相加
         const sampleSolid = shown && shown.blend === 'normal' ? keySolidFrame(sample) : null
@@ -7848,6 +7863,393 @@
       blit(innerOnly, inset, inset, boxWidth, boxHeight)
       ctx.restore()
     }
+  }
+
+  // A read-only offscreen render, using the same placement, offset and
+  // foreground layers as the visible board. Never scrub or switch the board.
+  const agentCompositeSource = () => {
+    const frames = state.resultFrames, candidate = state.candidates[state.selectedCandidate]
+    const motion = state.motion, icon = state.icon, source = state.sourceFrames
+    const under = icon?.cut || icon?.image, place = candidate?.place || (!motion && iconPlacement())
+    if (!isAifxAppOpen() || !candidate || frames.length < 2 || state.previewMode === 'template' ||
+      !place || (motion ? !source.length : !under)) return null
+    const offset = motion?.offset, origin = JSON.stringify(place), view = JSON.stringify(candidate.view)
+    const resource = state.activeResource
+    const current = () => isAifxAppOpen() && !state.isGenerating && state.previewMode !== 'template' &&
+      candidate === state.candidates[state.selectedCandidate] && state.resultFrames === frames &&
+      state.activeResource === resource && JSON.stringify(candidate.view) === view &&
+      state.sourceFrames === source && state.motion === motion && motion?.offset === offset &&
+      state.icon === icon && (icon?.cut || icon?.image) === under &&
+      JSON.stringify(candidate.place || (!motion && iconPlacement())) === origin
+    return {
+      name: '当前特效候选 ' + (state.selectedCandidate + 1) + (motion ? ' 与原视频的合成预览' : ' 与原图的合成预览'),
+      current, unchanged: current, composite: true,
+      timing: motion ? { kind: 'effect', frames: frames.length, offset: Number(offset) || 0 } : null,
+      open() {
+        if (!current()) return null
+        const canvas = document.createElement('canvas'), frame = frames[0]
+        const w = frame.naturalWidth || frame.width, h = frame.naturalHeight || frame.height
+        if (!w || !h) return null
+        const fit = 448 / Math.max(w, h)
+        canvas.width = Math.max(1, Math.round(w * fit))
+        canvas.height = Math.max(1, Math.round(h * fit))
+        const g = canvas.getContext('2d')
+        const render = (i, sourceOnly) => {
+          g.fillStyle = '#16181c'; g.fillRect(0, 0, canvas.width, canvas.height)
+          drawBoard(g, canvas.width, canvas.height, 0, { ...state, playhead: i, boardView: 'overlay' }, sourceOnly)
+          return canvas
+        }
+        // Both views share the same canvas and framing. The sampler reads
+        // the flattened composite before requesting the original frame.
+        return { width: canvas.width, height: canvas.height, count: frames.length,
+          frame: i => render(i, false), original: i => render(i, true) }
+      }
+    }
+  }
+
+  // Local corrections are a separate candidate. Only a single additive
+  // layer can be safely encoded without flattening subject or depth masks.
+  const singleAdditiveLayer = candidate => candidate?.blend === 'additive' && !candidate.lifted &&
+    !candidate.front && !candidate.frontKeyed && !candidate.inner && !candidate.cutout && !candidate.looped
+  const effectDynamics = () => {
+    const candidate = state.candidates[state.selectedCandidate], frames = state.resultFrames
+    if (!isAifxAppOpen() || !candidate || state.isGenerating || state.previewMode === 'template' ||
+        state.spineProject || !state.result || candidate.frames !== frames || frames.length < 3 ||
+        !singleAdditiveLayer(candidate) || typeof window.VideoEncoder !== 'function') return null
+    const width = frames[0]?.naturalWidth || frames[0]?.width
+    const height = frames[0]?.naturalHeight || frames[0]?.height
+    if (!width || !height || width % 2 || height % 2 || frames.some(f =>
+      (f?.naturalWidth || f?.width) !== width || (f?.naturalHeight || f?.height) !== height)) return null
+    return { width, height, count: frames.length, fps: MODEL_FPS }
+  }
+
+  // Seed from bright edges in the selected frame. Keep trajectories fixed
+  // throughout the exposure, including on a repeat export of the same edit.
+  const impactEmitter = (source, width, height, strength) => {
+    const field = document.createElement('canvas')
+    const unit = Math.min(width, height), scale = Math.min(1, 192 / Math.max(width, height))
+    const w = field.width = Math.max(1, Math.round(width * scale))
+    const h = field.height = Math.max(1, Math.round(height * scale))
+    const ctx = field.getContext('2d', { willReadFrequently: true })
+    ctx.drawImage(source, 0, 0, w, h)
+    const pixels = ctx.getImageData(0, 0, w, h).data
+    const heat = new Uint8Array(w * h)
+    let peak = 0, red = 0, green = 0, blue = 0
+    for (let i = 0; i < heat.length; i++) {
+      const p = i * 4, a = pixels[p + 3] / 255
+      const r = pixels[p] * a, g = pixels[p + 1] * a, b = pixels[p + 2] * a
+      heat[i] = (54 * r + 183 * g + 19 * b) / 256
+      peak = Math.max(peak, heat[i])
+      // Prefer the unsaturated fringe for colour, rather than the white core.
+      if (heat[i] > 35 && heat[i] < 190) { red += r; green += g; blue += b }
+    }
+    const edges = []
+    for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+      const n = y * w + x
+      if (heat[n] < Math.max(40, 0.38 * peak)) continue
+      const dx = heat[n - 2] - heat[n + 2], dy = heat[n - 2 * w] - heat[n + 2 * w]
+      if (dx * dx + dy * dy > 1200) edges.push({ x: (x + .5) * width / w, y: (y + .5) * height / h, normal: Math.atan2(dy, dx) })
+    }
+    if (edges.length < 4) throw new Error('该帧缺少可辨认的发光边缘，未添加粒子')
+    const high = Math.max(red, green, blue)
+    const tint = high ? [red, green, blue].map(v => Math.round(255 * (v / high) ** 1.4)) : [255, 255, 255]
+    const colour = white => 'rgb(' + tint.map(c => Math.round(c + (255 - c) * white)).join(',') + ')'
+    let seed = 0x76a1bc9 ^ edges.length
+    const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296)
+    const motes = []
+    for (let i = 0; i < Math.round(145 * strength); i++) {
+      const edge = edges[Math.floor(random() * edges.length)]
+      const angle = edge.normal + (random() - .5) * 1.9
+      const speed = unit * (.015 + .105 * random() ** 2)
+      const big = i % 6 === 0
+      motes.push({
+        x: edge.x, y: edge.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+        start: random() * 2.8 - 2.15, drag: .13 + .21 * random(), gravity: unit * (.0007 + .0016 * random()),
+        life: 6 + 5 * random(), size: unit * (big ? .005 : .0016) * (.7 + random()),
+        streak: big ? 1.8 : .55 + random(), light: .55 + random() * .45
+      })
+    }
+    const sparks = document.createElement('canvas')
+    sparks.width = w
+    sparks.height = h
+    const s = sparks.getContext('2d')
+    s.scale(w / width, h / height)
+    const hot = colour(.68), mild = colour(.1), rim = colour(0)
+    const travel = (t, drag) => -Math.expm1(-drag * t) / drag
+    return (g, image, age) => {
+      if (age < 0 || age > 11) return
+      // A brief bloom follows the current flame, while the detached sparks
+      // keep their initial velocity. Exposure is a tapered motion trail.
+      s.clearRect(0, 0, width, height)
+      s.globalCompositeOperation = 'lighter'
+      for (const m of motes) {
+        const t = age - m.start
+        if (t <= 0 || t >= m.life) continue
+        const back = Math.max(0, t - m.streak), d = travel(t, m.drag), d0 = travel(back, m.drag)
+        const x = m.x + m.vx * d, y = m.y + m.vy * d + m.gravity * t * t
+        const dx = m.vx * (d - d0), dy = m.vy * (d - d0) + m.gravity * (t * t - back * back)
+        const size = Math.max(.6 * unit / 240, m.size * (1 - .65 * t / m.life))
+        const length = Math.max(size * 2, Math.hypot(dx, dy))
+        const margin = Math.min(x, y, width - x, height - y)
+        if (margin <= 0) continue
+        s.save()
+        s.translate(x, y)
+        s.rotate(Math.atan2(dy, dx))
+        s.globalAlpha = m.light * Math.min(1, margin / (unit * .055), t * 2, (m.life - t) * .38)
+        s.fillStyle = t < 3 ? mild : rim
+        s.beginPath()
+        s.moveTo(-length, 0); s.lineTo(-size, -size); s.lineTo(size, 0); s.lineTo(-size, size)
+        s.closePath(); s.fill()
+        s.fillStyle = hot
+        s.fillRect(-length * .4, -size * .38, length * .42, size * .76)
+        s.restore()
+      }
+      g.save()
+      g.globalCompositeOperation = 'lighter'
+      const glow = (canvas, blur, alpha) => {
+        g.globalAlpha = Math.min(1, alpha)
+        g.filter = 'blur(' + Math.max(.5, unit * blur) + 'px)'
+        g.drawImage(canvas, 0, 0, width, height)
+      }
+      if (age < 9) {
+        // Screen retains detail in the brightest cores, unlike a straight sum.
+        g.globalCompositeOperation = 'screen'
+        const flash = strength * Math.exp(-age * .38)
+        glow(image, .068, flash * 1.12)
+        glow(image, .012, flash * .52)
+      }
+      g.globalCompositeOperation = 'lighter'
+      glow(sparks, .012, .9)
+      g.filter = 'none'
+      g.globalAlpha = 1
+      g.drawImage(sparks, 0, 0, width, height)
+      g.restore()
+    }
+  }
+
+  // A coherent threshold field breaks the tail into small fading islands.
+  // The timeline stays intact and every frame after extinction is empty.
+  const tailMask = (width, height) => {
+    const field = new Float32Array(width * height)
+    const hash = n => {
+      n = Math.imul(n ^ (n >>> 16), 0x7feb352d)
+      n = Math.imul(n ^ (n >>> 15), 0x846ca68b)
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296
+    }
+    const noise = (x, y) => {
+      const i = Math.floor(x), j = Math.floor(y), key = i + j * 4093
+      const u = x - i, v = y - j
+      return (hash(key) * (1 - u) + hash(key + 1) * u) * (1 - v) +
+        (hash(key + 4093) * (1 - u) + hash(key + 4094) * u) * v
+    }
+    const pitch = 24 / Math.min(width, height)
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const u = x * pitch, v = y * pitch
+      field[y * width + x] = .51 * noise(u, v) + .22 * noise(u * 4, v * 4)
+    }
+    return field
+  }
+
+  const effectGain = (i, count, { mode, frame, percent, radius }) => {
+    if (mode === 'quench') return -Math.min(1, Math.max(0, (i - frame) / radius))
+    const strength = percent / 100
+    if (mode === 'burst') {
+      const t = i - frame
+      if (t < -5 || t >= 0) return 0
+      return -strength * [.13, .29, .53, .72, .43][t + 5]
+    }
+    if (mode === 'tail') {
+      const t = Math.max(0, (i - frame) / (count - 1 - frame))
+      return -strength * t * t * (3 - 2 * t)
+    }
+    if (mode === 'accent') {
+      // Ease into a short dip before the peak. Each join has zero slope.
+      const t = (i - frame) / radius
+      if (t <= -2 || t >= 1) return 0
+      const wave = Math.cos(Math.PI * t)
+      return strength * (t < -1 ? (wave - 1) / 2 : t > 0 ? (1 + wave) / 2 : wave)
+    }
+    const distance = Math.abs(i - frame)
+    return distance > radius ? 0 : strength * (1 + Math.cos(Math.PI * distance / (radius + 1))) / 2
+  }
+
+  // On demand only. Compare the actual two layers over black before MP4
+  // compression. Shared frames outside an edit cost no canvas readback.
+  const agentShowEffectChange = pair => {
+    const after = pair?.open?.(), before = pair?.previous?.open?.()
+    if (!before || !after || before.count !== after.count || !pair.current() || !effectDynamics()) return null
+    const canvas = document.createElement('canvas')
+    const scale = Math.min(1, 128 / Math.max(after.width, after.height))
+    const w = canvas.width = Math.max(1, Math.round(after.width * scale))
+    const h = canvas.height = Math.max(1, Math.round(after.height * scale))
+    const g = canvas.getContext('2d', { willReadFrequently: true })
+    const pixels = layer => {
+      g.fillStyle = '#000'
+      g.fillRect(0, 0, w, h)
+      g.drawImage(layer, 0, 0, w, h)
+      return g.getImageData(0, 0, w, h).data
+    }
+    const at = state.playhead, offset = Number(state.motion?.offset) || 0
+    let best = -1, maximum = 0, here = false
+    for (let i = 0; i < after.count; i++) {
+      const j = i + offset
+      if (j < 0 || j >= frameCount()) continue
+      const a = before.frame(i), b = after.frame(i)
+      if (a === b) continue
+      const left = pixels(a), right = pixels(b)
+      let score = 0
+      for (let p = 0; p < left.length; p += 4) {
+        const delta = Math.max(Math.abs(left[p] - right[p]), Math.abs(left[p+1] - right[p+1]), Math.abs(left[p+2] - right[p+2]))
+        score += delta * delta
+      }
+      if (score > maximum) { best = j; maximum = score }
+      if (j === at) here = score > 0
+    }
+    if (!pair.current()) return null
+    if (best >= 0) {
+      stopPlayback()
+      state.playhead = best
+      refreshUi()
+      drawPreview()
+    }
+    // A small RMS change is a cue to be conservative, never a quality grade.
+    return { at: at + 1, here, best: best + 1, subtle: maximum < 25 * w * h }
+  }
+
+  const agentShapeEffect = async (edit, valid) => {
+    const spec = effectDynamics()
+    if (!spec || typeof valid !== 'function') throw new Error('请选中单层、非循环的叠加特效结果')
+    const { width, height, count, fps } = spec
+    const { mode, frame, percent, radius, zone } = edit
+    const tail = mode === 'tail', accent = mode === 'accent'
+    const burst = mode === 'burst', quench = mode === 'quench'
+    if (zone != null && (tail || burst || quench || !Number.isSafeInteger(zone) || zone < 1 || zone > 9)) throw new Error('请选择有效的画面区域')
+    if (!Number.isSafeInteger(frame) || frame < 0 || frame >= count || !quench && !Number.isSafeInteger(percent) ||
+        (burst ? frame < 5 || frame + 11 >= count || percent < 40 || percent > 100 || radius != null :
+        quench ? percent != null || !Number.isSafeInteger(radius) || radius < 3 || radius > 12 || frame + radius >= count :
+        tail ? frame >= count - 1 || percent < 10 || percent > 85 :
+        accent ? !Number.isSafeInteger(radius) || radius < 2 || radius > 5 || percent < 10 || percent > 40 ||
+          frame < 2 * radius || frame + radius >= count :
+          mode !== 'pulse' || !Number.isSafeInteger(radius) || radius < 1 || radius > 6 ||
+          Math.abs(percent) < 5 || Math.abs(percent) > 45)) throw new Error('特效调整参数超出当前序列范围')
+    const list = state.candidates, original = list[state.selectedCandidate], frames = original.frames
+    const resource = state.activeResource, source = state.source, motion = state.motion, offset = motion?.offset
+    const view = JSON.stringify([original.place, original.view])
+    const check = () => {
+      if (!valid() || state.activeResource !== resource || state.source !== source || state.motion !== motion ||
+          motion?.offset !== offset || !isAifxAppOpen() || state.isGenerating || state.spineProject ||
+          state.previewMode === 'template' || state.candidates !== list || list[state.selectedCandidate] !== original ||
+          state.resultFrames !== frames || JSON.stringify([original.place, original.view]) !== view ||
+          !singleAdditiveLayer(original)) throw new Error('当前素材、工程或候选已变化')
+    }
+    check()
+    if (!window.NovaFlowFxMp4) await loadTemplateMaker()
+    check()
+    const encoder = window.NovaFlowFxMp4
+    if (!encoder || !await encoder.supported(width, height, fps)) throw new Error('浏览器无法编码此尺寸的视频，原候选未动')
+    const output = frames.slice()
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const g = canvas.getContext('2d', { willReadFrequently: true })
+    // The nine positions are in result-layer coordinates. A soft elliptical
+    // mask covers the centre of one cell, fading to zero one cell away.
+    const mask = zone ? new Float32Array(width * height) : null
+    if (mask) {
+      const x0 = (zone - 1) % 3 + 0.5, y0 = Math.floor((zone - 1) / 3) + 0.5
+      for (let y = 0; y < height; y++) {
+        const dy = (y + 0.5) * 3 / height - y0
+        for (let x = 0; x < width; x++) {
+          const dx = (x + 0.5) * 3 / width - x0
+          const t = Math.min(1, Math.max(0, (Math.sqrt(dx * dx + dy * dy) - 0.45) / 0.55))
+          mask[y * width + x] = 1 - t * t * (3 - 2 * t)
+        }
+      }
+    }
+    const emit = burst && impactEmitter(frames[frame], width, height, percent / 100)
+    const erosion = quench && tailMask(width, height)
+    let changed = 0
+    const bytes = await encoder.encode({ width, height, count, fps, frameAt: async i => {
+      check()
+      g.clearRect(0, 0, width, height)
+      g.drawImage(frames[i], 0, 0)
+      const age = i - frame, emitting = emit && age >= 0 && age <= 11
+      if (emitting) emit(g, frames[i], age)
+      const image = g.getImageData(0, 0, width, height), pixels = image.data
+      const amount = effectGain(i, count, edit)
+      if (amount || emitting) {
+        let touched = emitting
+        if (amount) for (let p = 0; p < pixels.length; p += 4) {
+          let gain = mask ? amount * mask[p / 4] : amount
+          if (erosion) {
+            const core = Math.max(pixels[p], pixels[p + 1], pixels[p + 2]) / 255
+            const cut = (erosion[p / 4] + core * .27 + amount * 1.22) / .22
+            gain = Math.min(0, Math.max(-1, cut))
+          }
+          if (!gain || !pixels[p + 3]) continue
+          for (let j = p; j < p + 3; j++) {
+            const c = pixels[j]
+            // Roll off toward white so a boost doesn't clip the inner core.
+            const value = Math.round(c * (1 + gain * (gain > 0 ? 1 - c / 255 : 1)))
+            if (value !== c) { pixels[j] = value; touched = true }
+          }
+        }
+        if (touched) {
+          const copy = document.createElement('canvas')
+          copy.width = width
+          copy.height = height
+          copy.getContext('2d').putImageData(image, 0, 0)
+          output[i] = copy
+          changed++
+        }
+      }
+      // The MP4 is the additive layer over black. Preserve original alpha in
+      // the separate sequence, including reused canvases outside the edit.
+      for (let p = 3; p < pixels.length; p += 4) if (pixels[p] !== 255) {
+        const a = pixels[p] / 255
+        pixels[p - 3] *= a; pixels[p - 2] *= a; pixels[p - 1] *= a
+      }
+      return pixels
+    } })
+    if (!changed) throw new Error('指定时段没有可见变化，未创建重复副本')
+    check()
+    const video = 'data:video/mp4;base64,' + await blobToBase64(new Blob([bytes], { type: 'video/mp4' }))
+    check()
+    const label = burst ? '蓄力与火花迸发' : quench ? '余焰消散' : tail ? '收尾衰减' : accent ? '蓄力与爆发' : percent > 0 ? '局部增强' : '局部减弱'
+    const result = { frames: output, videos: [video] }
+    const candidate = { seed: original.seed, recipe: original.recipe, place: original.place, view: original.view,
+      deliver: original.deliver, under: original.under, blend: original.blend, cut: original.cut, glowEdge: original.glowEdge,
+      edgeFaded: original.edgeFaded, localEdit: label, result, frames: output }
+    stopPlayback()
+    const family = revisionFamilies.get(original) || {}
+    revisionFamilies.set(original, family)
+    revisionFamilies.set(candidate, family)
+    list.push(candidate)
+    state.selectedCandidate = list.length - 1
+    state.result = result
+    state.resultFrames = output
+    if (burst || quench) {
+      const focus = frame + (burst ? 2 : Math.ceil(radius * .6))
+      state.playhead = clamp(focus + (Number(offset) || 0), 0, count - 1)
+    }
+    stashResults()
+    resourcesKey = ''
+    syncPreviewMode()
+    renderCandidates()
+    refreshUi()
+    drawPreview()
+    return { index: list.length, count, changed, fps, label }
+  }
+
+  const agentShiftEffect = (step) => {
+    const frames = state.resultFrames
+    if (!isAifxAppOpen() || !state.motion || state.isGenerating || state.previewMode === 'template' ||
+      !state.candidates[state.selectedCandidate] || !frames.length) throw new Error('请先选中视频加特效的结果')
+    const from = Number(state.motion.offset) || 0
+    if (!Number.isSafeInteger(step) || Math.abs(from + step) > 30 || Math.abs(from + step) >= frames.length)
+      throw new Error('偏移会超出时间轴，请减小帧数')
+    nudgeMotion(step)
+    return { from, to: state.motion.offset, count: frames.length }
   }
 
   // --- export ------------------------------------------------------------------
@@ -8517,6 +8919,7 @@
   }
 
   window.NovaFlowAifxMvp = {
+    agentCompositeSource, agentShiftEffect, effectDynamics, agentShapeEffect, agentShowEffectChange,
     pipeline: PIPELINE_ID,
     source: RUNTIME_SOURCE,
     open: openApp,
@@ -8595,6 +8998,7 @@
       const client = CLIENT()
       if (!client) throw new Error('AI 特效：导出模块未加载')
       if (!state.result) throw new Error('AI 特效：还没有可导出的结果')
+      if (state.candidates[state.selectedCandidate]?.localEdit) return state.resultFrames.map(frame => client.keyFrameToRgba(frame, options || {}))
       return client.keyFrames(state.result.frames, options || {})
     },
     dispatchExport,

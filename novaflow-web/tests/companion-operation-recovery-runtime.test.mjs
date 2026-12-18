@@ -16,13 +16,13 @@ function setup({storage=new Map(),owner=accountA,failStorage=false,execute,statu
   login(storage,owner);const calls=[];
   const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>{if(failStorage&&key.startsWith(prefix))throw Error('synthetic storage failure');storage.set(key,value);},
     removeItem:key=>storage.delete(key),key:i=>[...storage.keys()][i]??null,get length(){return storage.size}};
-  const sandbox=createDomSandbox({setTimeout:(fn,ms)=>setTimeout(fn,ms<=10000?1:ms),clearTimeout,Response,Request,Blob,FormData,AbortSignal,AbortController,Event,
+  const sandbox=createDomSandbox({setTimeout:(fn,ms)=>setTimeout(fn,ms<=10000?1:ms),clearTimeout,Image:undefined,Response,Request,Blob,FormData,AbortSignal,AbortController,Event,
     crypto:{randomUUID:()=> 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'},location:{hash:'',pathname:'/',search:''},history:{replaceState(){}},
     localStorage,atob:s=>Buffer.from(s,'base64').toString('binary'),NovaFlowClientAuth:{hasPersistedSessionIdentity:()=>true},
     NOVAFLOW_WEB_CONFIG:{localAssistant:false,authUrl:'https://auth.test',controlUrl:'https://control.test'},
     fetch:async(url,init)=>{const path=String(url);calls.push({path,body:init.body});
       if(path.endsWith('/pricing'))return pricing?pricing():Response.json({ok:false});
-      if(path.endsWith('/quote'))return quote?quote():Response.json({ok:true,quote:{pricingVersion:version,quoteFingerprint:fingerprint,modelId:model,estimatedCredits:7}});
+      if(path.endsWith('/quote'))return quote?quote(init):Response.json({ok:true,quote:{pricingVersion:version,quoteFingerprint:fingerprint,modelId:model,estimatedCredits:7}});
       if(path.endsWith('/operation/prepare'))return Response.json({ok:true,operation:{operationId,token:'SYNTHETIC.TICKET',model,policyVersion:version}});
       if(path.endsWith('/operation/execute'))return execute?execute(init):Response.json({ok:true,reply:'ok',model,receipt:{status:'settled',outcome:'success',charged:1,uncollected:0}});
       if(path.endsWith('/operation/status'))return status?status(init):Response.json({ok:true,operation:{operationId,status:'pending-reconciliation'}});
@@ -128,9 +128,61 @@ test('a chat answer lost in flight reports what the server settled',async()=>{
     status:()=>Response.json({ok:true,operation:{operationId,status:'settled',outcome:'cancel',charged:0,uncollected:0}})});
   const result=await f.api.artAgentChat(payload());
   assert.equal(result.billingConfirmed,true);assert.equal(result.data.quota.settled_credits,0);assert.match(result.error,/本次未扣费/);
+  assert.equal(result.retryable,true);
+});
+test('never replay a settled success, charge, debt or incomplete receipt after a lost response',async()=>{
+  for(const settlement of [{outcome:'success',charged:0,uncollected:0},{outcome:'cancel',charged:0.125,uncollected:0},
+      {outcome:'cancel',charged:0,uncollected:0.125},{outcome:'cancel',charged:0}]){
+    const f=setup({
+      quote:()=>Response.json({ok:true,quote:{pricingVersion:version,quoteFingerprint:fingerprint,modelId:model,estimatedCredits:0.125}}),
+      execute:()=>new Response('cut off',{status:546}),
+      status:()=>Response.json({ok:true,operation:{operationId,status:'settled',...settlement}})});
+    const result=await f.api.artAgentChat(payload());
+    assert.equal(result.retryable,false);
+    if(settlement.uncollected)assert.equal(result.data.quota.uncollected_credits,0.125);
+    assert.equal(f.calls.filter(x=>x.path.endsWith('/operation/execute')).length,1);
+  }
 });
 test('quote failure is not marked as submitted and nothing is stored',async()=>{
   const badQuote=setup({quote:()=>Response.json({error:'fixture'}, {status:503})});const second=await badQuote.api.artAgentChat(payload());
-  assert.equal(second.ok,false);assert.equal(second.providerSubmitted,false);assert.equal(badQuote.calls.some(x=>x.path.endsWith('/operation/prepare')),false);
+  assert.equal(second.retryable,true);assert.equal(second.ok,false);assert.equal(second.providerSubmitted,false);assert.equal(badQuote.calls.some(x=>x.path.endsWith('/operation/prepare')),false);
   assert.equal([...badQuote.storage.keys()].some(k=>k.startsWith(prefix)),false);
+});
+
+test('structured feedback signals only its first content and waits for a settled response',{timeout:3500},async()=>{
+  const first=Promise.withResolvers(),events=[];
+  let stream,finished=false;
+  const f=setup({execute:init=>{
+    assert.equal(init.headers.Accept,'text/event-stream');
+    assert.doesNotMatch(init.body,/onResponseStarted|onDelta/);
+    return new Response(new ReadableStream({start(controller){
+      stream=controller;
+      for(const delta of [' ','{"answer":','"change"}'])controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify({delta})+'\n\n'));
+    }}),{headers:{'content-type':'text/event-stream'}});
+  }});
+  const pending=f.api.artAgentChat({...payload(),readingOnly:true,onDelta:assert.fail,
+    onResponseStarted:(...args)=>{events.push(args);first.resolve();}}).then(result=>{finished=true;return result;});
+  await first.promise;
+  assert.equal(finished,false);
+  const body={ok:true,reply:'{"answer":"keep"}',model,receipt:{status:'settled',outcome:'success',charged:1,uncollected:0}};
+  stream.enqueue(new TextEncoder().encode('data: '+JSON.stringify({status:200,body})+'\n\n'));
+  stream.close();
+  const result=await pending;
+  assert.deepEqual(events,[[]]);
+  assert.equal(result.data.reply,body.reply);
+  assert.doesNotMatch(JSON.stringify(result),/change/);
+});
+
+test('project quote deadline is independent of the vision call and stops before an operation can be created',async()=>{
+  const f=setup({quote:({signal})=>new Promise((_,reject)=>{
+    signal.addEventListener('abort',()=>reject(new Error('quote interrupted')),{once:true});
+  })});
+  const result=await f.api.artAgentChat({...payload(),operationVisionBillingV3:true,projectLook:true,
+    images:[{dataUrl:'data:image/png;base64,AAAA',role:'attachment',source:1}],imageSessionGuard:()=>true,confirmImageUpload:async()=>true});
+  assert.equal(result.providerSubmitted,false);
+  assert.equal(result.retryable,true,JSON.stringify(result));
+  assert.equal(result.errorCode,'timeout');
+  assert.equal(f.calls.filter(row=>row.path.endsWith('/quote')).length,1);
+  assert.ok(!f.calls.some(row=>row.path.includes('/operation/')));
+  assert.equal(Object.hasOwn(JSON.parse(f.calls.find(row=>row.path.endsWith('/quote')).body),'projectLook'),false);
 });

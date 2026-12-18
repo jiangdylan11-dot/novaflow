@@ -148,7 +148,7 @@ test('a provider failure the server closed is told from its receipt',async()=>{
   assert.equal(r.error,NO_ANSWER);assert.equal(r.errorCode,'provider-failed');assert.equal(r.billingConfirmed,true);
 });
 
-// ---- the writing stage: a cut-off style redraw goes to the backup line once
+// ---- the writing stage: interrupted requests never alter the selected model
 function artRuntime({execute,status,notices=[]}) {
   const seen=[],controller={businessModelSnapshot:()=>({provider:'api',modelId:MODEL,epoch:1}),subscribeBusinessModel:()=>()=>{}};
   const f=runtimeScope({
@@ -162,12 +162,12 @@ function artRuntime({execute,status,notices=[]}) {
     images:[{role:'subject',dataUrl:png('a')},{role:'style',dataUrl:png('b')}],confirmImageUpload:async()=>true,isImageInputCurrent:()=>true,onPricingQuote(){},confirmPricingQuote:async()=>confirm,onBillingNotice:row=>{notices.push(row);return true;}},{provider:'api',modelId:MODEL,epoch:1},controller);
   return {...f,seen,run};
 }
-test('a cut-off style redraw is resent straight on the backup line, once',async()=>{
+test('an interrupted redraw never changes the model for another request',async()=>{
   const f=artRuntime({execute:lost,status:()=>({ok:true,operation:{operationId:OP,status:'in-progress'}})});
   const first=await f.run(true);
   assert.equal(first.errorCode,'assistant-business-interrupted');assert.doesNotMatch(first.error,NOT_ALLOWED);
   await f.run(false);await f.run(false);
-  assert.deepEqual(f.seen,[MODEL,BACKUP,MODEL],'the backup line is used for the one resend only');
+  assert.deepEqual(f.seen,[MODEL,MODEL,MODEL],'all quotes use the selected model');
 });
 test('a dropped stage that settles after the looks still reaches the bill',async()=>{
   let looks=0;const notices=[];
@@ -191,8 +191,34 @@ test('an interrupted stage the server settled at zero reads the status and says 
 test('no user-facing 待核对 / 核对账单 text remains',()=>{
   const files=['renderer/novaflow-web-runtime.js','renderer/xiaotao-art-agent.js','renderer/audio-studio.tool.js','renderer/novaflow-brand-runtime.js',
     'renderer/xiaotao-foart-tools.js','renderer/xiaotao-media-agent.js','packages/shared/src/feature-credits.mjs','packages/shared/src/backend-legacy-v249-feature-credits.mjs','packages/shared/src/companion-chat.mjs','renderer/ui-design.drawing.js','renderer/spine-skeleton-editor.js','packages/shared/src/runninghub-gpt-image.mjs','packages/shared/src/online-ai-charge.mjs','packages/shared/src/backend-legacy-v249-online-ai-charge.mjs','packages/shared/src/companion-pricing-context.mjs','packages/shared/src/xiaotao-v2-credit-ports.mjs'];
+  // Keep the source scan specific to settlement, not legitimate checks of artwork.
+  const billingCheck=/(?<!等)待核|核对[^。，“”'\n]{0,10}(?:[账帐]单|费用|计费|扣款|积分|结算|支付|余额|扣费)|(?:账单|积分|扣费|支付|结算|费用)[^。，“”'\n]{0,10}核对/;
+  for(const text of ['账单状态待核对','请核对本次费用','请核对账单','积分正在核对'])assert.match(text,billingCheck);
   for(const file of files){
     const source=readFileSync(new URL('../'+file,import.meta.url),'utf8');
-    assert.doesNotMatch(source,/(?<!等)待核|核对(?!(?:优化|本次优化|已应用的)?草稿)/,file);
+    assert.doesNotMatch(source,billingCheck,file);
   }
+});
+
+test('automatic replanning needs a confirmed zero settlement or a verified refusal before dispatch',async()=>{
+  const paid={billingConfirmed:true,providerSubmitted:true,data:{quota:{status:'settled',settled_credits:0.3}}};
+  for(const [code,flags,expected] of [
+    ['provider-failed',paid,1],
+    ['operation-planner-incomplete',paid,1],
+    ['provider-failed',{billingUnknown:true,providerSubmitted:true},1],
+    ['provider-failed',{},1],
+    ['provider-failed',{providerSubmitted:false},2],
+    ['provider-failed',{...paid,data:{quota:{status:'settled',settled_credits:0,uncollected_credits:1}}},1],
+    ['provider-failed',{...paid,data:{quota:{status:'settled',settled_credits:0}}},2],
+  ]){
+    const models=[];
+    await turn({start:async payload=>{models.push(payload.modelId);return {ok:false,errorCode:code,error:'规划中断',...flags};}});
+    assert.deepEqual(models,Array(expected).fill('xai/grok-4.7'),JSON.stringify(flags));
+  }
+});
+test('a settled paid interruption never claims the request was free',async()=>{
+  const f=foartRuntime(()=>({ok:false,errorCode:'provider-failed',receipt:{status:'settled',outcome:'cancel',charged:0.25,uncollected:0}}),()=>{throw Error('must not be read');});
+  const r=await f.scope.start(startPayload());
+  assert.equal(r.data.quota.settled_credits,0.25);
+  assert.doesNotMatch(r.error,/未扣费|免费/);
 });

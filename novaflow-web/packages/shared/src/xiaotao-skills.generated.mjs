@@ -222,7 +222,7 @@ export const XIAOTAO_SKILLS = Object.freeze([
  {
   "id": "foart-image-edit",
   "title": "图片编辑",
-  "description": "无限扩图、画布尺寸、高清放大、局部编辑、蒙版、钢笔、万物迁移、图层选中改名显隐。",
+  "description": "无限扩图、画布尺寸、高清放大、局部重绘、蒙版、钢笔、万物迁移。art_layer 只支持图层选择、改名和显隐，不能直接改源文件文字内容或字体。局部重绘只能改像素，不能当成可编辑的文字替换。",
   "uses": [],
   "rules": [
    {
@@ -289,7 +289,7 @@ export const XIAOTAO_SKILLS = Object.freeze([
  {
   "id": "foart-image",
   "title": "生图",
-  "description": "文生图、图生图、多张参考图分工、绘图线路选择、结果尺寸核对。",
+  "description": "文生图、图生图、多张参考图分工、绘图线路选择、结果尺寸核对。image_optimize 只写提示词。明确要生成成图时用 image_generate，应用会处理提示词。禁止把准备工作或询问当作生成授权。",
   "uses": [],
   "rules": [
    {
@@ -354,7 +354,7 @@ export const XIAOTAO_SKILLS = Object.freeze([
  {
   "id": "foart-project",
   "title": "工程文件",
-  "description": "PSD/Spine 工程问答、取图层、打开工程、美工导出格式。",
+  "description": "PSD 可读结构、提取或打开图层像素，导入后为位图。Spine 工程问答、打开工程、美工导出格式。要求修改源文件中的文字内容时，说明没有可编辑文字层入口，上传 PSD 也无法直接改字，不要为此索要文件或打开近似入口。可以建议在原设计软件改字，或经同意后另做像素版本。",
   "uses": [],
   "rules": [
    {
@@ -366,7 +366,7 @@ export const XIAOTAO_SKILLS = Object.freeze([
     "id": "C37",
     "status": "duplicate",
     "text": "Only export when explicitly requested; art_action export accepts optional format:\"psd\"|\"png\"|\"layer\"|\"json\", where png is the composite and layer is the selected layer PNG. The existing encoder produces an actual file and starts its normal browser download without an OS save picker.",
-    "current": "art_action export only on an explicit request: format png = the composite picture, layer = the selected layer PNG, psd or json."
+    "current": "仅在用户要求时导出。art_action export 对美工画板支持 png 合成图、layer 选中图层 PNG、psd 或 json。这是当前画板的限制，其他格式请查工具目录。psd extract 返回的每个 outputs.id 已经是独立图片，可直接作为其他工具的输入，不需要另存、再上传或打开整个工程。"
    }
   ]
  },
@@ -397,13 +397,14 @@ export const XIAOTAO_SKILLS = Object.freeze([
  {
   "id": "foart-tools",
   "title": "工具",
-  "description": "PNG/JPG 压缩、去黑、MP4 压缩、格式转换、Spine 图集、Spine 查看器、批量处理。",
+  "description": "open.surface=tools。PNG/JPG 压缩、PNG 去黑、MP4 压缩、图片格式转换（image_format_convert，PNG/JPG/WebP 互转，PNG 和 WebP 支持透明）、Spine 图集和查看器。可接收 uploads 中现有图片或上一步得到的图片，按需批量处理并导出。",
   "uses": [],
   "rules": [
    {
     "id": "C28",
     "status": "valid",
-    "text": "Tools use {action:\"tool\",name:\"png_compress\"|\"jpg_compress\"|\"png_remove_black\"|\"mp4_compress\"|\"video_format_convert\"|\"image_format_convert\"|\"spine_atlas\"|\"spine_viewer\",operation:\"run\"|\"export\",inputIds?:existing native item IDs}. For single-input work, use inputIds to process only the requested current item; select it by sourceMaterialId/inputBytes and actual previous output, never process older batch members. Only explicit batch requests process every input. Atlas conversion preserves its native complete page/atlas batch. Open tools, activate its actual sidebar entry, attach the real files to its native input (one assign_upload per file, preserving atlas/texture filenames), set original controls, then run. Inspect productionTools items/output metadata and errors. keptOriginal means the original was already smaller, not newly compressed. Utility exports must be explicitly requested. Spine viewer is a utility: load matching skeleton JSON/SKEL+ATLAS+textures into its own file input; inspect its actual viewer status."
+    "text": "Tools use {action:\"tool\",name:\"png_compress\"|\"jpg_compress\"|\"png_remove_black\"|\"mp4_compress\"|\"video_format_convert\"|\"image_format_convert\"|\"spine_atlas\"|\"spine_viewer\",operation:\"run\"|\"export\",inputIds?:existing native item IDs}. For single-input work, use inputIds to process only the requested current item; select it by sourceMaterialId/inputBytes and actual previous output, never process older batch members. Only explicit batch requests process every input. Atlas conversion preserves its native complete page/atlas batch. Open tools, activate its actual sidebar entry, attach the real files to its native input (one assign_upload per file, preserving atlas/texture filenames), set original controls, then run. Inspect productionTools items/output metadata and errors. keptOriginal means the original was already smaller, not newly compressed. Utility exports must be explicitly requested. Spine viewer is a utility: load matching skeleton JSON/SKEL+ATLAS+textures into its own file input; inspect its actual viewer status.",
+    "current": "工具版块支持 {action:\"tool\",name:可用的工具名,operation:\"run\"或\"export\",inputIds?:编号数组}。优先查看 transferTools，列表内的工具可以直接接收中间图片并运行，工具自行打开，无需先导航或点按钮。需要手工设置其他参数或使用不在列表里的工具时再选择侧栏中对应的 navigation=tool 按钮，读取新状态。run 实际处理，export 只下载已有输出，必须是用户要求的。只处理用户指定的文件，不混入旧批次。\n图片工具（image_format_convert、png_compress、jpg_compress、png_remove_black）可直接接收中间图片。运行时 inputIds 可写 uploads 里的 tool-result- 开头的图片编号，工具负责传递真实文件，不必另选文件。也可使用当前工具 items[].id。image_format_convert 运行时可直接指定 targetFormat 为 settings.formats 中的值。多份同类素材用一次 run 指定所有目标编号，用户要求下载时用 download=true 随本次处理一起下载。仅下载已有结果时用 export 和有实际 output 的 items[].id。检查返回的尺寸、格式、错误和 keptOriginal，不得只因处理过就声称已下载。\n其他文件使用原生文件输入 assign_upload 保留文件名，再按实际 items[].id 操作。图集转换保留完整批次。查看器需把骨架、图集、纹理一起放入查看器输入并读取实际状态。"
    },
    {
     "id": "C40",
