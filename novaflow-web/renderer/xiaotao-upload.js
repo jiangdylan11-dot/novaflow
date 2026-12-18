@@ -162,6 +162,18 @@
   const MAKES_VIDEO=/(?:生成|制作|做)(?:一段|一个|一条|个|段|条)?[^，。；,;\n]{0,12}(?:视频|动画|动效|片子)(?![^，。；,;\n]*提示词)/;
   // "特效" alone names the AI特效 panel unless the request makes a video: in
   // "生成一段中奖动画，按 slot 特效表现" it describes that video, and the video gets the pictures.
+  // The production planner chooses a workspace from the skills it actually
+  // has. Exporting an animation project does not imply editing bones.
+  function effectAuthoring(message){
+    const text=positiveTaskText(message);
+    if(/视频|镜头|首尾帧|多参|音频|音乐|音效|蒙皮|骨骼绑定|(?:编辑|调整|修改|移动).{0,10}(?:骨骼|骨架|关键帧|插槽|权重)/.test(text))return false;
+    // In a still-image commission an effect can describe the artwork.
+    if(/(?:画|生成|制作|设计|做)(?:一张|一幅|个)?[^，。；,;\n]{0,18}(?:海报|插画|原画|静态图|封面)/.test(text)&&
+      !/单独|分开|另做|叠加层|透明序列/.test(text))return false;
+    const overlay=/透明|原位|叠加|叠回/.test(text)&&/动效|特效|叠加动画/.test(text);
+    return overlay||/粒子(?:编辑|特效|系统)|发射器|发射率/.test(text)||
+      /特效/.test(text)&&!MAKES_VIDEO.test(text);
+  }
   function effectsPanelRequest(message){
     const text=positiveTaskText(message);
     return /AI\s*特效|特效(?:版块|板块|模块|面板)/i.test(text)||/特效/.test(text)&&!/粒子特效/.test(text)&&!MAKES_VIDEO.test(text);
@@ -180,7 +192,7 @@
   function latestRequest(message){return String(message||'').split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);}
   function videoRequestKind(message){
     const raw=latestRequest(message),text=positiveTaskText(raw);
-    if(effectsPanelRequest(raw))return '';
+    if(effectAuthoring(raw)||effectsPanelRequest(raw))return '';
     const forbids=/(?:不要|不用|不需要|不必|无需|(?<!分)别|先不|暂不)(?:再|实际|立即|直接|马上|自动|开始|继续|重新|帮我|给我|\s)*(?:生成|出片|制作)/.test(raw);
     const promptWords=/提示词/.test(text);
     if(forbids)return promptWords||VIDEO_OUTPUT.test(raw)?'prompt':'';
@@ -252,6 +264,7 @@
       : /生图|出图|做图|画图|绘图|静态图|海报|插画|(?:画|做|生成|制作|设计).{0,8}(?:图片|一张图|张图)/.test(positive) ? 'image' : kinds.includes('image') && /换|改|加|做|生成|制作|设计|变成/.test(positive) ? pictureWork : 'chat';
     if(imageEdit&&!video&&!audio&&/调用|请|帮我|换|改|抠图|去背|拆图|放大|扩图|裁切|导出/.test(positive)&&!question(text)&&!/怎么|如何|为什么|能否|是否|(?:只|仅).{0,8}(?:分析|看看|方案|讨论|解释)|(?:不要|不用|(?<!分)别|先不|暂不|不)执行/.test(text))discussion=false;
     if(animationAuthoring)surface='animation';
+    if(effectAuthoring(text))surface='foart';
     if (discussion) surface = 'chat';
     // Work on another part of the app is never a change to the task that just finished.
     const elsewhere=/打开|进入|切换|关闭|主题|换皮|拆图|拆分|拆一下|压缩|去黑|图集|查看器|粒子(?:特效|编辑|系统|版块|板块|面板)|骨骼|积分|价格|多少钱/.test(positive);
@@ -271,7 +284,7 @@
     // those pictures again ("再做一个1秒的循环动画…"): the mode and the frames stay unless the words say otherwise
     // (live 2.0.376: it was read as a new 文生视频 and the page lost its frames).
     const sameMaterial=previousSurface==='video'&&['first_last','image_video','multi_reference'].includes(previous?.mode)&&surface==='video'&&!kinds.length&&!elsewhere&&!animationAuthoring&&!/文生|不要图|不用图|不带图|纯文字/.test(positive);
-    const revision=!!previous && !discussion && !newTask && !ownPictures && (feedback&&!elsewhere||fromPage&&!kinds.length||sameMaterial) && (swapsMaterial || (!explicitImage || previousSurface==='image') && (!explicitVideo || previousSurface==='video') && (!(audio&&!explicitVideo)||previousSurface==='audio'));
+    const revision=!!previous && surface!=='foart' && !discussion && !newTask && !ownPictures && (feedback&&!elsewhere||fromPage&&!kinds.length||sameMaterial) && (swapsMaterial || (!explicitImage || previousSurface==='image') && (!explicitVideo || previousSurface==='video') && (!(audio&&!explicitVideo)||previousSurface==='audio'));
     if(revision)surface=previousSurface;
     // A loop is also what the page shows: the same picture at both ends of a 首尾帧 task being continued.
     const loop = surface === 'video' && (/循环|无缝|loop/i.test(positive) || revision && (previous.loop===true || page?.sameFrames===true));
@@ -624,7 +637,7 @@
 
   const api = Object.freeze({
     FORMATS, DESTINATIONS, EXTENSIONS, MULTI_LIMITS, IMAGE_MAX_BYTES, MEDIA_MAX_BYTES,
-    switchMode, dialogFilters, fileAccept, inspectUpload, inspectWorkerUpload, inferTask, planRoutes, routeTo, toolRequest, smallTalk, goAhead, positiveTaskText, missedResultRequest, effectsPanelRequest, videoRequestKind, bareGenerateCommand, destinationById, choiceList, askText, acceptsKind, filesFromIpc, createUploadHost, ownFile
+    switchMode, dialogFilters, fileAccept, inspectUpload, inspectWorkerUpload, inferTask, planRoutes, routeTo, toolRequest, smallTalk, goAhead, positiveTaskText, missedResultRequest, effectAuthoring, effectsPanelRequest, videoRequestKind, bareGenerateCommand, destinationById, choiceList, askText, acceptsKind, filesFromIpc, createUploadHost, ownFile
   });
   root.NovaFlowXiaotaoUpload = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

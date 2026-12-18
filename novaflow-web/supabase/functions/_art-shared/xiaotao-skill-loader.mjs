@@ -124,6 +124,12 @@ export function xiaotaoSkillsFor(context, message = '') {
   if (context?.previousWork?.id && /动起来|动效|做成动画/.test(brief)) sections.add('media');
   // No active section: the complete directory and open operation suffice.
   const picked = new Set([...ALWAYS, ...[...sections].flatMap((section) => XIAOTAO_SKILL_SECTIONS[section])]);
+  // Delivery formats do not determine the authoring tool. Offer the two
+  // relevant skills without loading the entire rigging section for particles.
+  if (/特效|粒子|发射器|(?:透明|原位|叠加|叠回).{0,12}动效|动效.{0,12}(?:透明|叠加|叠回)/.test(brief)) {
+    picked.add('foart-effects');
+    picked.add('foart-particle');
+  }
   return ALL.filter((id) => picked.has(id));
 }
 
@@ -158,6 +164,7 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
   core.splice(listAt + 1, 0, ...operationPieces.map(liveText).filter(Boolean));
   const parts = [
     '先结合用户原话、历史和当前作品判断目标。页面和预加载技能只是线索，不代表用户要求执行。咨询或讨论只回答，operations 留空。明确要动手时自主组合技能，能用现有信息完成就直接做，只有缺少会改变结果的关键信息才追问。',
+    '先区分本轮目标、举例、提问和纠偏。示例只说明用户的标准，不能自行变成交付项。用户问进度或做法时结合已有回执作答。明确否定的工作不能继续，仍有效的目标和已认可内容要保留。',
     '跨版块时按依赖顺序选择工具。缺少目标版块的规则或实时控件时先 open，收到新快照后接着完成原目标。不要重复已完成的操作。完成即交付，不主动发起复查。收到纠错反馈时才对照原要求、回执和可见结果，保留用户认可部分，针对偏差修改。',
     '创作要求模糊时，按作品用途和可见细节找出影响最大的因素，给出有针对性的做法，遵守用户指定不动的内容。没有画面证据时不要假装看过。act 的 reply 用一句自然中文说明这一步的具体目的和做法，不提前宣称成功。遇到未执行的控件失效回执，只根据新快照换可用入口，保留已完成步骤，不能扩大授权。没有可靠替代就说明卡在哪里。',
     ...(imageDeliveries(context).length ? ['清单有多张独立图片，逐张设计。每次 image_generate 选择 remaining 里一张，将它的 deliveryId 原样填在操作上，prompt 原样包含该项 label 以标明用途（不作为画面文字），只描述这一张的画面，沿用共同美术方向，不做拼图、批量或多轮 runs。已交付编号绝不重画。视频引用的成图等相应编号交付后再用。'] : []),
@@ -178,9 +185,14 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
     const texts = ruleTexts(drawingOnly&&id==='foart-image'?
       {...skill,rules:skill.rules.filter(rule=>rule.id!=='C21b'&&rule.id!=='C21a')}:skill, loadedRules);
     const section = Object.keys(XIAOTAO_SKILL_SECTIONS).find((key) => XIAOTAO_SKILL_SECTIONS[key].includes(id));
-    const closed = section && !open.has(section) ? '（版块还没打开：先 {action:"open",surface:"' + SKILL_SURFACES[id] + '"}，下一步再用这里的操作）' : '';
+    const active = id==='foart-particle' ? !!context?.particle :
+      SKILL_SURFACES[id]==='animation' ? !!context?.animation : open.has(section);
+    const closed = section && !active ? '（版块还没打开：先 {action:"open",surface:"' + SKILL_SURFACES[id] + '"}，下一步再用这里的操作）' : '';
     const entry = id==='foart-audio' && closed ? '音频生成会自动打开音频页。参数齐全时直接发 media，剪辑或需查看控件时才先 open。\n' : '';
     if (texts.length) parts.push('【技能：' + skill.title + closed + '】\n' + entry + texts.join('\n'));
+  }
+  if (skills.includes('foart-effects') && skills.includes('foart-particle')) {
+    parts.push('根据素材、运动和交付需求选用现有工具，并用一句话说明依据。需要贴合原画、参考材质或重绘时考虑特效板块。需要控制发射、寿命、速度、轨迹或循环时考虑粒子编辑器。打开粒子编辑器直接用 open 的 surface=particle，打开特效板块用 surface=effects。尊重明确指定的工具。透明序列、可编辑或 Spine 可以是交付格式，不能据此推断要用骨骼编辑器制作特效。不要用代码贴图代替。');
   }
   if (skills.includes('foart-image')&&!context?.art?.modelLines?.length) {
     parts.push('本轮没有提供绘画模型报价表。禁止编造模型选项或积分。若需询问模型，只问用户希望使用哪条绘画模型线。');

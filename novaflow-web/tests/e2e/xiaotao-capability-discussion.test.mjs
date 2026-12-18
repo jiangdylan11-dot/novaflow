@@ -7,7 +7,7 @@ import {normalizeCreditConfig} from '../../packages/shared/src/feature-credits.m
 import {FOART_TOOL_SCHEMA,validateFoartPlan} from '../../packages/shared/src/foart-tool-plan.mjs';
 
 const version='sha256:'+'a'.repeat(64);
-function setup({ui=false,drawing=false,vision=false}={}) {
+function setup({ui=false,drawing=false,vision=false,omitHistory=false}={}) {
   const config=normalizeCreditConfig({credits_per_usd:211,xiaotao_online:{markup:1.5}});
   Object.assign(config.xiaotao_online,{minimum_positive_credits:1,billing_scope:'operation',operation_text_chat_v3:true,operation_vision_chat_v3:vision});
   const policy={version,expiresAt:Date.now()+60000,config,defaultModel:'deepseek/deepseek-v4.1-flash',models:[{id:'deepseek/deepseek-v4.1-flash',available:true},{id:'xai/grok-4.7',available:true},{id:'openai/gpt-6.1-sol-saver',available:true}]};
@@ -19,7 +19,7 @@ function setup({ui=false,drawing=false,vision=false}={}) {
   root.NovaFlowFoartToolContract={FOART_TOOL_SCHEMA,validateFoartPlan,foartAnimationExportAllowed:()=>true,foartUnsupportedMediaAnalysis:()=>false};
   root.NovaFlowFoartTools={setUploads(){},settlePending:async()=>null,capture(){calls.toolCaptures++;return {schema:FOART_TOOL_SCHEMA,controls:[]};},images:async()=>{calls.images++;return [];},execute:async()=>{calls.executed++;}};
   const bridge={clearPrepared(){},hasResult:()=>false,async captureChat(){calls.captures++;return {artContext:{surface:drawing?'drawing':'other',prompt:'private canvas'},images:[]};},capture(){throw Error('unexpected drawing capture');}};
-  const api=()=>({promptAssistantGetStatus:async()=>({ok:true,result:{features:{qwen35CpuTrial:true}}}),captureFoartSessionGuard:()=>()=>true,captureFoartBillingOwner:()=>({owner:'fixture',current:()=>true}),companionPricing:async()=>({ok:true,policy}),artAgentChat:async payload=>{calls.requests.push(payload);return payload.mode==='foart'?{ok:false,providerSubmitted:false,error:'当前操作级计费尚不支持此次工具、媒体或作品上下文，本次未提交。'}:{ok:true,data:{reply:'可以说明当前能力。',history:[],quota:{status:'settled',settled_credits:1}}};}});
+  const api=()=>({promptAssistantGetStatus:async()=>({ok:true,result:{features:{qwen35CpuTrial:true}}}),captureFoartSessionGuard:()=>()=>true,captureFoartBillingOwner:()=>({owner:'fixture',current:()=>true}),companionPricing:async()=>({ok:true,policy}),artAgentChat:async payload=>{calls.requests.push(payload);return payload.mode==='foart'?{ok:false,providerSubmitted:false,error:'当前操作级计费尚不支持此次工具、媒体或作品上下文，本次未提交。'}:{ok:true,data:{reply:'可以说明当前能力。',...(omitHistory?{}:{history:[]}),quota:{status:'settled',settled_credits:1}}};}});
   const controller=root.NovaFlowXiaotaoArtAgent.createController({bridge,storage,api});
   return {root,controller,calls,policy};
 }
@@ -103,4 +103,40 @@ test('late pricing refresh uses the current model rather than previously selecte
   resolve({ok:true,policy:e.policy});await c.refreshPricingPolicy();
   assert.equal(c.state.modelId,'deepseek/deepseek-v4.1-flash');assert.equal(c.modelAvailable(c.state.modelId),true);
   assert.doesNotMatch(panel.status().textContent,/尚未开通验证/);
+});
+
+test('goal reminders and questions are conversation even in a production workspace',async()=>{
+  const e=setup({drawing:true,omitHistory:true});
+  e.controller.setModel('deepseek/deepseek-v4.1-flash');await e.controller.refreshPricingPolicy();
+  const task=e.controller.state.activeTask={surface:'image',request:'做一套登录宣传素材',executor:'foart'};
+  e.root.FoartSceneDelivery={intent(){throw Error('A comment reached a production shortcut')}};
+  for(const text of ['这只是个例子，不要处理参考图','现在你在做的是哪一步？','这是用什么做的','当前对话是提升整套素材的统一性','我没有让你优化这个图标']){
+    assert.equal(await e.controller.send(text),true,e.controller.state.error);
+    const req=e.calls.requests.at(-1);
+    assert.equal(req.mode,'chat');
+    assert.match(req.message,/登录宣传素材/);
+    if(e.calls.requests.length>1){
+      assert.equal(req.history[0].content,'这只是个例子，不要处理参考图');
+      assert.doesNotMatch(req.history[0].content,/只用文字回复|当前任务记录/);
+    }
+    assert.equal(req.images.length,0);
+    assert.equal(e.controller.state.activeTask,task);
+  }
+  assert.equal(e.calls.executed+e.calls.captures+e.calls.toolCaptures,0);
+});
+
+test('production instructions use the planner even when they follow a scope correction',async()=>{
+  const e=setup();e.controller.setModel('deepseek/deepseek-v4.1-flash');await e.controller.refreshPricingPolicy();
+  const upload=e.root.NovaFlowXiaotaoUpload;
+  for(const brief of ['给这张参考图做一个透明特效，给我可编辑的 Spine 工程','这张图只需要原位叠加的透明动效和工程，直接交付','这是个例子，请给选中物体添加粒子特效']){
+    const intent=upload.inferTask(brief,[],{surface:'animation'});
+    assert.equal(intent.surface,'foart',brief);
+    assert.equal(upload.effectAuthoring(brief),true);
+  }
+  assert.equal(upload.effectAuthoring('请调整骨骼关键帧，把特效插槽往后移'),false);
+  assert.equal(upload.effectAuthoring('生成一段带烟花特效的视频'),false);
+  assert.equal(upload.effectAuthoring('帮我画一张带烟花特效的活动海报'),false);
+  e.root.FoartSceneDelivery={intent(){throw Error('A file format selected an authoring tool')}};
+  await e.controller.send('只是举例，请给这张参考图做一个透明特效，给我可编辑工程');
+  assert.ok(e.calls.toolCaptures||e.calls.requests.some(r=>r.mode==='foart'));
 });

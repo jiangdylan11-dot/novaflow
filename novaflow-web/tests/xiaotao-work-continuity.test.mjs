@@ -3158,3 +3158,52 @@ test('delegated effect revisions carry a protected interval between copies and d
   assert.doesNotMatch(calls.at(-1),/已认可的部分截至/);
   assert.equal(p.starts.length,0);
 });
+
+test('questions and examples in the middle of a commission do not rewrite the next brief',async()=>{
+  const {p,rt,output}=await campaignPipeline([artPlan([poster,keyArt,flame])]);
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{
+    if(!output.length){
+      for(const text of ['现在你在做的是哪张','这是用什么做的','说海报只是举例，重点仍是风格统一']){
+        const {reply}=await p.say(text);
+        assert.match(reply,/春节活动/);
+        assert.match(reply,/竖版活动海报/);
+      }
+    }
+    await run();
+  };
+  assert.equal((await p.say(campaign)).error,'');
+  assert.equal(output.length,3);
+  assert.equal(p.starts.length,1);
+  assert.doesNotMatch(p.starts[0].message,/只是举例|用什么做的/);
+});
+test('rejecting the scope while an order is running preserves the goal and stops the next submission',async()=>{
+  const {p,rt,output}=await campaignPipeline([artPlan([poster,keyArt,flame]),artPlan([keyArt,flame])]);
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{
+    if(!output.length)assert.match((await p.say('我没让你做额外的包装设计')).reply,/暂停/);
+    await run();
+  };
+  const held=await p.say(campaign);
+  assert.match(held.reply,/后续提交/);
+  assert.deepEqual(output,['art1.png']);
+  assert.equal((await p.say('继续任务 1')).error,'');
+  assert.deepEqual(output,['art1.png','art2.png','art3.png']);
+  assert.match(p.starts[1].message,/春节活动/);
+  assert.doesNotMatch(p.starts[1].message,/包装设计/);
+});
+
+test('a pause in a sentence about an example takes precedence over continuing the queue',async()=>{
+  const {p,rt,output}=await campaignPipeline([artPlan([poster,keyArt,flame])]);
+  drawingPage(p);
+  const run=rt.run;
+  rt.run=async()=>{
+    assert.match((await p.say('那个只是举例，先暂停后面的工作')).reply,/暂停/);
+    await run();
+  };
+  const held=await p.say(campaign);
+  assert.match(held.reply,/暂停/);
+  assert.deepEqual(output,['art1.png']);
+});

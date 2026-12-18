@@ -159,3 +159,13 @@ test('audio pair skill avoids conflicting single-generation and timeline instruc
   assert.match(original,/Submit one native generation/);
   assert.doesNotMatch(original,/两个对象/);
 });
+
+test('a visual brief exposes native alternatives even when the requested deliverable is a Spine file',()=>{
+  for(const text of ['给物件加特效，最后导出Spine工程','给我可原位叠加的透明动效，和可编辑工程','要能调发射率和粒子寿命']){
+    const {skills,system}=xiaotaoSkillSystemFor({},text);
+    assert.ok(skills.includes('foart-effects')&&skills.includes('foart-particle'),text);
+    assert.match(system,/说明依据/);
+    const ops=xiaotaoSkillResponseFormat({},text).schema.properties.operations.items.anyOf.map(op=>op.properties.action.const);
+    assert.ok(ops.includes('particle')&&ops.includes('effect_generate'),text);
+  }
+});
