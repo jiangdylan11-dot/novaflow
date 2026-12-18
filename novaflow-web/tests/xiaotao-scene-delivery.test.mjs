@@ -261,3 +261,51 @@ test('does not add an implied action after an explicitly ordered pair or relight
   assert.equal(parse('先看上方，然后看中间，最后看开关。').layers.length,3);
   assert.equal(parse('别再往两侧撒星。'+pair).layers.length,2);
 });
+
+const materialScript=readFileSync(new URL('../renderer/xiaotao-material-motion.js',import.meta.url),'utf8');
+function materials(){
+  const deps={};
+  runInNewContext(materialScript,deps);
+  return {api:deps.FoartMaterialMotion,delivery:load(deps)};
+}
+const binding={from:[150,500],to:[850,500],power:64,tool:'arcs'};
+test('binds to a coherent reflective surface and ignores a separated glint or plain border',()=>{
+  const {api}=materials();
+  const w=260,h=150,pixels=new Uint8ClampedArray(w*h*4).fill(255);
+  const paint=fn=>{
+    for(let j=0;j<w*h;j++)pixels.fill(fn(j%w,Math.floor(j/w)),j*4,j*4+3);
+  };
+  paint((x,y)=>Math.abs(y-59)<5&&(x>46&&x<167||x>204&&x<224)?212:44);
+  const axis=api.fit(pixels,w,h,binding);
+  assert.ok(Math.abs(axis.y-59)<6&&Math.abs(axis.dy)<.05);
+  assert.ok(axis.length>70&&axis.x+axis.length/2<177);
+  paint((x,y)=>y>57?220:50);
+  assert.throws(()=>api.fit(pixels,w,h,binding),/边缘|附着面/);
+  pixels.fill(0);
+  assert.throws(()=>api.fit(pixels,w,h,binding),/边缘|附着面/);
+});
+test('material plans require two valid distinct endpoints and known tools',()=>{
+  const {delivery}=materials();
+  const parse=b=>delivery.parsePlan(JSON.stringify({target:'银色金属管',reason:'边缘有连续反光',binding:b,duration:36}),goal);
+  assert.equal(parse(binding).choice,'binding');
+  for(const bad of [{power:110},{tool:'unknown'},{from:binding.to},{to:[-2,10]},{to:['12.5','10']}]){
+    assert.throws(()=>parse({...binding,...bad}));
+  }
+});
+test('range feedback changes only the release track inside its middle interval',()=>{
+  const {delivery,api}=materials();
+  const original={bones:{release:{scale:Array.from({length:32},(_,i)=>({time:i/30,x:1,y:1}))},surface:{}},slots:{accent:{color:[]}}};
+  const get=(pending)=>delivery.refine(original,{tool:'binding',duration:32,hold:9,settle:23,pending});
+  const wide=get(api.request('只让爆发范围放开一点，结尾不变。'));
+  const narrow=get(api.request('爆发那一下范围往里收一点。'));
+  assert.equal(api.request('爆发范围保持不变。'),'');
+  assert.equal(api.request('收尾快一点。'),'');
+  for(let i=0;i<32;i++){
+    const a=wide.bones.release.scale[i],b=narrow.bones.release.scale[i];
+    assert.equal(a.x,1);assert.equal(b.x,1);
+    if(i<=9||i>=23){assert.equal(a.y,1);assert.equal(b.y,1);}
+    else assert.ok(a.y>1&&b.y<1);
+    assert.equal(original.bones.release.scale[i].y,1);
+  }
+  assert.equal(JSON.stringify(wide.slots),JSON.stringify(original.slots));
+});

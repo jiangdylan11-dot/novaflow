@@ -10,6 +10,8 @@
 // For layered scene work use --case=hierarchy or --case=sunset instead:
 //   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=sunset --id=scene1 --live
 //   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=sunset --resume=scene1 --inspect-final
+// For attachment and isolated peak retakes, use --case=lobby or --case=inventory
+// with --delivery, then reopen with --resume=<run id> --inspect-final.
 // Only the model transport is live. Account, billing and GPU services stay disconnected.
 // Recheck downloaded copies with the same --case and --verify --id=<prior run id>.
 // The fixtures live under the workspace's untracked work/ directory.
@@ -22,7 +24,8 @@ assert.ok(!(verify&&live));
 const id=args.find(s=>s.startsWith('--id='))?.slice(5)||String(Date.now());
 assert.match(id,/^[a-z0-9-]{1,40}$/);
 const sample=args.find(s=>s.startsWith('--case='))?.slice(7)||'train';
-const openBrief=['hierarchy','sunset'].includes(sample);
+const equipment=['lobby','inventory'].includes(sample);
+const openBrief=equipment||['hierarchy','sunset'].includes(sample);
 assert.ok(openBrief||['train','reward','shop','sea'].includes(sample));
 const shop=sample==='shop',sea=sample==='sea',fullPage=sample!=='train';
 if(fullPage)assert.ok(!args.includes('--source'),'drawing route needs the built web-dist');
@@ -36,8 +39,8 @@ if(resume)assert.ok(delivery&&/^[a-z0-9-]{1,40}$/.test(resume));
 const direct=sea||openBrief;
 if(openBrief)assert.ok(delivery);
 if(delivery)assert.ok((direct||['reward','shop'].includes(sample))&&!verify&&(!direct||!resume||inspectFinal));
-const dir=path.resolve(openBrief?'.artifacts/peach-art-direction':delivery&&sea?'.artifacts/peach-open-direction':delivery?'.artifacts/peach-commission-20261218':fullPage?'.artifacts/peach-ui-20261218':'.artifacts/peach-drawing-20261218',id);
-const asset=path.resolve(sample==='sunset'?'../work/xiaotao-motion-lab/cases/UI_train/images/bg_background.png':sea?'../work/ui-layer-split-lab/inputs/slot_sea.png':shop?'../work/ui-layer-split-lab/inputs/scifi_shop.png':fullPage?'../work/ui-layer-split-lab/inputs/card_reward.png':'../work/xiaotao-motion-lab/cases/UI_train/images/prop_red_steam_train_prop.png');
+const dir=path.resolve(equipment?'.artifacts/peach-material-motion':openBrief?'.artifacts/peach-art-direction':delivery&&sea?'.artifacts/peach-open-direction':delivery?'.artifacts/peach-commission-20261218':fullPage?'.artifacts/peach-ui-20261218':'.artifacts/peach-drawing-20261218',id);
+const asset=path.resolve(equipment?'../work/ui-layer-split-lab/inputs/'+(sample==='lobby'?'rpg_lobby':'xianxia_bag')+'.png':sample==='sunset'?'../work/xiaotao-motion-lab/cases/UI_train/images/bg_background.png':sea?'../work/ui-layer-split-lab/inputs/slot_sea.png':shop?'../work/ui-layer-split-lab/inputs/scifi_shop.png':fullPage?'../work/ui-layer-split-lab/inputs/card_reward.png':'../work/xiaotao-motion-lab/cases/UI_train/images/prop_red_steam_train_prop.png');
 const web=path.resolve(args.includes('--source')?'renderer':'web-dist');
 const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'peach-drawing-'));
 const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
@@ -151,6 +154,14 @@ async function main(){
       report.setup.picker&&report.setup.ref&&report.setup.active&&report.setup.ready);
     if(delivery){
       const commissions={
+        "lobby": [
+          "这张参考图是黄昏的西幻游戏大厅。出征前刚拿到了雷属性，想让玩家一眼看出是她手里的兵器觉醒了，压得住、爆发有冲劲，还看得清原来的金属质感。手、护手、衣服、建筑和所有界面都别动。你看图做主，给我能原位叠加的透明动效、实景预览和可编辑工程。",
+          "起势和颜色我认可。只把爆发那一下的范围再放开一点，收尾和其他地方保持原样，直接给我新版。"
+        ],
+        "inventory": [
+          "这张参考图是东方水墨风的道具背包。三把同类兵器里，只有中间那把刚炼出火属性。希望玩家不看说明也能认出哪一件炼成了，劲从金属里透出来，别糊掉原画。格框、其他物品、人物和界面都别动。你看图做主，给我原位叠加的透明动效、实景预览和可编辑工程。",
+          "起势和颜色挺好，爆发那一下范围往里收一点，收尾不变，别影响其他格子。直接给我新版。"
+        ],
         "hierarchy": [
           "这张参考图是轻松的魔法冒险游戏。玩家现在一眼看过去不知道重点，想让人先清楚自己赢了，再看清这一排拿到了多少奖励，有先后、有庆祝感。字、数字和道具原样清楚，人物和操作区都别动。你看图做主，给我原位叠加的透明动效、实景预览和可编辑工程。",
           "开头那一下我认可。后面还是拖了点，收得利落些，别影响前面。给我新版。"
@@ -352,7 +363,7 @@ function storedFiles(file){
   return files;
 }
 // Inspect actual downloaded pixels, independently of the planning model.
-// These annotations are for the two local test references only. Neither the
+// These annotations are for the local test references only. Neither the
 // coordinates nor the expected order are sent into the editor or its prompt.
 function inspectRetake(folder,original,hold){
   const {nativeImage}=require('electron');
@@ -364,24 +375,41 @@ function inspectRetake(folder,original,hold){
   for(const [file,data] of a)if(file.startsWith('textures/'))assert.ok(data.equals(b.get(file)),file);
   const first=JSON.parse(a.get('Accent.json')),second=JSON.parse(b.get('Accent.json'));
   assert.deepEqual(second.animations.Accent,first.animations.Accent);
-  assert.deepEqual(second.animations.Refined.bones,first.animations.Accent.bones);
+  const lobby=sample==='lobby';
+  if(equipment){
+    const edited=structuredClone(second.animations.Refined);
+    const originalKeys=first.animations.Accent.bones.release.scale;
+    assert.deepEqual(first.bones,second.bones);
+    assert.deepEqual(first.skins,second.skins);
+    edited.bones.release.scale=originalKeys;
+    assert.deepEqual(edited,first.animations.Accent,'Retake changed more than the release scale');
+  }else assert.deepEqual(second.animations.Refined.bones,first.animations.Accent.bones);
   const ui=sample==='hierarchy';
-  const blocked=(x,y)=>ui?(
+  const protectedArt=(x,y)=>lobby?
+    x<=80||x>=378||y<=512||y>=839||(x>355&&y<538):x<=887||x>=1011||y<=328||y>=447;
+  const blocked=(x,y)=>equipment?protectedArt(x,y):ui?(
     (x>=690&&x<=842&&y>=86&&y<=161)||(x>=339&&x<=1198&&y>=356&&y<=520)||
     y>=670||(x>=1195&&y>=364)
   ):x<120||x>=460||y<334||y>=412;
   const {frames,left,top,size:width,frameHeight:height}=meta;
   const changed=[],tracks=[a,b].map(()=>({firstUpper:null,firstLower:null,end:null,tail:0,protectedPixels:0}));
+  // Measure visible reach normal to the physical axis in each reference,
+  // independent of any positions or outline returned by the planner.
+  const distance=(x,y)=>lobby?Math.abs((x-368)*298+(y-518)*245)/386:
+    Math.abs((x-956)*69+(y-373)*58)/90;
+  const envelopes=[[],[]];
   for(let i=0;i<frames;i++){
     const name='frames/'+String(i).padStart(3,'0')+'.png';
     const [originalFrame,retake]=[a,b].map((source,j)=>{
       const image=nativeImage.createFromBuffer(source.get(name));
       assert.deepEqual(image.getSize(),{width,height});
       const data=image.toBitmap(),track=tracks[j];
+      let reach=0;
       for(let k=3;k<data.length;k+=4){
         if(!data[k])continue;
         const x=left+(k>>2)%width,y=top+Math.floor((k>>2)/width);
         if(blocked(x,y))track.protectedPixels++;
+        if(equipment&&data[k]>45)reach=Math.max(reach,distance(x,y));
         // Split in the empty gap between the banner and item row. Soft
         // spill immediately below the banner still belongs to the first beat.
         if(y<320)track.firstUpper??=i;
@@ -389,6 +417,7 @@ function inspectRetake(folder,original,hold){
         track.end=i;
         if(i>hold)track.tail+=data[k];
       }
+      if(equipment)envelopes[j].push(+reach.toFixed(2));
       return data;
     });
     if(!originalFrame.equals(retake))changed.push(i);
@@ -398,6 +427,13 @@ function inspectRetake(folder,original,hold){
     assert.equal(t.protectedPixels,0);
     assert.ok(t.firstLower!==null);
     if(ui)assert.ok(t.firstUpper!==null&&t.firstUpper<t.firstLower);
+  }
+  if(equipment){
+    const settle=Math.ceil((frames-1)*.72);
+    assert.ok(changed.at(-1)<settle,'The approved ending changed');
+    const reach=envelopes.map(row=>Math.max(...row));
+    assert.ok(lobby?reach[1]>reach[0]:reach[1]<reach[0],'Peak reach not revised as requested');
+    return {frames,hold,settle,changed,tracks,reach,envelopes};
   }
   assert.ok(tracks[1].tail<tracks[0].tail);
   if(ui)assert.ok(tracks[1].end<tracks[0].end);

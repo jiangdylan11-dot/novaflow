@@ -24,6 +24,7 @@
     if(!host()?.active?.())return '';
     const m=host().api()?.json?.()?.foartAccent;
     if(!m||m.version!==1)return '';
+    if(m.tool==='binding'&&root.FoartMaterialMotion?.request(text)&&!/只评|别存|不要动|别改|不改了/.test(text))return 'feedback';
     if(m.pending&&/^(?:请|帮我)?(?:接着|继续|完成|恢复)/.test(text)&&/刚才|上次|待办|剩下|没做完|继续做|接着做/.test(text)&&!/先不|不要|不继续|别做|暂缓/.test(text))return 'resume';
     if(/认可|保留|挺好|不错|满意|可以了/.test(text)&&/后面|拖|收尾|余光|尾巴|尾段/.test(text)&&
       !/不要改|先不改|别改|别太快|不要太快|再亮|更亮|强一点|亮一点|不保存|不用存|别存|只评/.test(text))return 'feedback';
@@ -32,6 +33,7 @@
   function parsePlan(raw,message){
     let p;
     try{p=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g,''));}catch{throw Error('模型没有返回完整的编辑参数，未修改画面。');}
+    if(p?.binding)return root.FoartMaterialMotion.parse(p);
     if(p?.layers)return root.FoartSceneLayers.parse(p,message);
     const a=p?.art,m=p?.motion;
     // Some vision responses quote every integer. Accept only a canonical
@@ -58,7 +60,8 @@
       'art 局部材质工具选 relight 提亮暗部、clarity 增强已有材质层次、tone 拉开局部明暗。x1000,y1000 为目标中心在全图从左上角起的千分坐标 (0 到 1000)。radius 是包住该物体的半径占整图短边的百分比，整数3至14。percent 力度20到85。',
       'motion 按读点选择一个现有骨骼特效，burst 短促爆开，sparkle 星光闪烁，backlight 背光，rays 转光。tone 选 ice purple gold green fire。delay 0到6 帧，duration 14到45 帧含收尾，30fps。strength 25到90，spread 占目标直径的百分数55到135。参数均为整数。',
       '{"target":"实图部位","reason":"一句观察和判断","art":{"tool":"工具","x1000":整数,"y1000":整数,"radius":整数,"percent":整数},"motion":{"tool":"特效","tone":"色调","delay":整数,"duration":整数,"strength":整数,"spread":整数}}',
-      root.FoartSceneLayers?.prompt||''
+      root.FoartSceneLayers?.prompt||'',
+      root.FoartMaterialMotion?.prompt||''
     ].join('\n');
   }
   async function artwork(raw,w,h,plan,message){
@@ -154,6 +157,7 @@
   }
   function refine(original,m){
     const anim=copy(original),n=m.duration,first=m.hold+1,short=m.pending==='quicker';
+    if(m.tool==='binding'&&['expand','contract'].includes(m.pending))return root.FoartMaterialMotion.revise(anim,m);
     const end=short?first+Math.max(3,Math.floor((n-first)*.46)):n-1;
     for(const item of Object.values(anim.slots)){
       assert(item.color?.length===n,'轨道已有手工改动，未覆盖。');
@@ -210,7 +214,7 @@
     assert(m&&m.version===1&&number(m.duration,14,45)&&number(m.hold,2,m.duration-3)&&
       number(m.size,32,1024)&&number(m.frameHeight??m.size,32,1024)&&number(m.width,64,4096)&&number(m.height,64,4096)&&number(m.left,-512,m.width)&&
       number(m.top,-512,m.height)&&typeof m.target==='string'&&m.target.length<=40&&
-      [null,'quicker','softer'].includes(m.pending),'请打开刚才的动效工程并选中原动作。');
+      ([null,'quicker','softer'].includes(m.pending)||m.tool==='binding'&&['expand','contract'].includes(m.pending)),'请打开刚才的动效工程并选中原动作。');
     return m;
   }
   // A preview reads the same transparent files shipped to the user.
@@ -308,6 +312,14 @@ peak();
         for(const name of Object.keys(a))d+=Math.abs(parseInt(a[name].color[f].color.slice(6),16)-parseInt(b[name].color[f].color.slice(6),16));
         if(d>max){max=d;i=f;}
       }
+      if(!max&&m.tool==='binding'){
+        const {Accent,Refined}=source.project.json.animations;
+        const base=Accent.bones.release.scale;
+        for(const [f,key] of Refined.bones.release.scale.entries()){
+          const d=Math.abs(key.y-base[f].y);
+          if(d>max){max=d;i=f;}
+        }
+      }
       const original=source.open('Accent');
       try{prior=(await read(original,i)).frame;}finally{original.dispose();}
     }
@@ -398,10 +410,11 @@ peak();
       assert(current(),'参考图已经切换，未修改。');
       let plan,art,selected;
       const p=compare?options.parse(answer):parsePlan(answer,message);
-      if(p.layers){
+      if(p.binding||p.layers){
         decision?.(p.decision);
         status(p.decision);
-        art=await root.FoartSceneLayers.build(url,w,h,p);
+        const toolsForScene=p.binding?root.FoartMaterialMotion:root.FoartSceneLayers;
+        art=await toolsForScene.build(url,w,h,p);
         assert(current(),'场景已经切换，未改动。');
         plan=art.report;
       }else if(compare){
@@ -442,21 +455,25 @@ peak();
     const next=copy(source.project.json);
     const defer=kind==='feedback'&&/下次|重开|先记|先存|打开再|稍后/.test(message);
     const request=message.slice(message.search(/后面|收尾|尾段|尾巴|余光|拖/));
-    const pending=kind==='resume'?m.pending:/快|短|干净|拖|利落/.test(request)?'quicker':/淡|弱|轻|柔和|太亮|抢|存在感/.test(request)?'softer':'';
+    const extent=m.tool==='binding'&&root.FoartMaterialMotion?.request(message);
+    const pending=kind==='resume'?m.pending:extent||(/快|短|干净|拖|利落/.test(request)?'quicker':/淡|弱|轻|柔和|太亮|抢|存在感/.test(request)?'softer':'');
     assert(pending,'请明确要减弱尾光还是更快收住。');
     if(defer){
       next.foartAccent.pending=pending;
       next.foartAccent.feedback=message.slice(0,260);
       source.update(next);
-      status('正在保存认可版本和未完成的收尾要求。');
+      status('正在保存认可版本和未完成的修改要求。');
       const file=await deliver(liveSource(),valid,false);
       return {file,text:'已保存原动作和待办，未调整画面。下次导入待办工程后，说“继续上次的修改”即可。'};
     }
-    status('按工程记录保留前段和材质，'+(pending==='quicker'?'收短余光':'减弱尾光')+'。');
+    const resize=pending==='expand'||pending==='contract';
+    const action=pending==='expand'?'扩大爆发范围':pending==='contract'?'收窄爆发范围':pending==='quicker'?'收短余光':'减弱尾光';
+    status('按工程记录保留'+(resize?'起势、配色和收尾':'前段和材质')+'，只'+action+'。');
     next.animations.Refined=refine(next.animations.Accent,{...m,pending});
     next.foartAccent={...m,anim:'Refined',pending:null};
     source.update(next);
     const file=await deliver(liveSource(),valid);
+    if(resize)return {file,text:'已保留原版、起势和收尾，只在 Refined 动作里'+action+'。已导出工程、透明序列和预览。'};
     return {file,text:'已保留原动作及开头，新动作 Refined '+(pending==='quicker'?'更早收住。':'减弱了收尾余光。')+'已导出新工程、透明序列和预览。'};
   }
   root.FoartSceneDelivery=Object.freeze({intent,parsePlan,execute,refine,requested});
