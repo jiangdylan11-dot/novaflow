@@ -8,6 +8,7 @@ const catalog=[
   ['托马斯全旋','Flare','straddle in FRONT'],
   ['空中托马斯','Airflare','airborne turn'],
   ['头转','Headspin','fixed crown'],
+  ['背转','Backspin','same patch of upper back'],
   ['风车','Windmill','roll across the upper back'],
   ['侧风车','Halo','side and crown'],
   ['1990','1990','one planted palm'],
@@ -64,6 +65,54 @@ test('preserve combo order and deduplicate aliases, without assigning choreograp
   assert.equal(cue.match(/Thomas Flare:/g)?.length,1);
   assert.match(cue,/hold the silhouette/);
   assert.equal(breakingDirection(source,'大风车'),breakingDirection(source,'Air Flare'));
+});
+
+test('only axial spins call for rapid repeated rotations, with user timing taking precedence',()=>{
+  const rapid=/lightning-fast full revolutions/;
+  for(const move of ['头转','背转','单手倒立转','双手倒立转','倒立单手旋转','倒立双手转','1990','2000','Backspin']) {
+    const cue=breakingDirection(source,move);
+    assert.match(cue,rapid,move);
+    assert.match(cue,/Reserve eye contact.*entry or exit/);
+    for(const pace of ['慢动作','只转一圈','减速','速度不变',' slow motion']){
+      assert.doesNotMatch(breakingDirection(source,move+pace),rapid);
+    }
+  }
+  assert.match(breakingDirection(source,'头转感觉太慢了，要超快速'),rapid);
+  assert.match(breakingDirection(source,'风车接背转'),/For Backspin only/);
+  for(const other of ['托马斯','风车','空中托马斯','侧风车','六步','肘定格','把后背转向镜头','不要背转']){
+    assert.doesNotMatch(breakingDirection(source,other),rapid,other);
+  }
+  assert.match(breakingDirection('做个背转'),/Spin flat/);
+  assert.match(breakingDirection('来个双手倒立转'),/stacked hands/);
+  assert.doesNotMatch(breakingDirection('Breaking 头转半圈'),/repeatedly/);
+});
+
+test('short spin requests work without a genre and an either/or choice stays open',()=>{
+  for(const brief of ['来个高速头转','头转需要快','做个高速背转','背转要超快速的转很多圈','加个Backspin']){
+    assert.match(breakingDirection(brief),/full turns inside that same interval/,brief);
+  }
+  for(const brief of ['倒立单手或者双手转','单手或双手倒立旋转']){
+    const cue=breakingDirection(brief);
+    assert.match(cue,/choose either a 1990.*or a 2000/);
+    assert.doesNotMatch(cue,/1990:|2000:/);
+  }
+  for(const brief of ['镜头转快点','把头转快点','背转向镜头','网球 backspin','头转一圈']){
+    assert.doesNotMatch(breakingDirection(brief),/lightning-fast/,brief);
+  }
+});
+
+test('a turn-count follow-up changes speed in the same window only for one known spin',()=>{
+  const draft=source+'，2–3秒：进入头转，3–4秒：头转后收势';
+  const note='转圈时间可以不变。就是转的圈数变多才对吧';
+  const cue=breakingDirection(draft,note);
+  assert.match(cue,/For Headspin only/);
+  assert.match(cue,/preserve the exact spin onset, catch and landing times/);
+  assert.match(cue,/more full turns inside that same interval/);
+  for (const prior of [source,source+'，风车',draft+'再接背转','汽车转圈']) {
+    assert.equal(breakingDirection(prior,note),'');
+  }
+  assert.equal(breakingDirection(draft,'不要增加圈数，镜头转速提高'),'');
+  assert.doesNotMatch(breakingDirection(draft,'头转慢动作'),/more full turns/);
 });
 
 test('first/last image planner includes only the current named move in the model message',()=>{
