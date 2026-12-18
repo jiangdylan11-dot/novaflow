@@ -130,10 +130,23 @@ test('local silhouette comparisons use labelled samples only on a clean backdrop
     return rgba
   }
   const clean=await fixture({pixels}).run()
+  assert.match(clean.motion.silhouette,/对照取样 #1.*前景轮廓差别最大/)
   assert.match(clean.motion.silhouette,/宽度占比最小在#1 .*最大在#12 /)
   assert.doesNotMatch(clean.motion.silhouette,/高度占比/)
   const busy=await fixture({pixels:t=>{const row=pixels(t);row[4]=255;return row}}).run()
   assert.equal(busy.motion.silhouette,'')
+})
+
+test('a height change between labelled poses remains visible to the character reviewer',async()=>{
+  const sheet=await fixture({pixels:t=>{
+    const rgba=new Uint8ClampedArray(48*48*4)
+    const top=t>.08&&t<.1?16:8
+    for(let y=top;y<40;y++)for(let x=16;x<26;x++)rgba[4*(48*y+x)]=255
+    return rgba
+  }}).run()
+  assert.equal(sheet.count,12)
+  assert.match(sheet.motion.silhouette,/0\.091秒处外框高24格，超出附图高度范围/)
+  assert.doesNotMatch(sheet.motion.silhouette,/对照取样/)
 })
 
 test('feedback sheet shows the opening, ordered interior samples and near-end within the upload budget',async()=>{

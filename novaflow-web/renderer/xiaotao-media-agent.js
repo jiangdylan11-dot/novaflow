@@ -595,6 +595,36 @@
     const visible=rows.filter(r=>r.label&&r.time>=span.from&&r.time<=span.to).map(r=>'#'+r.label);
     return '约 '+span.from+'–'+span.to+' 秒的 '+span.count+' 次取样中，'+region+'前景轮廓两两重合至少 85%（交集占并集），与首尾取样重合均不足七成。可对照图中'+visible.join('、')+'核对是否有意定格，轮廓相近不能证明表情或局部停住。';
   }
+  function poseContrast(samples,rows){
+    let a,b,min=1;
+    for(const [i,left] of samples.entries()){
+      for(const right of samples.slice(i+1)){
+        const overlap=outlineOverlap(left.box,right.box);
+        if(overlap<min){min=overlap;a=left;b=right;}
+      }
+    }
+    const mark=row=>row.label?'#'+row.label:row.time+'秒';
+    const neighbors=row=>samples.filter(other=>Math.abs(other.label-row.label)>1&&
+      outlineOverlap(other.box,row.box)>=.85).map(mark);
+    const pose=row=>{
+      const similar=neighbors(row);
+      return mark(row)+'（高'+row.box.height+'、宽'+row.box.width+'格）'+
+        (similar.length?'，与'+similar.join('、')+'轮廓接近':'');
+    };
+    const notes=[];
+    if(a&&min<.85)notes.push('对照取样 '+pose(a)+' 和 '+pose(b)+'，这两格前景轮廓差别最大。');
+    if(rows.length>samples.length&&rows.every(r=>r.box&&Number.isFinite(r.time))){
+      // A peak between thumbnails should be checked in playback, not
+      // attributed to a neighbouring numbered pose.
+      for(const sign of [-1,1]){
+        const pick=(a,b)=>sign*(a.box.height-b.box.height)>0?a:b;
+        const extreme=rows.reduce(pick),visible=samples.reduce(pick);
+        if(sign*(extreme.box.height-visible.box.height)>=2)
+          notes.push(mark(extreme)+'处外框高'+extreme.box.height+'格，超出附图高度范围，需回放。');
+      }
+    }
+    return notes.length?notes.join('')+'测量网格为48×48，不能据此推断关节或重心。':'';
+  }
   function silhouetteEvidence(rows,report){
     const samples=rows.filter(r=>r.label);
     if(samples.length!==12||samples.some(r=>!r.box))return '';
@@ -613,7 +643,10 @@
       const mark=r=>'#'+r.label+' 约'+Math.round(r.box[key]*100/48)+'%';
       changes.push(name+'占比最小在'+mark(low)+'，最大在'+mark(high));
     }
-    return color+sustainedOutline(rows,report)+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
+    // Pick contrasting visible poses and look for returns to each, without
+    // assigning a joint, genre, or quality score to the outline.
+    const profile=shift<48?poseContrast(samples,rows):'';
+    return color+sustainedOutline(rows,report)+profile+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
   }
   // Describe runs of low change between the numbered samples. The samples
   // cannot recover individual beats, or tell a deliberate hold from a stall.

@@ -241,26 +241,14 @@ test('paired acting lines become one bilingual shot with the original contacts, 
   assert.ok(animation('听音乐待机\n上一稿被退回的原因：保留原台词和媒体标签。这次必须改正。').compiled.timedPerformance)
 })
 
-test('short dance briefs describe the mechanics of the requested style in order',()=>{
-  const direction = text => animation(text).compiled.userText
-  for (const brief of ['跳一段breaking','霹雳舞','breakdance']) {
-    assert.match(direction(brief),/sweeping downrock/)
-    assert.doesNotMatch(direction(brief),/Hip-hop dance:|Popping:/)
+test('dance briefs keep the user’s style, sequence and support limits without prescribing moves',()=>{
+  for(const brief of ['跳一段breaking','霹雳舞','breakdance','breaking toprock，保持站姿','hiphop','Hip-hop','嘻哈舞','poping','Popping','震感舞','先popping再hiphop最后breaking','机械舞']) {
+    const text=animation(brief).compiled.userText
+    assert.ok(text.includes(brief),brief)
+    assert.match(text,/Choose its vocabulary and musical phrasing yourself|requested dance styles and order/,brief)
+    assert.doesNotMatch(text,/sweeping downrock|muscular hits followed|Running Man|precisely isolated joint angles/)
   }
-  const standing=direction('breaking toprock，保持站姿')
-  assert.match(standing,/crossing footwork/)
-  assert.doesNotMatch(standing,/sweeping downrock/)
-  for (const brief of ['hiphop','Hip-hop','嘻哈舞']) {
-    assert.match(direction(brief),/continuous grounded groove/)
-    assert.doesNotMatch(direction(brief),/Breaking:|Popping:/)
-  }
-  for (const brief of ['poping','Popping','震感舞']) {
-    assert.match(direction(brief),/muscular hits followed by immediate release/)
-    assert.doesNotMatch(direction(brief),/alternating support action|Breaking:|Hip-hop dance:/)
-  }
-  assert.match(direction('先popping再hiphop最后breaking'),/Popping:.*Hip-hop dance:.*Breaking:/)
-  assert.match(direction('机械舞'),/precisely isolated joint angles/)
-  assert.doesNotMatch(direction('双脚固定，跳hiphop'),/travelling step|alternating support action/)
+  assert.match(animation('双脚固定，跳hiphop').compiled.userText,/support constraints/)
 })
 
 test('music, costume, idle, exclusions and scoped feedback do not restage a dance',()=>{
@@ -272,7 +260,8 @@ test('music, costume, idle, exclusions and scoped feedback do not restage a danc
   assert.doesNotMatch(edit,/Make each recognizable|For floorwork|Replace the rejected movement/)
   assert.match(edit,/phrase ends in order: 2, 4/)
   const replace=animation(prior,'把breaking换成hiphop').compiled.userText
-  assert.match(replace,/Hip-hop dance:/)
+  assert.match(replace,/requested dance styles and order/)
+  assert.ok(replace.includes('把breaking换成hiphop'))
   assert.doesNotMatch(replace,/Breaking:|For floorwork|phrase ends in order/)
   const soundtrack=animation(prior,'配乐换成hiphop').compiled.userText
   assert.doesNotMatch(soundtrack,/Hip-hop dance:|Replace the rejected movement/)
@@ -284,13 +273,13 @@ test('music, costume, idle, exclusions and scoped feedback do not restage a danc
   assert.ok(!animation(prior,'表情不变，镜头拉远').compiled.timedPerformance)
 })
 
-test('four-second street dance briefs allocate twelve visible actions through the last contact',()=>{
+test('four-second street dance briefs keep the twelve-count clock without dictating twelve tricks',()=>{
   for (const style of ['breaking','hiphop','poping','街舞']) {
     const {userText}=animation('做一段4秒的'+style+'舞蹈，循环。').compiled
     assert.match(userText,/Fit 12 counts into 4 seconds/)
-    assert.match(userText,/exactly 6 rows of two successive counts each/)
-    assert.match(userText,/0\.667, 1\.333, 2, 2\.667, 3\.333, 4/)
-    assert.match(userText,/Only the very last action may return/)
+    assert.doesNotMatch(userText,/exactly 6 rows/)
+    assert.match(userText,/Choose phrase lengths from the movement and music/)
+    assert.match(userText,/Match the opening pose and momentum/)
     assert.doesNotMatch(userText,/fewest connected phrases/)
   }
   const action='【画面与动作】Breaking，0–1.2秒：交叉步。1.2–2.6秒：低位支撑。2.6–4秒：回位。'
@@ -306,12 +295,12 @@ test('pairing respects user timing, count, restraint and action scope',()=>{
     assert.doesNotMatch(animation(brief).compiled.userText,/rows of two successive counts/,brief)
   }
   assert.doesNotMatch(animation('跳hiphop','',2).compiled.userText,/Fit 12 counts/)
-  assert.match(animation('四秒跳八拍街舞').compiled.userText,/exactly 4 rows/)
-  assert.match(animation('十二拍breaking地板舞').compiled.userText,/exactly 6 rows/)
+  assert.match(animation('四秒跳八拍街舞').compiled.userText,/Fit 8 counts/)
+  assert.match(animation('十二拍breaking地板舞').compiled.userText,/Fit 12 counts/)
   assert.doesNotMatch(animation('breaking toprock，保持站姿').compiled.userText,/low travelling footwork/)
 })
 
-test('both H3 tracks share the pair clock and reject missing second actions',()=>{
+test('both H3 tracks preserve the writer’s unequal phrasing and the requested pulse',()=>{
   const take=animation('四秒12拍街舞，循环')
   const part=(en='',zh='')=>({en,zh})
   const reply={
@@ -321,17 +310,14 @@ test('both H3 tracks share the pair clock and reject missing second actions',()=
     non_diegetic_music:part('A funk beat.','放克节拍。'),
     phrases:danceReply().phrases,
   }
-  assert.throws(()=>readDance(take,reply),/6组连续双拍/)
-  reply.phrases=Array.from({length:6},()=>structuredClone(reply.phrases[0]))
+  reply.phrases[1].accent=part()
   const draft=readDance(take,reply)
   assert.match(draft.modelPrompt,/over 12 counts/)
   assert.match(draft.displayPrompt,/12拍/)
-  assert.match(draft.modelPrompt,/0–0\.667s:.*0\.667–1\.333s:.*3\.333–4s:/)
-  assert.match(draft.displayPrompt,/0–0\.667秒：.*0\.667–1\.333秒：.*3\.333–4秒：/)
-  reply.phrases[3].accent={en:'',zh:''}
-  assert.throws(()=>readDance(take,reply),/第4组双拍/)
-  reply.phrases[3].accent=reply.phrases[3].movement
-  assert.throws(()=>readDance(take,reply),/第4组双拍/)
+  assert.match(draft.modelPrompt,/0–1\.5s:.*1\.5–4s:/)
+  assert.match(draft.displayPrompt,/0–1\.5秒：.*1\.5–4秒：/)
+  reply.phrases[1].endSeconds=1
+  assert.throws(()=>readDance(take,reply),/结束秒数/)
 })
 
 test('reducing a final gesture retains the whole trip back to the supplied image',()=>{
@@ -370,12 +356,13 @@ test('an echoed first request with chat picture facts keeps the original assignm
 test('an open dance checks the hand carrying a floor rebound, without rewriting user choreography',()=>{
   const reply=danceReply()
   reply.phrases=Array.from({length:6},()=>structuredClone(reply.phrases[0]))
+  reply.phrases.forEach((row,i)=>row.endSeconds=(i+1)*4/6)
   const down=reply.phrases[4],up=reply.phrases[5]
   down.movement={en:'Left hand reaches down as weight drops low.',zh:'左手下探身体重心降低。'}
   down.accent={en:'Right leg extends straight into a freeze.',zh:'右腿伸直定格。'}
   up.movement={en:'Pushes off right hand to spring back upright.',zh:'右掌推地弹身重新站直。'}
   const prompt='做一段4秒12拍的Breaking舞蹈，循环。'
-  assert.throws(()=>readDance(animation(prompt),reply),/第11拍.*缺少换撑/)
+  assert.throws(()=>readDance(animation(prompt),reply),/第6段.*缺少换撑/)
   assert.ok(readDance(animation(prompt+'\n上一稿被退回的原因：缺少换撑。这次必须改正。'),reply))
   assert.ok(readDance(animation(prompt+'右手推起'),reply))
   assert.ok(readDance(animation(prompt,'保留双手支撑'),reply))
@@ -390,14 +377,15 @@ test('an open dance checks the hand carrying a floor rebound, without rewriting 
   assert.ok(readDance(animation(prompt),reply))
 })
 
-test('the open dance check catches alternating the very same step while permitting an authored drill or a repeated accent',()=>{
+test('a repeated step can be a motif and is not a structural error',()=>{
   const reply=danceReply()
   reply.phrases=Array.from({length:6},(_,i)=>{
     const row=structuredClone(reply.phrases[0])
+    row.endSeconds=(i+1)*4/6
     row.movement=i%2?{en:'Steps right foot across left.',zh:'右脚交叉到左脚前。'}:{en:'Crosses left foot diagonally.',zh:'左脚斜向交叉。'}
     return row
   })
-  assert.throws(()=>readDance(animation('4秒breaking'),reply),/同一类脚步/)
+  assert.ok(readDance(animation('4秒breaking'),reply))
   assert.ok(readDance(animation('4秒breaking\n上一稿被退回的原因：动作重复。这次必须改正。'),reply))
   assert.ok(readDance(animation('4秒12拍breaking，重复交叉步练习'),reply))
   reply.phrases[2].movement={en:'Pivots and ducks down.',zh:'拧胯压低身体。'}
@@ -421,6 +409,7 @@ test('a rejected dance is recomposed without copying the rejected moves, while s
   reply.displayPrompt.integrated_multimodal_description='[Shot 1] 3D CG，<Picture 1> 中的舞者表演12拍Breaking。'
   reply.modelPrompt.integrated_multimodal_description='[Shot 1] 3D CG, the dancer in <Picture 1> performs a 12-count breaking combination.'
   reply.phrases=Array.from({length:6},()=>structuredClone(reply.phrases[0]))
+  reply.phrases.forEach((row,i)=>row.endSeconds=Number(((i+1)*4/6).toFixed(3)))
   const prior=readDance(animation('12拍Breaking'),reply).displayPrompt
   const rejected=animation(prior,'反馈修改反而更呆板了吧。都不像跳舞了')
   assert.match(rejected.compiled.userText,/Restore a continuous rhythmic weight transfer/)
@@ -442,9 +431,9 @@ test('a rejected dance is recomposed without copying the rejected moves, while s
 
 test('listening idles use visible acting channels and distinguish costume from markings',()=>{
   const {systemText,userText}=animation('听着音乐有点律动，做个2秒待机','',2).compiled
-  assert.match(systemText,/apparent mass, resting attitude/)
-  assert.match(systemText,/If the gaze is unreadable/)
-  assert.match(userText,/upper-body response to the sound/)
+  assert.match(userText,/actual proportions, balance, clothing, mood/)
+  assert.match(systemText,/intentional occlusion/)
+  assert.match(userText,/smallest effortless change/)
   assert.doesNotMatch(userText,/For actual dance/)
   const fields=xiaotaoVideoResponseFormat('first_last',true).schema.properties
   assert.match(fields.silhouette.properties.en.description,/markings/)
@@ -452,7 +441,7 @@ test('listening idles use visible acting channels and distinguish costume from m
 })
 
 test('a camera lock allows dance weight transfers while an idle or an explicit support constraint wins',()=>{
-  const cue=/alternating support action/
+  const cue=/Choose the supports and transitions/
   assert.match(animation('镜头固定，跳机械舞').compiled.userText,cue)
   for(const brief of ['双脚固定，跳机械舞','做个街舞风格的待机','小鸡坐着跳舞','镜头固定，双脚不要动，只跳上半身机械舞','robot dance with feet still']){
     assert.doesNotMatch(animation(brief).compiled.userText,cue,brief)
@@ -496,16 +485,16 @@ test('a reaction carries motion across its accent unless a hold is requested',()
   }
 })
 test('a relaxed listening idle can change balance without forcing steps on constrained poses',()=>{
-  const cue=/slow, small side-to-side weight shift/
+  const cue=/ambient game idle/
   const {compiled}=animation('让角色听着音乐有点律动，做个2秒待机','',2)
   assert.match(compiled.userText,cue)
-  assert.match(compiled.userText,/Vary the attack and recovery/)
+  assert.match(compiled.userText,/Let the rhythm breathe/)
   assert.doesNotMatch(compiled.userText,/pelvis remains centered|two distinct small pulses|feet flat in the same places/)
-  assert.match(compiled.userText,/outward arc and its return/)
+  assert.match(compiled.userText,/Protect the relaxed support/)
   assert.doesNotMatch(animation('听音乐待机，只点一次头','',2).compiled.userText,/two distinct small pulses/)
   assert.doesNotMatch(animation('听着音乐，待机时用脚尖点地').compiled.userText,cue)
   assert.doesNotMatch(compiled.systemText+compiled.userText,/anchor the original support points throughout|Omit foot-to-foot weight shifts|alternating support action/)
-  assert.match(animation('镜头固定，街舞风格的待机律动').compiled.userText,cue)
+  assert.doesNotMatch(animation('镜头固定，街舞风格的待机律动').compiled.userText,cue)
   for(const brief of ['听音乐待机，双脚固定','坐着听歌，轻轻点头','待机，只眨眼','只呼吸，表情不变','做一段机械舞','seated idle listening to music']){
     assert.doesNotMatch(animation(brief).compiled.userText,cue,brief)
   }
@@ -635,22 +624,14 @@ test('local dance changes keep both languages, adjacent phrases, cues and soundt
 
 test('dance staging keeps the movement distinct from idle and from a scoped edit',()=>{
   const directions=prompt=>animation(prompt).compiled.userText
-  const breaking=directions('4秒breaking舞蹈')
-  assert.match(breaking,/low crossing steps/)
-  assert.match(breaking,/TWO acting entries/)
-  const hip=directions('做一段4秒的hiphop舞蹈，循环。')
-  assert.match(hip,/two complementary social dance steps/)
-  assert.doesNotMatch(hip,/Running Man|Roger Rabbit/)
-  assert.match(hip,/visible counter-action above the waist/)
-  assert.match(hip,/free arm path in the SAME clause/)
-  assert.doesNotMatch(hip,/cross-behind pivot|diagonal skate/)
-  assert.doesNotMatch(directions('听hiphop的待机动画'),/full-body rock/)
-  assert.doesNotMatch(directions('4秒breaking地板舞蹈'),/low crossing steps/)
-  const popping=directions('4秒poping舞蹈')
-  assert.match(popping,/one visible ripple/)
-  assert.match(popping,/same base/)
-  assert.doesNotMatch(popping,/stationary Popping solo|keep all actions above the waist/)
-  assert.doesNotMatch(popping,/when each foot lands|weight transfer, opposing torso|Repeated knee lifts/)
+  for(const style of ['breaking','hiphop','poping']) {
+    const dance=directions('做一段4秒12拍的'+style+'舞蹈，循环。')
+    assert.ok(dance.includes(style))
+    assert.match(dance,/Could a practitioner identify the style/)
+    assert.match(dance,/A phrase can span multiple counts/)
+    assert.doesNotMatch(dance,/low crossing steps|TWO acting entries|one visible ripple|two complementary social dance steps|ambient game idle/)
+  }
+  assert.doesNotMatch(directions('听hiphop的待机动画'),/Design an authentic phrase/)
   for(const prompt of ['4秒Popping配合滑步移动','4秒popping和breaking组合','4秒Popping加抬膝','Popping with travelling footwork']){
     assert.doesNotMatch(directions(prompt),/stationary Popping solo|keep all actions above the waist/,prompt)
   }
@@ -680,10 +661,10 @@ test('a direct generation sends the timed page draft even if the planner paraphr
 test('a short listening brief leaves the choice of lead and phrasing to the visible character',()=>{
   const brief='做一个2秒循环待机动画，听音乐，身体有点律动。'
   const direction=animation(brief,'',2).compiled.userText
-  assert.match(direction,/dominant motion path/)
-  assert.match(direction,/visible eyes readable/)
+  assert.match(direction,/ambient game idle/)
+  assert.match(direction,/visible expression or bearing/)
   for (const cue of ['只点一次头','脚尖点地','四拍','慢慢听歌','闭眼']) {
-    assert.doesNotMatch(animation(brief+cue,'',2).compiled.userText,/dominant motion path/)
+    assert.doesNotMatch(animation(brief+cue,'',2).compiled.userText,/ambient game idle/)
   }
 })
 
@@ -714,11 +695,11 @@ test('halving one phrase retains the approved acting, removes a repeated suffix 
   assert.ok(workflow.reconcilePerformance(note.intent,missing,'idle').scopeError)
 })
 
-test('listening rejects an unsolicited hard stop once and respects an explicit one',()=>{
+test('a local accent in a listening performance is judged in context rather than vetoed by a keyword',()=>{
   const reply=danceReply()
   reply.phrases[0].accent={en:'The head reaches its lowest point with a sharp stop.',zh:'头部到达最低点并突然停止。'}
   const brief='听着音乐有点律动，做个待机'
-  assert.throws(()=>readDance(animation(brief),reply),/低点急停/)
+  assert.ok(readDance(animation(brief),reply))
   assert.ok(readDance(animation(brief+'，要求卡点急停'),reply))
   assert.ok(readDance(animation(brief+'\n上一稿被退回的原因：动作重复。这次必须改正。'),reply))
 })
@@ -735,4 +716,31 @@ test('a complaint about repeated dips changes the motion path while an eyes-only
   assert.match(explicit,/我要全是下压动作/)
   assert.doesNotMatch(explicit,/Recast the listening habit/)
   assert.doesNotMatch(animation(source,'只改眼神，虽然全是下压动作也先保留。',2).compiled.userText,/Recast the listening habit/)
+})
+
+test('a character review needs distinct visible samples before suggesting an edit',async()=>{
+  await import('../../renderer/xiaotao-intent-reader.js')
+  const reader=globalThis.FoartXiaotaoIntent
+  const report={message:'请判断角色表演',surface:'video',names:['首稿'],last:{surface:'video',request:'听音乐待机',motion:'平均色差 1%'},videoSamples:12}
+  const question=reader.buildRatingQuestion(report)
+  assert.match(question,/"seen"/)
+  assert.match(question,/不能用像素色差评价姿态/)
+  const read=(verdict,seen=[[1,'侧身站立'],[7,'身体略向前倾']])=>reader.readRating(JSON.stringify({works:[{
+    seen,verdict,canEdit:true,diagnosis:'中段倾斜抢眼',next:'把前倾幅度收小，保留站姿。',check:'对比倾斜角度',ratings:Array.from({length:4},()=>[4,'倾斜角度清晰'])
+  }]}),report).items[0]
+  assert.equal(read('keep').canEdit,false)
+  assert.equal(read('revise').canEdit,true)
+  report.diagnostic=true
+  report.last.motion='对照取样 #4（高25、宽24格），与#1轮廓接近 和 #8（高24、宽25格），这两格前景轮廓差别最大。'
+  assert.match(reader.buildRatingQuestion(report),/必须包括取样 #4 和 #8/)
+  assert.equal(read('revise').canEdit,false)
+  assert.equal(read('revise',[[4,'侧身站立'],[8,'身体略向前倾']]).canEdit,true)
+  report.message='只看表情'
+  assert.equal(read('revise').canEdit,true)
+  report.diagnostic=false
+  for(const item of [read('uncertain'),read('revise',[[1,'身体站立'],[3,'重心变化0.3%']]),read('revise',[[2,'角色站立'],[2,'角色俯身']]),read('revise',[[1,'侧身站立'],[13,'角色转身']])]) {
+    assert.equal(item.performance.verdict,'uncertain')
+    assert.equal(item.canEdit,false)
+    assert.equal(item.score,null)
+  }
 })

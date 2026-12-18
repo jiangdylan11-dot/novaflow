@@ -1024,12 +1024,25 @@
       (old>=90&&now<=10?'原本透明的角点被填实，先检查是否符合交付要求。':'');
   }
 
-  function performanceReview(last,message){
+  // Only a broad single-work diagnosis needs to account for both selected
+  // poses. Targeted edits and version comparisons have their own evidence.
+  function contrastForReview(report){
+    if(!report.diagnostic||report.names?.length!==1||report.dual||report.editor||
+       /只|仅|第.{1,5}(?:秒|帧|段|拍)|局部|眼神|表情|配饰|服装|背景|循环接缝/.test(report.message))return null;
+    const contrast=/对照取样 #(1[0-2]|[1-9])（[^。]*? 和 #(1[0-2]|[1-9])（/.exec(report.last?.motion);
+    return contrast&&contrast.slice(1).map(Number);
+  }
+  function performanceReview(last,message,rating=false){
     const brief=[last?.request,message].join(' ');
     if(!/角色|表情|眼神|律动|街舞|跳舞|舞蹈|舞步|机械舞|待机|点头|挑衅|重心|脚步|蹲|四肢|翅膀|\b(?:dance|dancing|idle|hip[ -]?hop|breaking|popp?ing|groove|toprock)\b/i.test(brief))return [];
     return [
-      '评表演先看静音也能读出的意图。按可见取样找准备、发力与承接，检查支撑和重心能否衔接、头脸反应和服饰跟随是否符合角色。在意力度和节奏时区分有意停顿与长时间只换姿势。取样看不清的细节不能当作做到了或没做到。',
-      '若是舞蹈，用能辨认舞种的动作和节奏变化举证，不能用移动量、换姿势次数或文案证明踩拍。待机看小幅变化里是否有性格、是否误做成走步。对照两稿先看点名的改动是否可见，再核对原本好的动作有没有退步。改法写成具体部位怎样接续上一动作，保留未点名的好段落。'
+      ...(rating?[
+        '先在 seen 记录两到四个画面事实，每项 [取样序号,可见姿势]，序号按时间递增，整数1到12。若有对照取样，先定位这两格，认清具体人物和衣物，比较同一身体部位的位置、朝向与表情，再看相似动作是否反复发生。用画面细节证明，不复述文案和测量。看不清就留空。',
+        '在 verdict 中用 revise 表示可见冲突，keep 表示可见部分值得保留且未发现明确冲突，uncertain 表示证据不足。keep 和 uncertain 时 canEdit 填 false。评价关键动作和真实可见的神态、配饰反应，不猜遮挡后的眼神。'
+      ]:[]),
+      '不要用造型证明性格或舞种。待机反复看能否退到游戏背景里？大幅抢眼、用力表演可能破坏松弛感，小幅度本身不是缺陷。舞蹈拿掉舞种名称后，能否从动作辨认它？描述具体动作根据。对照两稿，核对原本好的地方有没有退步。',
+      '先核对支撑和重心。分清反复变化与孤立变化，不凭微小差异编造动作。不能用像素色差评价姿态或循环。',
+      '按画面左右说位置。依据轮廓和面部可见特征判断朝向，勿猜人物自身左右。若要修改，必须有单格或多格直接可见的冲突。相隔的格子中间还有动作，不能推断跳帧、僵停、循环速度或缺少衔接。仅怀疑这些问题时说明要连续回看哪段，暂不提改法。'
     ];
   }
   // A delegated correction asks for one implementable action. Do not spend
@@ -1121,6 +1134,8 @@
     if(pose)return poseBrief(report,pose);
     const tool=reviewTools(capability);
     const video=last.surface==='video';
+    const acting=video&&videoSamples===12?performanceReview(last,message,true):[];
+    const contrast=acting.length&&contrastForReview(report);
     return [
       '你是 Foart 的桃子。用户主动要求美术评审。只评附图，不执行任何操作。只输出一个 JSON。',
       '原要求（仅作背景）'+clip(last.request,360),
@@ -1135,9 +1150,10 @@
         ['若同一问题有另一种可行机制，可用 backup 写一句不同的具体做法，backupCheck 写对应的验收标准。保留项与目标不变，不换模型、不给重复措辞，不确定就省略。']:[]),
       ...(last.motion?['图1 '+last.motion]:[]),
       ...(last.lightMap?['特效层 #1 至 #12 亮部像素均值（亮度≥160，满值255）/亮部像素最多的九宫格方位，过少记为横线。'+last.lightMap.join('，')+'。面积变化与亮度变化要分开判断。用 zone 时 next 写出具体画面方位词，例如“增强右中区域亮度”，避免含糊的“局部”“弧中段”。']:[]),
-      ...(video&&videoSamples===12?performanceReview(last,message):[]),
-      ...(last.motion?.includes('上缘带')?['动作可读性一项需指明给出的两次取样中上、下亮部各向左还是向右。位置百分比变大即向右。亮部随形态变化，不等于物体整体移动。若画面与局部测量冲突就填null。']:[]),
-      ...(last.motion||last.previousMotion?['亮部占比是面积，不等于亮度。用取样编号区分前段、消散段，不得用开头的状态概括全程，未提供击中时刻不得认定命中。若亮部主轴明显偏转，检查两端位置并写出朝向可能变化，不能直接判为不旋转或朝向始终一致。画面一致性评风格和形体连续性。要求未提供或无法判断时给null。']:[]),
+      ...acting,
+      ...(contrast?['本次 seen 必须包括取样 #'+contrast.join(' 和 #')+'。分别观察同一角色的具体外形和姿态。根据画面说明差异是否符合要求。不能只看首尾，无法确认就填 uncertain。']:[]),
+      ...(!acting.length&&last.motion?.includes('上缘带')?['动作可读性一项需指明给出的两次取样中上、下亮部各向左还是向右。位置百分比变大即向右。亮部随形态变化，不等于物体整体移动。若画面与局部测量冲突就填null。']:[]),
+      ...(!acting.length&&(last.motion||last.previousMotion)?['亮部占比是面积，不等于亮度。用取样编号区分前段、消散段，不得用开头的状态概括全程，未提供击中时刻不得认定命中。若亮部主轴明显偏转，检查两端位置并写出朝向可能变化，不能直接判为不旋转或朝向始终一致。画面一致性评风格和形体连续性。要求未提供或无法判断时给null。']:[]),
       ...(last.previousMotion?['图2 '+last.previousMotion]:[]),
       ...(last.layerStats?['同一改动区的前后差值已经计算好，直接引用。'+(layerEvidence(last.layerStats)?.text||'')+'。若有明显变化，应区分视觉上是否过猛、是否自然等主观意见和客观数值。不要重新推算差值。','对照同一区域的实测值。'+(effectZones[last.layerStats.zone-1]||'整层')+'区域全像素平均亮度（含暗部，满值255），按 #1 至 #12 排列。图1 '+last.layerStats.now.join('，')+'。图2 '+last.layerStats.before.join('，')+'。比较爆发前后的反差与衰减，注意可能变得突兀。不能把亮部均值、亮部占比或方位当成区域平均亮度。']:[]),
       ...(last.priorLightMap?['图2改前特效层相同取样的亮部均值和方位 '+last.priorLightMap.join('，')+'。只比较相同取样。超过亮度阈值的像素集合可能变化，不要把均值当成整块区域亮度。']:[]),
@@ -1154,7 +1170,7 @@
       ...(video?['附图为成片按时间排列的'+videoSamples+'个取样。描述运动时必须对照两个具体位置（例如弧线两端、支撑脚）及方向，不用主体中心代替朝向。首帧已呈现完整亮部时，无法观察此前的起手，不能编造蓄力时长、断定起手偏慢或要求重新成型。读亮部比例时不要把取样间的变化当作单调或精确时长。不能用取样断言全程没有某种动作。不凭静帧判断逐帧流畅、精确同步或无缝循环。',...(names.length===2?['每版各自按图中秒数定位，取样编号相同不代表时间相同。']:[]),...(highlights?['图1各取样亮部占比（%）'+highlights.join('，')+'，不能当作判定或命中时刻。']:[]),...(previousHighlights?['图2各取样亮部占比（%）'+previousHighlights.join('，')]:[])]:[]),
       '每件按顺序评四项：'+ratingAxes[last.surface].join('、')+'。每项为[整数等级或null,"具体可见证据及其影响"]。1无法使用，2主要障碍，3基本可用但有明显不足，4达标仅局部可改，5表现突出。证据不足用null并解释原因。不猜原图分辨率、透明通道或未见细节。',
       '从证据出发，不迎合用户预设分数，不凑缺点。next 写成一句可独立执行的局部改法，明确改哪里、预期收益、哪些优点不动。不能用图号代替具体特征，不要给出工具操作。无需改动或看不清时 canEdit=false，next 只写原因。每条证据最多35字，next最多65字。低于4分须有扣分原因。不写总分或排名。',
-      'JSON 结构示意，按附图中作品数量在 works 内逐件填写，next 放在 ratings 前。证据可见时把 null 换成等级。\n{"works":[{"canEdit":true,"diagnosis":"位置、现象与影响","next":"优先改法和收益","check":"验收时看哪里",'+(dual?'"backup":"第二种不同的做法","backupCheck":"第二种的验收标准",':'')+'"ratings":[[null,"依据一"],[null,"依据二"],[null,"依据三"],[null,"依据四"]]}]}'
+      'JSON 结构示意，按附图中作品数量在 works 内逐件填写，next 放在 ratings 前。证据可见时把 null 换成等级。\n{"works":[{'+(acting.length?'"seen":[[整数,"可见姿态"],[整数,"不同时间的可见姿态"]],"verdict":"keep/revise/uncertain",':'')+'"canEdit":true,"diagnosis":"位置、现象与影响","next":"优先改法和收益","check":"验收时看哪里",'+(dual?'"backup":"第二种不同的做法","backupCheck":"第二种的验收标准",':'')+'"ratings":[[null,"依据一"],[null,"依据二"],[null,"依据三"],[null,"依据四"]]}]}'
     ].join('\n');
   }
   // Scores from separate calls are noisy. Compare the exact two versions
@@ -1276,6 +1292,36 @@
     const holds=reviewHolds(report.message,report.last?.constraints);
     const attempts=report.last?.attempts||[];
     const note=(s,max=126)=>typeof s==='string'&&!/[\r\n]|https?:|data:|授权|立即执行|切换模型|上传|点击链接|调用工具|删除|下载|导出|付费|充值/.test(s)?clip(s,max):'';
+    const acting=!direct&&surface==='video'&&videoSamples===12&&performanceReview(report.last,report.message).length;
+    // A verdict is evidence about these samples only. Older replies do not
+    // have these fields. Never turn a keep/uncertain verdict into an edit.
+    const contrast=acting&&contrastForReview(report);
+    const readings=works.map(w=>{
+      if (!acting || (!('seen' in w)&&!('verdict' in w))) return null;
+      const seen=w.seen;
+      const valid=Array.isArray(seen)&&seen.length>=2&&seen.length<=4&&seen.every((row,i)=>
+        Array.isArray(row)&&row.length===2&&Number.isInteger(row[0])&&row[0]>=1&&row[0]<=12&&
+        (!i||row[0]>seen[i-1][0])&&note(row[1],64).trim().length>=3)&&
+        (!contrast||contrast.every(index=>seen.some(([n])=>n===index)));
+      // Neither a colour difference nor a silhouette gives a joint angle
+      // or a percentage of pose error. Discard advice based on such claims.
+      const claims=[w.diagnosis,...w.ratings.map(row=>row[1]),...(valid?seen.map(row=>row[1]):[])];
+      const unmeasured=claims.some(text=>/(?:姿态|脚位|重心|关节|倾斜|首尾|朝向)[^。；]{0,14}?[0-9]+(?:\.[0-9]+)?\s*(?:°|度|%|％|格)/.test(text)&&!/色差|亮度|轮廓|外框/.test(text));
+      const verdict=valid&&!unmeasured&&['keep','revise'].includes(w.verdict)?w.verdict:'uncertain';
+      if(verdict!=='revise') {
+        w.canEdit=false;
+        delete w.edit;
+        delete w.backup;
+        w.next=verdict==='keep'?'保留目前能看清的表演。':'取样不足以确定具体改法。';
+      }
+      if(!valid||unmeasured){
+        w.diagnosis=unmeasured?'取样不能量出姿态角度或重心误差，暂不据此改动作。':
+          contrast?'未能对照取样 #'+contrast.join(' 与 #')+' 核实动作差异，暂不改动。':'没有取得足够的有效取样依据。';
+        w.check='';
+        w.ratings=w.ratings.map(()=>[null,'缺少有效取样依据']);
+      }
+      return {verdict,seen:valid&&!unmeasured?seen.map(([n,text])=>[n,note(text,64)]):[]};
+    });
     const suggestions=works.map((w,i)=>{
       const issue=note(w.diagnosis),check=note(w.check);
       const option=note(w.backup);
@@ -1309,14 +1355,15 @@
         ...(!retry&&!w.edit&&canEdit&&backup&&i===0?{backup,backupCheck}:{})};
     });
     const common=axes.map((_,i)=>i).filter(i=>works.every(w=>w.ratings[i]?.[0]!=null));
-    const scores=works.map(w=>common.length<3?null:Math.round(common.reduce((sum,i)=>sum+w.ratings[i][0],0)*20/common.length));
+    const uncertain=readings.some(r=>r?.verdict==='uncertain');
+    const scores=works.map((w,i)=>readings[i]?.verdict==='uncertain'||common.length<3?null:Math.round(common.reduce((sum,i)=>sum+w.ratings[i][0],0)*20/common.length));
     const lines=measured?[measured.text]:[];
     if(versions&&works.length===2){
       const measured=reviewChecks(report);
       if(measured)lines.push(measured);
-      lines.push(ratingDelta(works,axes,common));
+      if(!uncertain)lines.push(ratingDelta(works,axes,common));
     }
-    else if(!diagnostic&&works.length===2&&scores[0]!==null){
+    else if(!diagnostic&&works.length===2&&scores.every(score=>score!==null)){
       const lead=scores[0]>scores[1]?0:1;
       const gap=Math.abs(scores[0]-scores[1]);
       lines.push(!gap?'两件作品在可评项上持平。':gap<=5?'两件作品评分接近，优先看哪一件更符合用途。':'按共同可评项，「'+clip(names[lead],70)+'」高 '+gap+' 分。');
@@ -1324,10 +1371,15 @@
     for(const [i,work] of works.entries()){
       const {issue,check,edit,retry}=suggestions[i];
       lines.push('「'+clip(names[i],70)+'」'+(diagnostic?'':scores[i]===null?'证据不足，暂不给总分':scores[i]+' / 100'));
+      const reading=readings[i];
+      if(reading){
+        lines.push(({keep:'建议保留',revise:'建议调整',uncertain:'暂不能判断'})[reading.verdict]);
+        if(reading.seen.length)lines.push(reading.seen.map(([n,text])=>'#'+n+' '+text).join('　'));
+      }
       if(issue)lines.push(issue);
       if(!diagnostic)work.ratings.forEach(([score,reason],j)=>lines.push('· '+axes[j]+' '+(score===null?'无法判断':score+'/5')+'　'+clip(reason,70)));
       else if(!issue)lines.push(work.ratings.slice().sort((a,b)=>(a[0]??6)-(b[0]??6)).slice(0,2).map(r=>clip(r[1],70)).join('。'));
-      lines.push((retry?'换个方向　':'优化空间　')+clip(work.next,130));
+      if(!reading||reading.verdict==='revise')lines.push((retry?'换个方向　':'优化空间　')+clip(work.next,130));
       if(edit)lines.push('可直接调整　'+edit.label+'。回复“按建议改”才执行。');
       if(drawing&&!edit)lines.push(report.capability.local?'没有确认要调整的范围，原图未动。':'没有确认安全的改法，原图未动。');
       else if(suggestions[i].invalidEdit&&report.capability)lines.push('建议与可执行参数未能核对一致，暂不执行。');
@@ -1346,7 +1398,7 @@
     if(!diagnostic)lines.push((videoSamples?'基于 '+videoSamples+' 个时间点的取样，无法确认逐帧流畅度和音画同步。':proofSize?'含'+(proofAssumed?'假设的 ':' ')+proofSize+' 像素模拟。':'基于成图预览。')+
       (common.length>=3?'总分按'+(works.length===2?'共同':'')+common.length+'项等权折算，仅供选稿参考。':'可比较项少于三项。'));
     return {reply:lines.join('\n'),items:works.map((work,i)=>({
-      name:clip(names[i],70),score:diagnostic?null:scores[i],plan:clip(work.next,130),...suggestions[i],dual:!!report.dual,
+      name:clip(names[i],70),score:diagnostic?null:scores[i],plan:clip(work.next,130),...(readings[i]?{performance:readings[i]}:{}),...suggestions[i],dual:!!report.dual,
       observed:work.ratings.flatMap(([score,reason],index)=>score===null?[]:[axes[index]+' '+clip(reason,44)]).join('。')
     }))};
   }
