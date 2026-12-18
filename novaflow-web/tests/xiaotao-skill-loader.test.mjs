@@ -241,3 +241,12 @@ test('a project may offer a dependent image tool without making its source a liv
     assert.throws(()=>read({...op,...invalid}));
   assert.throws(()=>read(op,op));
 });
+
+test('a PSD on an empty landing page keeps cross-tool navigation without loading an unrelated rig',()=>{
+  const context={animation:{loaded:false,bones:[]},uploads:[{id:'upload-0',name:'scene.psd',kind:'tool',summary:'PSD 2 layers'}]};
+  const {system,skills}=xiaotaoSkillSystemFor(context,'把图层保留下来方便后续编辑');
+  assert.ok(skills.includes('foart-project')&&!skills.includes('foart-animation-rig'));
+  assert.match(system,/直接用 psd operation="open"/);
+  assert.ok(xiaotaoSkillsFor(context,'给角色做骨骼动画').includes('foart-animation-rig'));
+  assert.ok(xiaotaoSkillsFor({...context,animation:{loaded:true}},'看看工程').includes('foart-animation-motion'));
+});

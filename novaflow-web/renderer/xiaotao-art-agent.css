@@ -74,6 +74,13 @@
 .nf-xiaotao-pricing-details > summary { padding:6px 15px; cursor:pointer; color:#c9c9c9; }
 .nf-xiaotao-pricing-details > summary:focus-visible { outline:2px solid #9cc7ff; outline-offset:-2px; }
 .nf-xiaotao-pricing { padding:0 15px 7px; line-height:1.5; white-space:pre-line; overflow-y:auto; overscroll-behavior:contain; max-height:min(190px,32vh); }
+.nf-xiaotao-project-inspect { align-self:flex-start; flex:none; margin:0 14px 6px; padding:5px 10px; border:1px solid #78604d; border-radius:8px; background:#332a23; color:#ffc592; cursor:pointer; font-size:12px; }
+.nf-xiaotao-project-inspect:hover { background:#513822; }
+.nf-xiaotao-sheet { width:min(1160px,94vw); max-height:90dvh; margin:auto; padding:0; border:1px solid #555; border-radius:12px; background:#17191d; color:#eee; overflow:auto; overscroll-behavior:contain; }
+.nf-xiaotao-sheet::backdrop { background:#000b; }
+.nf-xiaotao-sheet header { position:sticky; top:0; display:flex; align-items:center; justify-content:space-between; padding:10px 14px; background:#232529; font-size:13px; }
+.nf-xiaotao-sheet button { background:#ffc592; color:#201711; border:none; border-radius:7px; padding:6px 12px; cursor:pointer; }
+.nf-xiaotao-sheet img { display:block; width:100%; }
 .nf-xiaotao-status { color:#cccccc; min-height:18px; padding:0 15px 6px; font-size:11px; flex-shrink:0; }
 .nf-xiaotao-tools { color:#a0a0a0; padding:0 15px 5px; font-size:10px; }
 .nf-xiaotao-error { color:#ffd4ca; background:#4d2f2a; border-left:2px solid #df8f82; border-radius:4px; margin:0 12px 8px; padding:8px 10px; font-size:12px; white-space:pre-wrap; }

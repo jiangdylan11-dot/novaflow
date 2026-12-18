@@ -197,7 +197,7 @@
     return canvas
   }
   /** Draw the children (top first in the list) onto ctx, whose origin is (originX, originY) in document pixels. */
-  async function paintChildren(doc, children, ctx, originX, originY, everything) {
+  async function paintChildren(doc, children, ctx, originX, originY, everything, onLayer) {
     for (let index = children.length - 1; index >= 0; index--) {
       const child = children[index]
       if (child.clipping) continue                                 // drawn with the layer it is clipped to
@@ -206,8 +206,12 @@
       if (child.kind === 'group') {
         if (!child.width || !child.height) continue
         picture = makeCanvas(child.width, child.height)
-        await paintChildren(doc, child.children, picture.getContext('2d'), child.left, child.top, false)
-      } else picture = await paintLayer(doc, child)
+        await paintChildren(doc, child.children, picture.getContext('2d'), child.left, child.top, false, onLayer)
+      } else {
+        picture = await paintLayer(doc, child)
+        // Capture uncomposited tiles before any clipping layers change the bitmap.
+        if (picture) onLayer?.(child, picture)
+      }
       if (!picture) continue
       // the layers above it that are clipped to it only show where it has pixels
       for (let above = index - 1; above >= 0 && children[above].clipping; above--) {
@@ -215,6 +219,7 @@
         if (!clip.visible || clip.kind !== 'layer') continue
         const top2 = await paintLayer(doc, clip)
         if (!top2) continue
+        onLayer?.(clip, top2)
         const pc = picture.getContext('2d')
         pc.globalAlpha = clip.opacity / 255; pc.globalCompositeOperation = 'source-atop'
         pc.drawImage(top2, clip.left - left, clip.top - top); pc.globalAlpha = 1; pc.globalCompositeOperation = 'source-over'
@@ -236,9 +241,9 @@
     return { canvas, left: layer.left, top: layer.top, layer }
   }
   /** The whole picture as Photoshop saved it (needs "maximise compatibility", else the layers are composited here). */
-  async function renderWhole(doc) {
+  async function renderWhole(doc, {onLayer}={}) {
     const canvas = makeCanvas(doc.width, doc.height)
-    await paintChildren(doc, doc.children || [], canvas.getContext('2d'), 0, 0, false)
+    await paintChildren(doc, doc.children || [], canvas.getContext('2d'), 0, 0, false, onLayer)
     return { canvas, left: 0, top: 0, layer: null }
   }
 
@@ -330,26 +335,34 @@
     const canvas=makeCanvas(width,h+(overviewOnly?0:row*Math.ceil(layers.length/columns)))
     const ctx=canvas.getContext('2d')
     ctx.fillStyle='#151924';ctx.fillRect(0,0,canvas.width,canvas.height)
-    const whole=await renderWhole(doc)
-    ctx.drawImage(whole.canvas,(width-doc.width*scale)/2,0,doc.width*scale,h)
-    whole.canvas.width=1
     // Encode only the reference sheet. Preserve every label and pixel dimension;
     // the original document is still used for extraction, never this preview.
     const snapshot=()=>{
       const webp=canvas.toDataURL('image/webp',0.92)
       return webp.startsWith('data:image/webp;')?webp:canvas.toDataURL('image/jpeg',0.91)
     }
-    if(overviewOnly)return current()?{ids:[],dataUrl:snapshot()}:null
+    const pending=new Map(layers.map((layer,i)=>[layer.id,i]))
     ctx.textAlign='center';ctx.font='bold 20px sans-serif'
-    for (const [i,layer] of layers.entries()) {
-      if (!current()) return null
-      const {canvas:tile}=await render(doc,layer.id)
+    const drawTile=(layer,tile)=>{
+      const i=pending.get(layer.id)
+      if(i===undefined)return
+      pending.delete(layer.id)
       const x=i%columns*step, y=h+Math.floor(i/columns)*row
       ctx.fillStyle='#465160';ctx.fillRect(x+2,y+2,step-4,row-31)
       const k=Math.min((step-8)/tile.width,(row-35)/tile.height,2)
       ctx.drawImage(tile,x+(step-k*tile.width)/2,y+(row-27-k*tile.height)/2,k*tile.width,k*tile.height)
-      tile.width=1
       ctx.fillStyle='#fff';ctx.fillText(layer.id,x+step/2,y+row-7)
+    }
+    const whole=await renderWhole(doc,{onLayer:overviewOnly?undefined:drawTile})
+    ctx.drawImage(whole.canvas,(width-doc.width*scale)/2,0,doc.width*scale,h)
+    whole.canvas.width=1
+    if(overviewOnly)return current()?{ids:[],dataUrl:snapshot()}:null
+    // A visible layer may have no visible clipping base in the composite.
+    for(const id of pending.keys()){
+      if(!current())return null
+      const {layer,canvas:tile}=await render(doc,id)
+      drawTile(layer,tile)
+      tile.width=1
     }
     return current()?{ids:layers.map(layer=>layer.id),dataUrl:snapshot()}:null
   }

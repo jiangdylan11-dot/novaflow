@@ -12,7 +12,7 @@ import {completeAudioPair,readFoartPlan} from './foart-tool-plan.mjs';
 import {canPlanDrawingSet,imageHandoff,mediaHandoff,xiaotaoPlanResponseFormat} from './xiaotao-skill-loader.mjs';
 import {createXiaotaoOperationV3Tickets} from './xiaotao-operation-v3-ticket.mjs';
 import {createXiaotaoOperationV3Ports,closeProviderFailedStage} from './xiaotao-operation-v3-ports.mjs';
-import {completeDrawingSet,createXiaotaoV3FoartJournal} from './xiaotao-operation-v3-foart-journal.mjs';
+import {completeDrawingSet,completeProjectEdit,createXiaotaoV3FoartJournal} from './xiaotao-operation-v3-foart-journal.mjs';
 import {canonicalizeXiaotaoV3FoartIntent,createXiaotaoV3FoartContinuation} from './xiaotao-operation-v3-foart-continuation.mjs';
 import {XIAOTAO_ONLINE_MODEL_IDS} from './xiaotao-online-models.mjs';
 
@@ -88,9 +88,10 @@ export function createXiaotaoV3FoartPlanner({enabled=false,secret,loadProvider,r
       if(!current)fail('selection-stale',401);return {ok:false,errorCode:'operation-planner-incomplete',planIssue,receipt};
     }
     if(plan.status==='act') {
-      // Only a complete independent image or audio list can be planned in one phase.
-      // Dependent operations must still wait for a receipt and a refreshed snapshot.
+      // Complete local edits are revalidated against native receipts in the editor.
+      // Other dependencies still require a new planner snapshot and continuation.
       const grouped=request.skillRules===true&&(completeAudioPair(plan,request.foartContext)||
+        completeProjectEdit(plan,request.foartContext)||
         canPlanDrawingSet(request.foartContext)&&completeDrawingSet(plan,request.foartContext));
       if(generalEnabled&&!grouped&&plan.operations.length>1)plan={...plan,operations:plan.operations.slice(0,1)};
       if(!generalEnabled||(!grouped&&plan.operations.length!==1)||stage.sequence>=14) {

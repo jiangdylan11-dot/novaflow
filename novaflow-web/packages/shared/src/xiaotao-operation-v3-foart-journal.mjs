@@ -16,6 +16,22 @@ export function completeDrawingSet(plan,context){
     plan.operations.every(op=>op.action==='image_generate'&&!done.includes(op.deliveryId));
 }
 
+// Called only on a parsed plan. These edits run locally, in order, with
+// receipt and live target checks at the editor. No second provider job.
+export function completeProjectEdit(plan,context){
+  const steps=plan.operations,last=steps.at(-1);
+  if(plan.status!=='act'||!Array.isArray(plan.remainingGoals)||plan.remainingGoals.length||
+     context.pending||context.workProgress||context.artEditor?.busy||context.artEditor?.editingTool||
+     last?.action!=='art_action'||last.name!=='export'||!['png','psd','json'].includes(last.format))return false;
+  const open=steps[0]?.action==='psd'&&steps[0].operation==='open';
+  const edits=steps.slice(open?1:0,-1);
+  if(!edits.length||!edits.every(op=>op.action==='art_layer'))return false;
+  const source=open?steps[0].uploadId:null;
+  return Array.isArray(context.projectViews)&&context.projectViews.some(view=>
+    view?.sourceId&&(!open||view.sourceId===source&&source===context.projectImport?.sourceId)&&
+    context.uploads?.some(file=>file.id===view.sourceId&&/\.psd$/i.test(file.name||'')));
+}
+
 const fail=(code,statusCode=400)=>{throw Object.assign(new Error(code),{code,statusCode});};
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const hex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -56,7 +72,7 @@ export function createXiaotaoV3FoartJournal({enabled=false,rpc}={}) {
       if(!plan||plan.status!=='act'||!Array.isArray(plan.operations))fail('foart-continuation-unsupported',409);
       const parsed=readFoartPlan(JSON.stringify(plan),context);
       if(parsed.status!=='act'||parsed.operations.length!==plan.operations.length||
-        (parsed.operations.length!==1&&!completeDrawingSet(parsed,context)&&!completeAudioPair(parsed,context)))fail('foart-continuation-unsupported',409);
+        (parsed.operations.length!==1&&!completeDrawingSet(parsed,context)&&!completeAudioPair(parsed,context)&&!completeProjectEdit(parsed,context)))fail('foart-continuation-unsupported',409);
       const planText=JSON.stringify(parsed);if(Buffer.byteLength(planText,'utf8')>60000)fail('invalid-foart-plan');
       const planHash=hash(planText),contextHash=hash(contextText);
       const common={...id,p_sequence:seq,p_phase_id:phaseId,p_request_hash:requestHash,p_plan_hash:planHash,p_context_hash:contextHash};

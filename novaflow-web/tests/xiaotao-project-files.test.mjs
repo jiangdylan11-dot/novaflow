@@ -2,7 +2,7 @@
 // slots and animations, and the planner's two actions for them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FOART_TOOL_SCHEMA,FOART_TOOL_SYSTEM,validateFoartPlan} from '../packages/shared/src/foart-tool-plan.mjs';
+import {FOART_TOOL_SCHEMA,FOART_TOOL_SYSTEM,validateFoartPlan,readFoartPlan} from '../packages/shared/src/foart-tool-plan.mjs';
 await import('../renderer/foart-psd-reader.js');
 await import('../renderer/xiaotao-project-files.js');
 const psd=globalThis.FoartPsd,files=globalThis.FoartXiaotaoFiles;
@@ -122,4 +122,73 @@ test('source coordinates determine alignment independent of stack order and span
   assert.deepEqual(psd.alignment(doc),{leftToRight:[['L3','L2','L4','L1']],topToBottom:[['L6','L7','L5']]});
   doc.children.reverse();
   assert.deepEqual(psd.alignment(doc).leftToRight[0],['L3','L2','L4','L1']);
+});
+
+test('only an advertised complete import can lend its local IDs to dependent native operations',()=>{
+  const sourceId='upload-0';
+  const context={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:sourceId,name:'scene.psd'}],projectImport:{sourceId,layerIds:['L1','L2']}};
+  const open={action:'psd',operation:'open',uploadId:sourceId};
+  const hide={action:'art_layer',operation:'visibility',layerId:'L1',visible:false};
+  const save={action:'art_action',name:'export',format:'png'};
+  const check=(ctx,...operations)=>validateFoartPlan({schema:FOART_TOOL_SCHEMA,status:'act',reply:'按原稿图层操作',operations},ctx);
+  check(context,open,hide,save);
+  check(context,open,{action:'art_layer',operation:'select',layerIds:['L1','L2']});
+  for(const ops of [[hide],[open,{...hide,layerId:'L3'}],[{...open,layers:['L1']},hide],
+      [open,{...hide,visible:'no'}],[open,save,hide],[open,hide,{...save,name:'merge'}]]){
+    assert.throws(()=>check(context,...ops));
+  }
+  assert.throws(()=>check({...context,projectImport:null},open,hide));
+  assert.throws(()=>check({...context,projectImport:{...context.projectImport,sourceId:'upload-2'}},open,hide));
+  assert.throws(()=>check({...context,artEditor:{layers:[{id:'L1'}]}},open,hide));
+  assert.throws(()=>check({...context,artEditor:{layers:[{id:'native',locked:true}]}},{...hide,layerId:'native'}));
+});
+
+test('a pending download for the exact native export is satisfied once, extra work stays pending',()=>{
+  const context={schema:FOART_TOOL_SCHEMA,controls:[]};
+  const check=text=>validateFoartPlan({schema:FOART_TOOL_SCHEMA,status:'act',reply:'下载预览',
+    operations:[{action:'art_action',name:'export',format:'png'}],remainingGoals:[text]},context).remainingGoals;
+  assert.deepEqual(check('下载整张原尺寸 PNG 预览'),[]);
+  for(const extra of ['下载 PSD 预览','再下载一份 PNG','隐藏图层并下载 PNG','下载另一版 PNG','下载 PNG 后重命名']){
+    assert.deepEqual(check(extra),[extra]);
+  }
+});
+
+test('restated layer changes only count when the exact source ID and visibility are in this export',()=>{
+  const sourceId='upload-0',context={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:sourceId,name:'art.psd'}],projectImport:{sourceId,layerIds:['L8','L81']}};
+  const check=text=>validateFoartPlan({schema:FOART_TOOL_SCHEMA,status:'act',reply:'导出',
+    operations:[{action:'psd',operation:'open',uploadId:sourceId},
+      {action:'art_layer',operation:'visibility',layerId:'L8',visible:false},
+      {action:'art_action',name:'export',format:'png'}],remainingGoals:[text]},context).remainingGoals;
+  assert.deepEqual(check('隐藏 L8 后导出原尺寸完整 PNG 预览'),[]);
+  for(const goal of ['显示 L8 后导出 PNG','隐藏 L81 后导出 PNG','隐藏 L8 后导出 PSD','隐藏 L8 后调整画板并导出 PNG']){
+    assert.deepEqual(check(goal),[goal]);
+  }
+});
+
+test('omitted goals close only an untruncated layer plan with a matching single-file brief',()=>{
+  const ctx={schema:FOART_TOOL_SCHEMA,controls:[],projectViews:[{sourceId:'upload-0'}],projectDeliveryFormat:'png',artEditor:{layers:[{id:'title'}]}};
+  const plan={schema:FOART_TOOL_SCHEMA,status:'act',reply:'导出预览',operations:[
+    {action:'art_layer',operation:'visibility',layerId:'title',visible:false},{action:'art_action',name:'export',format:'png'}]};
+  const read=(p,c=ctx)=>readFoartPlan(JSON.stringify(p),c).remainingGoals;
+  assert.deepEqual(read(plan),[]);
+  assert.equal(read(plan,{...ctx,projectDeliveryFormat:undefined}),undefined);
+  assert.equal(read(plan,{...ctx,projectDeliveryFormat:'psd'}),undefined);
+  assert.equal(read({...plan,operations:[...plan.operations,plan.operations[0]]}),undefined);
+  assert.deepEqual(read({...plan,remainingGoals:['换另一版标题']}),['换另一版标题']);
+});
+
+test('a follow-up can repeat a verified source ID without guessing from a layer name or bypassing native guards',()=>{
+  const layer={id:'real-1',sourceLayerId:'L4',name:'02'};
+  const other={id:'real-2',sourceLayerId:'L9',name:'L4'};
+  const hide={action:'art_layer',operation:'visibility',layerId:'L4',visible:false};
+  const select={action:'art_layer',operation:'select',layerIds:['real-2','L4']};
+  const parse=(layers,op=hide)=>readFoartPlan(JSON.stringify({schema:FOART_TOOL_SCHEMA,status:'act',reply:'收到',operations:[op]}),
+    {schema:FOART_TOOL_SCHEMA,controls:[],artEditor:{layers}}).operations[0];
+  assert.deepEqual(parse([other,layer]),{...hide,layerId:layer.id});
+  assert.deepEqual(parse([other,layer],select).layerIds,[other.id,layer.id]);
+  assert.throws(()=>parse([other]));
+  assert.throws(()=>parse([{...layer,locked:true},other]));
+  assert.throws(()=>parse([layer,{...other,sourceLayerId:'L4'}]));
+  assert.throws(()=>parse([layer,{...other,id:'L4'}]));
+  assert.throws(()=>parse([layer,other],{...select,layerIds:['real-1','L4']}));
 });

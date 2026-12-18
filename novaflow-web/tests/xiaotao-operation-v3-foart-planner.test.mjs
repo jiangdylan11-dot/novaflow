@@ -301,3 +301,29 @@ test('a declared audio pair settles one planner phase without a continuation tic
     }
   }
 });
+
+test('only a terminal project edit with a verified source can return all local steps after settlement',async()=>{
+  const sourceId='upload-0';
+  const base={...context(),uploads:[{id:sourceId,name:'design.psd',kind:'tool',summary:'PSD 2 layers'}],
+    projectImport:{sourceId,layerIds:['L1','L2']},projectViews:[{sourceId,layers:[{id:'L2',description:'蓝色图案'}]}]};
+  for(const mode of ['import','native','missing','more','legacy','unrelated']){
+    const ctx=structuredClone(base);
+    const operations=[{action:'psd',operation:'open',uploadId:sourceId},
+      {action:'art_layer',operation:'visibility',layerId:'L2',visible:false},
+      {action:'art_action',name:'export',format:'png'}];
+    if(mode==='native'){
+      operations.shift();operations[0].layerId='native2';
+      ctx.artEditor={busy:false,layers:[{id:'native2',visible:true}]};delete ctx.projectImport;
+    }
+    if(mode==='missing')delete ctx.projectViews;
+    if(mode==='unrelated')ctx.projectViews[0].sourceId='upload-2';
+    const input={...intent(),message:'隐藏蓝色图层再导出 PNG。',...(mode==='legacy'?{}:{skillRules:true})};
+    const f=await fixture([{schema,status:'act',reply:'隐藏蓝色图层再导出。',operations,remainingGoals:mode==='more'?['再导出工程']:[]}],ctx,{intent:input});
+    const first=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    const complete=mode==='import'||mode==='native';
+    assert.equal(first.toolPlan.operations.length,complete?operations.length:1,mode);
+    assert.equal(!!first.continuationToken,!complete);
+    assert.equal(f.providerCalls,1);
+    assert.equal(f.db.calls.filter(r=>r.name==='finalize_xiaotao_operation_v3').length,complete?1:0);
+  }
+});

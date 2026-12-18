@@ -29,6 +29,22 @@
     return lastResult?{id:lastResult.id,name:lastResult.name}:null;
   }
   let psdSequence=0;
+  const importTargets=new WeakMap(),boardSources=new WeakMap();
+  function currentProjectLayers(doc){
+    const source=boardSources.get(doc),active=root.NovaFlowSpineSplitBridge?.getState?.();
+    if(!source||active?.activeSplitSetId!==source.setId)return null;
+    const live=new Set(active.parts.map(p=>p.id));
+    return new Map([...source.ids].filter(([,id])=>live.has(id)));
+  }
+  function bindImportedLayers(receipt,steps){
+    const imported=importTargets.get(receipt);
+    importTargets.delete(receipt);
+    if(!imported||root.NovaFlowSpineSplitBridge?.getState?.()?.activeSplitSetId!==imported.setId)
+      fail('未核实导入后的图层，已保留画板，没有继续编辑或导出。');
+    const resolve=id=>imported.ids.get(id)||fail('原稿和画板的图层无法一一对应，没有继续操作。');
+    return steps.map(op=>op.action!=='art_layer'?op:op.operation==='select'
+      ?{...op,layerIds:op.layerIds.map(resolve)}:{...op,layerId:resolve(op.layerId)});
+  }
   function setUploads(files=[]){for(const key of materials.keys())if(key.startsWith('upload-'))materials.delete(key);for(const [i,item] of files.entries())materials.set('upload-'+i,{...item,id:'upload-'+i});}
   // Ordinary previous attachments remain private to the input resolver. A project
   // we have actually read can be selected again within the same live session.
@@ -305,6 +321,16 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
   function navigationSnapshot(){
     return {schema:contract().FOART_TOOL_SCHEMA,controls:[],pending:nativePending?{state:nativePending.state}:null};
   }
+  // The planner can address these rows by stable art_layer IDs instead of
+  // hundreds of visually identical row buttons. Keep the full local snapshot.
+  function projectControls(controls,layers){
+    const ids=new Set(layers.map(layer=>layer.id));
+    return controls.filter(c=>{
+      if(c.kind!=='button'||c.dialog||c.volatile)return true;
+      const row=elements.get(c.id)?.closest?.('[data-novaflow-spine-split-layer-row]');
+      return !ids.has(row?.getAttribute?.('data-novaflow-spine-split-layer-row'));
+    });
+  }
   function capture(){
     const rt=root.__NovaFlowArtGenerate,s=root.NovaFlowSpineSplitBridge?.getState?.(),result=rt?.selectedResult?.();
     const rawMedia=root.NovaFlowMediaAgent?.capture?.().artContext;
@@ -318,11 +344,16 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     const uploads=materialList();
     const hasInputs=uploads.some(item=>item.kind==='image'&&item.id.startsWith('tool-result-'));
     const hasProject=uploads.some(item=>/\.psd$/i.test(item.name||''));
+    // Source IDs are only offered before import, never for a populated editor.
+    const fresh=hasProject&&!s?.busy&&!s?.parts?.length&&uploads.filter(item=>/^upload-\d+$/.test(item.id)&&/\.psd$/i.test(item.name));
+    const source=fresh?.length===1&&materials.get(fresh[0].id);
+    const refs=source?.psd?.layers?.filter(l=>l.kind==='layer'&&l.shown&&l.width&&l.height).map(l=>l.id);
     const available=hasInputs||hasProject?availableImageTools():[];
     // A project can provide new images, but is never an image input itself.
     return {schema:contract().FOART_TOOL_SCHEMA,controls,uploads,
       ...(hasInputs&&available.length?{transferTools:available}:{}),
       ...(hasProject&&available.length?{projectTools:available}:{}),
+      ...(refs?.length&&refs.length<=60?{projectImport:{sourceId:source.id,layerIds:refs}}:{}),
       art:rt&&artActive?{surface:generationSurface,provider:rt.state.provider,mode:rt.state.mode,count:rt.state.count||1,prompt:rt.state.prompt||'',running:!!rt.state.running,error:rt.state.error||'',...(modelLines?{modelLines,modelControlId}:{}),result:result?{id:result.id,name:result.name,width:result.width,height:result.height,requestedWidth:result.requestedWidth,requestedHeight:result.requestedHeight,placedInSource:result.placedInSource}:null,references:(rt.references?.()||[]).filter(Boolean).map((r,i)=>({index:i+1,identity:imageIdentity(r),name:r.name||r.file?.name||'',drawingRole:r.drawingRole??null,role:r.role??null,hasImage:!!r.dataUrl})),referenceLimit:rt.referenceLimit?.()}:rt?{surface:'inactive',provider:rt.state.provider,result:result?{id:result.id,name:result.name}:null}:null,
       artEditor:s&&artActive?{busy:!!s.busy,action:s.busyAction||'',editingTool:s.maskEditor?.active?'mask':s.selectionTool?.active?'selection':s.penTool?.active?'pen':s.objectTransfer?.active?'objectTransfer':null,editingAction:s.maskEditor?.active?'mask':s.selectionTool?.active?(s.selectionTool.mode==='inpaint'?{edit:'inpaintEdit',repair:'inpaintRepair',completion:'inpaintCompletion'}[s.selectionTool.inpaintMode]||'inpaintCompletion':s.selectionTool.generativeSplit?'generativeSplit':'cutout'):s.penTool?.active?(s.penTool.mode==='fill'?'penFill':'penCutout'):s.objectTransfer?.active?'objectTransfer':null,objectTransfer:root.NovaFlowSpineSplitBridge?.agentTransferContext?.()||null,message:s.message||'',error:!!s.messageError,source:s.source?{identity:imageIdentity(s.source),name:s.source.fileName||'',hasImage:!!s.source.dataUrl}:null,size:s.sourceSize,selected:s.selectedPartIds||[],layers:(s.parts||[]).slice(0,60).map(p=>({id:p.id,identity:imageIdentity(p),name:p.name||p.label||p.id,label:p.name||p.label||p.id,visible:p.visible!==false,locked:!!p.locked})),tools:contract().FOART_ART_ACTIONS}:null,
       media,animation:!media&&root.NovaFlowSkeletonEditor?.active?.()?root.NovaFlowSkeletonEditor.api()?.agentContext?.()||null:null,uiLayout:uiLayout(),particle:particle(),effects:effects(),productionTools:productionTools(),pose:root.NovaFlowPoseReferenceTool?.agentContext?.()||null,frameEditor:root.NovaFlowVideoFrameEditTool?.agentContext?.()||null,mediaActions:['generate_video','optimize_video_prompt','generate_music','generate_sfx','import_resource','select_clip','split','trim','move','rate','volume','fade','duplicate','remove','export','save_mix','loops','play','pause','seek','track_gain','track_mute','track_solo','clip_transform','clip_visibility'],
@@ -902,7 +933,18 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         }
         const result=await bridge.importUiLayerProject(projectFrom([doc.width,doc.height],layers,{psd:{name:item.name}}),{name:String(item.name).replace(/\.psd$/i,''),activate:true});
         if(!result)fail('PSD 图层没有放进美工');
-        return {action:'psd',operation:'open',phase:'completed',layers:layers.map(layer=>layer.name),message:'已把 '+item.name+' 的 '+layers.length+' 个图层放进美工画板（'+doc.width+'×'+doc.height+'），图层名和位置与 PSD 一致'};
+        const active=bridge.getState?.(),parts=active?.parts;
+        const receipt={action:'psd',operation:'open',phase:'completed',layers:layers.map(layer=>layer.name),message:'已把 '+item.name+' 的 '+layers.length+' 个图层放进美工画板（'+doc.width+'×'+doc.height+'），图层名和位置与 PSD 一致'};
+        // Only bind a complete, verified import. Stack order, layer name and
+        // geometry all have to agree, including for duplicate source names.
+        if(!roots&&result.setId&&active?.activeSplitSetId===result.setId&&parts?.length===layers.length&&
+           parts.every((p,i)=>p.id&&p.name===layers[i].name&&['x','y','width','height'].every(k=>p[k]===layers[i][k])&&p.visible!==false)&&
+           new Set(parts.map(p=>p.id)).size===parts.length){
+          const source={setId:result.setId,ids:new Map(leaves.map((l,i)=>[l.id,parts[i].id]))};
+          importTargets.set(receipt,source);
+          boardSources.set(doc,source);
+        }
+        return receipt;
       }
       fail('PSD 操作无效');
     }
@@ -1190,8 +1232,9 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       }
       const toolLabel=op.name==='export'?exportFormat.toUpperCase()+'导出':root.document.querySelector('[data-novaflow-spine-split-control-action="'+op.name+'"]')?.textContent?.trim()||({imageUpscale:'高清放大',imageOutpaint:'无限扩图',imageAngleAdjust:'角度调整',objectTransfer:'万物迁移',poseReference:'姿势参考',canvasResize:'画布调整',split:'一键拆图',uiSplitCoarse:'界面拆分',uiSplitFine:'对象拆分',cutout:'智能抠图',penCutout:'钢笔抠图',generativeSplit:'智能抠图',inpaintCompletion:'智能补图',inpaintEdit:'局部编辑',inpaintRepair:'去除物体',merge:'合并图层',mask:'蒙版'}[op.name]||'美工工具');
       const pending={id:root.crypto.randomUUID(),name:op.name,label:toolLabel,state:'running'};nativePending=pending;
-      Promise.resolve().then(()=>bridge.agentAction(op.name,{format:exportFormat,...(op.name==='export'?{deliverFile:file=>downloadFiles([file],'Foart-美工导出')}:{}),...(op.name==='imageOutpaint'&&op.prompt?{outpaintPrompt:op.prompt}:{}),...(['canvasResize','imageOutpaint'].includes(op.name)&&op.width!==undefined?{canvasResize:{width:op.width,height:op.height,anchor:op.anchor||'center'}}:{})})).then(value=>{pending.state='completed';pending.value=value;},error=>{pending.state='failed';pending.error=String(error?.message||error);});
-      await sleep(120);return {action:op.action,phase:'started',taskId:pending.id,name:op.name,label:toolLabel,message:'已启动'+toolLabel+'，等待参数或实际结果'};
+      pending.done=Promise.resolve().then(()=>bridge.agentAction(op.name,{format:exportFormat,...(op.name==='export'?{deliverFile:file=>downloadFiles([file],'Foart-美工导出')}:{}),...(op.name==='imageOutpaint'&&op.prompt?{outpaintPrompt:op.prompt}:{}),...(['canvasResize','imageOutpaint'].includes(op.name)&&op.width!==undefined?{canvasResize:{width:op.width,height:op.height,anchor:op.anchor||'center'}}:{})})).then(value=>{pending.state='completed';pending.value=value;},error=>{pending.state='failed';pending.error=String(error?.message||error);});
+      if(op.name!=='export')await sleep(120);
+      return {action:op.action,phase:'started',taskId:pending.id,name:op.name,label:toolLabel,message:'已启动'+toolLabel+'，等待参数或实际结果'};
     }
     const el=elements.get(op.controlId);if(!el||!(visible(el)||effectDescription(el)||op.action==='assign_upload'&&(visible(el.parentElement)||el.closest(PRODUCTION_SCOPE)||el.ownerDocument!==root.document))||el.disabled)
       throw Object.assign(new Error('控件已变化，请重新读取工具目录'),{code:'foart-control-stale',dispatched:false});
@@ -1371,7 +1414,10 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     while(nativePending.state==='running'){
       if(signal?.aborted)fail('美工工具等待已停止，请在当前工具中确认任务状态');
       if(catalog().some(c=>c.dialog&&!c.disabled))return null;
-      onStatus('正在等待'+nativePending.label+'处理…');await sleep(500);
+      onStatus('正在等待'+nativePending.label+'处理…');
+      // The dialog/stop poll is a fallback. An export has its own completion signal.
+      if(nativePending.name==='export'&&nativePending.done)await Promise.race([nativePending.done,sleep(500)]);
+      else await sleep(500);
     }
     const finished=nativePending;nativePending=null;
     if(finished.state==='failed')fail(finished.error);
@@ -1493,5 +1539,5 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;
     pendingImageReview.uploadTransaction?.cancel();pendingImageReview=null;return true;
   }
-  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
+  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
 })(typeof window!=='undefined'?window:globalThis);

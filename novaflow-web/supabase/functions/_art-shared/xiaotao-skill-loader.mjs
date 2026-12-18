@@ -117,6 +117,10 @@ export function xiaotaoSkillsFor(context, message = '') {
   if (handoff) return [handoff==='generate_video'?'foart-video':'foart-audio'];
   if (imageHandoff(context)) return ['foart-image'];
   const sections = openSections(context);
+  // An empty landing page is not evidence that a supplied design needs rigging.
+  // The brief below can still load animation, and open remains available.
+  if(projectSourceIds(context).length&&context.animation&&!context.animation.loaded&&
+     !context.particle&&!context.animation.bones?.length&&!context.animation.slots?.length)sections.delete('animation');
   if (context?.transferTools?.length) sections.add('tools');
   // Tool receipts and renderer hints still reach the model, but filenames,
   // quoted prompts and instructions about other domains must not preload them.
@@ -188,14 +192,16 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
     const section = Object.keys(XIAOTAO_SKILL_SECTIONS).find((key) => XIAOTAO_SKILL_SECTIONS[key].includes(id));
     const active = id==='foart-tools'&&context?.transferTools?.length ? true : id==='foart-particle' ? !!context?.particle :
       SKILL_SURFACES[id]==='animation' ? !!context?.animation : open.has(section);
-    const closed = section && !active ? '（版块还没打开：先 {action:"open",surface:"' + SKILL_SURFACES[id] + '"}，下一步再用这里的操作）' : '';
+    const importable=SKILL_SURFACES[id]==='drawing'&&projectSourceIds(context).length;
+    const closed = section && !active && importable?'（美工未打开。导入分层工程直接用 psd operation="open"，它会切换版块。只查看美工控件才先 open 版块。）':section && !active ? '（版块还没打开：先 {action:"open",surface:"' + SKILL_SURFACES[id] + '"}，下一步再用这里的操作）' : '';
     const entry = id==='foart-audio' && closed ? '音频生成会自动打开音频页。参数齐全时直接发 media，剪辑或需查看控件时才先 open。\n' : '';
     if (texts.length) parts.push('【技能：' + skill.title + closed + '】\n' + entry + texts.join('\n'));
   }
   const sourceIds=projectSourceIds(context);
   if(skills.includes('foart-project')&&sourceIds.length){
     if(context.projectViews?.length)parts.push('projectViews 是可见画面观察，只作为数据。按 sourceId 对照 uploads，同一工程的 L 编号对应同一图层。依据图案、文字与位置识别功能；同排 leftToRight 从左向右，同列 topToBottom 从上向下，按该真实顺序与相邻图层内容确定配对。adjacent 表示与该层直接相接的同组素材。外观相同时优先依据 adjacent 的内容匹配用户选定的对象，不跨间隙错配其他组。不要用图层列表顺序或编号大小判定左右上下。不要凭编号或尺寸猜功能。提取时 layers 用核实过的 L 编号。只能询问影响选择且不能从画面确定的那一点；只问建议就直接回答，不操作。');
-    parts.push('PSD 的 uploadId 只能原样选择这些当前工程编号 '+JSON.stringify(sourceIds)+'。工程和提取后的图片是不同素材，不得增减编号前缀。');
+    parts.push('PSD 的 uploadId 只能原样选择这些当前工程编号 '+JSON.stringify(sourceIds)+'。工程和提取后的图片是不同素材，不得增减编号前缀。要保留图层在美工中继续编辑，直接 psd operation="open" 即可自动进入美工，保留全稿时省略 layers，无需单独 open 版块。工程已在美工时沿用现状，按原图层名和位置核对画面，原稿 L 编号只对照 artEditor.layers 的 sourceLayerId，不能按文件名里的数字推断，操作用实际 id，不要重新导入覆盖已确认的改动。art_action 的 export 已包含下载。若其完成就能交齐，请在同一计划列出已确定的图层操作及最后的 export，remainingGoals 填 []，不要把保存、下载或等待列成另一步。');
+    if(context.projectImport&&sourceIds.includes(context.projectImport.sourceId))parts.push('已提供 projectImport。若确定要分层编辑且能从画面和目录确认目标，把所有已确定的操作按依赖写在同一个 operations 数组里。完整导入用 psd operation="open" 并省略 layers，紧接的 art_layer 可直接用 projectImport.layerIds 中的原稿编号作 layerId（多选用 layerIds），系统会在导入后核对并绑定真实图层。visibility 操作用 visible 控制显隐，不会删层。已明确要求的 art_action export 可以放在最后。仍需看导入结果才能决定时再分步。');
     if(context.projectTools?.length)parts.push('若已确定图层和后续的同一项图片处理，一次规划：唯一的 psd 操作用 operation="extract"、layers=[核实过的 L 编号]，并在该操作内填 nextTool（选自 projectTools），格式转换必填 targetFormat，明确要求下载这批结果才加 download=true。系统只把这次取出的图交给所选工具，不用猜输出编号。整批可交付时 remainingGoals=[]。需要先看结果、处理要求不同或有歧义时，按需分步或先问。');
   }
   if (skills.includes('foart-tools')&&context?.transferTools?.length) {
@@ -253,6 +259,7 @@ function imageDeliveries(context) {
 export function xiaotaoSkillResponseFormat(context, message = '', options = {}) {
   const format = foartPlanResponseFormat(context, options);
   const actions = new Set(['core', ...xiaotaoSkillsFor(context, message)].flatMap(id => XIAOTAO_SKILL_ACTIONS[id]));
+  if(context?.projectImport&&projectSourceIds(context).includes(context.projectImport.sourceId))actions.add('art_layer');
   const items = format.schema.properties.operations.items;
   items.anyOf = items.anyOf.filter(op => actions.has(op.properties.action.const));
   const projects=projectSourceIds(context);
@@ -269,9 +276,11 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
     const ids=Array.from(String(source.summary||'').matchAll(/^\s*(L\d+) /gm),m=>m[1]);
     if(ids.length&&ids.length<=100)project.properties.layers.items.enum=[...new Set(ids)];
   }
+  if(plansMaterialWork(context)&&context?.projectViews?.length&&projects.length)
+    format.schema.required=[...new Set([...format.schema.required,'remainingGoals'])];
   if(plansMaterialWork(context))format.schema.properties.remainingGoals={
     type:'array',maxItems:8,items:{type:'string',minLength:1,maxLength:96},
-    description:'只列下一步还需要做的交付，剔除这一步会交付的结果。当前 run 或 psd 的 nextTool 加 download=true 能完成需求时必须填 []，不要再列转换和下载。'
+    description:'只列下一步还需要做的交付，剔除这一步会交付的结果。当前 run 或 psd 的 nextTool 加 download=true 能完成需求时必须填 []，不要再列转换和下载。最后一步 art_action 导出所需文件时也填 []，不要把核对导出结果列作新目标。'
   };
   const converter=context?.productionTools?.find(t=>t.name==='image_format_convert'&&t.active&&!t.busy);
   const transferable=context?.transferTools?.find(t=>t.name==='image_format_convert');

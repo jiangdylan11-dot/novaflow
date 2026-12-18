@@ -472,6 +472,16 @@ function validateFoartPlan(plan,context){
   need(Array.isArray(plan.operations)&&plan.operations.length<=6,'Foart 工具操作数量无效：operations 必须是 0～6 个操作的数组');
   need(plan.status!=='act'||plan.operations.length>0,'Foart 工具操作数量无效：status 为 act 却没有列出操作；要做事就在 operations 里写出这一步的操作，只回答（例如直接给出提示词文字）就用 status reply、operations 留空');
   const controls=new Map(context.controls.map(c=>[c.id,c]));
+  const first=plan.operations[0];
+  const imported=plan.operations.some(op=>op?.action==='psd'&&op.operation==='open')&&plan.operations.some(op=>op?.action==='art_layer');
+  if(imported){
+    const source=context.projectImport;
+    need(source&&first?.action==='psd'&&first.operation==='open'&&first.uploadId===source.sourceId&&!first.layers?.length&&
+      !context.artEditor?.layers?.length&&!context.artEditor?.busy&&Array.isArray(source.layerIds)&&source.layerIds.length<=60&&
+      source.layerIds.every(id=>typeof id==='string'&&/^L\d+$/.test(id))&&new Set(source.layerIds).size===source.layerIds.length&&
+      plan.operations.slice(1).every(op=>op?.action==='art_layer'||op===plan.operations.at(-1)&&op?.action==='art_action'&&op.name==='export'),
+      '只能用本次完整导入的原稿编号衔接图层操作');
+  }
   for(const op of plan.operations){
     need(plain(op)&&FOART_ACTIONS.includes(op.action),'Foart 工具类型无效');
     const fields={open:['surface'],set_control:['controlId','value'],activate_control:['controlId'],assign_upload:['controlId','uploadId','uploadIds'],draw:['controlId','points'],frame_open:['resourceId'],frame_select:['startFrame','endFrame'],pose_select:['boneName'],image_generate:['prompt','generationMode','useResult','count','deliveryId',...IMAGE_INTENT_FIELDS],image_optimize:['prompt','generationMode','useResult',...IMAGE_INTENT_FIELDS],art_action:['name','uploadId','format','width','height','anchor','prompt'],art_transfer_place:['x','y','scale'],art_layer:['operation','layerId','layerIds','name','visible'],animation:['operation','effect','tone','time','scale','x','y','under','flip','rotation','motion','targets','duration','intensity','loop','delay','merge','facing','constraintKind','boneNames','targetName','kind','format','packed','version','mode','transparent','skinName','slotName','attachmentName','boneName','parentBoneName','name','values','keys','frame','percent','attachments','lock'],ui_select:['blockId'],ui_layout:['width','height','blocks'],ui_theme:['theme','layout','inventory','keepText','note','uploadIds'],media:['operation'],tool:['name','operation','inputIds','targetFormat','download'],particle:['operation','all','fps','seconds','width','height','scale','transparent','format','fileName'],effect_generate:['mode'],effect_export:['format'],use_result:[],psd:['uploadId','operation','layers','nextTool','targetFormat','download'],spine_open:['uploadIds']}[op.action];
@@ -483,11 +493,11 @@ function validateFoartPlan(plan,context){
     if(op.action==='art_layer'){
       need(!context.artEditor?.editingTool,'请先应用或退出当前美工编辑，再选择、命名或隐藏图层');
       if(op.operation==='select'){
-        need(context.artEditor&&!context.artEditor.busy&&Array.isArray(op.layerIds)&&op.layerIds.length>0&&op.layerIds.length<=60&&new Set(op.layerIds).size===op.layerIds.length&&op.layerIds.every(id=>context.artEditor.layers?.some(layer=>layer.id===id))&&op.layerId===undefined&&op.name===undefined&&op.visible===undefined,'当前图层选择无效');continue;
+        need((imported||context.artEditor&&!context.artEditor.busy)&&Array.isArray(op.layerIds)&&op.layerIds.length>0&&op.layerIds.length<=60&&new Set(op.layerIds).size===op.layerIds.length&&op.layerIds.every(id=>imported?context.projectImport.layerIds.includes(id):context.artEditor.layers?.some(layer=>layer.id===id))&&op.layerId===undefined&&op.name===undefined&&op.visible===undefined,'当前图层选择无效');continue;
       }
       need(op.layerIds===undefined,'单图层操作不接受批量选择');
       const layer=context.artEditor?.layers?.find(layer=>layer.id===op.layerId);
-      need(layer&&!layer.locked&&!context.artEditor.busy,'当前图层不存在、已锁定或正在编辑');
+      need(imported?context.projectImport.layerIds.includes(op.layerId):layer&&!layer.locked&&!context.artEditor.busy,'当前图层不存在、已锁定或正在编辑');
       need(op.operation==='rename'?typeof op.name==='string'&&!!op.name.trim()&&op.name.length<=100&&op.visible===undefined:op.operation==='visibility'&&typeof op.visible==='boolean'&&op.name===undefined,'图层操作参数无效');
     }
     if(op.action==='animation'){
@@ -686,7 +696,6 @@ function validateFoartPlan(plan,context){
   const pending=context?.workProgress?.remaining;
   // Some models echo the selected drawing model before a list of images. Drop
   // only an already validated, exact no-op. A real change needs its own turn.
-  const first=plan.operations[0];
   if(first?.action==='set_control'&&first.controlId===context.art?.modelControlId&&
     controls.get(first.controlId)?.kind==='select'&&controls.get(first.controlId).value===first.value&&
     context.art.surface==='drawing'&&Array.isArray(pending)&&pending.length&&
@@ -700,6 +709,23 @@ function validateFoartPlan(plan,context){
     plan.operations.every(op=>op.action==='image_generate'&&op.generationMode==='txt2img'&&!op.useResult&&!op.runs&&
       (op.count??1)===1&&pending.some(row=>row.deliveryId===op.deliveryId&&op.prompt.includes(row.label)));
   need(independent||completeAudioPair(plan,context)||plan.operations.filter(op=>['image_generate','art_action','tool','effect_generate','effect_export'].includes(op.action)||op.action==='media'&&op.operation.action.startsWith('generate_')||op.action==='particle'&&['export_config','export_sequence','export_video'].includes(op.operation)||op.action==='animation'&&['export_project','export_media'].includes(op.operation)).length<=1,'一次只提交一个制作任务，完成后再继续');
+  // An already starts its download. Only collapse a duplicate goal
+  // for that exact format, never an additional edit, variant or another output.
+  const last=plan.operations.at(-1);
+  if(last?.action==='art_action'&&last.name==='export'&&['png','psd','json'].includes(last.format)&&
+     plan.remainingGoals?.length===1){
+    let goal=plan.remainingGoals[0].replace(/\s/g,'').toLowerCase();
+    // A model may restate a whole dependency, including visibility changes.
+    // Consume only clauses covered by the very same operation, ID and value.
+    for(const step of plan.operations){
+      if(step.action!=='art_layer'||step.operation!=='visibility')continue;
+      const clause=goal.match(/^(隐藏|显示)(?:图层)?(l\d+)(?:图层)?(?:之后|然后|后|并|再|，|,)/);
+      if(clause&&(clause[1]==='显示')===step.visible&&clause[2]===step.layerId.toLowerCase())
+        goal=goal.slice(clause[0].length);
+    }
+    const file=goal.match(/^(?:确认|等待)?(?:已|完成)?(?:下载|保存|导出)(?:一张|一份)?(?:整张|完整|合成|原尺寸|全尺寸)*(png|psd|json)(?:预览|图|文件|工程|下载|并下载|完成|成功)*[。！!]?$/);
+    if(file?.[1]===last.format)return {...plan,remainingGoals:[]};
+  }
   return plan;
 }
 function readFoartPlan(text,context){
@@ -716,6 +742,24 @@ function readFoartPlan(text,context){
       need(Object.keys(fields).every(key=>['target','prompt','seconds','count',...extra].includes(key)),'音视工具含未知参数');
       need(typeof fields.prompt==='string'&&fields.prompt.trim(),'缺少生成描述');
       return {action,operation:validateFoartMediaOperation({action:kind,...fields})};
+    }
+    // A follow-up may repeat an original PSD ID after import. Only the
+    // current board's verified one-to-one mapping can supply its native ID.
+    // Resolve before validation so locks, duplicates and scope checks still run.
+    if(operation?.action==='art_layer'&&Array.isArray(context.artEditor?.layers)&&
+       !value.operations.some(op=>op?.action==='psd')){
+      const layers=context.artEditor.layers;
+      const nativeId=id=>{
+        if(typeof id!=='string'||!/^L\d+$/.test(id))return id;
+        const targets=layers.filter(layer=>layer.sourceLayerId===id);
+        if(!targets.length)return id;
+        const target=targets[0].id;
+        need(targets.length===1&&typeof target==='string'&&!!target&&
+          layers.filter(layer=>layer.id===target||layer.id===id).length===1,'原稿编号和画板图层对应不唯一');
+        return target;
+      };
+      if(Array.isArray(operation.layerIds))return {...operation,layerIds:operation.layerIds.map(nativeId)};
+      if(operation.layerId!==undefined)return {...operation,layerId:nativeId(operation.layerId)};
     }
     if(operation?.action!=='art_outpaint')return operation;
     need(Object.keys(operation).every(key=>['action','width','height','prompt','uploadId','anchor'].includes(key)),'无限扩图含未知参数');
@@ -743,7 +787,18 @@ function readFoartPlan(text,context){
       value={...value,operations:value.operations.slice(1)};
     }
     const boundary=value.operations.findIndex(op=>['open','art_action','assign_upload','ui_layout','ui_theme','frame_open','tool'].includes(op?.action)||op?.action==='activate_control'&&context.controls.some(c=>c.id===op.controlId&&c.kind==='button'));
-    if(boundary>=0){if(value.operations.length>boundary+1)delete value.remainingGoals;value={...value,operations:value.operations.slice(0,boundary+1)};}
+    if(boundary>=0){
+      const last=value.operations[boundary];
+      if(value.operations.length>boundary+1)delete value.remainingGoals;
+      else if(value.remainingGoals===undefined&&context.projectViews?.length&&last.action==='art_action'&&last.name==='export'&&
+        last.format&&last.format===context.projectDeliveryFormat&&value.operations.some(op=>op?.action==='art_layer')&&
+        value.operations.slice(0,boundary).every((op,i)=>op?.action==='art_layer'||i===0&&op?.action==='psd'&&op.operation==='open')){
+        // A non-strict provider can omit the empty array. Do not infer completion
+        // for a truncated plan, a different format or a partially specified job.
+        value={...value,remainingGoals:[]};
+      }
+      value={...value,operations:value.operations.slice(0,boundary+1)};
+    }
   }
   return validateFoartPlan(value,context);
 }

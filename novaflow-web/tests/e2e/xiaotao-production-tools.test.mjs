@@ -589,3 +589,25 @@ test('an exact project handoff cannot fall back to similarly named artwork',asyn
  root.FoartPsd={read:async()=>({layers:[]}),find:()=>[{name:'L8 backup',id:'L1'}]};
  await assert.rejects(tools.execute({action:'psd',operation:'extract',uploadId:'upload-0',layers:['L8'],nextTool:'png_compress'}),/图层编号不匹配/);
 });
+
+test('a project layer reference belongs to exactly one verified import and cannot address a later board',async()=>{
+ for(const change of ['none','moved','switched','reused']){
+   const root=load(),t=root.NovaFlowFoartTools;
+   const source={id:'L3',name:'label',path:'label',kind:'layer',shown:true,width:6,height:8,left:7,top:10};
+   const state={activeSplitSetId:'fresh',parts:[]};
+   root.__NovaFlowArtGenerate={captureContext:()=>({generationSurface:'drawing'}),state:{active:true}};
+   root.NovaFlowUiSplitV2={projectFrom:(_,layers)=>layers};
+   root.FoartPsd={render:async()=>({canvas:{toDataURL:()=>''}})};
+   root.NovaFlowSpineSplitBridge={getState:()=>state,importUiLayerProject:async layers=>{
+     state.parts=layers.map(l=>({...l,id:'native-layer',x:change==='moved'?8:l.x,visible:true}));
+     return {setId:'fresh'};
+   }};
+   t.setUploads([{name:'input.psd',file:{},psd:{layers:[source],width:20,height:20}}]);
+   const receipt=await t.execute({action:'psd',operation:'open',uploadId:'upload-0'},{onStatus:()=>{}});
+   if(change==='switched')state.activeSplitSetId='other';
+   const bind=()=>t.bindImportedLayers(receipt,[{action:'art_layer',operation:'visibility',layerId:'L3',visible:false}]);
+   if(change==='reused')bind();
+   if(change==='none')assert.equal(bind()[0].layerId,'native-layer');
+   else assert.throws(bind,/未核实/);
+ }
+});

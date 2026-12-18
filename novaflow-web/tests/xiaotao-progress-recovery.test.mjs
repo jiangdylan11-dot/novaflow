@@ -232,6 +232,26 @@ test('visual project answers and questions are read-only, mapped to present laye
   }
 });
 
+test('standalone advice on an uploaded composition keeps the actual rationale and avoids layer indexing',async()=>{
+  for(const mixed of [false,true]){
+    const p=await probe({page:'other',plans:[]});
+    const answer='前景更清楚。后景有一部分被遮住了，单独展示可能不完整。';
+    let overview,looks=0;
+    p.api().artAgentChat=async()=>{looks++;return {ok:true,data:{reply:mixed?'问：保留哪一个？\nL5:红色包':answer}};};
+    p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),visualIndex:async(doc,current,options)=>{
+      overview=options.overviewOnly;
+      return {ids:overview?[]:['L5'],dataUrl:'data:image/jpeg;base64,AAAA'};
+    }};
+    p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'sample.psd'},name:'sample.psd',psd:{layers:[]},described:'PSD 2层',projectKind:'psd',ext:'psd'});
+    const result=await p.say(mixed?'先给建议，确定了再隐藏其中一个。':'只看画面，哪个更好？说说依据和问题，先给建议，别改也不要下载。');
+    assert.equal(overview,!mixed);
+    assert.equal(result.reply,mixed?'保留哪一个？':answer,JSON.stringify({result,looks}));
+    assert.equal(looks,1);
+    assert.equal(p.starts.length,0);
+    assert.equal(result.ops.length,0);
+  }
+});
+
 test('stop during project identification cancels its live request and cannot dispatch a plan',async()=>{
   const p=await probe({page:'other',plans:[]});
   let started,resolve,stoppedId;
@@ -318,5 +338,118 @@ test('answer during visual indexing waits for the same confirmed question and is
       assert.equal(result.reply,'要左边还是右边？');
       assert.match(p.starts[0].message,/左边那个/);
     }
+  }
+});
+
+test('an interrupted project lookup keeps the local sheet and the original brief, never a network grant',async()=>{
+  const p=await probe({page:'other',plans:[]});
+  const messages=[];
+  let builds=0,active=true;
+  p.api().captureFoartSessionGuard=()=>()=>active;
+  p.api().artAgentChat=async req=>{
+    messages.push(req.message);
+    assert.equal(req.imageSessionGuard(),true);
+    assert.deepEqual(Array.from(p.c.projectPreview().ids),['L5','L6']);
+    return messages.length===1?{ok:false,errorCode:'timeout'}:{ok:true,data:{reply:'问：要左边还是右边？\nL5:红色包\nL6:蓝色包'}};
+  };
+  p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
+    visualIndex:async()=>{builds++;return {ids:['L5','L6'],dataUrl:'data:image/jpeg;base64,AAAA'};}};
+  p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'source.psd'},name:'source.psd',psd:{layers:[]},described:'PSD 2层',projectKind:'psd',ext:'psd'});
+  const first=await p.say('帮我取一个包，先问我再选。');
+  assert.match(first.reply,/在线识别超时/);
+  assert.equal(messages.length,1);
+  assert.equal(JSON.stringify(p.c.state.history).includes('base64,'),false);
+  const second=await p.say('只要红色的包，按刚才的要求继续。');
+  assert.equal(messages.length,2,JSON.stringify(second));
+  assert.match(messages[1],/帮我取一个包.*\n用户回答：只要红色的包/);
+  assert.equal(p.starts.length,0);
+  assert.equal(builds,1);
+  active=false;
+  assert.equal(p.c.projectPreview(),null);
+});
+
+test('a native export only ends the plan on the matching terminal receipt',async()=>{
+  for(const mode of ['match','different','partial','missing','format']){
+    const op={action:'art_action',name:'export',format:'png'};
+    const p=await probe({page:'drawing',plans:[()=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'act',reply:'导出合成图',operations:[op],remainingGoals:mode==='partial'?['继续制作另一稿']:[]},foartOperationSession:{opaque:1}}}),null]});
+    const tools=p.root.NovaFlowFoartTools;
+    let pending;
+    tools.execute=async()=>{
+      pending={...op,taskId:mode==='different'?'other':'native1',phase:'completed',fileName:mode==='missing'?'':mode==='format'?'x.psd':'x.png'};
+      return {...op,taskId:'native1',phase:'started'};
+    };
+    tools.settlePending=async()=>{const done=pending;pending=null;return done;};
+    const result=await p.say('直接下载当前画板完整 PNG 预览。');
+    assert.equal(p.starts.length,1,JSON.stringify(result));
+    assert.equal(p.resumes.length,mode==='match'?0:1,mode+JSON.stringify(result));
+    if(mode==='match')assert.match(result.reply,/x\.png/);
+  }
+});
+
+test('interrupted planning retains the confirmed project choice for an explicit retry in this session only',async()=>{
+  for(const expire of [false,true]){
+    const p=await probe({page:'other',plans:[()=>({ok:false,errorCode:'provider-failed',error:'模型超时',billingUnknown:true}),null]});
+    let valid=true,looks=0;
+    p.api().captureFoartSessionGuard=()=>()=>valid;
+    p.api().artAgentChat=async()=>{looks++;return {ok:true,data:{reply:'问：要左边还是右边？\nL5:红色包\nL6:蓝色包'}};};
+    p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
+      visualIndex:async()=>({ids:['L5','L6'],dataUrl:'data:image/jpeg;base64,AAAA'})};
+    p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'source.psd'},name:'source.psd',psd:{layers:[]},described:'PSD 2层',projectKind:'psd',ext:'psd'});
+    await p.say('帮我取一个包，先问我再选。');
+    const failed=await p.say('左边的，继续。');
+    assert.match(failed.error,/原稿和要求已保留/);
+    assert.equal(p.starts.length,1);
+    valid=!expire;
+    const retried=await p.say('继续');
+    assert.equal(looks,1);
+    assert.equal(p.starts.length,expire?1:2,JSON.stringify(retried));
+    if(expire)assert.match(retried.error,/已变化/);
+    else assert.equal(p.starts[0].message,p.starts[1].message);
+  }
+});
+
+test('an explicit local layer number after a timeout uses coordinates without another image or invented labels',async()=>{
+  const p=await probe({page:'other',plans:[null]});
+  let calls=0;
+  p.api().artAgentChat=async()=>{calls++;return {ok:false,errorCode:'timeout'};};
+  p.root.FoartPsd={needsVisualIndex:(_,msg)=>!msg.includes('L5'),alignment:()=>({leftToRight:[],topToBottom:[]}),
+    visualIndex:async()=>({ids:['L5','L6'],dataUrl:'data:image/jpeg;base64,AAAA'})};
+  const tools=p.root.NovaFlowFoartTools,capture=tools.capture;
+  tools.capture=()=>({...capture(),uploads:[{id:'upload-0',kind:'tool',name:'x.psd',summary:'PSD 2层'}]});
+  p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'x.psd'},name:'x.psd',psd:{layers:[]},described:'PSD 2层',projectKind:'psd',ext:'psd'});
+  await p.say('帮我取一个包，先问我再选。');
+  const response=await p.say('保留左边，隐藏预览里的 L5，按刚才的要求继续。');
+  assert.equal(p.starts.length,1,JSON.stringify(response));
+  const view=p.starts[0].foartContext.projectViews[0];
+  assert.equal(calls,1);
+  assert.equal(view.sourceId,'upload-0');
+  assert.deepEqual([...view.requestedLayerIds],['L5']);
+  assert.equal(view.layers.length,0);
+});
+
+test('a later board revision keeps its target on retry and refuses an unrelated layer or board change',async()=>{
+  for(const mode of ['retry','changed','wrong']){
+    const fail=()=>({ok:false,errorCode:'provider-failed',billingUnknown:true});
+    const edit=()=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'act',reply:'调整图层',
+      operations:[{action:'art_layer',operation:'visibility',visible:false,layerId:mode==='wrong'?'other':'correct'}]},foartOperationSession:{opaque:1}}});
+    const p=await probe({page:'other',plans:[fail,edit,null]});
+    const tools=p.root.NovaFlowFoartTools,capture=tools.capture;
+    let calls=0;
+    const doc={layers:[]},layers=[{id:'correct',visible:true},{id:'other',visible:true}];
+    tools.capture=()=>({...capture(),artEditor:{layers},uploads:[{id:'conversation-0',name:'screen.psd',kind:'tool',summary:'PSD 2层'}]});
+    tools.currentProjectLayers=input=>input===doc?new Map([['L5','correct']]):null;
+    tools.execute=async op=>{calls++;return {action:op.action,phase:'applied',message:'已隐藏图层'};};
+    p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
+      visualIndex:async()=>({ids:['L5','L6'],dataUrl:'data:image/jpeg;base64,AAAA'})};
+    p.api().artAgentChat=async()=>({ok:true,data:{reply:'两个入口的颜色不同。'}});
+    p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'screen.psd'},name:'screen.psd',psd:doc,described:'PSD 2层',projectKind:'psd',ext:'psd'});
+    await p.say('两个入口的图案有什么区别？只说建议。');
+    const failed=await p.say('只把左边入口 L5 隐藏，别动其他图层。');
+    assert.match(failed.error,/发送“继续”/);
+    if(mode==='changed')layers[0].visible=false;
+    const result=await p.say('继续');
+    assert.equal(calls,mode==='retry'?1:0,mode+JSON.stringify(result));
+    if(mode==='changed')assert.match(result.error,/已变化/);
+    else assert.match(p.starts[1].message,/左边入口 L5/);
   }
 });
