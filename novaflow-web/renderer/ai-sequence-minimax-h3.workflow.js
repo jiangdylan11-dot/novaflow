@@ -1251,6 +1251,27 @@
     }
   }
 
+  // Development retakes can pin a reference to a native frame. Images 1
+  // and 2 retain their start/end roles. Further images are in time order.
+  // Bind to the actual reference inputs, not the order of nodes in the graph.
+  function poseBindings(workflow, mode, frames) {
+    if (frames == null) return []
+    const inputs=workflow['5']?.inputs
+    const count=Object.keys(inputs||{}).filter(key=>key.startsWith('ref_images.')).length
+    if (!referenceTurbo || mode!=='r2v' || !Array.isArray(frames) || count!==frames.length ||
+        count<3 || count>MAX_REFERENCE_IMAGES || frames[0]!==0 || frames[1]!==-1 ||
+        entriesByClass(workflow,'LoadAudio').length || entriesByClass(workflow,'LoadVideo').length)
+      throw new TypeError('关键姿态需要原版多参、首尾两图和依次排列的中间姿态图')
+    return frames.map((frame,i)=>{
+      const image=inputs['ref_images.ref_image_'+i]
+      const prev=i>2?frames[i-1]:0
+      if (!['LoadImage','NovaFlowH3PrepareReferenceImage'].includes(workflow[image?.[0]]?.class_type) || image[1]!==0 ||
+          !Number.isSafeInteger(frame) || (i>=2 && (frame<=prev || frame>=inputs.length-1)))
+        throw new TypeError('关键姿态帧位置或图片顺序无效')
+      return {frame,image}
+    })
+  }
+
   function patchWorkflow(workflowValue, options = {}) {
     rejectLockedOptions(options)
     const normalized = optionBag(options)
@@ -1296,12 +1317,14 @@
       patchFrameWorkflow(workflow, mode, conditioning, normalized, plan)
     }
 
-    if (profile.referenceOnly && Array.isArray(normalized.frameGuides)) {
+    const poses=poseBindings(workflow,mode,normalized.poseFrames)
+    if (poses.length || (profile.referenceOnly && Array.isArray(normalized.frameGuides))) {
       let positive = ['5',0]
       const images = entriesByClass(workflow,'LoadImage')
-      normalized.frameGuides.forEach((frame,index) => {
+      const guides=poses.length?poses:normalized.frameGuides.map((frame,i)=>({frame,image:[images[i][0],0]}))
+      guides.forEach(({frame,image}) => {
         const id = nextNodeId(workflow)
-        workflow[id] = node('MiniMaxH3AddGuide', {positive, latent:['5',1],vae:['3',0],image:[images[index][0],0],frame_idx:frame}, 'beta6 endpoint ' + frame)
+        workflow[id] = node('MiniMaxH3AddGuide', {positive, latent:['5',1],vae:['3',0],image:image.slice(),frame_idx:frame}, (poses.length?'H3 pose ':'beta6 endpoint ') + frame)
         positive = [id,0]
       })
       oneByClass(workflow,'BasicGuider')[1].inputs.conditioning = positive
@@ -1312,9 +1335,9 @@
     // A supplied template may not smuggle pre-existing LoRA nodes into the
     // controlled chain. Validate the clean topology first, then build the
     // exact user chain declared by options.loras.
-    validateWorkflow(workflow, { mode, steps: requestedSteps, loras: [] })
+    validateWorkflow(workflow, { mode, steps: requestedSteps, loras: [], poseFrames:normalized.poseFrames })
     applyUserLoras(workflow, loras, requestedSteps)
-    validateWorkflow(workflow, { mode, steps: requestedSteps, loras })
+    validateWorkflow(workflow, { mode, steps: requestedSteps, loras, poseFrames:normalized.poseFrames })
     return workflow
   }
 
@@ -1605,14 +1628,18 @@
     }
     requireLink(guider.inputs.model, guiderModelId, 0, 'MiniMax H3 guider model')
     const guides = entriesByClass(workflow,'MiniMaxH3AddGuide')
-    if (guides.length && !profile.referenceOnly) throw new Error('beta5 不接受 beta6 端点节点')
+    const poses=poseBindings(workflow,mode,options.poseFrames)
+    if (poses.length!==guides.length && !profile.referenceOnly) throw new Error('关键姿态节点与请求不符')
     let positive = ['5',0]
-    if(guides.length > 2) throw new Error('beta6 端点数量无效')
+    if(profile.referenceOnly && guides.length > 2) throw new Error('beta6 端点数量无效')
     guides.forEach(([id,guide],i)=>{
       requireLink(guide.inputs.positive,positive[0],0,'beta6 端点条件')
       requireLink(guide.inputs.latent,'5',1,'beta6 端点 latent')
       requireLink(guide.inputs.vae,'3',0,'beta6 端点 VAE')
-      if(workflow[guide.inputs.image?.[0]]?.class_type !== 'LoadImage' || guide.inputs.frame_idx !== (i===0?0:-1)) throw new Error('beta6 端点帧绑定无效')
+      if(poses.length) {
+        requireLink(guide.inputs.image,poses[i].image[0],0,'H3 关键姿态')
+        if(guide.inputs.frame_idx!==poses[i].frame) throw new Error('关键姿态时间与请求不符')
+      } else if(workflow[guide.inputs.image?.[0]]?.class_type !== 'LoadImage' || guide.inputs.frame_idx !== (i===0?0:-1)) throw new Error('beta6 端点帧绑定无效')
       positive=[id,0]
     })
     requireLink(guider.inputs.conditioning,positive[0],0,'H3 conditioning chain')

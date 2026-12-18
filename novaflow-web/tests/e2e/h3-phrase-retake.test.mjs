@@ -16,7 +16,7 @@ function adapter(){
     NovaFlowAiSequenceGeneration:{resources:()=>[{id:'old',promptId:'t1'}]},
     NovaFlowAiSequenceAssetBridge:{videoResourceIdentity:()=>identity,
       resolveVideoResource:async id=>({resourceId:id,blob:source})}}
-  const context={root,Blob,uploads,pendingUploads,computeNodeEpoch:1,foartSessionObservers:new Set(),
+  const context={root,Blob,uploads,pendingUploads,computeNodeEpoch:1,foartSessionObservers:new Set(),foartSessionEpoch:1,
     H3_IDEMPOTENT_TASK_RELEASE_ENABLED:false,originOf:()=>'',intentFrom:i=>i,tasks:new Map(),taskOrigins:new Map(),
     control:async(method,url,body)=>{assert.equal(url,'/api/web/tasks');calls.push(body);return {task:{id:'t'+calls.length}}},
     putReferences:async(id,refs)=>assert.equal(uploads.get(refs[0].name).bytes.byteLength,source.size)}

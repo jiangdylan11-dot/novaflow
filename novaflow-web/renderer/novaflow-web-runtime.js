@@ -2302,6 +2302,22 @@
   // Do not change the released H3 task contract or the idempotent submission.
   const retakeDevelopment=!H3_IDEMPOTENT_TASK_RELEASE_ENABLED &&
     ['localhost','127.0.0.1','[::1]'].includes(root.location?.hostname);
+  // Optional development-only cue in the multi-reference prompt. Strip it
+  // before submission so the paired controls get identical model text.
+  function stagePoseFrames(intent) {
+    const o=intent.options;
+    if(!retakeDevelopment||typeof o?.prompt!=='string'||!/\[pose-frames\b/i.test(o.prompt))return;
+    const cue=/\[pose-frames\s+(-?\d+(?:\s*,\s*-?\d+){2,8})\]/i.exec(o.prompt);
+    const frames=cue?.[1].split(',').map(Number);
+    const prompt=cue?o.prompt.replace(cue[0],'').trim():'';
+    const length=root.NovaFlowAiSequenceMiniMaxH3Workflow?.normalizeDuration?.(o)?.frames;
+    if(!prompt||/\[pose-frames\b/i.test(prompt)||o.mode!=='r2v'||o.profile!=='h3_original'||o.fps!==24||
+       o.referenceVideos?.length||o.referenceAudios?.length||frames.length!==o.referenceImages?.length||
+       frames[0]!==0||frames[1]!==-1||frames.some((n,i)=>!Number.isSafeInteger(n)||
+         i>=2&&(n<=(i===2?0:frames[i-1])||n>=length-1)))
+      throw new Error('请在原版多参 24 FPS 中按首帧、尾帧、各中间姿态的顺序上传图片，并逐张给出帧号。');
+    intent.options={...o,poseFrames:frames,prompt};
+  }
   const retakeDrafts=new Map(),takeSettings=new Map();
   let armedRetake=null;
   foartSessionObservers.add(()=>{armedRetake=null;retakeDrafts.clear();takeSettings.clear();});
@@ -2322,6 +2338,49 @@
       if(entry.upload)uploads.delete(entry.upload);
     };
   }
+  // Web task previews may appear before publication of a web-output://
+  // handle. Resolve the gallery row against the exact completed task,
+  // never against an arbitrary URL or a different task's filename.
+  async function resolveH3Take(bridge,id) {
+    let identity=bridge.videoResourceIdentity?.(id);
+    const epoch=foartSessionEpoch;
+    if(!retakeDevelopment||!identity?.promptId||identity.id!==id||!tasks.has(identity.promptId))
+      return bridge.resolveVideoResource(id);
+    // A history preview and the published output share an id. During
+    // publication React replaces the preview row. Bind the review to the
+    // final row once, then require strict identity for its whole lifetime.
+    if(!identity.sourceKind&&id===identity.promptId+':output::'+identity.filename){
+      const preview=identity;
+      for(let n=0;n<40&&!identity.sourceKind;n++){
+        await new Promise(done=>root.setTimeout(done,50));
+        // Publication may also replace the React bridge. Read the active
+        // gallery, never a detached preview from a previous render.
+        identity=root.NovaFlowAiSequenceAssetBridge?.videoResourceIdentity?.(id);
+        if(epoch!==foartSessionEpoch||!identity||identity.id!==id||identity.file||
+           identity.promptId!==preview.promptId||identity.filename!==preview.filename)
+          throw new Error('原视频已变化，请重新选择。');
+      }
+      if(identity.sourceKind!=='minimax_h3_output')throw new Error('视频尚未加入素材库。');
+      if(root.NovaFlowAiSequenceAssetBridge!==bridge&&
+         (!identity.localPath||videoOutputs.get(id)?.localPath!==identity.localPath))
+        throw new Error('视频来源无法核对。');
+    }
+    const task=tasks.get(identity.promptId);
+    const file=task?.output_manifest?.files?.find(f=>f.kind==='video'&&f.name===identity.filename);
+    if(task?.status!=='completed'||!file||!/[.](mp4|webm)$/i.test(file.name)||id!==task.id+':output::'+file.name||
+       !Number.isSafeInteger(file.bytes)||file.bytes<1||file.bytes>64*1024*1024)
+      throw new Error('当前任务的视频结果不可用或文件过大。');
+    const assertCurrent=()=>{
+      if(foartSessionEpoch!==epoch||tasks.get(identity.promptId)!==task||
+         root.NovaFlowAiSequenceAssetBridge?.videoResourceIdentity?.(id)!==identity)
+        throw new Error('原视频已变化，请重新选择。');
+    };
+    assertCurrent();
+    const bytes=await fetchTaskOutput(task,file.name,{assertCurrent});
+    assertCurrent();
+    if(bytes.length!==file.bytes)throw new Error('视频文件不完整。');
+    return {resourceId:id,resourceIdentity:identity,blob:new Blob([bytes],{type:mimeFor(file.name)})};
+  }
   async function stageRetake(intent,entry) {
     const {settings,plan}=entry, o=intent.options;
     if(entry.used||!entry.current()||o?.prompt!==plan.revision.modelPrompt||o.mode!=='fl2v'||
@@ -2330,7 +2389,7 @@
       ['profile','width','height','durationSeconds','fps','steps'].some(k=>o[k]!==settings[k]))
       throw new Error('重拍需要与原片一致的首尾帧、原版 H3、24 FPS、6 步和自定义尺寸，未生成。');
     entry.used=true;
-    const asset=await entry.bridge.resolveVideoResource(entry.id);
+    const asset=await resolveH3Take(entry.bridge,entry.id);
     const blob=asset?.blob||asset?.file||root.NovaFlowWebRuntime.fileForToken?.(asset?.localPath);
     if(asset?.resourceId!==entry.id||!(blob instanceof Blob)||blob.size>64*1024*1024)
       throw new Error('找不到原片或文件过大，未重拍。');
@@ -2971,6 +3030,7 @@
     }
 
     const h3=intent.module==='NovaFlowAiSequenceMiniMaxH3Workflow'&&intent.method==='buildWorkflow';
+    if(h3&&retakeDevelopment&&!armedRetake)stagePoseFrames(intent);
     const captureTake=retakeDevelopment&&h3&&intent.options?.mode==='fl2v'?intent.options:null;
     if (h3&&armedRetake) await stageRetake(intent,armedRetake);
     if (H3_IDEMPOTENT_TASK_RELEASE_ENABLED && intent.module === 'NovaFlowAiSequenceMiniMaxH3Workflow' &&
@@ -3938,7 +3998,7 @@
 
   root.NovaFlowWebRuntime = {
     config: CONFIG,
-    ...(retakeDevelopment?{armH3Retake}:{}),
+    ...(retakeDevelopment?{armH3Retake,resolveH3Take}:{}),
     version: '0.2.0',
     // Aliases to the same guarded helpers already exposed on electronAPI.
     artImageBindingAvailable,

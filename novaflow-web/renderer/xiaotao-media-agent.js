@@ -849,8 +849,10 @@
       // The web resolver can materialize a fresh File from a URL on every
       // read. Track the actual gallery row before decoding and avoid
       // re-downloading the video on every validity check.
-      const identity=timeline&&bridge.videoResourceIdentity?.(id);
-      const file=await bridge.resolveVideoResource(id);
+      const initial=timeline&&bridge.videoResourceIdentity?.(id);
+      const resolveTake=timeline&&root.NovaFlowWebRuntime?.resolveH3Take;
+      const file=resolveTake?await resolveTake(bridge,id):await bridge.resolveVideoResource(id);
+      const identity=(resolveTake&&file?.resourceIdentity)||initial;
       if(!valid()||file?.resourceId!==id)return '';
       const blob=file.blob||file.file||root.NovaFlowWebRuntime?.fileForToken?.(file.localPath);
       const url=blob instanceof root.Blob?(ownedUrl=root.URL.createObjectURL(blob)):file.objectUrl;
