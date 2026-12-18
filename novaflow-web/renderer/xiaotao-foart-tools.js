@@ -49,7 +49,80 @@
     const brief=String(text||'').split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
     if(/(?:先不|暂不|不需要|不要|不用|无需|别|不)(?:再|额外|给我|帮我|自动)?(?:生成|给|发|下载|保存|导出|出图|做|执行|提供|修改|预览|PNG)|只(?:看|说|聊|问|讨论|给建议)|先(?:讨论|说说)|给我看|建议|[?？]/i.test(brief))return false;
     return brief.split(/[，。；,;\n]/).some(s=>!/(?:别|不要|无需|不用|先不|不需要|禁止|不必|暂不)/.test(s)&&
-      /(?:给我|交付|提供|另给|给一)[^。]{0,36}\bPNG\b\s*(?:预览|文件|整图|图片|成品)/i.test(s));
+      /(?:给我|交付|提供|另给|给一)[^。]{0,36}\bPNG\b\s*(?:预览|文件|整图|图片|成品|$)/i.test(s));
+  }
+  // A review may refine only targets already delegated to the planner. It
+  // cannot introduce a new tool, change membership, resize, or send a file.
+  function stalledLayout(brief,steps,board,sourceIds){
+    if(!board?.canPlace||board.busy||board.editingTool||!sourceIds?.size||
+       !requestedProjectPreview(brief)||!/(?:交稿|交付|发我|出图|导出|给我)前.{0,16}(?:看|检|核|对照|验)|(?:自己|自行|主动).{0,6}(?:检查|核对|验收|看一眼|看下)/.test(brief)||
+       !/(?:自己|自行|主动|直接).{0,6}(?:修|改|调|处理)|(?:不合适|不对|有问题|不满意).{0,8}(?:修|改|调)/.test(brief)||
+       !/(?:紧凑|居中|对齐|排版|间距|布局|靠拢|重排|排成|排布|位置)/.test(brief)||
+       /(?:别|禁止|不许|不用|不要|无需|不必|先不).{0,10}(?:检查|核对|上传|看图|移动|挪|改|调整|修|调用)|原位|位置不变|坐标|像素|\d+\s*px|(?:另外|还要|同时|然后|再)(?:做|给|生成|导出|上传)|\b(?:PSD|JSON)\b/i.test(brief))return;
+    const live=new Map(board.layers.map(p=>[p.id,p]));
+    const refs=new Map([...sourceIds].map(([key,id])=>[id,key]));
+    if(refs.size!==live.size||live.size!==board.layers.length||board.layers.some(p=>!refs.has(p.id)))return;
+    const targets=[];
+    for(const step of steps){
+      if(step.action==='art_action'&&step.name==='export'&&step.format==='png'&&step===steps.at(-1))continue;
+      if(step.action!=='art_layer')return;
+      if(step.operation==='visibility'&&(step.layerIds||[step.layerId]).every(id=>live.get(id)?.visible===step.visible))continue;
+      const p=live.get(step.layerId);
+      if(step.operation!=='place'||!p?.movable||!p.visible||p.locked||p.x!==step.x||p.y!==step.y||targets.includes(p.id))return;
+      targets.push(p.id);
+    }
+    if(!targets.length||targets.length>5||board.layers.some(p=>p.visible&&!p.movable))return;
+    const boxes=board.layers.filter(p=>p.visible).map(p=>[refs.get(p.id),p.x,p.y,p.width,p.height,targets.includes(p.id)]);
+    const center=/(?:整组|一组|整体|画布|画心)[^，。；\n]{0,10}居中/.test(brief)&&
+      !/水平|垂直|横向|纵向|偏[左右上下]|[上下左右]方|(?:不要|别|无需|不必|不用|不).{0,4}居中/.test(brief);
+    return {targets,boxes,center};
+  }
+  function checkedLayout(text,review,board){
+    const reject=()=>fail('复核没有给出安全有效的新方案，保留画板，未导出。');
+    let verdict;
+    try{verdict=JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''));}catch{reject();}
+    if(typeof verdict?.reason!=='string'||!verdict.reason.trim()||verdict.reason.length>180||
+       /(?:已(?:经)?(?:调整|完成|下载|修改|导出|保存)|https?:|data:|[<>{}]|\bL\d+\b)/i.test(verdict.reason)||
+       !Array.isArray(verdict.positions)||Object.keys(verdict).some(k=>!['decision','reason','positions'].includes(k)))reject();
+    const {decision,reason,positions}=verdict;
+    if(decision==='ask'&&!positions.length&&/[？?]/.test(reason))return {question:reason};
+    if(decision!=='revise'||!positions.length||positions.length>review.targets.length)reject();
+    const edits=[],seen=new Set(),visible=board.layers.filter(p=>p.visible);
+    if(visible.length!==review.boxes.length||visible.some((p,i)=>!p.movable||
+      ![p.x,p.y,p.width,p.height].every((v,j)=>v===review.boxes[i][j+1])))reject();
+    const moved=visible.map(p=>({...p}));
+    for(const row of positions){
+      if(!Array.isArray(row)||row.length!==3)reject();
+      const [key,x,y]=row,i=review.boxes.findIndex(b=>b[0]===key),p=moved[i];
+      if(!p||!review.targets.includes(p.id)||p.locked||seen.has(key)||![x,y].every(Number.isSafeInteger)||
+         x<0||y<0||x+p.width>board.size.width||y+p.height>board.size.height)reject();
+      seen.add(key);
+      if(p.x===x&&p.y===y)continue;
+      Object.assign(p,{x,y});
+    }
+    // Compute uniform translation from the actual extents. The model
+    // chooses the arrangement, the editor enforces an explicit canvas anchor.
+    let summary=reason;
+    if(review.center&&visible.length===review.targets.length){
+      const bounds=(items,axis,size)=>{
+        const start=Math.min(...items.map(p=>p[axis]));
+        const end=Math.max(...items.map(p=>p[axis]+p[size]));
+        return {length:end-start,offset:Math.round((board.size[size]-end-start)/2)};
+      };
+      const dims=items=>[bounds(items,'x','width'),bounds(items,'y','height')];
+      const [w,h]=dims(moved),[oldW,oldH]=dims(visible);
+      for(const p of moved){p.x+=w.offset;p.y+=h.offset;}
+      if(moved.some(p=>p.x<0||p.y<0||p.x+p.width>board.size.width||p.y+p.height>board.size.height))reject();
+      summary='原排布占 '+oldW.length+' × '+oldH.length+' 像素，原方案没有改变画面。重新排布为 '+w.length+' × '+h.length+' 像素，按整组外框居中。';
+    }
+    for(const [i,p] of moved.entries())
+      if(p.x!==visible[i].x||p.y!==visible[i].y)edits.push({action:'art_layer',operation:'place',layerId:p.id,x:p.x,y:p.y});
+    if(!edits.length)reject();
+    const overlap=(a,b)=>Math.max(0,Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x))*
+      Math.max(0,Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y));
+    for(let i=0;i<moved.length;i++)for(let j=0;j<i;j++)
+      if(overlap(moved[i],moved[j])>overlap(visible[i],visible[j]))reject();
+    return {reason:summary,edits};
   }
   function bindImportedLayers(receipt,steps){
     const imported=importTargets.get(receipt);
@@ -1000,13 +1073,13 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         if(!result)fail('PSD 图层没有放进美工');
         const active=bridge.getState?.(),parts=active?.parts;
         const receipt={action:'psd',operation:'open',phase:'completed',layers:layers.map(layer=>layer.name),message:'已把 '+item.name+' 的 '+layers.length+' 个图层放进美工画板（'+doc.width+'×'+doc.height+'），图层名和位置与 PSD 一致'};
-        // Only bind a complete, verified import. Stack order, layer name and
-        // geometry all have to agree, including for duplicate source names.
-        if(!roots&&result.setId&&active?.activeSplitSetId===result.setId&&parts?.length===layers.length&&
+        // Retain the exact chosen subset for subsequent observations and downloads.
+        // Only complete imports can bind a plan written before opening the board.
+        if(result.setId&&active?.activeSplitSetId===result.setId&&parts?.length===layers.length&&
            parts.every((p,i)=>p.id&&p.name===layers[i].name&&['x','y','width','height'].every(k=>p[k]===layers[i][k])&&p.visible!==false)&&
            new Set(parts.map(p=>p.id)).size===parts.length){
           const source={setId:result.setId,ids:new Map(leaves.map((l,i)=>[l.id,parts[i].id]))};
-          importTargets.set(receipt,source);
+          if(!roots)importTargets.set(receipt,source);
           boardSources.set(doc,source);
         }
         return receipt;
@@ -1685,5 +1758,5 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;
     pendingImageReview.uploadTransaction?.cancel();pendingImageReview=null;return true;
   }
-  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,projectDesignBrief,requestedProjectPreview,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
+  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,projectDesignBrief,requestedProjectPreview,stalledLayout,checkedLayout,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
 })(typeof window!=='undefined'?window:globalThis);

@@ -768,3 +768,25 @@ test('a design pass renders compatible tone edits once and rejects scope conflic
  assert.equal(state.parts[0].metadata.legacyUiLayer.toneAdjustment,undefined);
  assert.equal(state.parts[2].metadata.legacyUiLayer.toneAdjustment.lightness,6);
 });
+
+test('only a requested visual check on a verified, stalled layout may refine approved targets once',()=>{
+ const tools=load().NovaFlowFoartTools;
+ const brief='把它们排成一组，整体居中。交付前自己检查一下，有问题自行修正。给我透明 PNG。';
+ const board={canPlace:true,size:{width:400,height:220},layers:['a','b'].map((id,i)=>({
+   id,x:12+i*200,y:11,width:70,height:60,movable:true,visible:true,locked:false}))};
+ const ids=new Map([['L8','a'],['L22','b']]);
+ const steps=board.layers.map(({id,x,y})=>({action:'art_layer',operation:'place',layerId:id,x,y}));
+ const stage=(s=brief,ops=steps,refs=ids)=>tools.stalledLayout(s,ops,board,refs);
+ for(const s of [brief.replace('自己检查一下','确认'),brief.replace('自行修正','告诉我'),brief+'不要移动',brief+'禁止上传',brief+'别下载',brief.replace('给我透明 PNG','先给我建议')])
+   assert.equal(stage(s),undefined,s);
+ assert.equal(stage(brief,[{...steps[0],x:14}]),undefined);
+ assert.equal(stage(brief,steps,new Map([['L8','a']])),undefined);
+ const review=stage(),good=[['L8',80,11],['L22',170,11]];
+ const read=(positions=good,patch={})=>tools.checkedLayout(JSON.stringify({decision:'revise',reason:'间隔太松',positions,...patch}),review,board);
+ assert.deepEqual(Array.from(read().edits,p=>[p.layerId,p.x,p.y]),[['a',120,80],['b',210,80]]);
+ for(const rows of [[],[['L3',30,80]],[[...good[0]],[...good[0]]],[['L8',-1,6]],[['L8',399,4]],[['L8',10.2,3]],[['L8',184,11]]])
+   assert.throws(()=>read(rows),/未导出/);
+ assert.throws(()=>read(good,{action:'open'}),/未导出/);
+ assert.equal(read([],{decision:'ask',reason:'需要保留哪组信息？'}).question,'需要保留哪组信息？');
+ board.layers[1].locked=true;assert.throws(()=>read(),/未导出/);assert.equal(stage(),undefined);
+});
