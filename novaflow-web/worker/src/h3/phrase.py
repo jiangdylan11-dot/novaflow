@@ -1,7 +1,7 @@
-"""Prepare and verify one interior H3 phrase. No service calls or generation.
+"""Prepare and verify one interior H3 phrase or one explicitly numbered beat. No service calls or generation.
 
 Requires numpy, av, opencv-python and imageio-ffmpeg.
-prepare SOURCE.mp4 ORIGINAL.json REVISED.json PHRASE DIRECTORY
+prepare SOURCE.mp4 ORIGINAL.json REVISED.json PHRASE DIRECTORY [--beat N]
     Use paired first_last drafts, numbered from 1. Render shot.json through
     the H3 workflow with the two exported PNGs, the same seed and profile.
 join SOURCE.mp4 DIRECTORY RENDER.mp4 [--match-flat] [--preserve-motion | --single-accent {left,right}]
@@ -57,12 +57,57 @@ def read_frame(reader):
     return frame
 
 
-def local_action(old, new, number):
+def local_beat(old, new, phrase, beat):
+    """Isolate one numbered movement. Never infer a beat from a phrase index."""
+    require(old['actingCues'] == new['actingCues'], '表情或分段已改变')
+    cues = old['actingCues']
+    duration = old['durationSeconds']
+
+    def clause(text, unit):
+        marker = cues[0]['range'] + unit
+        require(text.count(marker) == 1, '缺少起始时间')
+        start = text.index(marker)
+        body = text[start:].split('\n', 1)[0]
+        labels = list(re.finditer(r'[（(](\d+)[）)]\s*', body))
+        total = len(labels)
+        require(1 <= beat <= total <= 16 and
+                all(int(m[1]) == n for n, m in enumerate(labels, 1)), '拍号不连续')
+        previous = -1
+        for i, cue in enumerate(cues):
+            key = cue['range'] + unit
+            require(body.count(key) == 1, '时间标记不唯一')
+            pos = body.index(key)
+            left, right = map(float, cue['range'].split('–'))
+            require(pos > previous and abs(left - duration*sum(m.start() < pos for m in labels)/total) <= .001,
+                    '拍号和分段时间不一致')
+            if i == phrase:
+                require(left <= duration*(beat-1)/total+.001 and right >= duration*beat/total-.001,
+                        '该拍不属于选中段')
+            previous = pos
+        offset = labels[beat-1].end()
+        action = re.match(r'[^.!?()（）\n]+[.!?]' if unit == 's:' else r'[^。！？()（）\n]+[。！？]', body[offset:])
+        require(action and not re.search(r'<Picture|@|【|\[Shot|\d–\d', action[0]), '无法独立提取该拍')
+        at = start + offset
+        return total, text[:at], text[at+len(action[0]):], action[0]
+
+    count = None
+    for field, unit in [('displayPrompt', '秒：'), ('modelPrompt', 's:')]:
+        before, after = [clause(plan[field], unit) for plan in (old, new)]
+        require(before[:3] == after[:3] and before[3] != after[3], '只允许指定拍的动作发生变化')
+        require(count is None or count == after[0], '中英文拍数不一致')
+        count = after[0]
+    return (beat-1)*duration/count, beat*duration/count, after[3]
+
+
+def local_action(old, new, number, beat=None):
     require(old['h3Mode'] == new['h3Mode'] == 'first_last' and
             old['durationSeconds'] == new['durationSeconds'], 'Mode or duration changed')
     cues = old['actingCues']
     k = number - 1
-    require(0 < k < len(cues)-1, 'Choose a phrase between two other phrases')
+    if beat is None:
+        require(0 < k < len(cues)-1, 'Choose a phrase between two other phrases')
+    else:
+        require(0 <= k < len(cues), '拍号对应段不存在')
     require(len(new['actingCues']) == len(cues), 'Phrase count changed')
     end = 0
     for i, cue in enumerate(cues):
@@ -72,6 +117,8 @@ def local_action(old, new, number):
         require(start == end and stop > start, 'Non-contiguous timeline')
         end = stop
     require(end == old['durationSeconds'], 'Incomplete timeline')
+    if beat is not None:
+        return local_beat(old, new, k, beat)
 
     def bodies(field, unit):
         left, right = (cues[n]['range']+unit for n in (k, k+1))
@@ -112,9 +159,9 @@ def local_action(old, new, number):
     return (*map(float, cues[k]['range'].split('–')), after)
 
 
-def prepare(source, original, revision, number, directory):
+def prepare(source, original, revision, number, directory, beat=None):
     old = read_json(original)
-    start, end, action = local_action(old, read_json(revision), number)
+    start, end, action = local_action(old, read_json(revision), number, beat)
     with av.open(str(source)) as movie:
         require(len(movie.streams.video)==1,'原片必须包含一条视频轨')
         native_format(movie.streams.video[0])
@@ -127,7 +174,7 @@ def prepare(source, original, revision, number, directory):
         require(0 < reader.get(cv2.CAP_PROP_FRAME_WIDTH) <= 2048 and
                 0 < reader.get(cv2.CAP_PROP_FRAME_HEIGHT) <= 2048, '原片尺寸不支持局部重拍')
         lo, hi = [round(t*(count-1)/old['durationSeconds']) for t in (start, end)]
-        require(0 < lo < hi < count-1 and hi-lo >= 2, 'Invalid frame interval')
+        require(0 <= lo < hi <= count-1 and hi-lo >= 4, '片段过短，无法单独重拍')
         for i in range(hi+1):
             frame = read_frame(reader)
             if i in (lo, hi):
@@ -321,7 +368,7 @@ def encode(source, directory, render, flat, result, preserve_motion=False, singl
     require(meta['source'] == digest(source), 'Source file changed')
     lo, hi, count = meta['lo'], meta['hi'], meta['frames']
     width, height = meta['width'], meta['height']
-    require(0 < lo < hi < count-1 and hi-lo >= 2, 'Invalid frame interval')
+    require(0 <= lo < hi <= count-1 and hi-lo >= 2, 'Invalid frame interval')
     # H3 returns the next legal 17n+5 frame count including both anchors.
     length = 17*math.ceil((hi-lo+1-5)/17)+5
     outputs = np.rint(np.linspace(0, length-1, hi-lo+1)).astype(int)
@@ -397,6 +444,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
     prep = commands.add_parser('prepare')
+    prep.add_argument('--beat', type=int)
     for name in ('source', 'original', 'revision', 'number', 'directory'):
         prep.add_argument(name, type=int if name == 'number' else Path)
     splice = commands.add_parser('join')

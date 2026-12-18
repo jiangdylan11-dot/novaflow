@@ -53,7 +53,12 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
   const before=join(work,'before.json'),after=join(work,'after.json');
   await writeFile(before,JSON.stringify(p.previous));
   await writeFile(after,JSON.stringify(p.revision));
-  await execute(['prepare',path,before,after,String(p.phrase),dir],signal);
+  const prepare=['prepare',path,before,after,String(p.phrase),dir];
+  if (p.beat!==undefined) {
+    requireTake(Number.isInteger(p.beat) && p.beat>0 && p.beat<=16,'拍号无效。');
+    prepare.push('--beat',String(p.beat));
+  }
+  await execute(prepare,signal);
   const shot=JSON.parse(await readFile(join(dir,'shot.json'),'utf8'));
   requireTake(shot.width===p.width && shot.height===p.height && shot.length>=5 && shot.length<=73,
     '分辨率发生变化或片段超出可重拍长度。');

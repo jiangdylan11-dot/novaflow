@@ -765,6 +765,44 @@ test('a local gaze edit preserves an old head tilt and works again on the insert
   assert.equal(two.displayPrompt,one.displayPrompt.replace('眼睛向右瞟。','双眼眯起。'))
 })
 
+test('a single numbered accent preserves the other beats, expressions, timing and music',()=>{
+  const first=animation('4秒12拍街舞斗舞')
+  const ranges=['0–1.333','1.333–2.667','2.667–4']
+  function take(change){
+    return {durationSeconds:4,h3Mode:'first_last',actingCues:ranges.map(range=>({range,en:'Smile.',zh:'笑。'})),
+      ...Object.fromEntries([['displayPrompt',false],['modelPrompt',true]].map(([field,en])=>{
+        const body=ranges.map((time,i)=>time+(en?'s: ':'秒：')+Array.from({length:4},(_,j)=>{
+          const n=4*i+j+1
+          const label=en?'('+n+') ':'（'+n+'）'
+          return label+(change && (n===11 || n===6)?(en?'Roll the shoulder.':'滚肩。'):(en?'Bounce.':'回弹。'))
+        }).join(' ')+(en?' Smile.':'笑。')).join(' ')
+        return [field,(en?'12-count Hip-hop. ':'【画面与动作】12拍街舞。')+body+'\n'+(change?'rock':'funk')]
+      }))}
+  }
+  const previous=workflow.reconcilePerformance(first.intent,take(false),'count')
+  const order='只改第11拍，加重这一拍的滚肩，其他动作和表情不变。'
+  const edit=animation(previous.displayPrompt,order)
+  assert.match(edit.compiled.userText,/numbered beat edit/)
+  assert.match(edit.compiled.userText,/phrase ends in order: 1.333, 2.667, 4/)
+  assert.doesNotMatch(edit.compiled.userText,/Fit 1 counts/)
+  assert.equal(workflow.beatRevision('仅调整第十一拍，滚肩'),11)
+  assert.equal(workflow.beatRevision('只改第3拍和第5拍'),0)
+  assert.equal(workflow.beatRevision('只改第2段'),0)
+  const patch=(draft,owner='count')=>workflow.reconcilePerformance(edit.intent,draft,owner)
+  const result=patch(take(true))
+  assert.equal(result.modelPrompt,previous.modelPrompt.replace('(11) Bounce.','(11) Roll the shoulder.'))
+  assert.equal(result.displayPrompt,previous.displayPrompt.replace('（11）回弹。','（11）滚肩。'))
+  assert.equal(workflow.retakePlan(result).beat,11)
+  assert.equal(workflow.retakePlan(result).phrase,3)
+  assert.ok(patch(take(true),'other').scopeError)
+  for(const bad of ['(12)','', '(8)']) {
+    const draft=take(true)
+    draft.modelPrompt=draft.modelPrompt.replace('(11)',bad)
+    assert.ok(patch(draft).scopeError)
+  }
+  assert.ok(patch(take(false)).scopeError)
+})
+
 test('local dance changes keep both languages, adjacent phrases, cues and soundtrack tied to the same source',()=>{
   const first=animation(), reply=danceReply()
   const middle=structuredClone(reply.phrases[0])

@@ -1245,6 +1245,37 @@
     if (!hit || /第.{1,4}(?:拍|段)|音乐|配乐|音效|音频|运镜|时长|时间码|变速|加速|减速/.test(text.slice(hit[0].length))) return -1
     return (Number(hit[1]) || '〇一二三四五六七八'.indexOf(hit[1]))-1
   }
+  // A count is an address inside a numbered action, not a phrase index.
+  // Never expand an ambiguous beat correction into a neighbouring movement.
+  function beatRevision(feedback) {
+    const text=stringValue(feedback).trim().split(/\r?\n/,1)[0]
+    const hit=/^(?:请|麻烦)?(?:只|仅)(?:改|修改|调整|优化|加强)(?:一下)?第\s*(\d{1,2}|十[一二三四五六七八九]?|[一二三四五六七八九])\s*拍(?=[，,。！：:\s的]|$)/.exec(text)
+    if (!hit || /第.{1,4}(?:拍|段)|音乐|配乐|音效|音频|运镜|时长|时间码|变速|加速|减速/.test(text.slice(hit[0].length))) return 0
+    const token=hit[1], digit=c=>'〇一二三四五六七八九'.indexOf(c)
+    return Number(token) || (token.startsWith('十')?10+digit(token[1]||'〇'):Math.max(0,digit(token)))
+  }
+  function countClause(draft,field,number) {
+    const en=field==='modelPrompt', unit=en?'s:':'秒：'
+    const text=draft[field], cues=draft.actingCues
+    const start=text.indexOf(cues[0].range+unit)
+    if(start<0)return null
+    const body=text.slice(start).split('\n',1)[0]
+    const labels=Array.from(body.matchAll(/[（(](\d+)[）)]\s*/g))
+    if(number>labels.length || labels.length>16 || labels.some((m,i)=>Number(m[1])!==i+1))return null
+    let previous=-1
+    for(const cue of cues){
+      const marker=cue.range+unit, pos=body.indexOf(marker)
+      if(pos<=previous || pos!==body.lastIndexOf(marker))return null
+      previous=pos
+      const [left,right]=cue.range.split('–').map(Number)
+      const count=labels.filter(m=>m.index<pos).length
+      if(Math.abs(left-count*draft.durationSeconds/labels.length)>.001 || !(right>left))return null
+    }
+    const label=labels[number-1], index=label.index+label[0].length
+    const action=body.slice(index).match(en?/^[^.!?()（）\n]+[.!?]/:/^[^。！？()（）\n]+[。！？]/)?.[0]
+    if(!action || /<Picture|@|【|\[Shot|\d–\d/i.test(action))return null
+    return {at:start+index,action,total:labels.length}
+  }
   function replacePhrase(previous, next, cues, index, unit, binding, keepActing) {
     const marker=cues[index].range+unit
     const stop=cues[index+1]?.range
@@ -1292,13 +1323,15 @@
     return previous.slice(0,a[0])+original.replace(/\S(?:.*\S)?/,()=>replacement)+previous.slice(a[1])
   }
   function reconcilePerformance(intent, draft, owner) {
+    const beat=beatRevision(intent.requirements)
     const faceTarget=facePhrase(intent.requirements)
+    const missedBeat={scopeError:'没有找到对应拍号的中英文动作或时间不一致，已保留原稿。'}
     const missingFace={scopeError:'找不到相同素材和时间段的原稿，本次未改动。'}
     const cues = draft?.actingCues
     if (!owner || !Array.isArray(cues) || !cues.length || cues.length > 8 ||
         cues.some(cue => !/^\d+(?:\.\d+)?–\d+(?:\.\d+)?$/.test(cue?.range) ||
           ![cue.en, cue.zh].every(line => typeof line === 'string' && !/[\r\n]/.test(line))) ||
-        !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return faceTarget>=0 ? missingFace : draft
+        !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return beat ? missedBeat : faceTarget>=0 ? missingFace : draft
     const key = text => JSON.stringify([owner, intent.h3Mode, intent.durationSeconds,
       intent.references.map(ref => [ref.key, ref.sourceId]), text.trim()])
     // A retry can carry a validation message after the actual source draft.
@@ -1310,7 +1343,25 @@
     if(faceTarget>=0 && (!matches || faceTarget>=cues.length))
       return missingFace
     const target=phraseRevision(intent.requirements)
-    if (matches && target>=0 && target<cues.length) {
+    if(beat){
+      if(!matches || intent.durationSeconds!==previous.durationSeconds ||
+          /(?:只改|仅改|只调整|仅调整)?第[^，。\n]{1,5}拍的?(?:眼神|目光|表情|眼睛)/.test(intent.requirements))return missedBeat
+      const patch={...previous}
+      let total
+      for(const field of ['displayPrompt','modelPrompt']){
+        const old=countClause(previous,field,beat), next=countClause(draft,field,beat)
+        if(!old || !next || old.total!==next.total || (total && old.total!==total) ||
+            old.action===next.action)return missedBeat
+        total=old.total
+        patch[field]=previous[field].slice(0,old.at)+next.action+previous[field].slice(old.at+old.action.length)
+        if(patch[field].length>12000)return missedBeat
+      }
+      accepted=patch
+      if(intent.h3Mode==='first_last'){
+        const phrase=cues.findIndex(c=>Number(c.range.split('–')[1])+.001>=beat*intent.durationSeconds/total)+1
+        retakePlans.set(accepted,{phrase,beat,previous,revision:accepted})
+      }
+    } else if (matches && target>=0 && target<cues.length) {
       const binding=intent.h3Mode==='first_last'&&target>0&&target<cues.length-1&&
         /以首帧[^，。\n]{1,48}为界，角色(([左右])侧?(翅膀?|手臂|臂|手|腿|脚))在画面([左右])侧。只用这一侧主动发力/.exec(intent.requirements)
       const keepActing=/(?:眼神|表情)(?:[、和与及](?:表情|眼神|镜头|音乐|配乐|节奏|其他段落|其他部分))*(?:都|全部)?(?:原样保留|保持原样|保持不变|不变)/.test(intent.requirements)
@@ -1452,6 +1503,7 @@
     rememberDraft,
     facialRevision,
     phraseRevision,
+    beatRevision,
     retakePlan: draft=>retakePlans.get(draft),
     reconcilePerformance,
     hasDraft,

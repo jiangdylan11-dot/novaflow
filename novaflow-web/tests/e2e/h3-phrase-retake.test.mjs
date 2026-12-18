@@ -10,7 +10,7 @@ const runtime=readFileSync(new URL('../../renderer/novaflow-web-runtime.js',impo
 const block=(a,b)=>runtime.slice(runtime.indexOf(a),runtime.indexOf(b,runtime.indexOf(a)))
 const plan={phrase:2,previous:{displayPrompt:'原稿',modelPrompt:'before'},revision:{displayPrompt:'改稿',modelPrompt:'after'}}
 const original={width:384,height:384,steps:6,profile:'h3_original',fps:24,durationSeconds:4,mode:'fl2v',prompt:'before',seed:42,images:['a.png','b.png']}
-function adapter(){
+function adapter(revision=plan){
   const calls=[],uploads=new Map(),pendingUploads=[],identity={},source=new Blob(['original'])
   const root={crypto,location:{hostname:'localhost'},NovaFlowWebRuntime:{},
     NovaFlowAiSequenceGeneration:{resources:()=>[{id:'old',promptId:'t1'}]},
@@ -24,7 +24,7 @@ function adapter(){
     block('const retakeDevelopment=','// Contains only this page session'),
     block('async function submitPrompt(body','// The renderer calls these with'),
     '({armH3Retake,retakeDrafts,submitPrompt})'].join('\n'),context)
-  session.retakeDrafts.set('改稿',plan)
+  session.retakeDrafts.set('改稿',revision)
   const send=options=>session.submitPrompt({prompt:{module:'NovaFlowAiSequenceMiniMaxH3Workflow',method:'buildWorkflow',options}})
   const arm=()=>session.armH3Retake({before:'原稿',after:'改稿',id:'old',current:()=>true})
   return {send,calls,arm,context}
@@ -50,6 +50,17 @@ test('only a bound retake sends the exact prior video, original seed and both ap
   release()
   await send(original)
   assert.equal(calls[2].parameters.mode,'fl2v')
+})
+test('an explicit beat stays attached to its original phrase on submission',async()=>{
+  const {send,calls,arm}=adapter({...plan,phrase:3,beat:11})
+  await send(original)
+  const release=arm()
+  await send({...original,prompt:'after'})
+  const {parameters}=calls[1]
+  assert.equal(parameters.mode,'phrase_retake')
+  assert.equal(parameters.phrase,3)
+  assert.equal(parameters.beat,11)
+  release()
 })
 test('changed dimensions, draft, source or node cannot silently trigger full rerender',async()=>{
   const {send,calls,arm,context}=adapter()

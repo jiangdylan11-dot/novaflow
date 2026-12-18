@@ -4113,7 +4113,8 @@
       // approved phrase this would spend a full take and change other frames.
       const requiresRetake=!!intent?.gestureEdit||(
         typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&
-        root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.phraseRevision?.(intent?.approvedChange||message)>=0);
+        (root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.phraseRevision?.(intent?.approvedChange||message)>=0||
+        root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.beatRevision?.(intent?.approvedChange||message)>0));
       async function dispatchTool(op,options){
         if(redirect)return null;
         const kind=savedMediaKind(op);
@@ -4364,8 +4365,9 @@
               const h3=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow,page=root.NovaFlowAiSequenceGeneration?.capture?.();
               const pageDraft=h3?.hasDraft?.(page?.genType,page?.prompt,page?.h3?.seconds);
               const change=intent?.approvedChange||message;
-              const scopedEdit=h3?.facialRevision?.(change)||h3?.phraseRevision?.(change)>=0;
-              const precise=action==='generate_video'&&h3?.phraseRevision?.(change)>=0&&
+              const timedEdit=h3?.phraseRevision?.(change)>=0||h3?.beatRevision?.(change)>0;
+              const scopedEdit=h3?.facialRevision?.(change)||timedEdit;
+              const precise=action==='generate_video'&&timedEdit&&
                 typeof root.NovaFlowWebRuntime?.armH3Retake==='function';
               const gestureEdit=intent?.gestureEdit;
               if(gestureEdit&&(!precise||h3.phraseRevision(change)!==gestureEdit.phrase-1))

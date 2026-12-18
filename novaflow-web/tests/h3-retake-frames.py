@@ -45,6 +45,29 @@ class TestRetake(unittest.TestCase):
         self.assertNotIn('single strong accent at the midpoint',prompt)
         self.assertNotIn('Turn.',prompt)
 
+    def test_numbered_beat(self):
+        def make_plan(beat):
+            ranges = ['0–1.333','1.333–2.667','2.667–4']
+            def script(unit, before, after):
+                return ' '.join(r + unit + ' '.join(f'({n}) '+(after if n == beat else before)
+                                for n in range(4*i+1,4*i+5)) for i,r in enumerate(ranges))
+            return dict(h3Mode='first_last', durationSeconds=4,
+                        actingCues=[dict(range=r) for r in ranges],
+                        displayPrompt=script('秒：', '回弹。', '滚肩。'),
+                        modelPrompt=script('s:', 'Bounce.', 'Roll the shoulder.'))
+
+        old, new = make_plan(0), make_plan(11)
+        local = api['local_action']
+        self.assertEqual(local(old, new, 3, 11), (10/3, 11/3, 'Roll the shoulder.'))
+        for phrase, beat in [(2,11), (3,12), (3,0), (3,13)]:
+            with self.assertRaises(ValueError):
+                local(old, new, phrase, beat)
+        for n in [1, 12]:
+            self.assertEqual(local(old,make_plan(n),1 if n==1 else 3,n)[2],'Roll the shoulder.')
+        new['modelPrompt'] = new['modelPrompt'].replace('(9) Bounce.', '(9) Turn.')
+        with self.assertRaises(ValueError):
+            local(old,new,3,11)
+
     def test_carry_only_a_non_conflicting_expression(self):
         a,b = [api['read_json'](self.source.parent/name) for name in ['a','b']]
         def preceding(text):

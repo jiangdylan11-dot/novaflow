@@ -248,6 +248,8 @@ function requestedBeats(text) {
   let total;
   for(const match of text.matchAll(counts)) {
     const before=text.slice(0,match.index).trimEnd();
+    // 这一拍, 下一拍 and 前两拍 refer to existing beats, not a new total.
+    if(/(?:这|那|上|下|最后|前|后|每|同|某|剩余)$/.test(before) && /第\s*[一二三四五六七八九十0-9]+\s*拍/.test(text))continue;
     if(/(?:第|[一二三四五六七八九十\d]+\s*[-–—~～到至、]|不要|不用|别用|取消|去掉|[\d一二三四五六七八九十])$/.test(before))continue;
     const after=text.slice(match.index+match[0].length);
     if(/^\s*(?:太少|太多|不够|过多|过少)/.test(after))continue;
@@ -832,6 +834,9 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
       notes.push('Keep the idle true to the resting pose, activity and energy requested. Preserve quiet parts, contacts, facing and scale unless changed by the user.');
     }
     notes.push('Stage one continuous take. Use one shared phrases array for both languages. The server appends the timed actions. Each row has endSeconds and four en/zh pairs: movement, accent, acting and response. Write connected physical sentences. '+(timing.pairs?'Each row links two moves.':'Describe a single event across the fields, at most one extra short sentence per secondary field.')+' Keep secondary fields short; leave both strings empty if inapplicable. No time labels or shot markers inside a row. Finish at '+seconds+' seconds. Keep the reference endpoint in the last action when supplied.');
+    if(timing.ends && /第\s*[一二三四五六七八九十\d]+\s*拍/.test(feedback) && /[（(]1[）)]/.test(source)){
+      notes.push('This is a numbered beat edit. Keep every original (n) label in the same phrase in BOTH languages. Put all numbered clauses in movement, one short sentence per count ending in a full stop. Edit only the requested count, conserving its duration, entry and exit. Make the change visible at that instant without taking time from the adjacent accents. Keep expression in acting. Leave accent and response empty.');
+    }
     if (timing.ends) notes.push('This is a local revision. Keep exactly these phrase ends in order: '+timing.ends.join(', ')+'. Copy unchanged Chinese actions verbatim. Keep each separate acting sentence in its original row, including all unchanged eye cues. For a change only to eyes or expression, put the complete replacement facial sentence in acting and leave the other acting sentences identical. Change only the named part of the targeted phrase and translate faithfully. Keep the other contacts, audio and framing.');
     else if (timing.pairs) {
       notes.push('Write exactly '+timing.pairs.length+' rows of two successive counts each. Use these endSeconds in order: '+timing.pairs.join(', ')+'. Write the first count in movement and its continuation in accent. Keep explicit choreography and change only the requested aspects.');
