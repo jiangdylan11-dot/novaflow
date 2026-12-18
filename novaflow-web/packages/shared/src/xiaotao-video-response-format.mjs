@@ -22,6 +22,10 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
       acting:bilingual('One independently editable facial cue, timed to the impulse. Use a visible feature and a motivated target. Only describe an eye movement if a pupil is clearly visible. Put head angles, posture and body motion in movement or accent, even when they express attitude. Keep this field empty for a hidden or fixed face.'),
       response:bilingual('Choose one visible loose detail. Describe how its attachment, material and weight affect its direction and delayed settling on a reversal. Empty when irrelevant.')
     };
+    const dance=characterStudy==='dance'||characterStudy==='freestyle';
+    if(dance){
+      properties.performance=bilingual('One sentence on the dancer, key outfit cues and the entire combination: dance style, musical energy and attitude. No list of body parts, specific poses, gestures or rendering details.');
+    }
     if(characterStudy){
       // Elicit a production design, not a rationale or a sequence of moves.
       const fields={
@@ -34,8 +38,8 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
         fields.silhouette='像看完整支舞一样写出最鲜明的反差。前一瞬如何把它带出来，它怎样顺势发展出新的变化？';
       }
       if(characterStudy==='dance'){
-        fields.mechanics='为这个造型选一个一看就能认出舞种的核心动作。去掉音乐、服装和舞种名后，仍然能凭哪些支撑、身体轨迹和用力节奏认出来？只写选定的表演。';
-        fields.silhouette='用相邻的姿势说明这个动作最鲜明的轮廓，角色如何用自己的个性处理重拍，再借余势接着跳。';
+        fields.mechanics='用这个角色能跳出的动作说明舞种特点。每次落脚怎样接住重心、传递到肩胯，又带出下一步？';
+        fields.silhouette='前后两段各有什么鲜明的轮廓和节奏变化？角色怎样用自己的个性处理重拍？';
       }
       properties.study={type:'object',additionalProperties:false,required:Object.keys(fields),
         properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}]))};
@@ -49,13 +53,9 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
       properties.silhouette=bilingual('Keep the recognizable costume, anatomy and setting from the picture. Do not lock the torso in the opening pose.');
       properties.performance=bilingual('Describe the signature floor move and the characteristic groove running through it. Name the requested style, the physical support, where the weight travels and how the accent feels.');
       row.action=bilingual('Phrase the motion around the dancer’s pulse. Describe the changing effort, the visible support, the path of the free limbs and the rebound into the next movement. The central dance phrase happens down on the ground.');
-    }else if(characterStudy==='freestyle'){
-      properties.silhouette=bilingual('One short sentence identifying the visible costume and setting. No posture instructions.');
-      properties.performance=bilingual('Lead with one active sentence: who dances, what style and distinctive combination they perform, and how they ride the beat with their whole body. Keep it vivid and concise.');
-      row.action=bilingual('Write a concrete burst of choreography. Make the stepping pattern, the path of the torso and the dancer’s individual arm phrasing legible. Follow the energy into a contrasting shape. Give each phrase a new development.');
-    }else if(characterStudy==='dance'){
-      properties.silhouette=bilingual('A short continuity cue for the outer contour, accessory and setting. No constraints on the moving parts or footwork.');
-      properties.performance=bilingual('One vivid sentence naming the requested dance form, its signature physical idea and this performer’s attitude. No reset, timings or camera notes.');
+    }else if(dance){
+      properties.silhouette=bilingual('Name the setting only, leaving the dancer out.');
+      row.action=bilingual('Dance the whole phrase in order. Show the footwork, transfer of weight and counteraction of the upper body as one connected rhythm. Carry the last impulse into the next move.');
     }else if(characterStudy==='listen'){
       properties.support=bilingual('Keep the starting contacts and orientation as pictured. Identify the most distinctive outer contour and existing setting. No inferred directions.');
       properties.performance=bilingual('The characteristic listening habit in one vivid, economical sentence. Express the character through the distinctive quality of a physical gesture. Do not list extra movements or describe the ending here.');

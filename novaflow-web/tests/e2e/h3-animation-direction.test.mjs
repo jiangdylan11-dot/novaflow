@@ -273,13 +273,17 @@ test('music, costume, idle, exclusions and scoped feedback do not restage a danc
   assert.ok(!animation(prior,'表情不变，镜头拉远').compiled.timedPerformance)
 })
 
-test('named four-second dance styles keep the twelve-count clock without dictating twelve tricks',()=>{
+test('naming a style leaves the pulse open unless the dancer is given a count',()=>{
   for (const style of ['breaking','hiphop','poping']) {
-    const {userText}=animation('做一段4秒的'+style+'舞蹈，循环。').compiled
+    const free=animation('做一段4秒的'+style+'舞蹈，循环。').compiled
+    assert.equal(free.characterStudy,'freestyle')
+    assert.doesNotMatch(free.userText,/Fit 12 counts|endBeat/)
+    assert.match(free.userText,/endSeconds ending at 4/)
+    const {userText}=animation('做一段4秒12拍的'+style+'舞蹈，循环。').compiled
     assert.match(userText,/Fit 12 counts into 4 seconds/)
     assert.doesNotMatch(userText,/exactly 6 rows/)
     assert.match(userText,/Choose phrase lengths from the movement and music/)
-    assert.match(userText,/Match the opening pose and momentum/)
+    assert.match(userText,/Arrive at the intended end pose through that action/)
     assert.doesNotMatch(userText,/fewest connected phrases/)
   }
   const action='【画面与动作】Breaking，0–1.2秒：交叉步。1.2–2.6秒：低位支撑。2.6–4秒：回位。'
@@ -288,6 +292,51 @@ test('named four-second dance styles keep the twelve-count clock without dictati
   assert.match(edit,/exactly 6 rows/)
   assert.doesNotMatch(edit,/Preserve other beats and timings verbatim|phrase ends in order/)
   assert.match(animation(action,'只改眼神').compiled.userText,/phrase ends in order: 1.2, 2.6, 4/)
+})
+
+test('the whole dance leads the shot and two rounds of variation keep the performer and clock editable',()=>{
+  const line=(en='',zh='')=>({en,zh})
+  const take=animation('做一段HIPHOP街舞动画','做一段HIPHOP街舞动画')
+  const fields=xiaotaoVideoResponseFormat('first_last',true,take.compiled.characterStudy).schema.required
+  assert.equal(fields[0],'performance')
+  assert.match(take.compiled.userText,/elastic connection/)
+  const reply={
+    study:{portrait:'表演意图',silhouette:'上下身对比'},
+    performance:line('The dancer in denim performs a buoyant Hip-hop combination.','穿牛仔衣的舞者表演一段有弹性的Hip-hop组合。'),
+    style:line('3D CG','三维动画'),silhouette:line('An empty studio.','空旷舞室。'),
+    phrases:danceReply().phrases.map(({movement,acting},i)=>({endSeconds:i?4:1.25,action:movement,acting})),
+    overall_soundscape:line('Footfalls.','脚步声。'),non_diegetic_music:line('Funk.','放克。')
+  }
+  const first=readDance(take,reply)
+  assert.match(first.modelPrompt,/the dancer in denim performs a buoyant Hip-hop combination\. 3D CG\. An empty studio\. 0–1\.25s:/)
+  assert.match(first.displayPrompt,/舞者表演.*Hip-hop组合。三维动画。空旷舞室。0–1\.25秒：/)
+  assert.doesNotMatch(first.displayPrompt,/表演意图|12拍/)
+  const vary=animation(first.displayPrompt,'动作太单调了。')
+  assert.equal(vary.compiled.characterStudy,'freestyle')
+  assert.match(vary.compiled.userText,/locate the repetition/)
+  assert.doesNotMatch(vary.compiled.userText,/number consecutive counts/)
+  assert.doesNotMatch(vary.compiled.userText,/phrase ends in order|Fit 12 counts/)
+  const revised=readDance(vary,reply)
+  const counted=animation(revised.displayPrompt,'12个拍的动作。丰富点')
+  assert.equal(counted.compiled.characterStudy,'dance')
+  assert.match(counted.compiled.userText,/Fit 12 counts into 4 seconds/)
+  assert.match(counted.compiled.userText,/richer combination from the original overview/)
+  assert.match(counted.compiled.userText,/number consecutive counts/)
+  assert.match(counted.compiled.userText,/牛仔衣/)
+  assert.match(counted.compiled.userText,/放克/)
+  assert.doesNotMatch(counted.compiled.userText,/以左脚跟为轴/)
+  const retained=animation(revised.displayPrompt,'12个拍的动作。丰富点，保留原步法').compiled.userText
+  assert.match(retained,/以左脚跟为轴/)
+  assert.doesNotMatch(retained,/number consecutive counts/)
+  assert.doesNotMatch(retained,/Previous choreography rejected/)
+  const draft=readDance(counted,{...reply,study:{...reply.study,mechanics:'移动方向'},
+    phrases:reply.phrases.map(({action,acting},i)=>({endBeat:i?12:4,action,acting}))})
+  assert.match(draft.modelPrompt,/over 12 counts, the dancer.*0–1\.333s:.*1\.333–4s:/)
+  for(const edit of ['动作太单调了，只改第二段','动作太单调了，保留动作，只改眼神','结尾动作太单调了']){
+    const text=animation(first.displayPrompt,edit).compiled.userText
+    assert.match(text,/phrase ends in order: 1.25, 4/)
+    assert.doesNotMatch(text,/locate the repetition/)
+  }
 })
 
 test('an open street dance is phrased in real time without inventing a count',()=>{
@@ -314,7 +363,7 @@ test('an open street dance is phrased in real time without inventing a count',()
   assert.doesNotMatch(out.displayPrompt,/12拍/)
   assert.match(animation(out.displayPrompt,'只改眼神').compiled.userText,/phrase ends in order: 1.2, 4/)
   assert.equal(animation('做一段4秒12拍的街舞').compiled.characterStudy,'dance')
-  assert.equal(animation('做一段4秒Breaking街舞').compiled.characterStudy,'dance')
+  assert.equal(animation('做一段4秒Breaking街舞').compiled.characterStudy,'freestyle')
   assert.notEqual(animation('街舞风格听音乐待机').compiled.characterStudy,'freestyle')
 })
 
@@ -842,7 +891,7 @@ test('a self-directed take develops a physical idea across the seam without impo
   const draft=take=>xiaotaoVideoResponseFormat('first_last',true,take.compiled.characterStudy).schema.properties
   assert.match(dance.compiled.userText,/last phrase deserves a dance idea/)
   assert.match(dance.compiled.userText,/strongest readable pose/)
-  assert.match(draft(dance).performance.properties.en.description,/signature physical idea/)
+  assert.match(draft(dance).performance.properties.en.description,/entire combination/)
   assert.doesNotMatch(draft(dance).performance.properties.en.description,/chicken|six-step|toprock/i)
   const idle=animation('听音乐的两秒循环待机','',2)
   assert.equal(idle.compiled.characterStudy,'listen')
