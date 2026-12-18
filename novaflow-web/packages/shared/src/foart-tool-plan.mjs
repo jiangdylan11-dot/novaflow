@@ -720,6 +720,20 @@ export function validateFoartPlan(plan,context){
       if(clause&&(clause[1]==='显示')===step.visible&&clause[2]===step.layerId.toLowerCase())
         goal=goal.slice(clause[0].length);
     }
+    // A single export can be described by the state it contains. Require
+    // a matching native operation AND an unambiguous name-to-ID binding.
+    // Never infer an edit, a target or a second deliverable from prose.
+    const state=goal.match(/^(下载|导出|保存)(隐藏|显示)([^，,。；;、\n]{2,48})后的/);
+    if(state&&plan.operations.length===2&&context.projectDeliveryFormat===last.format&&
+       first.action==='art_layer'&&first.operation==='visibility'&&first.visible===(state[2]==='显示')){
+      const layer=context.artEditor?.layers?.find(item=>item.id===first.layerId);
+      const target=state[3],id=typeof layer?.sourceLayerId==='string'?layer.sourceLayerId.toLowerCase():'';
+      const unique=id&&/^l\d+$/.test(id)&&context.artEditor.layers.filter(item=>item.sourceLayerId===layer.sourceLayerId).length===1;
+      const bindings=unique&&typeof layer.name==='string'&&layer.name&&plan.reply.toLowerCase().replace(/\s/g,'').split(/[，,。；;\n]/)
+        .filter(line=>line.includes(target)&&line.includes(layer.name.toLowerCase())&&line.match(/\bl\d+\b/g)?.join()===id);
+      if(bindings?.length===1&&!/以及|同时|并|再|另一|之后|和|与|各|分别|调整|替换|移动|删除|修改|隐藏|显示/.test(target))
+        goal=state[1]+goal.slice(state[0].length);
+    }
     const file=goal.match(/^(?:确认|等待)?(?:已|完成)?(?:下载|保存|导出)(?:一张|一份)?(?:整张|完整|合成|原尺寸|全尺寸)*(png|psd|json)(?:预览|图|文件|工程|下载|并下载|完成|成功)*[。！!]?$/);
     if(file?.[1]===last.format)return {...plan,remainingGoals:[]};
   }

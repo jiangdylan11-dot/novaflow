@@ -189,11 +189,12 @@
   const makeCanvas = (width, height) => {
     const canvas = root.document.createElement('canvas'); canvas.width = Math.max(1, width); canvas.height = Math.max(1, height); return canvas
   }
-  async function paintLayer(doc, layer) {
+  async function paintLayer(doc, layer, onLayer) {
     const pixels = await layerRgba(doc, layer.id)
     if (!pixels.width) return null
     const canvas = makeCanvas(pixels.width, pixels.height)
     canvas.getContext('2d').putImageData(new root.ImageData(pixels.data, pixels.width, pixels.height), 0, 0)
+    onLayer?.(layer,canvas,pixels.data)
     return canvas
   }
   /** Draw the children (top first in the list) onto ctx, whose origin is (originX, originY) in document pixels. */
@@ -208,18 +209,15 @@
         picture = makeCanvas(child.width, child.height)
         await paintChildren(doc, child.children, picture.getContext('2d'), child.left, child.top, false, onLayer)
       } else {
-        picture = await paintLayer(doc, child)
-        // Capture uncomposited tiles before any clipping layers change the bitmap.
-        if (picture) onLayer?.(child, picture)
+        picture = await paintLayer(doc, child, onLayer)
       }
       if (!picture) continue
       // the layers above it that are clipped to it only show where it has pixels
       for (let above = index - 1; above >= 0 && children[above].clipping; above--) {
         const clip = children[above]
         if (!clip.visible || clip.kind !== 'layer') continue
-        const top2 = await paintLayer(doc, clip)
+        const top2 = await paintLayer(doc, clip, onLayer)
         if (!top2) continue
-        onLayer?.(clip, top2)
         const pc = picture.getContext('2d')
         pc.globalAlpha = clip.opacity / 255; pc.globalCompositeOperation = 'source-atop'
         pc.drawImage(top2, clip.left - left, clip.top - top); pc.globalAlpha = 1; pc.globalCompositeOperation = 'source-over'
@@ -323,6 +321,58 @@
     return {leftToRight:lines('top','height','left'),topToBottom:lines('left','width','top')}
   }
 
+  // A bounding box can overlap an asset that was cut around its neighbour.
+  // Inspect the original alpha planes, never the contact sheet or layer names.
+  // This is a composition fact only. It cannot select an object for an edit.
+  function layerContact(doc) {
+    const area=l=>l.width*l.height
+    const eligible=doc.layers.filter(l=>l.shown&&l.kind==='layer'&&!l.clipping&&!l.parentId&&
+      l.blend==='norm'&&l.opacity===255&&l.left>=0&&l.top>=0&&l.left+l.width<=doc.width&&
+      l.top+l.height<=doc.height&&area(l)>=doc.width*doc.height*.04&&area(l)<=doc.width*doc.height*.6)
+    if(eligible.length>12||doc.layers.some(l=>l.shown&&l.clipping))return null
+    // Only describe one unambiguous, substantial intersection of peer layers.
+    let pair
+    for(const [i,front] of eligible.entries())for(const back of eligible.slice(i+1)){
+      const x=Math.max(front.left,back.left),y=Math.max(front.top,back.top)
+      const w=Math.min(front.left+front.width,back.left+back.width)-x
+      const h=Math.min(front.top+front.height,back.top+back.height)-y
+      const ratio=w*h/Math.min(area(front),area(back))
+      if(w<8||h<8||ratio<.15||ratio>.9)continue
+      if(pair)return null
+      pair={front,back,x,y,w,h}
+    }
+    if(!pair)return null
+    const {front,back,x,y,w,h}=pair
+    if(w*h>2000000)return null
+    let alpha,contact
+    // Painting is back to front. Retain only one byte per shared pixel.
+    function sample(layer,data) {
+      if(layer!==front&&layer!==back)return
+      if(layer===back)alpha=new Uint8Array(w*h)
+      if(!alpha)return
+      let shared=0,near=0,frontArea=0,backArea=0
+      for(let j=0;j<h;j++){
+        let offset=((y+j-layer.top)*layer.width+x-layer.left)*4+3
+        for(let i=0;i<w;i++,offset+=4){
+          const k=j*w+i,opaque=data[offset]>=128
+          if(layer===back){alpha[k]=opaque;continue}
+          backArea+=alpha[k]
+          if(!opaque)continue
+          frontArea++
+          if(alpha[k])shared++
+          else if(i>=2&&alpha[k-2]||i+2<w&&alpha[k+2]||j>=2&&alpha[k-2*w]||j+2<h&&alpha[k+2*w])near++
+        }
+      }
+      if(layer===back)return
+      alpha=null
+      const smaller=Math.min(frontArea,backArea)
+      if(smaller<w*h*.03||near<Math.max(16,Math.min(w,h)*.35)||shared>smaller*.01)return
+      const middle=(x+w/2)/doc.width
+      contact={front:front.id,back:back.id,shared,near,side:middle<.36?'左侧':middle>.64?'右侧':'中间'}
+    }
+    return {sample,result:()=>contact}
+  }
+
   async function visualIndex(doc, current, {overviewOnly=false}={}) {
     const layers = visibleLayers(doc).sort((a,b)=>a.top-b.top||a.left-b.left)
     // Bound local decoding, before allocating the full composite. Large
@@ -343,7 +393,9 @@
     }
     const pending=new Map(layers.map((layer,i)=>[layer.id,i]))
     ctx.textAlign='center';ctx.font='bold 20px sans-serif'
-    const drawTile=(layer,tile)=>{
+    const contact=overviewOnly?null:layerContact(doc)
+    const drawTile=(layer,tile,pixels)=>{
+      if(pixels)contact?.sample(layer,pixels)
       const i=pending.get(layer.id)
       if(i===undefined)return
       pending.delete(layer.id)
@@ -364,8 +416,9 @@
       drawTile(layer,tile)
       tile.width=1
     }
-    return current()?{ids:layers.map(layer=>layer.id),dataUrl:snapshot()}:null
+    const edge=contact?.result()
+    return current()?{ids:layers.map(layer=>layer.id),dataUrl:snapshot(),...(edge?{edge}:{})}:null
   }
 
-  root.FoartPsd = Object.freeze({ read, layerRgba, render, renderWhole, find, summary, needsVisualIndex, alignment, visualIndex })
+  root.FoartPsd = Object.freeze({ read, layerRgba, render, renderWhole, find, summary, needsVisualIndex, alignment, layerContact, visualIndex })
 })(typeof window === 'undefined' ? globalThis : window)

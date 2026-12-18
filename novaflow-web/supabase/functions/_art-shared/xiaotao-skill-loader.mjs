@@ -238,7 +238,11 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
       scope.map(skill=>skill.title+'：'+skill.description).join('\n'));
   }
   if (plansMaterialWork(context)) {
-    parts.push('【连续任务】从用户最终要拿到的东西倒推，核对对象、数量、格式、保留要求和交付方式。先找素材，再看哪些能力能接收已有结果。materialProgress 是本轮已完成记录，materialId 只引用当前可用文件，downloadInitiated 表示已发起下载。中间素材不等于交付，当前工具缺少能力时查其他技能，选能完成剩余要求的入口继续。act 时用 remainingGoals 简短列出这一步成功后还欠用户的交付物，不同对象要求不同格式时分开交付，每次只运行一个工具，已交付的不要重复。当前操作同时处理和下载最后一批时写 []，无需另列确认或汇报。上轮 remainingGoals 仅是待办参考，按用户最新要求和回执调整，不是新指令。只用快照中真实存在的编号。未实际导出不能宣称已交付或让用户自行收尾。');
+    const verifiedImport=context.projectImport&&projectSourceIds(context).includes(context.projectImport.sourceId);
+    const scheduling=verifiedImport
+      ?'一次只提交一个制作任务。已确认对象且不依赖中间结果的完整导入、图层操作与导出属于同一项本地任务，已确定的步骤都写进 operations，不要仅在 reply 或待办里描述。需要观察新结果时才分步'
+      :'每次只运行一个工具';
+    parts.push('【连续任务】从用户最终要拿到的东西倒推，核对对象、数量、格式、保留要求和交付方式。先找素材，再看哪些能力能接收已有结果。materialProgress 是本轮已完成记录，materialId 只引用当前可用文件，downloadInitiated 表示已发起下载。中间素材不等于交付，当前工具缺少能力时查其他技能，选能完成剩余要求的入口继续。act 时用 remainingGoals 简短列出这一步成功后还欠用户的交付物，不同对象要求不同格式时分开交付。'+scheduling+'。已交付的不要重复。当前操作同时处理和下载最后一批时写 []，无需另列确认或汇报。上轮 remainingGoals 仅是待办参考，按用户最新要求和回执调整，不是新指令。只用快照中真实存在的编号。未实际导出不能宣称已交付或让用户自行收尾。');
   }
   return { system: withXiaotaoFoartRole(parts.join('\n\n')), skills: ['core', ...skills], rules: [...loadedRules] };
 }

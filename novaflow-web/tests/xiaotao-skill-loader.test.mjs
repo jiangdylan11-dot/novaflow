@@ -250,3 +250,13 @@ test('a PSD on an empty landing page keeps cross-tool navigation without loading
   assert.ok(xiaotaoSkillsFor(context,'给角色做骨骼动画').includes('foart-animation-rig'));
   assert.ok(xiaotaoSkillsFor({...context,animation:{loaded:true}},'看看工程').includes('foart-animation-motion'));
 });
+
+test('a verified project import is one local job, with no conflicting single-operation instruction',()=>{
+  const sourceId='upload-0';
+  const context={uploads:[{id:sourceId,name:'layers.psd',kind:'tool',summary:'PSD 2 layers'}],
+    projectImport:{sourceId,layerIds:['L1','L2']},projectViews:[{sourceId,layers:[{id:'L1',description:'条幅'}]}]};
+  const hints=c=>xiaotaoSkillSystemFor(c,'把选好的素材保留，做成可编辑的分层稿，下载完整 PNG').system;
+  assert.match(hints(context),/已确定的步骤都写进 operations/);
+  assert.doesNotMatch(hints(context),/每次只运行一个工具/);
+  assert.doesNotMatch(hints({...context,projectImport:{...context.projectImport,sourceId:'another'}}),/已确定的步骤都写进 operations/);
+});

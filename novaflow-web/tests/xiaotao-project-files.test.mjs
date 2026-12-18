@@ -192,3 +192,41 @@ test('a follow-up can repeat a verified source ID without guessing from a layer 
   assert.throws(()=>parse([layer,{...other,id:'L4'}]));
   assert.throws(()=>parse([layer,other],{...select,layerIds:['real-1','L4']}));
 });
+
+test('composition warning uses touching alpha silhouettes and rejects ordinary overlaps or ambiguous stacks',()=>{
+  const a={kind:'layer',shown:true,opacity:255,blend:'norm',id:'L9',left:45,top:10,width:40,height:70};
+  const b={...a,id:'L5',left:20};
+  const doc={width:100,height:100,layers:[a,b]};
+  const mask=fn=>{
+    const data=new Uint8ClampedArray(4*40*70);
+    for(let i=0;i<data.length/4;i++)data[4*i+3]=fn(i%40)?255:0;
+    return data;
+  };
+  const contact=psd.layerContact(doc);
+  contact.sample(b,mask(x=>x<30));contact.sample(a,mask(x=>x>=5));
+  assert.equal(contact.result().shared,0);
+  assert.equal(contact.result().front,'L9');
+  assert.equal(contact.result().back,'L5');
+  for(const start of [0,10]){
+    const other=psd.layerContact(doc);
+    other.sample(b,mask(x=>x<30));other.sample(a,mask(x=>x>=start));
+    assert.equal(other.result(),undefined);
+  }
+  for(const extra of [{...a,id:'L8',left:35},{...a,clipping:true}])
+    assert.equal(psd.layerContact({...doc,layers:[a,b,extra]}),null);
+});
+
+test('a download described by one visibility change needs the matching board name, source ID, final format and state',()=>{
+  const context={schema:FOART_TOOL_SCHEMA,controls:[],projectDeliveryFormat:'png',artEditor:{layers:[{id:'board',sourceLayerId:'L6',name:'tile_03'}]}};
+  const plan={schema:FOART_TOOL_SCHEMA,status:'act',reply:'左侧标题对应图层“tile_03”（L6），保留其他内容。',
+    operations:[{action:'art_layer',operation:'visibility',layerId:'board',visible:false},{action:'art_action',name:'export',format:'png'}]};
+  const goal='下载隐藏标题后的原尺寸完整 PNG 预览';
+  const check=(p=plan,g=goal,c=context)=>readFoartPlan(JSON.stringify({...p,remainingGoals:[g]}),c).remainingGoals;
+  assert.deepEqual(check(),[]);
+  for(const reply of ['左侧标题（L6）','左侧标题对应 tile_03（L62）','左侧标题对应 tile_03（L6）和 L7']){
+    assert.deepEqual(check({...plan,reply}),[goal]);
+  }
+  for(const other of [goal.replace('隐藏','显示'),goal.replace('标题','背景'),goal.replace('PNG','PSD'),goal+'再保存工程'])
+    assert.deepEqual(check(plan,other),[other]);
+  assert.deepEqual(check(plan,goal,{...context,projectDeliveryFormat:undefined}),[goal]);
+});

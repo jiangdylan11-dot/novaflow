@@ -453,3 +453,57 @@ test('a later board revision keeps its target on retry and refuses an unrelated 
     else assert.match(p.starts[1].message,/左边入口 L5/);
   }
 });
+
+test('an uncertain or already charged look preserves the spoken choice but does not buy a second look',async()=>{
+  for(const status of ['unknown','charged','free']){
+    let calls=0,request;
+    const p=await probe({page:'other',plans:[]});
+    p.api().artAgentChat=async req=>{
+      request=req.message;
+      if(++calls===1)return {ok:false,errorCode:'timeout',providerSubmitted:true,billingUnknown:status==='unknown',
+        billingConfirmed:status!=='unknown',data:{quota:{status:'settled',settled_credits:status==='free'?0:1}}};
+      return {ok:true,data:{reply:'问：请选择具体位置？\nL1:软包'}};
+    };
+    p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
+      visualIndex:async()=>({ids:['L1'],dataUrl:'data:image/jpeg;base64,AAAA'})};
+    p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'set.psd'},name:'set.psd',psd:{layers:[]},described:'PSD',projectKind:'psd',ext:'psd'});
+    await p.say('把大包隐藏，原稿不动，先问我保留哪个。');
+    const second=await p.say('保留红色的，其他照旧。');
+    if(status!=='free'){
+      assert.match(second.reply,/可能已产生费用/);
+      assert.equal(calls,1);
+      await p.say('重新识别');
+    }
+    assert.equal(calls,2);
+    assert.match(request,/原稿不动/);
+    assert.match(request,/保留红色/);
+    assert.equal(p.starts.length,0);
+  }
+});
+
+test('an already completed look arriving during cancellation is reused, and an unresolved one cannot be resubmitted',async()=>{
+  for(const late of [true,false]){
+    const p=await probe({page:'other',plans:[]});
+    let calls=0,stops=0,finish;
+    p.root.setTimeout=(fn,ms,...args)=>setTimeout(fn,ms===60000||ms===30000?1:ms,...args);
+    p.api().artAgentChat=async()=>{calls++;return new Promise(resolve=>{finish=resolve});};
+    p.api().artAgentStop=async()=>{
+      stops++;
+      if(late)finish({ok:true,data:{reply:'问：要左边还是右边？\nL1:球\nL2:环'}});
+    };
+    p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
+      visualIndex:async()=>({ids:['L1','L2'],dataUrl:'data:image/jpeg;base64,AAAA'})};
+    p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'s.psd'},name:'s.psd',psd:{layers:[]},described:'PSD',projectKind:'psd',ext:'psd'});
+    const first=await p.say('想保留一个，先问我。');
+    if(late)assert.equal(first.reply,'要左边还是右边？');
+    else{
+      assert.match(first.reply,/还在结束/);
+      const second=await p.say('只要左边那个，按刚才的要求继续。');
+      assert.match(second.reply,/没有重复提交/);
+      finish({ok:false,billingUnknown:true});
+    }
+    assert.equal(calls,1);
+    assert.equal(stops,1);
+    assert.equal(p.starts.length,0);
+  }
+});
