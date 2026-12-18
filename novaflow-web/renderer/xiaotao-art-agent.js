@@ -1371,6 +1371,20 @@
     let turnReading=null;
     // A change to a result is first answered with what will change; it is made once the person agrees (Dylan 2026-12-14).
     let lastEffectRevision=null;
+    // A complaint about the visible result is not approval, nor permission
+    // to buy another review. Resolve it against the active copy only.
+    function noVisibleChange(text){
+      return text.split(/[。！？，,；;!\n]/).some(clause=>
+        !/如果|假设|比如|希望|要求|需要|想要|不想|不是|并非|并不|必须|保持|保留|原样|要和|要跟|做到|确保|其他|其余|别处|其它|没问题|满意/.test(clause)&&
+        /一模一样|(?:没(?:有)?看[到出见]|看不[出到见]|没有|没)(?:任何|什么|明显的?|一点)?(?:变化|区别|改动|差别|效果)|(?:一点|根本|完全|几乎)(?:变化|区别|改动|差别|效果)(?:都|也)?没(?:有)?/.test(clause));
+    }
+    function localRevisionQuestion(message){
+      if(message.length>180||root.FoartXiaotaoIntent?.delegatesCopy?.(message)||asksForProgress(message))return false;
+      const other=/复评|打分|评分|对比|比较|音乐|音效|动画|成图|图片|视频|骨骼|图标|角色|配色|登录|价格|模型|扣费|[“”「」]/;
+      const command=/导出|下载|上传|切换|生成|撤销|重做|不看|别看|别动|不动|不要|先别|不用|继续|再改|帮我|重新|优化|调整|修改一下|改成|换成|换个|换一种|加上|去掉|删除|隐藏|提亮|压暗|放大|缩小/;
+      if(other.test(message)||command.test(message))return false;
+      return noVisibleChange(message)||/改在(?:哪儿|哪里|哪一帧)|哪[里儿]改了|改了(?:什么|啥|哪里|哪儿|哪些)/.test(message);
+    }
     let lastRating=null,pendingProposal=null,pendingResultChoice=null,pendingComparison=null,plannedNext=[];
     // Measured on the live models with the 49 understanding cases (2026-11-17): rules 40, DeepSeek 49, 豆包 49.
     // localStorage foart.xiaotao.brain-reads = 0 switches it off for a comparison run.
@@ -1700,11 +1714,16 @@
       if(last&&layerStats)last.layerStats=layerStats;
       if(last&&previousMotion)last.previousMotion=previousMotion;
       if(last)last.attempts=(target.image?.attempts||videoRevisions.get(task)?.attempts||[]).slice(-3);
-      if(versions)last.approved=task.surface==='video'?task.effectChange||videoRevisions.get(task)?.approved:reviewed?.approved||evidence?.approved;
+      if(versions&&task.effectChange)last.applied=task.effectChange;
+      else if(versions)last.approved=task.surface==='video'?videoRevisions.get(task)?.approved:reviewed?.approved||evidence?.approved;
       const diagnostic=!!drawing||rating&&reader.wantsDiagnosis?.(message)&&!reader.wantsRating(message);
       let capability=drawingCapability||task.editorSource?.timing||(canShade&&task===owner&&!referenceName&&!versions?{kind:'rim'}:null);
       const priorEffect=capability?.dynamics&&lastEffectRevision?.after===task.editorSource?.key&&
         lastEffectRevision?.owner===owner&&lastEffectRevision.project===project&&lastEffectRevision.guard()?lastEffectRevision:null;
+      if(priorEffect&&last){
+        if(noVisibleChange(message))priorEffect.revisions.at(-1).rejected=true;
+        last.revisions=priorEffect.revisions.map(entry=>({...entry}));
+      }
       if(priorEffect&&!compareVersions){
         const keep=/(?:保留|保持|别动|不改).{0,12}(?:起手|蓄力|前面|爆发|前半|峰值)|(?:爆发|起手|前面|峰值).{0,8}(?:认可|可以了|挺好|满意|不动|不改)/.test(message);
         const until=keep?priorEffect.accentEnd:priorEffect.protectedThrough;
@@ -1757,7 +1776,7 @@
         if(!parsed.items.length)return {reply:parsed.reply};
         if(task.editorSource&&(parsed.items.length===1||versions&&parsed.items[0]?.edit)){
           lastRating={task:owner,editor:task.editorSource,items:[parsed.items[0]],project,style,model:modelId,guard,
-            protectedThrough:capability?.protectedThrough,accentEnd:priorEffect?.accentEnd,
+            protectedThrough:capability?.protectedThrough,accentEnd:priorEffect?.accentEnd,revisions:last?.revisions,
             readOnly:parsed.items[0].edit?'':lastRating?.readOnly};
         }
         if(task===owner&&task.surface==='image'&&target.image){
@@ -1854,7 +1873,8 @@
         const after=root.NovaFlowMediaAgent?.editorRatingSource?.('effects');
         lastEffectRevision=rating.editor.key&&after?.key&&rating.editor.key!==after.key?{
           before:rating.editor.key,after:after.key,project:rating.project,guard:rating.guard,owner:rating.task,sample:edit.sample,
-          approved:edit.label,check:local.check,zone:edit.zone,protectedThrough:rating.protectedThrough,
+          revisions:[...(rating.revisions||[]),{mode:edit.mode,label:edit.label}].slice(-4),
+          check:local.check,zone:edit.zone,protectedThrough:rating.protectedThrough,
           accentEnd:edit.mode==='burst'?edit.frame+11:edit.mode==='accent'||edit.mode==='pulse'?edit.frame+edit.radius:rating.accentEnd
         }:null;
         const note=rememberLocalCheck(rating);
@@ -6314,15 +6334,20 @@
       if(lastEffectRevision&&(lastEffectRevision.owner!==state.activeTask||lastEffectRevision.project!==jobProject()||!lastEffectRevision.guard()))
         lastEffectRevision=null;
       const currentEffect=lastEffectRevision&&recordMessage&&!folderItem&&!acceptedPlan&&!includeResult&&!state.staged.length&&!pendingIntent;
-      if(currentEffect&&!pendingProposal&&/^(?:我|还是|完全|怎么|根本|感觉|好像|几乎|这版|刚才|都|看起来)*(?:(?:没(?:有)?看[到出见]|看不[出到见]|没有|没)(?:任何|什么|明显的?|一点)?(?:变化|区别|改动|差别)|改在(?:哪儿|哪里|哪一帧)|哪[里儿]改了)[啊呀呢吗吧。？！!?\s]*$/.test(message)){
+      if(currentEffect&&!pendingProposal&&localRevisionQuestion(message)){
         const source=root.NovaFlowMediaAgent?.editorRatingSource?.('effects',{revision:lastEffectRevision});
         let diff;
         try{if(source?.previous&&source.current())diff=root.NovaFlowAifxMvp?.agentShowEffectChange?.(source);}catch{}
-        if(!diff)return replyToFeedback(message,{reply:'无法核对刚才那两版。请选回刚改的特效副本，保留改前候选。没有发送素材或再改稿。'});
-        const reply=!diff.best?'在能预览的帧里，没测到这次修改带来的可见差异。原候选仍保留。':
+        if(!diff||!source.current())return replyToFeedback(message,{reply:'无法核对刚才那两版。请选回刚改的特效副本，保留改前候选。没有发送素材或再改稿。'});
+        const history=lastEffectRevision.revisions;
+        const rejected=noVisibleChange(message);
+        if(rejected)history.at(-1).rejected=true;
+        const facts=history.length>1?'这里记录了最近 '+history.length+' 次操作。\n'+history.map((v,i)=>(i+1)+'. '+v.label).join('\n')+'\n':'上次操作是'+history[0].label+'。';
+        const summary=history.every(v=>['accent','tail','pulse'].includes(v.mode))?'实际只调了明暗，没有改形状、轨迹或片长。':'';
+        const reply=!diff.best?'在能预览的帧里，没测到最近一次修改带来的可见差异。原候选仍保留。':
           (diff.here?'':'刚才第 '+diff.at+' 帧没测到差异。')+'已停在两版特效层差异最大的第 '+diff.best+' 帧。'+
           (diff.subtle?'这一帧的变化也很轻，不能据此说效果改善了。':'可以切回原候选看同一帧。')+'这次只在本地对照，没再改稿。';
-        return replyToFeedback(message,{reply});
+        return replyToFeedback(message,{reply:facts+summary+(rejected?'你反馈看不出变化，这项先不算通过。':'')+'\n'+(history.length>1?'只对照最近两版。':'')+reply});
       }
       if(currentEffect&&
         !privateFeedback&&!textFeedbackOnly(message)&&state.provider==='api'&&asksForProgress(message)&&
@@ -6330,7 +6355,7 @@
         !/音乐|配乐|音效|音频|动画|成片|成图|图标|图片|这张|合成|叠加|原视频|原图|新任务|生成|上传|导出/.test(message)){
         const source=root.NovaFlowMediaAgent?.editorRatingSource?.('effects',{revision:lastEffectRevision});
         if(!source?.previous||!source.current())return replyToFeedback(message,{reply:'请在特效编辑器选回刚才的副本，并保留原候选。未发送其他作品。'});
-        return rateWork(message,{surface:'video',editorSource:source,effectChange:lastEffectRevision.approved,changedSample:lastEffectRevision.sample,
+        return rateWork(message,{surface:'video',editorSource:source,effectChange:lastEffectRevision.revisions.at(-1).label,changedSample:lastEffectRevision.sample,
           baseRequest:'比较改前与改后的同一特效层。验收标准是“'+lastEffectRevision.check+'”。只看取样能否证明改善，不因已修改就加分。',
           outputs:[{id:'editor-preview',name:source.name}]});
       }

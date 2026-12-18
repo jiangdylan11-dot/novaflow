@@ -3207,3 +3207,45 @@ test('a pause in a sentence about an example takes precedence over continuing th
   assert.match(held.reply,/暂停/);
   assert.deepEqual(output,['art1.png']);
 });
+
+test('a natural objection inspects the selected copy locally, remembers rejected methods and never infers approval',async()=>{
+  const keys=[{},{},{},{}],calls=[],edits=[];
+  let selected=0,looks=0;
+  const p=await probe({page:'other',chatHandler:async payload=>{
+    calls.push(payload.message);
+    const first=calls.length===1;
+    return {ok:true,data:{reply:JSON.stringify({works:[{canEdit:true,diagnosis:'#4到#7余光抢眼。',check:'主标记突出。',
+      next:first?'增强#4整层亮度。':'整层收尾逐渐压暗。',
+      edit:first?{tool:'pulse',sample:4,radius:2,percent:25}:{tool:'tail',sample:7,percent:60}}]})}};
+  }});
+  p.root.NovaFlowAifxMvp={isOpen:()=>true,async agentShapeEffect(edit,valid){
+    assert.ok(valid());edits.push(edit.mode);return {index:++selected+1,changed:5};
+  },agentShowEffectChange(){looks++;return {at:15,here:false,best:11,subtle:false};}};
+  p.root.NovaFlowMediaAgent.editorRatingSource=(_surface,{revision}={})=>{
+    const n=selected;
+    if(revision&&revision.after!==keys[n])return null;
+    return {key:keys[n],name:'标记',timing:{kind:'effect',frames:39,dynamics:true,fps:24},
+      previous:revision?{key:revision.before}:null,current:()=>selected===n,unchanged:()=>selected===n};
+  };
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({dataUrl:'data:image/jpeg;base64,AAAA',count:12});
+  const edit='这版特效你自己想办法优化。';
+  await p.say(edit);
+  assert.deepEqual(edits,['pulse']);
+  assert.equal(looks,0);
+  const explain=await p.say('刚才到底改了什么东西？');
+  assert.match(explain.reply,/实际只调了明暗/);
+  assert.doesNotMatch(explain.reply,/不算通过/);
+  const response=await p.say('这差的不是一点半点。。所谓改稿。其实是一点变化没有。。');
+  assert.match(response.reply,/不算通过/);
+  assert.match((await p.say('我肉眼看来。就是一模一样的。')).reply,/不算通过/);
+  assert.equal(calls.length,1);assert.equal(looks,3);
+  const blocked=await p.say(edit);
+  assert.match(calls[1],/用户反馈无可见改善/);
+  assert.match(blocked.reply,/没有解决问题/);
+  assert.deepEqual(edits,['pulse']);
+  selected=2;
+  await p.say(edit);
+  assert.doesNotMatch(calls[2],/用户反馈无可见改善/);
+  assert.deepEqual(edits,['pulse','tail']);
+  assert.equal(p.starts.length,0);
+});

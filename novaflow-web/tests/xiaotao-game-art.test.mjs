@@ -782,3 +782,28 @@ test('a delegated visual goal permits different model choices without naming a s
   for(const limit of ['只是举例，先别做。','不上传。','先给建议。','保持背景不变。','先等我确认。'])
     assert.equal(reader.drawingCapability(img,goal+limit),null,limit);
 });
+
+test('a protected interval filters the actual affected frames without prescribing the next adjustment',()=>{
+  const report={editor:true,surface:'video',diagnostic:true,videoSamples:12,names:['测试作品'],last:{surface:'video'},
+    message:'这版特效起手保留，后面右上角太亮，你自己想办法优化。',capability:{kind:'effect',frames:39,dynamics:true,fps:24,protectedThrough:13}};
+  const prompt=reader.buildRatingQuestion(report);
+  assert.match(prompt,/pulse/);
+  assert.doesNotMatch(prompt,/只能用 tail/);
+  const result=radius=>reader.readRating(JSON.stringify({works:[{canEdit:true,diagnosis:'#6右上亮部抢眼。',check:'起手不变，右上不抢主体。',
+    next:'右上区域减弱亮度。',edit:{tool:'pulse',zone:'右上',sample:6,radius,percent:-25}}]}),report).items[0];
+  // Sample 6 centres on zero-based 17. A radius of four reaches protected frame 13.
+  assert.equal(result(3).edit.frame,17);
+  assert.equal(result(4).edit,null);
+});
+
+test('an ineffective tonal pass cannot be relabelled as a new solution, and explicit new instructions still win',()=>{
+  const report={editor:true,surface:'video',diagnostic:true,videoSamples:12,names:['测试作品'],last:{surface:'video'},
+    message:'这版特效上次只提亮还是没劲，你自己想办法优化。',capability:{kind:'effect',frames:39,dynamics:true,fps:24}};
+  const work={canEdit:true,diagnosis:'#7亮部没有层次。',check:'末段变暗。',next:'整层收尾逐渐压暗。',edit:{tool:'tail',sample:7,percent:35}};
+  const read=r=>reader.readRating(JSON.stringify({works:[work]}),r).items[0];
+  assert.equal(read(report).edit,null);
+  const next={...report,last:{...report.last,revisions:[{label:'改变亮度峰值',mode:'pulse',rejected:true}]},message:'这版特效你自己想办法优化。'};
+  assert.match(reader.buildRatingQuestion(next),/用户反馈无可见改善/);
+  assert.equal(read(next).canEdit,false);
+  assert.equal(read({...next,message:'这版特效我想让尾部再压暗一点，你自己想办法优化。'}).edit.mode,'tail');
+});

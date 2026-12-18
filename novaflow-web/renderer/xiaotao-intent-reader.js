@@ -419,7 +419,13 @@
           '第 '+(frame+1)+' 帧后让尾焰逐渐碎散，'+radius+' 帧内熄灭');
         return {kind:'effect',mode:tool,frame,sample:edit.sample,...(burst?{percent}:{radius}),label};
       }
-      if(cap.protectedThrough!=null&&(!tail||frame<cap.protectedThrough))return null;
+      // Lock pixels in the approved interval, not a tool name. The tail
+      // starts *after* its anchor. An accent starts just after -2r and
+      // a pulse includes both endpoints (see effectDynamics in the editor).
+      if(cap.protectedThrough!=null){
+        const first=tail?frame+1:tool==='accent'?frame-2*edit.radius+1:frame-edit.radius;
+        if(!Number.isSafeInteger(first)||first<=cap.protectedThrough)return null;
+      }
       if(!integer(frame,0,cap.frames-(tail?2:1))||zone!=null&&(tail||cap.composite||!integer(zone,1,9)))return null;
       const accent=tool==='accent'&&integer(percent,10,40)&&integer(edit.radius,2,5)&&frame>=2*edit.radius&&frame+edit.radius<cap.frames;
       if(accent||tail&&integer(percent,10,85)||tool==='pulse'&&Number.isSafeInteger(percent)&&integer(Math.abs(percent),5,45)&&integer(edit.radius,1,6)){
@@ -1164,20 +1170,36 @@
   // a complete review generating scores or alternatives the user didn't ask for.
   const directEffect=r=>r.editor&&r.diagnostic&&r.videoSamples===12&&!r.versions&&r.names?.length===1&&
     r.capability?.kind==='effect'&&r.capability.dynamics&&!r.capability.composite&&delegatesCopy(r.message);
+  // Decisions are scoped to the current revision chain. A different
+  // label or strength on the same adjustment is not a new approach.
+  function rejectedLightEdit({message,last}){
+    const previous=last?.revisions?.at(-1);
+    const prior=previous?.rejected&&['pulse','tail','accent'].includes(previous.mode);
+    const failed=/(?:上次|之前|上回|上一版|刚才)[^。；]{0,12}(?:提亮|调亮|压暗|调暗|调了?亮度|调了?明暗)[^。；]{0,10}(?:没感觉|没劲|没用|没效果|没变化|看不出|一模一样)/g;
+    const request=message.replace(failed,'');
+    if(!prior&&request===message)return false;
+    // A fresh request for a particular adjustment takes priority.
+    return !/(?:再|继续|改为|还是要|这次|请|帮我|想要|希望|让它|把)[^，。；]{0,12}(?:提亮|压暗|调亮|调暗|淡出|减弱余光|降低亮度|亮一点|暗一些)/.test(request);
+  }
   function effectBrief({message,last,capability:cap,highlights},holds){
     const particle=particleChoice(message,cap,last.constraints);
     const locked=cap.protectedThrough!=null;
-    const eligible=locked?Array.from({length:11},(_,i)=>i+1).filter(n=>Math.round((n-1)*(cap.frames-1)/11)>=cap.protectedThrough):[];
+    const history=last.revisions||[];
+    const failed=rejectedLightEdit({message,last});
     return [
-      '桃子在评估当前单层特效副本。按本次反馈只选一个有用、可落实的改法。不要打分或输出多套方案。只输出 JSON。',
+      '按实际画面判断用户想解决什么。区分用户要的结果和工具能改的属性。先判断哪种方法能让人按原速看出区别，做不到就说缺什么，给出不同方向，不用微调代替。只输出 JSON。',
       '反馈 '+clip(message,500),
       last.style?'本项目 '+clip(last.style,260):'',
       holds.text?'保留 '+holds.text:'',
       /第\s*\d+\s*帧/.test(message)?'实际帧号不是取样号。'+Array.from({length:12},(_,i)=>'#'+(i+1)+'=第'+(Math.round(i*(cap.frames-1)/11)+1)+'帧').join('、')+'。没有匹配时不执行。':'',
       '时长 '+cap.frames+' 帧。#1 至 #12 为等距取样，sample 填 1 至 12 的取样号。亮部像素均值/亮部最多方位（满值255）'+(last.lightMap||[]).join('、')+'。亮部面积百分比 '+(highlights||[]).join('、')+'。面积不是亮度，不能推断击中时刻。',
-      ...(particle?[particleBrief(particle,cap)]:[
-      locked?'已认可的部分截至结果层第 '+(cap.protectedThrough+1)+' 帧。保持这一段不动，只能用 tail，sample 必须从 ['+eligible.join(',')+'] 选一个。没有合适的起点就不改。':
-        '可选工具。accent 先压暗再提亮，适合本来就亮而缺乏重音的爆发，radius 2至5，峰前需留两倍 radius，峰后留一个 radius，percent 10至40。pulse 只调局部亮度峰值，radius 1至6，percent ±5至45，正数增强负数减弱。两者可选中文方位 zone，整层则省略，非整层填左上、中上、右上、左中、中央、右中、左下、中下或右下。',
+      history.length?'当前作品已执行的操作，仅用户明确认可的部分才保留。'+history.map(x=>x.label+(x.rejected?'（用户反馈无可见改善）':'')).join(' / '):'',
+      ...(particle?[particleBrief(particle,cap)]:failed?[
+        '用户已经否定明暗调整。不要重复同类微调。根据取样指出真正影响观感的原因，给一个不同的可见改法及验收点。现有授权内无法执行就明确说明，不能假装已经做完。',
+        '返回 {"works":[{"canEdit":false,"diagnosis":"给出 #取样号和依据","next":"不同的方案和所需条件","check":"按原速查看的区别","edit":null}]}。'
+      ]:[
+      locked?'已认可的部分截至结果层第 '+(cap.protectedThrough+1)+' 帧。此前及该帧不动，候选工具的全部影响范围都须在之后。取样对应实际帧 '+Array.from({length:12},(_,i)=>'#'+(i+1)+'='+(Math.round(i*(cap.frames-1)/11)+1)).join('、')+'。':'',
+        '可选工具只影响明暗，不能改变造型、运动或时长。accent 先压暗再提亮，radius 2至5，峰前需留两倍 radius，峰后留一个 radius，percent 10至40。pulse 只调局部亮度峰值，radius 1至6，前后各影响 radius 帧，percent ±5至45，正数增强负数减弱。两者可选中文方位 zone，整层则省略，非整层填左上、中上、右上、左中、中央、右中、左下、中下或右下。',
       'tail 从指定取样后整层逐渐压暗至尾帧，percent 10至85，不填 zone 和 radius。tail 的 next 写“整层收尾逐渐压暗”，只限整层，不许提到方位。用户只想局部调整时不能用 tail。所有操作都保持时长、轮廓与位置。不要选择相反效果。',
       '返回 {"works":[{"canEdit":true,"diagnosis":"点名取样号及现象","next":"改法","check":"肉眼验收标准","edit":{"tool":"工具名","sample":整数,"percent":整数}}]}。如需 radius 和 zone 写在 edit 内。next 只写方向，不写数字，含 zone 时原样写出方位。accent 必须写先压暗再提亮，tail 写收尾逐渐压暗。诊断、改法和验收各不超过32字。没有合适操作时 canEdit 为 false，edit 为 null。'
       ])
@@ -1278,6 +1300,7 @@
         '若 check 包含具体取样、帧号或秒数，且同一标准能用于本项目同类作品，另填 criterion，用一句通用、可观察的验收标准描述。不要含帧号、数值、方位或操作指令，不要推广单件作品的特例，无法通用则留空。']:[]),
       ...(last.attempts?.length?['同一作品已经尝试过 '+last.attempts.join(' / ')+'。若问题仍在，请区分改错区域、变化不足与破坏保留项，给出不同的可执行改法。']:[]),
       '先按实际用途判断。透明边界、必留文字和角色身份等交付要求若明确违反，要在需求符合度中说明并优先修复。每条扣分依据说明具体位置和使用影响。',
+      ...(last.applied?['上次实际执行 '+clip(last.applied,160)+'。这不代表用户已认可。按反馈核对两版，明确说明未解决的问题。']:[]),
       ...(last.approved?['上次同意的改法（仅作目标，不能证明已实现）'+clip(last.approved,160)+'。从两版实图判断目标达成情况和应保留部分有无退步，不为新版预设更高分。']:[]),
       ...(last.constraints?.length?['保留项 '+JSON.stringify(last.constraints.slice(-5).map(x=>clip(x,100)))]:[]),
       names.map((name,i)=>'图'+(i+1)+'是「'+clip(name,90)+'」').join('。')+'。按附图顺序给出'+names.length+'份独立评审。',
@@ -1504,7 +1527,10 @@
         !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(w.next);
       const particle=direct?particleChoice(report.message,report.capability,report.last?.constraints):'';
       const candidate=canEdit&&i===0&&!repeated&&check&&issue?nativeSuggestion(w.edit,report.capability,w.next,particle,report.message,pose):null;
-      const edit=supportsSuggestion(w.next,candidate)?candidate:null;
+      const rejected=direct&&report.capability?.kind==='effect'&&rejectedLightEdit(report)&&
+        ['pulse','accent','tail'].includes(w.edit?.tool);
+      if(rejected)w.next='上次调明暗没有解决问题。这条建议仍然只改明暗，已拦下，未创建新副本。';
+      const edit=!rejected&&supportsSuggestion(w.next,candidate)?candidate:null;
       // An image grid cannot establish exact key times or the number of
       // peaks. Use the authored channel for facts about a validated edit.
       const measuredIssue=pose&&edit?.mode==='bounce'?'主体的等比缩放只有一个峰值，在第 '+report.capability.bounce.frame+' 帧。':
@@ -1513,7 +1539,7 @@
         edit.mode==='bounce'?'对照第 '+report.capability.bounce.frame+' 帧，弹起更明显，动作节奏和原有背光不变。':
           '核对背光是否减弱，主体动作与节奏是否保持。':check;
       return {issue:measuredIssue||issue,check:retry?backupCheck:blocked?'':verifiedCheck,
-        criterion:!retry&&!blocked&&report.last?.style&&check?note(w.criterion,80):'',edit,canEdit,holds:holds.text,invalidEdit:!!w.edit&&!edit&&!!report.capability,retry,
+        criterion:!retry&&!blocked&&report.last?.style&&check?note(w.criterion,80):'',edit,canEdit:canEdit&&!rejected,holds:holds.text,invalidEdit:!rejected&&!!w.edit&&!edit&&!!report.capability,retry,
         ...(!retry&&!w.edit&&canEdit&&backup&&i===0?{backup,backupCheck}:{})};
     });
     const common=axes.map((_,i)=>i).filter(i=>works.every(w=>w.ratings[i]?.[0]!=null));
