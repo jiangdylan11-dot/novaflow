@@ -617,7 +617,9 @@
     let best;
     for(let lag=4;lag<=11;lag++){
       const score=overlap[lag],contrast=score-overlap[Math.floor(lag/2)];
-      if(score<.85||contrast<.12||score<=overlap[lag-1]||score<(overlap[lag+1]||0))continue;
+      // A near match can still be distinct when a large excursion
+      // separates two very similar phrases sampled just off the beat.
+      if(score<.80||contrast<.12||(score<.85&&contrast<.35)||score<=overlap[lag-1]||score<(overlap[lag+1]||0))continue;
       if(!best||contrast>best.contrast)best={seconds:+(lag*dt).toFixed(2),contrast};
     }
     return best?.seconds||null;
@@ -876,12 +878,13 @@
     const g=board.getContext('2d');
     g.fillStyle='#191b22';g.fillRect(0,0,960,1216);
     g.fillStyle='#fff';g.font='bold 22px monospace';
+    // Keep a common ground line and scale through *all* poses. A small
+    // character previously occupied as little as half of each thumbnail.
     const paint=(number,ox,oy,size,detail)=>{
       const n=number-1,x=n%columns*(w+2),y=Math.floor(n/columns)*(h+label);
-      const width=detail?cw:w,height=detail?ch:h;
-      const scale=(size-4)/Math.max(width,height);
-      g.drawImage(canvas,x+(detail?w*x0/48:0),y+(detail?h*y0/48:0),width,height,
-        ox+(size-width*scale)/2,oy+(size-height*scale)/2,width*scale,height*scale);
+      const scale=(size-4)/Math.max(cw,ch);
+      g.drawImage(canvas,x+w*x0/48,y+h*y0/48,cw,ch,
+        ox+(size-cw*scale)/2,oy+(size-ch*scale)/2,cw*scale,ch*scale);
       g.fillText('#'+number+(detail?'    '+times[n].toFixed(2)+'s':''),ox+6,oy+size+22);
     };
     selected.forEach((number,i)=>paint(number,i*480,0,448,true));

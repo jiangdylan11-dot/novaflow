@@ -807,3 +807,18 @@ test('the listening track carries actual support without forcing additional gest
   assert.doesNotMatch(draft.displayPrompt,/动作意图|静态承重|双脚/)
   assert.throws(()=>readDance(shot,{...pair,silhouette:pair.support}))
 })
+
+test('a self-directed take develops a physical idea across the seam without imposing poses',()=>{
+  const dance=animation('四秒十二拍Breaking舞蹈，循环')
+  assert.equal(dance.compiled.characterStudy,'dance')
+  const draft=take=>xiaotaoVideoResponseFormat('first_last',true,take.compiled.characterStudy).schema.properties
+  assert.match(dance.compiled.userText,/last phrase deserves a dance idea/)
+  assert.match(dance.compiled.userText,/strongest readable pose/)
+  assert.match(draft(dance).performance.properties.en.description,/signature physical idea/)
+  assert.doesNotMatch(draft(dance).performance.properties.en.description,/chicken|six-step|toprock/i)
+  const idle=animation('听音乐的两秒循环待机','',2)
+  assert.equal(idle.compiled.characterStudy,'listen')
+  assert.match(idle.compiled.userText,/delayed response/)
+  assert.match(draft(idle).phrases.items.properties.action.properties.en.description,/rhythmic contrast/)
+  assert.doesNotMatch(idle.compiled.userText,/last phrase deserves|Toprock|head bob|shoulder roll/i)
+})

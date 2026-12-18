@@ -450,3 +450,33 @@ test('a changing solid backdrop keeps the visual pair and a separate factual war
   assert.equal(result.items[0].performance.verdict,'keep')
   assert.equal(result.items[0].canEdit,false)
 })
+
+test('the critic follows listening intent over the music genre and judges the movement first',()=>{
+  const root={}
+  vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
+  const ask=request=>root.FoartXiaotaoIntent.buildRatingQuestion({surface:'video',diagnostic:true,names:['首稿'],
+    message:'请点评这段角色动画的表演是否符合原需求。',videoSamples:12,last:{request,detailSamples:{indices:[3,6]}}})
+  const rest=ask('做个听 Hip-hop 的两秒游戏待机')
+  assert.match(rest,/松弛跟拍/)
+  assert.doesNotMatch(rest,/vocabulary|development|Toprock/)
+  const dance=ask('4秒舞蹈，十二拍Breaking')
+  assert.match(dance,/前后最能体现变化/)
+  assert.match(dance,/偶发小瑕疵/)
+  assert.doesNotMatch(dance,/下压|挥翅/)
+})
+
+test('a style label alone cannot turn a missing discipline into permission to rework a dance',()=>{
+  const root={}
+  vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
+  const review={seen:[[3,'双臂外展'],[6,'右脚斜伸']],verdict:'revise',canEdit:true,
+    diagnosis:'无Breaking地板动作与重心低移，12格多为上身变化',next:'加入一次地板支撑动作',check:'查看身体降低过程'}
+  const read=(request,diagnosis=review.diagnosis)=>root.FoartXiaotaoIntent.readRating(JSON.stringify({works:[{...review,diagnosis}]}),
+    {surface:'video',diagnostic:true,names:['首稿'],message:'点评这段动画是否符合原需求',videoSamples:12,last:{request,detailSamples:{indices:[3,6]}}})
+  const generic=read('4秒Breaking舞蹈')
+  assert.match(generic.reply,/站立步可以独立成舞/)
+  assert.doesNotMatch(generic.reply,/加入一次|角度/)
+  assert.equal(generic.items[0].canEdit,false)
+  assert.equal(generic.items[0].performance.verdict,'uncertain')
+  assert.equal(read('4秒Breaking地板舞蹈').items[0].performance.verdict,'revise')
+  assert.equal(read('4秒Breaking舞蹈','两段重心没有随脚步变化。').items[0].performance.verdict,'revise')
+})

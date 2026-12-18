@@ -1080,23 +1080,33 @@
       '看不清的瞳孔、嘴部及脚尖不写。请按画面位置描述，不猜哪只脚承重。'
     ];
   }
+  // A broad genre brief does not require every discipline in the genre.
+  // A reviewer sometimes rejects upright breaking solely for missing
+  // floorwork. Never arm a change of discipline on that premise.
+  function assumesFloorwork(report,work){
+    const request=report.last.request||'';
+    if(work.verdict!=='revise'||!/霹雳舞|\b(?:breaking|breakdance|toprock)\b/i.test(request))return false;
+    if(/地板|下地|地面动作|扫腿|六步|倒立|手撑|\b(?:downrock|floorwork|six.step|6.step|power moves?)\b/i.test(request+' '+report.message))return false;
+    return /(?:缺少|缺乏|欠缺|没有|未见|无)[^，。；]{0,26}(?:地板(?:动作|步|支撑|重心|舞)|下地动作|floorwork|downrock)/i.test(work.diagnosis);
+  }
   function actingBrief(report,picks,holds){
     const {last,message}=report;
-    const dance=/街舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(last.request);
+    const idle=/待机|\bidle\b/i.test(last.request);
+    const dance=!idle&&/街舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(last.request);
     const breaking=/霹雳舞|\b(?:breaking|toprock)\b/i.test(last.request);
-    const study=dance?'"vocabulary":"从实际动作看最接近哪种舞步及依据","development":"哪几格出现过相同动作，后段有何变化",':'';
+    const study=dance?'"vocabulary":"静音看最像在做什么？用连续动作说明，允许不像舞蹈。","development":"前后最能体现变化或反复的两组动作",':'';
     return [
       '你是桃子，负责动画表演审片。只诊断成片，不执行任何操作。按实际画面评，不迎合用户，不猜未看见的内容。',
       '上排是同一成片第 #'+picks.join('、#')+' 格的等比例局部放大，下排按时间从左到右排列 12 格。上排为相同位置的裁切，比较身体与脚下的支撑、头脸、衣物轮廓，避开猜测人物自身左右。',
       ...outlineNotes(last.detailSamples,picks),
-      '先填 seen，分别说清两张大图中同一可见部位相对于另一部位在哪里，具体姿态有何区别，再回到下排找这种反应是否反复出现。按画面说人物的态度和动作到底像什么。不要凭衣着判断舞种，不猜测遮挡后的表情。',
-      dance?'先填 vocabulary，辨认画面本身的步法、发力方式和躯干配合，允许说看不清。再填 development，比较前后舞句怎么变化。只在实际跳的舞步范围内评水平，结合动作、眼神和随动写 diagnosis。用户没点名的其他招式不能作为扣分依据或修改目标。只按 #格号 定位取样，禁止把格号当作秒数或拍号。'+(breaking?'Breaking 的站立舞步 Toprock 本身就是完整舞种表达，评它的脚下路径、反向配合和重音变化。':'按角色的真实动作辨认舞种，比较动作方式，避免和其他舞种混淆。'):
-        '对照原要求写 diagnosis。待机能否一直放在游戏背景中，轻微但有性格的反应也可以很好。区分松弛地随音乐律动和全身重复用力打拍，着重看哪些部位一起用力、哪些保持放松，不能因为幅度小就建议加大。',
-      '只评可见部分，不能从取样证明精准踩拍、音画同步或逐帧流畅。',
+      '先填 seen，比较大图中同一部位与周围的相对位置，再回到下排顺着看。优先评价动作本身是否好看。哪个瞬间最有这个人的味道？前后的动作怎样衬托它？把最值得保留的一点和最影响观感的问题写入 diagnosis，说明画面根据。不凭衣着判断舞种，不猜遮挡后的表情。',
+      dance?'先用日常语言填 vocabulary。想象去掉音乐和舞种名，观众看着脚和躯干会说他在干什么？再填 development，比较前后舞句中脚下路径、躯干的配合与重音姿势。对应的舞种特征和另一种可能的解释哪种更符合画面？不能用单次抬腿证明跳了什么舞，也不凭某格单脚离地就断定重心不稳。只按 #格号 定位取样。'+(breaking?'若片中是站立舞步，就按 Toprock 评价脚下交叉、上身反向配合与重拍变化等可见表现。它可独立成舞，只判断所选舞步是否精彩，别强加别的招式。':'按角色的真实动作辨认舞种，比较动作方式，避免和其他舞种混淆。'):
+        idle?'反复播放时能否自然地退到背景里，又能让人看出他正在听音乐？哪一处反应透露性格？找出具体动作，没有就明说。区分松弛跟拍和整身反复用力。小幅有个性的反应值得保留，幅度小本身不是问题。':'看动作意图、受力和表情能否让人看懂角色正在做什么。',
+      '只评可见部分。取样不能证明精准踩拍、音画同步、支撑稳不稳或逐帧流畅，不能凭它判定接缝跳动。',
       '原需求 '+clip(last.request,360),'本次问题 '+clip(message,400),
       ...(holds.text?['保留 '+holds.text]:[]),
       ...(last.attempts?.length?['已尝试 '+last.attempts.join(' / ')]:[]),
-      '可见表演适合时 keep。明确有可见冲突时 revise，next 只写一条能直接执行、保留原有优点的动作调整。仅当画面无法判断所问问题时 uncertain。不可测量角度百分比。check 写回放中应看哪处。只有能明确修改时 canEdit 才为 true。',
+      '看动作能否传达要求的感觉和个性，别把仅仅出现动作名对应的姿势当作成功。表演有说服力时 keep，偶发小瑕疵单列，不推翻好表演。关键动作有可见冲突时 revise，next 只改最影响观感的一处，保留原有优点。仅当画面无法判断所问问题时 uncertain。不可测量角度百分比。check 写回放中应看哪处。只有能明确修改时 canEdit 才为 true。',
       '只返回一个 JSON，各描述 60 字以内。{"works":[{"seen":[['+picks[0]+',"画面事实"],['+picks[1]+',"画面事实"]],'+study+'"diagnosis":"表演判断及证据","verdict":"keep/revise/uncertain","canEdit":false,"next":"改法或保留原因","check":"回放观察点"}]}'
     ].join('\n');
   }
@@ -1390,10 +1400,15 @@
       const claims=[w.diagnosis,...(focus?[w.vocabulary,w.development]:[]),...w.ratings.map(row=>row[1]),...(valid?seen.map(row=>row[1]):[])];
       // “下排12格” describes the sheet, not an alleged displacement.
       const unmeasured=claims.some(value=>{
-        const text=String(value||'').replace(/下排\s*12\s*格/g,'下排');
+        const text=String(value||'').replace(/([，。；])\s*12格(?=多为|中|里|都|均)/g,'$1取样').replace(/下排\s*12\s*格/g,'下排');
         return /(?:姿态|脚位|重心|关节|倾斜|首尾|朝向)[^。；]{0,14}?[0-9]+(?:\.[0-9]+)?\s*(?:°|度|%|％|格)/.test(text)&&!/色差|亮度|轮廓|外框/.test(text);
       });
-      const verdict=valid&&!unmeasured&&['keep','revise'].includes(w.verdict)?w.verdict:'uncertain';
+      const wrongScope=focus&&valid&&!unmeasured&&assumesFloorwork(report,w);
+      const verdict=valid&&!unmeasured&&!wrongScope&&['keep','revise'].includes(w.verdict)?w.verdict:'uncertain';
+      if(wrongScope){
+        w.diagnosis='站立步可以独立成舞。原要求没有限定地板动作，不能据此否定这段表演。';
+        w.check='结合回放看脚下路线和躯干反向配合有没有形成清楚的重拍。';
+      }
       if(verdict!=='revise') {
         w.canEdit=false;
         delete w.edit;
