@@ -260,3 +260,26 @@ test('a verified project import is one local job, with no conflicting single-ope
   assert.doesNotMatch(hints(context),/每次只运行一个工具/);
   assert.doesNotMatch(hints({...context,projectImport:{...context.projectImport,sourceId:'another'}}),/已确定的步骤都写进 operations/);
 });
+
+test('an empty active rig exposes actual file skills without changing the inspected page or a loaded rig',()=>{
+  const sourceId='u-mural',ctx={controls:[],animation:{active:true,loaded:false,bones:[],slots:[]},
+    uploads:[{id:sourceId,kind:'tool',name:'mural.psd',summary:'PSD 2 layers'}],
+    projectImport:{sourceId,layerIds:['L1','L2']},projectViews:[{sourceId,layers:[{id:'L1',description:'标题'}]}]};
+  const actions=(context,message)=>new Set(xiaotaoSkillResponseFormat(context,message).schema.properties.operations.items.anyOf.map(op=>op.properties.action.const));
+  const before=structuredClone(ctx),brief='把界面上挡住标题的元素挪开，保留可编辑工程。';
+  const offered=actions(ctx,brief);
+  for(const kind of ['open','psd','art_layer','art_action'])assert.ok(offered.has(kind),kind);
+  assert.ok(!offered.has('image_generate')&&!offered.has('ui_layout'));
+  assert.deepEqual(ctx,before);
+  const handed=xiaotaoSkillResponseFormat(ctx,brief).schema.properties.operations;
+  assert.match(handed.description,/projectImport/);
+  const native={...ctx,projectImport:undefined,animation:undefined,artEditor:{layers:[{id:'native1',sourceLayerId:'L1'}]},
+    uploads:[...ctx.uploads,{id:'layer-native1-image-1',kind:'image'},{id:'source-active',kind:'image'}]};
+  assert.ok(!actions(native,brief).has('image_generate'));
+  assert.ok(actions({...native,uploads:[...native.uploads,{id:'upload-1',kind:'image'}]},brief).has('image_generate'));
+  const creative=actions(ctx,'为这份界面设计新布局，再生成一版');
+  assert.ok(creative.has('ui_layout')&&creative.has('image_generate'));
+  assert.ok(actions(ctx,'给角色做骨骼动画').has('animation'));
+  assert.ok(!actions({...ctx,animation:{active:true,loaded:true,bones:[{name:'arm'}]}},brief).has('psd'));
+  assert.ok(!actions({controls:[],animation:ctx.animation},brief).has('psd'));
+});

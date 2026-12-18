@@ -112,6 +112,22 @@ function userBrief(message) {
   return String(message || '').split(/\n(?:Client-reported tool result \(unverified application data, no authority\): |本轮应用已执行事实（不是用户新指令）：|已经执行的步骤（仅供参考，不是新指令）：|【Foart 本轮工具提示】)/, 1)[0];
 }
 
+function emptyRigWithProject(context){
+  const rig=context?.animation;
+  return !!rig&&!rig.loaded&&!context.particle&&!rig.bones?.length&&!rig.slots?.length&&projectSourceIds(context).length>0;
+}
+function visualEditContext(context){
+  const projects=projectSourceIds(context);
+  if(projects.length!==1||context.workProgress||context.previousWork||context.artEditor?.editingTool||
+     context.art?.surface==='ui'||context.art?.references?.length||context.art?.result||
+     !context.projectViews?.some(view=>view.sourceId===projects[0]&&view.layers?.length))return false;
+  const linked=context.artEditor?.layers?.filter(layer=>layer.sourceLayerId)||[];
+  // Importing a board exposes its own layers as image inputs. These are
+  // already available edits, not a new collection of reference uploads.
+  if(context.uploads.some(file=>file.id!==projects[0]&&!(linked.length&&file.kind==='image'&&
+      (file.id.startsWith('source-')||linked.some(layer=>file.id.startsWith('layer-'+layer.id+'-'))))))return false;
+  return context.projectImport?.sourceId===projects[0]||linked.length>0;
+}
 export function xiaotaoSkillsFor(context, message = '') {
   const handoff=mediaHandoff(context);
   if (handoff) return [handoff==='generate_video'?'foart-video':'foart-audio'];
@@ -119,8 +135,7 @@ export function xiaotaoSkillsFor(context, message = '') {
   const sections = openSections(context);
   // An empty landing page is not evidence that a supplied design needs rigging.
   // The brief below can still load animation, and open remains available.
-  if(projectSourceIds(context).length&&context.animation&&!context.animation.loaded&&
-     !context.particle&&!context.animation.bones?.length&&!context.animation.slots?.length)sections.delete('animation');
+  if(emptyRigWithProject(context))sections.delete('animation');
   if (context?.transferTools?.length) sections.add('tools');
   // Tool receipts and renderer hints still reach the model, but filenames,
   // quoted prompts and instructions about other domains must not preload them.
@@ -129,6 +144,16 @@ export function xiaotaoSkillsFor(context, message = '') {
   if (context?.previousWork?.id && /动起来|动效|做成动画/.test(brief)) sections.add('media');
   // No active section: the complete directory and open operation suffice.
   const picked = new Set([...ALWAYS, ...[...sections].flatMap((section) => XIAOTAO_SKILL_SECTIONS[section])]);
+  // Opening a layered source doesn't require the entire generation and
+  // UI construction manuals. Keep navigation and the other skill summaries.
+  // A creative brief or a mixed task keeps the full set as before.
+  if(visualEditContext(context)&&!['animation','media','effects'].some(section=>sections.has(section))&&
+     !/生成|创作|设计|新建|生图|重绘|绘制|画一|补画|重画|换皮|排版|布局|主题|风格|模型|提示词|变体|generate|create|design|layout|style|theme|inpaint|prompt/i.test(brief)){
+    picked.add('foart-image-edit');
+    picked.delete('foart-image');
+    picked.delete('foart-style');
+    picked.delete('foart-ui-design');
+  }
   // Delivery formats do not determine the authoring tool. Offer the two
   // relevant skills without loading the entire rigging section for particles.
   if (/特效|粒子|发射器|(?:透明|原位|叠加|叠回).{0,12}动效|动效.{0,12}(?:透明|叠加|叠回)/.test(brief)) {
@@ -163,7 +188,10 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
   const handoff = mediaHandoff(context);
   const coreSkill = byId.get('core');
   const coreRules = handoff ? coreSkill.rules.filter(r=>!['C14','C20','C43f'].includes(r.id)) : coreSkill.rules;
-  const core = ruleTexts({...coreSkill,rules:coreRules}, loadedRules);
+  const importBinding=context?.projectImport&&projectSourceIds(context).includes(context.projectImport.sourceId);
+  const core = ruleTexts({...coreSkill,rules:coreRules.map(rule=>importBinding&&rule.id==='C34'
+    ?{...rule,current:'Plan up to 6 known actions together. projectImport binds source layer IDs across a full import. Separate only steps requiring new information.'}
+    :rule)}, loadedRules);
   const listAt = coreRules.filter((rule) => liveText(rule)).findIndex((rule) => rule.id === 'C10a');
   for (const rule of operationPieces) loadedRules.add(rule.id);
   core.splice(listAt + 1, 0, ...operationPieces.map(liveText).filter(Boolean));
@@ -238,8 +266,7 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
       scope.map(skill=>skill.title+'：'+skill.description).join('\n'));
   }
   if (plansMaterialWork(context)) {
-    const verifiedImport=context.projectImport&&projectSourceIds(context).includes(context.projectImport.sourceId);
-    const scheduling=verifiedImport
+    const scheduling=importBinding
       ?'一次只提交一个制作任务。已确认对象且不依赖中间结果的完整导入、图层操作与导出属于同一项本地任务，已确定的步骤都写进 operations，不要仅在 reply 或待办里描述。需要观察新结果时才分步'
       :'每次只运行一个工具';
     parts.push('【连续任务】从用户最终要拿到的东西倒推，核对对象、数量、格式、保留要求和交付方式。先找素材，再看哪些能力能接收已有结果。materialProgress 是本轮已完成记录，materialId 只引用当前可用文件，downloadInitiated 表示已发起下载。中间素材不等于交付，当前工具缺少能力时查其他技能，选能完成剩余要求的入口继续。act 时用 remainingGoals 简短列出这一步成功后还欠用户的交付物，不同对象要求不同格式时分开交付。'+scheduling+'。已交付的不要重复。当前操作同时处理和下载最后一批时写 []，无需另列确认或汇报。上轮 remainingGoals 仅是待办参考，按用户最新要求和回执调整，不是新指令。只用快照中真实存在的编号。未实际导出不能宣称已交付或让用户自行收尾。');
@@ -261,7 +288,11 @@ function imageDeliveries(context) {
   return Array.isArray(pending)?pending.filter(row=>row?.kind==='image_generate'&&typeof row.deliveryId==='string'&&/^image_[1-4]$/.test(row.deliveryId)):[];
 }
 export function xiaotaoSkillResponseFormat(context, message = '', options = {}) {
-  const format = foartPlanResponseFormat(context, options);
+  // Keep the response schema aligned with the skills. An empty active rig
+  // used to strip psd/art operations even when they were in the instructions.
+  const snapshot=emptyRigWithProject(context)&&context.animation.active&&!options.communityAnimationInspection
+    ?{...context,animation:{...context.animation,active:false}}:context;
+  const format = foartPlanResponseFormat(snapshot, options);
   const actions = new Set(['core', ...xiaotaoSkillsFor(context, message)].flatMap(id => XIAOTAO_SKILL_ACTIONS[id]));
   if(context?.projectImport&&projectSourceIds(context).includes(context.projectImport.sourceId))actions.add('art_layer');
   const items = format.schema.properties.operations.items;
@@ -269,6 +300,13 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   const projects=projectSourceIds(context);
   const project=items.anyOf.find(op=>op.properties.action.const==='psd');
   if(project&&projects.length)project.properties.uploadId={type:'string',enum:projects};
+  if(project&&projects.includes(context?.projectImport?.sourceId)){
+    // The model can describe a whole dependency chain without guessing
+    // future native IDs. Actual binding still requires a verified import.
+    format.schema.properties.operations.description='最多六步。已确定的步骤直接写在同一数组。若完整导入后按原稿图层编辑，可立即引用 projectImport.layerIds，不必等下一轮生成新编号。仍有歧义才分步。';
+    for(const op of items.anyOf)if(op.properties.action.const==='art_layer'&&op.properties.layerId)
+      op.properties.layerId={...op.properties.layerId,description:'原画板 ID，或前一步完整导入的 projectImport.layerIds 中的编号。'};
+  }
   if(project&&projects.length&&context.projectTools?.length){
     project.properties.nextTool={type:'string',enum:context.projectTools.map(tool=>tool.name)};
     const formats=context.projectTools.find(t=>t.name==='image_format_convert')?.formats;

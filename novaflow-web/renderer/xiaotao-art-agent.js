@@ -2321,8 +2321,12 @@
       }
     }
     // The same error code is used for a free refusal and a late paid settlement.
+    function transientProjectFailure(response){
+      return mayRepeatRequest(response)&&
+        (response.retryable===true||['provider-failed','timeout','provider-timeout','network-error'].includes(response.errorCode));
+    }
     function mayRepeatRequest(response){
-      if(!response||response.ok===true||response.billingUnknown||response.session||response.data?.foartOperationSession)return false;
+      if(!response||response.ok===true||response.retryable===false||response.billingUnknown||response.session||response.data?.foartOperationSession)return false;
       const quota=response.data?.quota;
       if(!quota)return response.providerSubmitted===false;
       return response.billingConfirmed===true&&quota.status==='settled'&&quota.settled_credits===0&&
@@ -3714,7 +3718,7 @@
       };
       // Only a planner interruption is safe to resume here. A tool may have dispatched
       // without returning its receipt, so never offer a blind retry for a tool failure.
-      let awaitingPlan=false,preparingPicture=false,pictureFailed=false,projectInterrupted=false;
+      let awaitingPlan=false,preparingPicture=false,pictureFailed=false,projectInterrupted=false,projectChargeRisk=false;
       let madeImages=intent?.checkpoint?intent.madeImages:null;
       const works=new Map(intent?.checkpoint?intent.works:intent?.revision?relatedWorks.get(priorTask):null);
       function rememberStage(receipt,op,sourceWork){
@@ -4118,7 +4122,11 @@
               :['animation','video','audio'].includes(intent?.surface)?intent.surface:null:null:null;
         // The planner never sees pixels. One billed look fills that gap; helpful, not required,
         // so a slow or failed look never holds up the request itself.
-        const lookAt=async(pictures,question,onDelta,onFailure,projectFile)=>{
+        // One automatic recovery per turn. Only a confirmed free failure
+        // may start a fresh request. A slow request stays the same request.
+        let projectRetried=false,recoveredImport=false;
+        const lookAt=async(pictures,question,onDelta,onFailure,projectFile,canRecover)=>{
+          const originalBoard=projectFile&&imageSourceBinding(tools.capture());
           if(projectFile){
             const prior=guardedLooks.get(projectFile);
             if(prior?.running||prior&&!freshLookRequested(message)){
@@ -4129,7 +4137,7 @@
           if(onDelta)activeRequest=lookId;
           const call=Promise.resolve(api()?.artAgentChat?.({requestId:lookId,provider:'api',...selectedModelPayload(state.modelId),...selectedPricingPayload(),mode:'chat',promptLanguage:'en',
             message:question,history:[],artContext:{},images:pictures.map((item,index)=>({dataUrl:item.dataUrl,role:'attachment',source:index+1,name:item.name})),uploads:[],
-            ...(onDelta?{onDelta}:{}),imageSessionGuard:imageGuard,confirmImageUpload:async()=>imageGuard()})).catch(()=>({ok:false}));
+            ...(projectFile?{projectLook:true}:{}),...(onDelta?{onDelta}:{}),imageSessionGuard:imageGuard,confirmImageUpload:async()=>imageGuard()})).catch(()=>({ok:false}));
           const waitForLook=async ms=>{
             let timer;
             try{return await Promise.race([call,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),ms);})]);}
@@ -4141,12 +4149,17 @@
             call.then(result=>{
               watch.running=false;
               if(guardedLooks.get(projectFile)!==watch)return;
-              const uncertain=result?.billingUnknown||result?.providerSubmitted===true&&
-                (!result.billingConfirmed||result.data?.quota?.settled_credits!==0);
+              const uncertain=result?.billingUnknown||result?.providerSubmitted===true&&!mayRepeatRequest(result);
               if(result?.ok||!uncertain)guardedLooks.delete(projectFile);
             });
           }
           let seen=await waitForLook(60000);
+          // The companion allows 80 s for inference, after pricing and
+          // preparation. Do not cancel a live result at the 60 s UI deadline.
+          if(projectFile&&!seen&&imageGuard()&&!stopped&&!retired){
+            onStatus('正在等原请求返回，未重复提交。你可以先写补充要求。');
+            seen=await waitForLook(40000);
+          }
           if(!seen){
             // A look that ran out of time is stopped, and stopping only cancels it: the page counts it as running until it
             // has wound down, and it lets one online request run at a time. Going on at once made the very next step fail
@@ -4158,9 +4171,16 @@
             if(late)collectBilling(billing,late);
             if(onFailure&&late?.ok&&imageGuard()&&!stopped&&!retired)seen=late;
           }else collectBilling(billing,seen);
+          if(onDelta&&activeRequest===lookId)activeRequest=previousRequest;
+          if(projectFile&&!projectRetried&&transientProjectFailure(seen)&&!guardedLooks.has(projectFile)&&
+             imageGuard()&&!stopped&&!retired&&canRecover?.()&&imageSourceBinding(tools.capture())===originalBoard){
+            projectRetried=true;
+            onStatus(seen.providerSubmitted===false?'识图请求未提交，正在用原模型重连。':'已确认上次识图未扣费，正在用原模型重新识别。');
+            if(!imageGuard()||stopped||retired||!canRecover()||imageSourceBinding(tools.capture())!==originalBoard)return '';
+            return lookAt(pictures,question,onDelta,onFailure,projectFile,canRecover);
+          }
           if(!seen?.ok)onFailure?.(watch&&guardedLooks.get(projectFile)===watch?(watch.running?'running':'confirm'):
             !seen||/timeout|超时/i.test([seen.errorCode,seen.error,seen.message].join(' '))?'timeout':'failed');
-          if(onDelta&&activeRequest===lookId)activeRequest=previousRequest;
           return seen?.ok===true?String(seen.data?.reply||''):'';
         };
         // Mask tools need a painted region: find the target by eye, then paint its box.
@@ -4540,7 +4560,7 @@
                   projectQuestion=earlyQuestion={text:shown.trim(),valid,signal};
                   notify();
                 }
-              },reason=>{lookError=reason;},item.file);
+              },reason=>{lookError=reason;},item.file,()=>valid()&&!earlyQuestion&&!buffer.trim()&&projectFiles.length===1);
               if(!valid())fail('项目、文件或模型已变化，未继续执行。');
               if(observed.trim()){
                 const epoch=initialSelection.epoch;
@@ -4742,7 +4762,7 @@
           else if(projectFinding&&!receipts.length&&!approvedPlan)showProgress(projectFinding);
           else if(approvedPlan)showProgress(intent.reviewedReference?'正在绑定修改原图和同组参考图…':'正在绑定刚才确认的原图…');
           else if(!finishNow&&!receipts.length&&!recovery&&!invalidPlanRetries&&!providerRetried){
-            const sources=[snapshot.artEditor?.layers?.length?'画板图层':'',snapshot.media?.active?'媒体工作区':'',snapshot.animation?'骨骼工程':'',snapshot.effects?.active?'特效面板':'',snapshot.uploads?.length?'上传素材':''].filter(Boolean);
+            const sources=[snapshot.artEditor?.layers?.length?'画板图层':'',snapshot.media?.active?'媒体工作区':'',snapshot.animation?.loaded?'骨骼工程':'',snapshot.effects?.active?'特效面板':'',snapshot.uploads?.length?'上传素材':''].filter(Boolean);
             showProgress(sources.length?'已读取'+sources.join('、')+'，正在结合你的要求安排操作。':'已读取当前工具列表，正在分析你的要求。');
           }
           // The same result can appear as both previousWork and a synthetic
@@ -4892,7 +4912,7 @@
           finally{if(waitTimer!==undefined)root.clearTimeout(waitTimer);stopStatusPolling();}
           // Refused because an earlier online request of this panel has not wound down yet: nothing was sent, so wait for it
           // and send again. The person is not shown a busy page that is about to be free.
-          if(response&&response.ok!==true&&response.providerSubmitted!==true&&(response.errorCode==='operation-busy'||/另一操作正在运行|操作仍在处理中/.test(String(response.error||'')))&&busyWaits<20&&!signal.aborted){
+          if(response&&response.ok!==true&&response.providerSubmitted!==true&&!response.billingUnknown&&!response.data?.quota&&(response.errorCode==='operation-busy'||/另一操作正在运行|操作仍在处理中/.test(String(response.error||'')))&&busyWaits<20&&!signal.aborted){
             busyWaits++;round--;await new Promise(done=>root.setTimeout(done,1500));
             if(billing?.inFlight){billing.inFlight=false;publishBilling(billing);}
             continue;
@@ -4903,7 +4923,10 @@
           const awaitingExport=exportRequested()&&
             receipts.some(r=>r.phase==='completed'&&(r.action==='psd'||r.action==='tool')&&r.outputs?.length)&&
             !receipts.some(r=>r.outputs?.some(o=>o.downloadInitiated||o.saved)||r.fileName||r.downloadInitiated);
-          const needsFollowUp=awaitingExport||remainingGoals.length>0||lastStep&&!lastStep.plannerPrompt&&(['image_generate','effect_generate'].includes(lastStep.action)||
+          // Opening a project proves only that it reached the editor. Never
+          // turn a lost next plan into a successful edit or export.
+          const importedProject=lastStep?.action==='psd'&&lastStep.operation==='open'&&lastStep.phase==='completed';
+          const needsFollowUp=importedProject||awaitingExport||remainingGoals.length>0||lastStep&&!lastStep.plannerPrompt&&(['image_generate','effect_generate'].includes(lastStep.action)||
             lastStep.results?.some(r=>r.action?.startsWith('generate_')));
           if(response&&response.ok!==true&&response.errorCode!=='operation-planner-incomplete'&&lastStep?.phase==='completed'&&!needsFollowUp&&!remaining.length){if(response.errorCode==='invalid-operation-ticket')foartOperationSession=null;response={ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:summarize(receipts.slice(-1)),operations:[]},...(response.data?.quota?{quota:response.data.quota}:{})}};billing.inFlight=false;billing.unknown=false;}
           if(response?.data?.foartOperationSession||response?.session){foartOperationSession=response.data?.foartOperationSession||response.session;foartPreviousContext=wireContext;billing.inFlight=false;billing.unknown=true;publishBilling(billing);}
@@ -4918,12 +4941,22 @@
           // Never restart an open session or repeat a native generation.
           const resumePlanning=remaining.length&&!inFlightKey&&!foartOperationSession&&
             deliveries.some(row=>generatedKinds.has(deliveryKey(row)));
-          if(response?.errorCode==='provider-failed'&&mayRepeatRequest(response)&&!providerRetried&&
-             (!receipts.length||resumePlanning)&&!finishNow&&!signal.aborted){
-            showProgress(resumePlanning?'进度已保留，正在用原模型重新安排剩余作品。':'模型暂时没有返回结果，正在用原模型重试一次。');
+          const projectTurn=sources.length===1&&!!sources[0].psd;
+          // A new plan can continue an imported board. It must not re-run
+          // a prior mutation, export, uncertain dispatch or pending session.
+          const importedOnly=projectTurn&&importedProject&&receipts.slice(0,-1).every(row=>row.action==='open'&&row.phase==='opened')&&
+            !!tools.currentProjectLayers?.(sources[0].psd)?.size;
+          const retryProject=projectTurn&&!projectRetried&&!foartOperationSession&&!redirect&&!inFlightKey&&
+            transientProjectFailure(response)&&!stopped&&!retired&&imageGuard()&&jobProject()===projectAtStart&&
+            imageSourceBinding(snapshot)===imageSourceBinding(tools.capture());
+          if((projectTurn?retryProject:response?.errorCode==='provider-failed'&&mayRepeatRequest(response))&&
+             !providerRetried&&(!receipts.length||resumePlanning||importedOnly)&&!finishNow&&!signal.aborted){
+            showProgress(importedOnly?'已保留导入的画板，正在用原模型继续规划。':resumePlanning?'进度已保留，正在用原模型重新安排剩余作品。':'模型暂时没有返回结果，正在用原模型重试一次。');
+            if(projectTurn){projectRetried=true;recoveredImport=importedOnly;}
             providerRetried=true;foartOperationSession=null;foartPreviousContext=null;round--;continue;
           }
           if(!response?.ok){
+            projectChargeRisk=!mayRepeatRequest(response);
             projectInterrupted=awaitingPlan&&receipts.every(row=>row.action==='open'&&row.phase==='opened')&&!deliveries&&!intent?.checkpoint&&
               !intent?.discussion&&sources.length===1&&!!sources[0].psd&&!!projectPreview()&&imageGuard()&&
               (lastUploads.length===1||openedProjectFiles.get(sources[0].file)?.()===true)&&
@@ -5308,6 +5341,8 @@
               fail('任务进度已变化，未执行旧方案。请查看任务列表。');
           }
           // Bind a dependent operation only after its inputs actually exist. Keep the original plan intact.
+          if(recoveredImport&&plan.operations.some(step=>step.action==='psd'&&step.operation==='open'))
+            fail('画板已经导入，已拦截重复导入，未覆盖当前画板。');
           const executionSteps=plan.operations.slice();
           for(let op of executionSteps){
             if(redirect)continue planning;
@@ -5628,7 +5663,8 @@
                   lastUploads.length===1&&lastUploads[0].file===source:
                   !lastUploads.length&&conversationInputs[0]?.file===source&&openedProjectFiles.get(source)?.()===true)};
             if(currentUpload&&exportRequested())projectDownloadQuestions.set(pendingIntent,{inputs:lastUploads,current:imageSessionGuard,epoch,model:initialSelection.modelId,project:projectAtStart});
-            state.error=turnFailureText('所选模型未返回可执行的方案，尚未修改工程。原稿和要求已保留，发送“继续”可重试。',turnCharge(billing));
+            state.error=turnFailureText('所选模型未返回可执行的方案，尚未修改工程。原稿和要求已保留。'+
+              (projectChargeRisk?'上次请求可能已产生费用，未自动重发。发送“继续”会重新请求模型，可能另计费。':'发送“继续”可重试。'),turnCharge(billing));
           }else state.error=turnFailureText(plainFoartError(error),turnCharge(billing));
           // A correction that did not get made still stands: "再试" after it retries the corrected task, not the old one.
           if(!revision&&intent?.revision&&priorTask&&intent.surface===priorTask.surface)state.activeTask={...priorTask,...(intent.mode?{mode:intent.mode}:{}),...(Number.isFinite(intent.seconds)?{seconds:intent.seconds}:{}),revisions:[...(priorTask.revisions||[]),message].slice(-8)};state.status=signal.aborted?'已停止等待；请按工具当前状态确认未结束任务':pendingIntent?.retryProject?'已保留本轮要求，等待重试':'工具操作未全部完成';

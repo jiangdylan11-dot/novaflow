@@ -172,3 +172,36 @@ test('settled drawing lists arrive intact without a continuation handle and unpa
     assert.equal(f.calls.length,3);
   }
 });
+
+test('a provider error cannot override a successful, paid or outstanding planning receipt',async()=>{
+  for(const receipt of [{outcome:'success',charged:0,uncollected:0},{outcome:'cancel',charged:1,uncollected:0},{outcome:'cancel',charged:0,uncollected:1}]){
+    const f=fixture({'/api/web/companion/operation/foart/start':()=>({ok:false,errorCode:'provider-failed',receipt:{status:'settled',...receipt}})});
+    const result=await f.scope.start(f.startPayload());
+    assert.equal(result.retryable,false);
+    assert.equal(result.billingConfirmed,true);
+    assert.equal(f.calls.filter(row=>row.path.endsWith('/foart/start')).length,1);
+  }
+});
+test('a transient preflight failure is safe to retry without creating a planning operation',async()=>{
+  const f=fixture({'/api/web/companion/quote':()=>{throw Object.assign(new Error('offline'),{status:503});}});
+  const failure=await f.scope.start(f.startPayload());
+  assert.equal(failure.providerSubmitted,false);
+  assert.equal(failure.retryable,true);
+  assert.equal(f.calls.some(row=>row.path.includes('/foart/')),false);
+});
+
+test('a project preparation deadline cannot abort the parent turn or reach the provider',async()=>{
+  for(const userStop of [false,true]){
+    const turn=new AbortController(),f=fixture({
+      '/api/web/companion/operation/foart/prepare':(body,signal)=>new Promise((_,reject)=>{
+        signal.addEventListener('abort',()=>reject(new Error('interrupted')),{once:true});
+        if(userStop)turn.abort();
+      })
+    });
+    const result=await f.scope.start({...f.startPayload(),signal:turn.signal,foartContext:{...context(),projectViews:[{sourceId:'u-1',layers:[]}]}});
+    assert.equal(result.providerSubmitted,false);
+    assert.equal(turn.signal.aborted,userStop);
+    assert.equal(result.retryable===true,!userStop);
+    assert.ok(!f.calls.some(row=>row.path.endsWith('/start')));
+  }
+});

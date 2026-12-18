@@ -74,7 +74,11 @@ export function createXiaotaoV3FoartPlanner({enabled=false,secret,loadProvider,r
     const compiled=companionInput(request);let posted;
     // Accept a streamed response for focused media steps. Keep every fragment
     // server-side. Only the complete, metered response can become a tool plan.
-    const stream=request.skillRules===true&&(mediaHandoff(request.foartContext)||imageHandoff(request.foartContext));
+    // Keep the provider connection active for visual project plans. Fragments
+    // are private until the complete plan and usage have both been checked.
+    const views=request.foartContext?.projectViews;
+    const stream=request.skillRules===true&&(mediaHandoff(request.foartContext)||imageHandoff(request.foartContext)||
+      Array.isArray(views)&&views.length>0);
     try{posted=await infer({...(stream?{onDelta:()=>{}}:{}),body:{model:trusted.model,input:compiled.input,temperature:.4,reasoning:{effort:'low'},max_output_tokens:COMPANION_OUTPUT_TOKENS,
       text:{format:xiaotaoPlanResponseFormat(request)}},model:trusted.model,signal,maxRetries:0,includeBillingIntegrity:true});}
     catch(error){return closeFailed(error?.code||error?.message);}

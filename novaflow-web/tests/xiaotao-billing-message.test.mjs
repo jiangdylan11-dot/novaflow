@@ -191,9 +191,12 @@ test('an interrupted stage the server settled at zero reads the status and says 
 test('no user-facing 待核对 / 核对账单 text remains',()=>{
   const files=['renderer/novaflow-web-runtime.js','renderer/xiaotao-art-agent.js','renderer/audio-studio.tool.js','renderer/novaflow-brand-runtime.js',
     'renderer/xiaotao-foart-tools.js','renderer/xiaotao-media-agent.js','packages/shared/src/feature-credits.mjs','packages/shared/src/backend-legacy-v249-feature-credits.mjs','packages/shared/src/companion-chat.mjs','renderer/ui-design.drawing.js','renderer/spine-skeleton-editor.js','packages/shared/src/runninghub-gpt-image.mjs','packages/shared/src/online-ai-charge.mjs','packages/shared/src/backend-legacy-v249-online-ai-charge.mjs','packages/shared/src/companion-pricing-context.mjs','packages/shared/src/xiaotao-v2-credit-ports.mjs'];
+  // Keep the source scan specific to settlement, not legitimate checks of artwork.
+  const billingCheck=/(?<!等)待核|核对[^。，“”'\n]{0,10}(?:[账帐]单|费用|计费|扣款|积分|结算|支付|余额|扣费)|(?:账单|积分|扣费|支付|结算|费用)[^。，“”'\n]{0,10}核对/;
+  for(const text of ['账单状态待核对','请核对本次费用','请核对账单','积分正在核对'])assert.match(text,billingCheck);
   for(const file of files){
     const source=readFileSync(new URL('../'+file,import.meta.url),'utf8');
-    assert.doesNotMatch(source,/(?<!等)待核|核对(?!(?:优化|本次优化|已应用的)?草稿)/,file);
+    assert.doesNotMatch(source,billingCheck,file);
   }
 });
 

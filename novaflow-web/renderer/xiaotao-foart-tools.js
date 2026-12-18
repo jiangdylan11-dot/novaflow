@@ -925,12 +925,22 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         if(leaves.length>120)fail('一次最多放 120 个图层，这里有 '+leaves.length+' 个；请指定其中的组');
         await open('drawing',{signal});
         const layers=[];
+        let nextUpdate=0;
         for(const [index,layer] of leaves.entries()){
           if(signal?.aborted)fail('已停止读取 PSD');
-          onStatus('正在取出图层 '+(index+1)+' / '+leaves.length+'：'+layer.name);
+          // A panel refresh can cost more than decoding a small layer.
+          // Yield between batches so a stop can still interrupt the import.
+          if(!index||Date.now()>=nextUpdate||index+1===leaves.length){
+            if(index)await sleep(0);
+            if(signal?.aborted)fail('已停止读取 PSD');
+            onStatus('正在取出图层 '+(index+1)+' / '+leaves.length+'：'+layer.name);
+            nextUpdate=Date.now()+160;
+          }
           const drawn=await psd.render(doc,layer.id);
           layers.push({name:layer.name,group:layer.path.includes('/')?layer.path.slice(0,layer.path.lastIndexOf('/')):'',x:layer.left,y:layer.top,width:layer.width,height:layer.height,dataUrl:drawn.canvas.toDataURL('image/png')});
+          drawn.canvas.width=1;
         }
+        if(signal?.aborted)fail('已停止读取 PSD');
         const result=await bridge.importUiLayerProject(projectFrom([doc.width,doc.height],layers,{psd:{name:item.name}}),{name:String(item.name).replace(/\.psd$/i,''),activate:true});
         if(!result)fail('PSD 图层没有放进美工');
         const active=bridge.getState?.(),parts=active?.parts;

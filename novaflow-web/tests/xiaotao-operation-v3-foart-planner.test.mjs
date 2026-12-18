@@ -318,8 +318,11 @@ test('only a terminal project edit with a verified source can return all local s
     if(mode==='missing')delete ctx.projectViews;
     if(mode==='unrelated')ctx.projectViews[0].sourceId='upload-2';
     const input={...intent(),message:'隐藏蓝色图层再导出 PNG。',...(mode==='legacy'?{}:{skillRules:true})};
-    const f=await fixture([{schema,status:'act',reply:'隐藏蓝色图层再导出。',operations,remainingGoals:mode==='more'?['再导出工程']:[]}],ctx,{intent:input});
+    let streaming;
+    const f=await fixture([{schema,status:'act',reply:'隐藏蓝色图层再导出。',operations,remainingGoals:mode==='more'?['再导出工程']:[]}],
+      ctx,{intent:input,onInfer:req=>{streaming=typeof req.onDelta==='function';}});
     const first=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(streaming,mode!=='legacy'&&mode!=='missing',mode);
     const complete=mode==='import'||mode==='native';
     assert.equal(first.toolPlan.operations.length,complete?operations.length:1,mode);
     assert.equal(!!first.continuationToken,!complete);

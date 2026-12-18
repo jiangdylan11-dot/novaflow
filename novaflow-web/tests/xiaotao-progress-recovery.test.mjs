@@ -397,7 +397,7 @@ test('interrupted planning retains the confirmed project choice for an explicit 
     p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'source.psd'},name:'source.psd',psd:{layers:[]},described:'PSD 2层',projectKind:'psd',ext:'psd'});
     await p.say('帮我取一个包，先问我再选。');
     const failed=await p.say('左边的，继续。');
-    assert.match(failed.error,/原稿和要求已保留/);
+    assert.match(failed.error,/原稿和要求已保留.*可能另计费/);
     assert.equal(p.starts.length,1);
     valid=!expire;
     const retried=await p.say('继续');
@@ -455,13 +455,13 @@ test('a later board revision keeps its target on retry and refuses an unrelated 
 });
 
 test('an uncertain or already charged look preserves the spoken choice but does not buy a second look',async()=>{
-  for(const status of ['unknown','charged','free']){
+  for(const status of ['unknown','charged','debt']){
     let calls=0,request;
     const p=await probe({page:'other',plans:[]});
     p.api().artAgentChat=async req=>{
       request=req.message;
       if(++calls===1)return {ok:false,errorCode:'timeout',providerSubmitted:true,billingUnknown:status==='unknown',
-        billingConfirmed:status!=='unknown',data:{quota:{status:'settled',settled_credits:status==='free'?0:1}}};
+        billingConfirmed:status!=='unknown',data:{quota:{status:'settled',settled_credits:status==='charged'?1:0,uncollected_credits:status==='debt'?1:0}}};
       return {ok:true,data:{reply:'问：请选择具体位置？\nL1:软包'}};
     };
     p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
@@ -469,11 +469,9 @@ test('an uncertain or already charged look preserves the spoken choice but does 
     p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'set.psd'},name:'set.psd',psd:{layers:[]},described:'PSD',projectKind:'psd',ext:'psd'});
     await p.say('把大包隐藏，原稿不动，先问我保留哪个。');
     const second=await p.say('保留红色的，其他照旧。');
-    if(status!=='free'){
-      assert.match(second.reply,/可能已产生费用/);
-      assert.equal(calls,1);
-      await p.say('重新识别');
-    }
+    assert.match(second.reply,/可能已产生费用/);
+    assert.equal(calls,1);
+    await p.say('重新识别');
     assert.equal(calls,2);
     assert.match(request,/原稿不动/);
     assert.match(request,/保留红色/);
@@ -485,7 +483,7 @@ test('an already completed look arriving during cancellation is reused, and an u
   for(const late of [true,false]){
     const p=await probe({page:'other',plans:[]});
     let calls=0,stops=0,finish;
-    p.root.setTimeout=(fn,ms,...args)=>setTimeout(fn,ms===60000||ms===30000?1:ms,...args);
+    p.root.setTimeout=(fn,ms,...args)=>setTimeout(fn,ms===60000||ms===40000||ms===30000?1:ms,...args);
     p.api().artAgentChat=async()=>{calls++;return new Promise(resolve=>{finish=resolve});};
     p.api().artAgentStop=async()=>{
       stops++;
@@ -505,5 +503,111 @@ test('an already completed look arriving during cancellation is reused, and an u
     assert.equal(calls,1);
     assert.equal(stops,1);
     assert.equal(p.starts.length,0);
+  }
+});
+
+async function projectProbe(plans=[]){
+  const p=await probe({page:'other',plans});
+  p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
+    visualIndex:async()=>({ids:['L5','L6'],dataUrl:'data:image/jpeg;base64,AAAA'})};
+  p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'source.psd'},name:'source.psd',psd:{layers:[]},described:'PSD 2层',projectKind:'psd',ext:'psd'});
+  return p;
+}
+const projectChoice=()=>({ok:true,data:{reply:'问：要左边还是右边？\nL5:红色包\nL6:蓝色包'}});
+const unsent=()=>({ok:false,errorCode:'timeout',providerSubmitted:false,retryable:true});
+const noCharge=()=>({ok:false,providerSubmitted:true,billingConfirmed:true,retryable:true,errorCode:'operation-incomplete',
+  data:{quota:{status:'settled',settled_credits:0,uncollected_credits:0}}});
+
+test('a slow look finishes on the original connection after the UI deadline without a stop or second upload',async()=>{
+  const p=await projectProbe();
+  let finish,stops=0,calls=0,extended=0;
+  p.api().artAgentChat=async()=>{calls++;return new Promise(resolve=>{finish=resolve;});};
+  p.api().artAgentStop=async()=>{stops++;};
+  p.root.setTimeout=(fn,ms,...args)=>{
+    if(ms===40000){extended++;finish(projectChoice());}
+    return setTimeout(fn,ms===60000?1:ms,...args);
+  };
+  const result=await p.say('帮我取一个包，先问我再选。');
+  assert.equal(result.reply,'要左边还是右边？');
+  assert.deepEqual([calls,stops,extended],[1,0,1]);
+});
+
+test('a project can recover one free attempt without a new brief, but not after a partial question or an account change',async()=>{
+  for(const mode of ['unsent','free','twice','partial','changed','refused']){
+    const p=await projectProbe();
+    const seen=[];
+    let valid=true;
+    p.api().captureFoartSessionGuard=()=>()=>valid;
+    p.api().artAgentChat=async req=>{
+      seen.push(req);
+      if(seen.length>1)return mode==='twice'?unsent():projectChoice();
+      if(mode==='changed')valid=false;
+      if(mode==='partial')req.onDelta('问：要左边还是右边？\n');
+      if(mode==='refused')return {...noCharge(),retryable:false,errorCode:'provider-failed'};
+      return mode==='free'?noCharge():unsent();
+    };
+    const result=await p.say('帮我取一个包，先问我再选。');
+    const expected=['partial','changed','refused'].includes(mode)?1:2;
+    assert.equal(seen.length,expected,mode+JSON.stringify(result));
+    if(expected===2){
+      assert.notEqual(seen[0].requestId,seen[1].requestId);
+      assert.equal(seen[0].modelId,seen[1].modelId);
+      assert.equal(seen[0].message,seen[1].message);
+      if(mode!=='twice')assert.equal(result.reply,'要左边还是右边？');
+    }
+    assert.equal(p.starts.length,0);
+  }
+});
+
+test('a safe planning retry uses the approved choice without buying another look or replaying a partial operation',async()=>{
+  for(const mode of ['free','unsent','twice','unknown','pending','changed']){
+    let valid=true,looks=0;
+    const fail=()=>{
+      if(mode==='changed')valid=false;
+      if(mode==='pending')return {...unsent(),session:{opaque:1}};
+      if(mode==='unknown')return {...noCharge(),billingUnknown:true};
+      return mode==='free'?noCharge():unsent();
+    };
+    const p=await projectProbe([fail,mode==='twice'?fail:null,null]);
+    p.api().captureFoartSessionGuard=()=>()=>valid;
+    p.api().artAgentChat=async()=>{looks++;return projectChoice();};
+    await p.say('帮我取一个包，先问我再选。');
+    const result=await p.say('左边的，继续。');
+    const expected=['unknown','pending','changed'].includes(mode)?1:2;
+    assert.equal(p.starts.length,expected,mode+JSON.stringify(result));
+    assert.equal(looks,1);
+    if(expected===2){
+      assert.equal(p.starts[0].message,p.starts[1].message);
+      assert.match(p.starts[1].message,/左边/);
+      assert.notEqual(p.starts[0].requestId,p.starts[1].requestId);
+    }
+  }
+});
+
+test('a free interruption after import can plan the rest, never import the same document twice',async()=>{
+  for(const mode of ['next','repeat','unsettled']){
+    const repeat=mode==='repeat',open={action:'psd',operation:'open',uploadId:'upload-0'};
+    const afterOpen=mode==='unsettled'?()=>({ok:false,errorCode:'provider-failed',billingUnknown:true,session:{opaque:1}}):noCharge;
+    const p=await projectProbe([open,afterOpen,repeat?open:{action:'art_layer',operation:'visibility',layerId:'a',visible:false},null]);
+    const tools=p.root.NovaFlowFoartTools,base=tools.capture,ops=[];
+    const layers=[{id:'a',visible:true},{id:'b',visible:true}];
+    tools.capture=()=>({...base(),uploads:[{id:'upload-0',kind:'tool',name:'source.psd',summary:'PSD 2层'}],
+      ...(ops.length?{artEditor:{layers}}:{})});
+    tools.currentProjectLayers=()=>ops.length?new Map([['L5','a'],['L6','b']]):null;
+    tools.execute=async op=>{
+      ops.push(op.action);
+      return op.action==='psd'?{action:'psd',operation:'open',phase:'completed',message:'已导入画板'}:
+        {action:'art_layer',phase:'applied',message:'已隐藏图层'};
+    };
+    p.api().artAgentChat=async()=>({ok:true,data:{reply:'判断：左侧是红色包。\nL5:红色包\nL6:蓝色包'}});
+    const result=await p.say('这份稿子要继续编辑，隐藏左边红色包，其他别动。');
+    if(mode==='unsettled'){
+      assert.equal(p.starts.length,1);
+      assert.deepEqual(ops,['psd']);
+      assert.notEqual(result.status,'工具执行已完成');
+    }else{
+      assert.equal(p.starts.length,2,JSON.stringify(result));
+      assert.deepEqual(ops,repeat?['psd']:['psd','art_layer'],JSON.stringify(result));
+    }
   }
 });
