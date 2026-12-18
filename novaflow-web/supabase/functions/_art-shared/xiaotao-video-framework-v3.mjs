@@ -125,11 +125,24 @@ export function createServerOwnedH3Intent({workflow}={}) {
            !fields.every(k=>Object.hasOwn(study,k)&&
              typeof study[k]==='string'&&study[k].trim()&&study[k].length<=400))invalid();
         if(!Array.isArray(pair.phrases))invalid();
+        let previousBeat=0;
         pair.phrases=pair.phrases.map(row=>{
           if(!plain(row)||Object.keys(row).length!==3||!Object.hasOwn(row,'action'))invalid();
           const {endBeat,action,acting}=row;
           if(timing.counts&&(!Number.isInteger(endBeat)||endBeat<1||endBeat>timing.counts)){
             invalidBecause('舞句结束拍须为本次总拍数以内的正整数。');
+          }
+          if(timing.interpretDance){
+            validateLine(action,true);
+            for(const text of [action.zh,action.en]){
+              const marks=[...text.matchAll(/[（(]\s*(\d+)\s*[）)]/g)];
+              if(!marks.length || marks.length!==endBeat-previousBeat || marks.some((mark,index)=>
+                Number(mark[1])!==previousBeat+index+1 ||
+                !/[a-z\u3400-\u9fff]/i.test(text.slice(mark.index+mark[0].length,marks[index+1]?.index)))){
+                invalidBecause('中英文 action 必须逐拍对应。每段从上一段结束拍的下一拍写到本段 endBeat，按 (1) 动作 (2) 动作 连续编号，不能漏拍、空拍或重复编号。表情写入 acting。');
+              }
+            }
+            previousBeat=endBeat;
           }
           const endSeconds=timing.counts?Number((timing.seconds*endBeat/timing.counts).toFixed(3)):row.endSeconds;
           return {endSeconds,movement:action,acting,accent:{en:'',zh:''},response:{en:'',zh:''}};
@@ -280,15 +293,20 @@ const scopedEdit=feedback=>/只(?:改|调整|修改)|仅(?:改|调整|修改)|�
 const rejectsDance=feedback=>!scopedEdit(feedback) &&
   !/(?:保留|不动|不改|别改|保持)(?:原来|原有)?(?:的)?(?:开头|结尾|前半|后半)|(?:开头|结尾|前半|后半)(?:段)?(?:不变|不改|不动)/.test(feedback) &&
   /不(?:太|大|怎么|够)?像.{0,4}(?:跳舞|在跳|街舞|舞蹈)|(?:没有|没|缺少|丢了).{0,4}(?:舞感|律动|节奏感)|像.{0,3}摆(?:动作|姿势)|(?:舞步|舞蹈|跳得).{0,5}(?:呆板|生硬|僵硬)|doesn.t look like dancing|lost the groove/i.test(feedback);
+const richerDance=/(?:动作|舞步|编舞|舞蹈)[，。！,!?\s]*(?:再|更|要)?丰富/;
 // An overall critique may reopen the phrasing. Keep targeted edits local.
 function varyDance(source,feedback) {
   if(scopedEdit(feedback) || /保留|不变|保持|开头|结尾|前半|后半|秒|不改|不动|照旧|沿用|原样|继续用|仅调整|keep|preserve/i.test(feedback))return false;
   const critique=/(?:^|[，。！,!?\s])(?:整体|整套|这段|感觉)?(?:动作|舞步|舞蹈|编舞)(?:有点|太|很|过于)?单调/.test(feedback);
-  const expand=requestedBeats(feedback)!=null && /(?:动作|舞步|编舞|舞蹈)[，。！,!?\s]*(?:再|更|要)?丰富/.test(feedback);
-  // A negative verdict on the whole dance reopens its pulse. An authored
-  // count or a bounded correction still belongs to the existing timing path.
-  const lostPulse=rejectsDance(feedback) && requestedBeats(actionText(source))==null && requestedBeats(feedback)==null;
-  return (critique || expand || lostPulse) && isDance(actionText(source));
+  const count=requestedBeats(feedback);
+  const action=actionText(source);
+  // A count constrains the duration of the dance, not the meaning of the
+  // feedback. Keep the prior draft for the writer unless explicitly rejected.
+  const rejection=rejectsDance(feedback);
+  const openCount=hipHop.test(action) && !breaking.test(action) && !popping.test(action) &&
+    (count!=null || rejection);
+  const lostPulse=rejection && requestedBeats(action)==null && count==null;
+  return (critique || (count!=null && richerDance.test(feedback)) || openCount || lostPulse) && isDance(action);
 }
 const restageRequested = feedback => rejectsDance(feedback) || /(?:动作|舞蹈|舞步).{0,6}(?:丰富|单一|不合理|重复|无聊|太少|太小)|上下蹲|只会蹲|重做动作|只有点头|重新编舞|repetitive|only squats/i.test(feedback) || !!styleChange(feedback);
 const danceMotion=/街舞|斗舞|舞蹈|跳舞|舞步|芭蕾|\b(?:danc\w*|footwork)\b/i;
@@ -449,7 +467,8 @@ function performanceTiming(intent) {
   const redesign=variation && !!pairs && !styleChange(feedback) && !requestsFloorwork(activity) && !restrictedSupport.test(brief);
   // A richer full combination can reuse the overview without copying the
   // timeline beat for beat. Retain it for any requested local preservation.
-  const expandDance=redesign && requestedBeats(feedback)!=null;
+  const expandDance=redesign && requestedBeats(feedback)!=null && richerDance.test(feedback);
+  const interpretDance=redesign && !expandDance && !recompose && requestedBeats(feedback)!=null;
   const autonomous=(!draft || redesign) && !scopedEdit(feedback) &&
     (isDance(activity)&&pairs&&!restrictedSupport.test(brief)?'dance':freeListener?'listen':'');
   const checkSupport=openDance && !feedback && !/手|掌|臂|翅|支撑|换撑|\b(?:hand\w*|palm\w*|arms?|wings?|support\w*)\b/i.test(source);
@@ -458,7 +477,7 @@ function performanceTiming(intent) {
   const freestyle=autonomous==='dance' && requestedBeats(activity)==null && !requestsFloorwork(activity);
   const counts=autonomous==='dance'&&!freestyle?pairs.length*2:null;
   const floorSolo=autonomous==='dance'&&requestsFloorwork(styleChange(feedback)||source+'\n'+feedback);
-  return {seconds,autonomous,freestyle,floorSolo,redesign,expandDance,counts,lockReturn,sameBrief,pictureFacts,ends:keep?ends:null,pairs:autonomous==='dance'?null:pairs,recompose,checkSupport,restoreEase,halfTravel};
+  return {seconds,autonomous,freestyle,floorSolo,redesign,expandDance,interpretDance,counts,lockReturn,sameBrief,pictureFacts,ends:keep?ends:null,pairs:autonomous==='dance'?null:pairs,recompose,checkSupport,restoreEase,halfTravel};
 }
 
 // On an open first draft, flag a missing transfer, never substitute the other
@@ -620,6 +639,7 @@ function directCharacterTake(timing,source) {
     return '\n\n'+[
       'Write performance first. In one compact sentence identify the dancer by the clearest costume cues and pitch the entire combination by dance style, tempo, power and attitude. Aim for 25–40 English words. Reserve individual steps, signature poses and the ending for the timed actions. The reference establishes the opening pose and orientation. Mention the initial view only if clear. Keep anatomy, rendered style, static poses and body-part instructions out of performance. Use style only for the rendering medium and silhouette only for the setting.',
       timing.redesign && timing.recompose?'The user could not recognize a dance. Rebuild the movement from the music and the dancer. Pick a recognizable groove from this dance tradition. Show how its defining action recurs and develops with a clear change in direction, level or syncopation. Preserve the performer, framing and sound. Make the dance unmistakable even in silhouette.':'',
+      timing.interpretDance?'Read the full revision in context. In study.mechanics first state what the user wants changed beyond timing. Compare the old and proposed actions at specific counts. Keep the performer, music and anything outside the requested scope. Interpret the count as the musical length. If the dancer already had that many counts and the user wants more movement, the count alone cannot be the edit. Design a different sequence within the groove. Identify the replaced passage, the new physical idea and how it leads out of what you kept. If the old and new silhouettes would match throughout, rewrite that passage before answering. For timing or detail edits keep the dance and change only what was requested. In both action tracks number consecutive counts (1), (2) through the total, aligned with each endBeat. State the physical accent or continuing transfer on each count. A glance or costume motion belongs in acting and cannot substitute for dancing. Keep requested pauses. Check that the second half develops the dance before it resolves.':
       timing.redesign && !timing.recompose && !timing.expandDance?'The user finds the dance monotonous. Read the old choreography to locate the repetition. Keep its successful groove and attitude. Replace the repeated material with a fresh progression, retaining all requested details and the original sound.':'',
       timing.expandDance?'Build a richer combination from the original overview. Preserve the performer, genre, character, setting, sound and requested details. Choose a clear physical accent for every requested count. In study map how the dancer takes weight and uses that momentum to change the main step, level and upper-body rhythm across the solo. Within each action, number consecutive counts in parentheses across phrases from (1) to the requested total in both languages. Give each count one short active clause, letting the weight transfer drive the next accent. Vary which body part leads the beat so the feet can keep the groove without needing a new step every time. Include a decisive change of movement in the second half. Write a facial reaction only once, in acting.':'',
       'In study read the character from stance, proportions, face and clothing. Choose its vocabulary and musical phrasing yourself. Imagine how this individual hears the music. Could a practitioner identify the style on mute? In study contrast the strongest readable pose with the moving shapes before and after it.',

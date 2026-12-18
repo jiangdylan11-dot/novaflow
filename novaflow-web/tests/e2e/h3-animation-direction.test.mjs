@@ -347,6 +347,33 @@ test('the whole dance leads the shot and two rounds of variation keep the perfor
   const draft=readDance(counted,{...reply,study:{...reply.study,mechanics:'移动方向'},
     phrases:reply.phrases.map(({action,acting},i)=>({endBeat:i?12:4,action,acting}))})
   assert.match(draft.modelPrompt,/over 12 counts, the dancer.*0–1\.333s:.*1\.333–4s:/)
+  for(const edit of ['这个不太像跳舞','多点动作啊。12拍起码。','动作多一点，至少12拍','十二拍，后面怎么还跟前面一个味儿啊','这个不太像跳舞，多点动作啊。12拍起码。']){
+    const next=animation(draft.displayPrompt,edit)
+    assert.equal(next.compiled.characterStudy,'dance')
+    assert.match(next.compiled.userText,/Fit 12 counts into 4 seconds/)
+    assert.match(next.compiled.userText,/牛仔衣/)
+    assert.match(next.compiled.userText,/放克/)
+    if(edit.includes('不像') || edit.includes('不太像'))assert.doesNotMatch(next.compiled.userText,/以左脚跟为轴/)
+    else {
+      assert.match(next.compiled.userText,/以左脚跟为轴/)
+      assert.match(next.compiled.userText,/Read the full revision in context/)
+    }
+  }
+  const richer=animation(draft.displayPrompt,'多点动作啊。12拍起码。')
+  const numbered={...reply,study:{...reply.study,mechanics:'落脚与反弹'},phrases:[0,6].map(start=>{
+    const labels=Array.from({length:6},(_,j)=>start+j+1)
+    return {endBeat:start+6,action:line(labels.map(k=>'('+k+') Shift weight.').join(' '),labels.map(k=>'（'+k+'）转移重心。').join('')),acting:line()}
+  })}
+  assert.match(readDance(richer,numbered).modelPrompt,/\(12\) Shift weight/)
+  for(const [lang,marker,sub] of [['en','(4)','(5)'],['zh','（3）',''],['en','(2) Shift weight.','(2)']]){
+    const bad=structuredClone(numbered)
+    bad.phrases[0].action[lang]=bad.phrases[0].action[lang].replace(marker,sub)
+    assert.throws(()=>readDance(richer,bad),/必须逐拍对应/)
+  }
+  assert.match(animation(draft.displayPrompt,'这个不太像跳舞，改成8拍').compiled.userText,/Fit 8 counts into 4 seconds/)
+  for(const edit of ['多点动作啊。12拍起码，保留原步法','这个不太像跳舞，只改第二段','12拍，不用多点动作']){
+    assert.match(animation(draft.displayPrompt,edit).compiled.userText,/以左脚跟为轴/)
+  }
   for(const edit of ['动作太单调了，只改第二段','动作太单调了，保留动作，只改眼神','结尾动作太单调了']){
     const text=animation(first.displayPrompt,edit).compiled.userText
     assert.match(text,/phrase ends in order: 1.25, 4/)
