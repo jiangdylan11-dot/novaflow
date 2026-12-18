@@ -334,6 +334,62 @@ test('both H3 tracks share the pair clock and reject missing second actions',()=
   assert.throws(()=>readDance(take,reply),/第4组双拍/)
 })
 
+test('reducing a final gesture retains the whole trip back to the supplied image',()=>{
+  const source=readDance(animation(),danceReply()).displayPrompt
+  const note=animation(source,'只改第二段，把律动幅度收小一半，节奏、表情和其他部分不变。')
+  assert.match(note.compiled.userText,/complete return/)
+  const reply=danceReply()
+  reply.phrases[1].movement={en:'Body rises smoothly halfway back to the initial stance.',zh:'身体回到一半初始姿势。'}
+  assert.throws(()=>readDance(note,reply),/精确落在原尾帧/)
+  reply.phrases[1].movement={en:'The body rises halfway back toward initial stance before completing the full return.',zh:'身体回到一半位置后再完整归位。'}
+  assert.ok(readDance(note,reply))
+  reply.phrases[1].movement={en:'The shoulders rise half as far then relax into the original pose.',zh:'肩膀抬高幅度减半后放松回到原位。'}
+  assert.match(readDance(note,reply).displayPrompt,/幅度减半后放松回到原位/)
+  assert.doesNotMatch(animation(source,'只改第一段，把动作幅度减半。').compiled.userText,/complete return/)
+  assert.doesNotMatch(animation(source,'只改第二段，改为停在一半的位置。').compiled.userText,/complete return/)
+})
+
+test('an echoed first request with chat picture facts keeps the original assignment and timing',()=>{
+  const facts='图1：红帽角色，双脚固定在地面，双臂放松。\n图2：与图1相同。'
+  for(const [source,duration] of [['做一段4秒12拍的Hip-hop舞蹈，循环。',4],['做一个2秒循环待机动画，听音乐，身体有点律动。',2]]){
+    const direct=animation(source,'',duration)
+    const echoed=animation(source,source,duration)
+    const chat=animation(source,source+'\n'+facts,duration)
+    assert.equal(echoed.compiled.userText,direct.compiled.userText)
+    assert.equal(chat.compiled.userText.replace('\n\nReference observations (appearance and starting pose only):\n'+facts,''),direct.compiled.userText)
+    assert.equal(chat.intent.requirements,source+'\n'+facts)
+    assert.notEqual(chat.intentHash,direct.intentHash)
+    const more=animation(source,source+'\n只做上半身动作',duration)
+    assert.match(more.compiled.userText,/User requirements.*\n.*\n只做上半身动作/)
+    assert.doesNotMatch(more.compiled.userText,/Reference observations/)
+  }
+  const draft=readDance(animation(),danceReply()).displayPrompt
+  assert.match(animation(draft,draft).compiled.userText,/User requirements/)
+})
+
+test('an open dance checks the hand carrying a floor rebound, without rewriting user choreography',()=>{
+  const reply=danceReply()
+  reply.phrases=Array.from({length:6},()=>structuredClone(reply.phrases[0]))
+  const down=reply.phrases[4],up=reply.phrases[5]
+  down.movement={en:'Left hand reaches down as weight drops low.',zh:'左手下探身体重心降低。'}
+  down.accent={en:'Right leg extends straight into a freeze.',zh:'右腿伸直定格。'}
+  up.movement={en:'Pushes off right hand to spring back upright.',zh:'右掌推地弹身重新站直。'}
+  const prompt='做一段4秒12拍的Breaking舞蹈，循环。'
+  assert.throws(()=>readDance(animation(prompt),reply),/第11拍.*缺少换撑/)
+  assert.ok(readDance(animation(prompt+'\n上一稿被退回的原因：缺少换撑。这次必须改正。'),reply))
+  assert.ok(readDance(animation(prompt+'右手推起'),reply))
+  assert.ok(readDance(animation(prompt,'保留双手支撑'),reply))
+  down.accent={en:'Weight transfers to the right palm.',zh:'重心移到右掌。'}
+  assert.ok(readDance(animation(prompt),reply))
+  down.accent={en:'The hip twists.',zh:'髋部转动。'}
+  up.movement={en:'Springs off the left palm.',zh:'左掌推起。'}
+  assert.ok(readDance(animation(prompt),reply))
+  down.movement={en:'Plants the right palm on the floor.',zh:'右手撑地。'}
+  assert.throws(()=>readDance(animation(prompt),reply),/缺少换撑/)
+  down.movement={en:'Both palms plant on the floor.',zh:'双手撑地。'}
+  assert.ok(readDance(animation(prompt),reply))
+})
+
 test('the open dance check catches alternating the very same step while permitting an authored drill or a repeated accent',()=>{
   const reply=danceReply()
   reply.phrases=Array.from({length:6},(_,i)=>{
@@ -583,6 +639,8 @@ test('dance staging keeps the movement distinct from idle and from a scoped edit
   assert.match(breaking,/low crossing steps/)
   assert.match(breaking,/TWO acting entries/)
   const hip=directions('做一段4秒的hiphop舞蹈，循环。')
+  assert.match(hip,/two complementary social dance steps/)
+  assert.doesNotMatch(hip,/Running Man|Roger Rabbit/)
   assert.match(hip,/visible counter-action above the waist/)
   assert.match(hip,/free arm path in the SAME clause/)
   assert.doesNotMatch(hip,/cross-behind pivot|diagonal skate/)
@@ -591,6 +649,7 @@ test('dance staging keeps the movement distinct from idle and from a scoped edit
   const popping=directions('4秒poping舞蹈')
   assert.match(popping,/one visible ripple/)
   assert.match(popping,/same base/)
+  assert.doesNotMatch(popping,/stationary Popping solo|keep all actions above the waist/)
   assert.doesNotMatch(popping,/when each foot lands|weight transfer, opposing torso|Repeated knee lifts/)
   for(const prompt of ['4秒Popping配合滑步移动','4秒popping和breaking组合','4秒Popping加抬膝','Popping with travelling footwork']){
     assert.doesNotMatch(directions(prompt),/stationary Popping solo|keep all actions above the waist/,prompt)

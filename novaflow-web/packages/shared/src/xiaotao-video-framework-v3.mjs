@@ -66,6 +66,10 @@ export function createServerOwnedH3Intent({workflow}={}) {
       '\nReference labels identify slots only; no reference media has been analysed. Never invent unseen visual or audio facts.');
     let additional;
     try {additional=workflow.toModelReferences(requirements,prepared.protocol.references);} catch {invalid();}
+    // The chat tool can send the same brief twice and append its picture
+    // observations. Neither is a request to change an already approved take.
+    const evidence=timing?.pictureFacts ? '\n\nReference observations (appearance and starting pose only):\n'+workflow.toModelReferences(timing.pictureFacts,prepared.protocol.references) : '';
+    if (timing?.sameBrief) additional='';
     // Live 2.0.370, DeepSeek: 3 of 7 drafts came back with Chinese prose in modelPrompt and were rejected, twice in a row
     // on one request. The schema's field notes alone did not hold it; the contract is now the last thing the model reads.
     const LANGUAGE_CONTRACT=timing?'Output contract: Each en field used for modelPrompt is written entirely in ENGLISH prose. Each zh must be the faithful Simplified Chinese translation of that same field. Use quotation marks only for spoken lines and on-screen text, never for emphasis.':'Output contract: modelPrompt is written entirely in ENGLISH prose, even though the source prompt and requirements are Chinese; only literal dialogue, quoted on-screen text and proper names keep their original wording. displayPrompt is the faithful Simplified Chinese translation of modelPrompt. Use quotation marks only for spoken lines and on-screen text, never for emphasis.';
@@ -81,7 +85,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
       ? additional.replace(repeatedDip,'上版重复的发力方式不合适。恢复轻松连贯的听歌律动。看图里这个角色的体态和神情，重新设计一个只有它才会有的小习惯。')
       : additional;
     const writerSource=timing?.recompose ? danceContext(prepared.prompt) : prepared.prompt;
-    const userText='Source prompt:\n'+writerSource+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+writerNote+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing)+'\n\n'+LANGUAGE_CONTRACT;
+    const userText='Source prompt:\n'+writerSource+evidence+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+writerNote+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing)+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
@@ -383,18 +387,22 @@ function performanceTiming(intent) {
   // Validation feedback can itself mention dialogue or shot labels. It is
   // diagnostic context for the writer, not an instruction to change formats.
   const source=prompt.replace(/\n上一稿被退回的原因：[^\n]*。这次必须改正。$/,'');
-  const brief=source+'\n'+editScope(requirements);
+  const draft=/【画面与动作】|integrated_multimodal_description/.test(source);
+  const tail=requirements.startsWith(source+'\n') ? requirements.slice(source.length+1) : '';
+  const sameBrief=!draft && (requirements===source || (!!tail && tail.split('\n').every(line=>/^图\d+：.+/.test(line))));
+  const pictureFacts=sameBrief?tail:'';
+  const feedback=sameBrief?'':requirements;
+  const brief=source+'\n'+editScope(feedback);
   if (!images?.length || seconds>8 || !createH3Format().liveCameraLocked({intent:brief}) ||
       /分镜|转场|切镜|切到|镜头\s*2|\[Shot 2\]|<d>|台词|对白|旁白|配音|说(?:道|出|着)?\s*[：:“「"]|\b(?:cuts? to|montage|dialogue|says?|speaks?|voice[- ]?over)\b/i.test(brief)) return null;
-  const draft=/【画面与动作】|integrated_multimodal_description/.test(source);
   const visual=source.split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0];
   const spans=Array.from(visual.matchAll(/(\d+(?:\.\d+)?)\s*–\s*(\d+(?:\.\d+)?)\s*(?:秒|s)\s*[:：]/g));
   if (draft && !spans.length) return null;
-  const retime=restageRequested(requirements) || /重新编|换动作|重新设计|加速|减速|改节奏|重新分配|retime|restage/i.test(requirements) || requestedBeats(requirements)!=null;
+  const retime=restageRequested(feedback) || /重新编|换动作|重新设计|加速|减速|改节奏|重新分配|retime|restage/i.test(feedback) || requestedBeats(feedback)!=null;
   const ends=spans.map(m=>Number(m[2]));
   const keep=draft && !retime && ends.length<=8 && ends.at(-1)===seconds && spans.every((m,i)=>Number(m[1])===(ends[i-1]||0) && ends[i]>Number(m[1]));
-  const pairs=keep?null:dancePairs(source,requirements,seconds,draft);
-  const recompose=draft && !!pairs && rejectsDance(requirements) && !/保持|保留|不变|不要改|不动|keep|preserve/i.test(requirements);
+  const pairs=keep?null:dancePairs(source,feedback,seconds,draft);
+  const recompose=draft && !!pairs && rejectsDance(feedback) && !/保持|保留|不变|不要改|不动|keep|preserve/i.test(feedback);
   // A short open dance brief delegates the choice of moves to the writer.
   // Never veto a drill, authored step, existing draft or a constrained pose.
   // On a validation retry, do not reject again over a stylistic choice.
@@ -402,11 +410,33 @@ function performanceTiming(intent) {
     !/重复|反复|只用|只跳|练习|基础步|交叉|抬膝|踢|摆腿|蹲|踏步|定格|原地|\b(?:repeat\w*|drill|basic|only|toprock|cross\w*|kick\w*|squats?|march\w*)\b/i.test(brief);
   // A quiet listening loop can hang in the music, but a sudden stop at
   // the bottom of a dip turns an open brief into an accented hit.
-  const freeListener=!draft && source===prompt && !requirements && idleAction.test(source) &&
+  const freeListener=!draft && source===prompt && !feedback && idleAction.test(source) &&
     /听.{0,5}(?:歌|音乐|节奏)|随.{0,4}音乐|\blisten\w*\b.{0,24}(?:music|beat|song)/i.test(source) &&
     !restrictedSupport.test(source) && !/停|顿|定格|卡点|急|只|压|点头|重拍|机械|卡拍|\b(?:stop|pause|hold|sharp|freeze|hit|nod|only)\b/i.test(source);
-  const restoreEase=draft && rejectsIdleMotion(source,requirements);
-  return {seconds,ends:keep?ends:null,pairs,recompose,openDance,freeListener,restoreEase,halfTravel:keep?halfTravelPhrase(requirements):-1};
+  const restoreEase=draft && rejectsIdleMotion(source,feedback);
+  const halfTravel=keep?halfTravelPhrase(feedback):-1;
+  const lockReturn=halfTravel>=0 && intent.h3Mode==='first_last' && halfTravel===ends.length-1;
+  const checkSupport=openDance && !feedback && !/手|掌|臂|翅|支撑|换撑|\b(?:hand\w*|palm\w*|arms?|wings?|support\w*)\b/i.test(source);
+  return {seconds,lockReturn,sameBrief,pictureFacts,ends:keep?ends:null,pairs,recompose,openDance,checkSupport,freeListener,restoreEase,halfTravel};
+}
+
+// On an open first draft, flag a missing transfer, never substitute the other
+// side automatically. An intentional two-hand plant or handoff is legitimate.
+function missingHandTransfer(rows) {
+  const actions=rows.flatMap(row=>[row.movement.en,row.accent.en]);
+  const contact=/\b(left|right) (?:hand|palm) (?:plant\w*|touch\w* down|reach\w* (?:down|to the (?:floor|ground))|brac\w*)\b|\b(?:plant\w*|brac\w*) (?:the |its |his |her )?(left|right) (?:hand|palm)\b/i;
+  const release=/\b(?:push\w*|spring\w*|press\w*) (?:off|from) (?:the |its |his |her )?(left|right) (?:hand|palm)\b/i;
+  for (const [i,action] of actions.entries()) {
+    const launch=release.exec(action);
+    if (!launch) continue;
+    const approach=actions.slice(Math.max(0,i-2),i).concat(action.slice(0,launch.index)).join(' ');
+    const plant=contact.exec(approach);
+    if (!plant || (plant[1]||plant[2]).toLowerCase()===launch[1].toLowerCase()) continue;
+    if (/\b(?:both|other|switch\w*|transfer\w*|handoff|hands|palms)\b/i.test(approach) ||
+        (approach.match(/\b(?:hand|palm)\b/gi)||[]).length!==1) continue;
+    return {beat:i+1,hand:(plant[1]||plant[2]).toLowerCase()==='left'?'左':'右'};
+  }
+  return null;
 }
 
 function validateLine(part,required) {
@@ -415,7 +445,7 @@ function validateLine(part,required) {
       !!part.en.trim()!==!!part.zh.trim() || (required && !part.en.trim())) invalid();
 }
 
-function composePerformance(pair,{seconds,ends,pairs,openDance,freeListener,halfTravel}) {
+function composePerformance(pair,{seconds,ends,pairs,openDance,checkSupport,freeListener,halfTravel,lockReturn}) {
   const rows=pair.phrases;
   if (!Array.isArray(rows) || !rows.length || rows.length>8 || (ends && ends.length!==rows.length)) invalidBecause('动作分段数量无效，局部修改请保持原来的分段。');
   if (pairs && rows.length!==pairs.length) invalidBecause('这段舞需要'+pairs.length+'组连续双拍，每组写两个前后相接的动作。');
@@ -475,6 +505,15 @@ function composePerformance(pair,{seconds,ends,pairs,openDance,freeListener,half
       movement=movement.slice(0,-text.length).trim();
       included.splice(included.indexOf(key),1);
     }
+    if (lockReturn && i===halfTravel) {
+      // A request to reduce amplitude does not move the supplied endpoint.
+      const motion=[row.movement,row.accent].map(part=>part.en+' '+part.zh).join(' ');
+      const partial=/\bhalfway (?:back )?(?:to|towards?) (?:the |its |his |her )?(?:neutral|initial|starting|original|opening|resting)\b|(?:摇回|回到|回归|恢复到|回至|回到原位的)(?:了)?一半(?:中立|原|起始|初始|位置|姿势|[，。])/i.exec(motion);
+      const full=/\b(?:complet\w* (?:the )?(?:full )?return|(?:return\w*|arriv\w*|settle\w*|land\w*) (?:fully|exactly|all the way)|(?:fully|finally) return\w*)\b|(?:完整|完全|准确|精确)(?:回位|归位|回到|返回|恢复)/i;
+      if (partial && !full.test(motion.slice(partial.index+partial[0].length))) {
+        invalidBecause('最后一段把回到尾帧的路程减半了。只减小中间动作的起伏幅度，保留完整回程，精确落在原尾帧。');
+      }
+    }
     const line=lang=>{
       const text=included.map(k=>row[k][lang].trim()).filter(Boolean).join(lang==='en'?' ':'');
       if (i!==halfTravel) return text;
@@ -486,6 +525,8 @@ function composePerformance(pair,{seconds,ends,pairs,openDance,freeListener,half
     start=end;
   }
   if (openDance) {
+    const gap=checkSupport && missingHandTransfer(rows);
+    if (gap) invalidBecause('第'+gap.beat+'拍推起和前面的'+gap.hand+'手落地不在同一侧，缺少换撑。保留原舞种和节奏，写清落手、承重和同侧推起，若换手先交代重心如何交接。');
     // Ignore left/right and the repeated *accent*. A recurring pulse can
     // accompany varied movement. Check only the initiating action of a pair.
     const leads=rows.map(row=>row.movement.en.trim().split(/[.,;]/,1)[0]);
@@ -555,7 +596,11 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
       notes.push('The user wants this listener to loosen up. Replace the repeated dip in the opening and timeline with a different action. Recast the listening habit from the picture. Let the resting line of action, apparent mass and attitude decide which part moves ahead of the music and what catches up late. Show the physical action itself, never write “personal habit” as the action. Keep the original character, contact limits, framing and soundtrack.');
     }
     if (timing?.halfTravel>=0) {
-      notes.push('Reduce travel in the requested scope to half its former distance. Keep the same leading joint, direction, number of accents, contacts and release. Describe the shorter path in the movement itself, using an observable endpoint. Carry over the original acting lines verbatim unless separately targeted.');
+      if (timing.lockReturn) {
+        notes.push('The final pose is fixed by Picture 2. Keep the complete return from the previous phrase to that exact endpoint. Halve only the excursion of the intervening gesture around that path, for example the extra height of a rebound. State what travels half as far and what reaches its original mark in full. Preserve timing, contacts and acting verbatim.');
+      } else {
+        notes.push('Reduce travel in the requested scope to half its former distance. Keep the same leading joint, direction, number of accents, contacts and release. Describe the shorter path in the movement itself, using an observable endpoint. Carry over the original acting lines verbatim unless separately targeted.');
+      }
     }
     const revisionTiming=recoverGroove
       ? 'The last take lost its dance groove. Restore a continuous rhythmic weight transfer from the first frame. Keep the style, character, count and user-specified moves. Replace the failed choreography, including incidental holds. Make each landing already drive the next move. Repeat a recognizable rhythm with a change of direction and a playful offbeat answer. Show the delayed shoulders, then let the head and expression answer a strong beat. No pauses for posing or returning to neutral unless explicitly requested.'
@@ -608,11 +653,11 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
     notes.push('Stage one continuous take. Use one shared phrases array for both languages. The server appends the timed actions. Each row has endSeconds and four en/zh pairs: movement, accent, acting and response. Write connected physical sentences. '+(timing.pairs?'Each row links two moves.':'Describe a single event across the fields, at most one extra short sentence per secondary field.')+' Keep secondary fields short; leave both strings empty if inapplicable. No time labels or shot markers inside a row. Finish at '+seconds+' seconds. Keep the reference endpoint in the last action when supplied.');
     if (timing.ends) notes.push('This is a local revision. Keep exactly these phrase ends in order: '+timing.ends.join(', ')+'. Copy unchanged Chinese actions verbatim. Keep each separate acting sentence in its original row, including all unchanged eye cues. For a change only to eyes or expression, put the complete replacement facial sentence in acting and leave the other acting sentences identical. Change only the named part of the targeted phrase and translate faithfully. Keep the other contacts, audio and framing.');
     else if (timing.pairs) {
-      if (breaking.test(action) && !restrictedSupport.test(brief) && !floorwork.test(action)) notes.push('When starting with upright Breaking, establish low crossing steps into a wide open rebound. Counter with a bent forearm cutting across the torso. Unless a specific step is required throughout, leave that motif after the first four counts. Use a contrasting technique with a lower level and a new travel path for the middle, then spring out on a fresh angle. Put the change of level and signature technique in the opening. Keep the face readable and the free foot skimming the floor unless a high kick is requested. Honor standing-only requests.');
+      if (breaking.test(action) && !restrictedSupport.test(brief) && !floorwork.test(action)) notes.push('When starting with upright Breaking, establish low crossing steps into a wide open rebound. Let the counterbalance fit the actual limbs. Unless the brief prescribes a drill, transition out of the initial figure while the groove is still travelling. Use a contrasting technique with a lower level and a new travel path for the middle, then spring out on a fresh angle. Put the change of level and signature technique in the opening. Keep the face readable and the free foot skimming the floor unless a high kick is requested. Honor standing-only requests. If using the floor, name the landing support before loading it, and use it to launch or show how the next support takes over.');
       notes.push('Treat each group of four counts as a musical phrase when the total permits. Establish a clear moving motif, make a contrasting answer, then recall the motif with an unexpected finish. Keep momentum travelling across the pair boundaries. '+(isolation?'Pass the impulse directly between joints over the same base.':'The body should already be swinging into the next movement when each foot lands.')+' Make the upbeat lighter than the downbeat. Keep strokes short and use concrete directions instead of technical labels alone.');
-      if (isolation) notes.push('For this stationary Popping solo, name the stable planted stance once in the opening. Lead with a visible wave through bent arms crossing the torso, breaking into a chest hit, unless another move was specified. Write the path through visible joints and a different angular shape for each hit. In the timed rows keep all actions above the waist. A stop in one part is the trigger for the release in another.');
+      if (isolation) notes.push('Use the same base to make two contrasting shapes in Popping. Choose a path suited to this silhouette. Let a local hit release through a different joint while the rest of the body keeps time. Change the angle of the torso to make the transition visible.');
       if (popping.test(action)) notes.push('In Popping keep the support stable unless travel is requested. Trace one visible ripple across adjacent joints in sequence. Contrast its fluid timing with localized, sudden contraction and release against a quiet neighboring part. Avoid broad symmetrical swings and whole-body bounces. Keep each isolation visible against the torso.');
-      if (hipHop.test(action) && !restrictedSupport.test(brief)) notes.push('Hip-hop. Unless specific steps were requested, choose a named social dance move suited to the performer, for example Running Man, Roger Rabbit, Cabbage Patch or Reebok. Put its recognizable name in performance.en and show its defining mechanics in the first two pairs. A generic bounce or step is insufficient. Give each change of support a visible counter-action above the waist. Use actual anatomy and one free arm path in the SAME clause as the step. Transform the motif with a contrasting upper-body move, then answer it on the offbeat. Show the face reacting to this challenge. Use the silhouette field to keep the outfit and setting stable. Respect the user’s choreography and all restrictions.');
+      if (hipHop.test(action) && !restrictedSupport.test(brief)) notes.push('Hip-hop. Unless steps are specified, choose two complementary social dance steps suited to this performer. Put their distinct travel paths and the turn or weight catch connecting them in performance. Make their mechanics recognizable from the feet with sound muted. Give each change of support a visible counter-action above the waist. Use actual anatomy and one free arm path in the SAME clause as the step. Carry the same low groove through the change of footwork. Let the upper body answer on the offbeat. Show the face reacting to this challenge. Use the silhouette field to keep the outfit and setting stable. Respect the user’s choreography and all restrictions.');
       if (breaking.test(action) && !restrictedSupport.test(brief) && floorwork.test(action) && !recoverGroove) notes.push('For requested floorwork, name the supporting limb touching down and let each change of contact drive the hips past it. Carry the rotation through the exit. Do not balance on a raised knee or hang in a long pose.');
       notes.push('Write exactly '+timing.pairs.length+' rows of two successive counts each. Use these endSeconds in order: '+timing.pairs.join(', ')+'. In each row movement is the first count, accent is the NEXT action on the second count. Both are required. Use short active clauses of 5–10 English words each. Avoid count labels inside rows. Lead with a fast continuous '+beats+'-count combination and name the two signature techniques in performance. Match the beat subdivision in the music when requested or generated.');
       notes.push('Choreograph a connected progression. '+(isolation?'Change the joint driving each pair, the direction and the timing of the release.':'Each pair changes the path, facing, support or level and drives the next. Repeated knee lifts, mirrored rocking and a string of unrelated poses all fail.')+' Evolve a motif, vary the attacks, give the strongest counter-accent a personal attitude, and let the rebound trigger a new direction. For a loop dance through the final pair. Start the last row with a new dance accent that drives directly into the opening contact. Only the very last action may return to the starting pose. No early reset. Keep a freeze shorter than one count unless requested. Use a short anticipatory acting cue before the peak and a contrasting reaction at the payoff where visible. Time one delayed costume response to a reversal. Keep the other secondary fields empty. The final pair still belongs to the groove. Never allocate an entire pair to centering, standing up or resetting.');
