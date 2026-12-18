@@ -1006,6 +1006,23 @@ test('open character studies stay off the bilingual camera track and keep expres
   }
   const draft=readDance(take,pair)
   assert.doesNotMatch(JSON.stringify(draft),/角色观察|动作定义|表演设计/)
+  const battle=structuredClone(pair)
+  battle.performance=line('The dancer breaks with competitive fire.','舞者斗志昂扬地跳着霹雳舞。')
+  battle.silhouette=line('A solid green background.','纯绿色背景。')
+  battle.non_diegetic_music=line('A sea of drums.','密集鼓点。')
+  const accepted=readDance(take,battle)
+  assert.match(accepted.modelPrompt,/competitive fire/)
+  assert.ok(!Object.hasOwn(accepted,'danceScene'))
+  for(const prop of ['fire','water']){
+    const scene=structuredClone(battle)
+    scene.silhouette.en='A pool of '+prop+' behind the dancer.'
+    assert.throws(()=>readDance(take,scene),/水、烟、火或云/)
+    scene.silhouette.en=prop==='fire'?'The fire flickers.':'The water ripples.'
+    assert.ok(readDance(take,scene))
+    const action=structuredClone(battle)
+    action.phrases[0].action.en+=' The dancer steps over the '+prop+'.'
+    assert.throws(()=>readDance(take,action),/水、烟、火或云/)
+  }
   assert.match(draft.displayPrompt,/12拍/)
   assert.equal(draft.actingCues.length,2)
   assert.match(draft.modelPrompt,/0–1\.667s:.*1\.667–4s:/)

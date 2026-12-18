@@ -110,7 +110,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     const fence=text.trim().match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);
     const content=fence?fence[1]:text;
     let pair;try{pair=JSON.parse(content);}catch{invalidBecause('模型输出不是完整的 JSON');}
-    let actingCues;
+    let actingCues, danceScene;
     if (plain(pair) && Object.hasOwn(pair,'phrases')) {
       const timing=performanceTiming(trusted.intent);
       if (!timing) invalid();
@@ -157,6 +157,12 @@ export function createServerOwnedH3Intent({workflow}={}) {
         delete pair.study;
       }
       const phrases=pair.phrases;
+      // A dance pitch describes attitude ("competitive fire"), and the music
+      // describes sound. Only the set and the performed action establish scenery.
+      if(overviewFirst && timing.autonomous==='dance' && typeof pair.silhouette?.en==='string' && pair.silhouette.en.trim()){
+        danceScene=[pair.silhouette.en,...phrases.flatMap(row=>[row.movement?.en,row.acting?.en])]
+          .filter(value=>typeof value==='string' && value.trim()).join('. ');
+      }
       actingCues=composePerformance(pair,timing,overviewFirst);
       if(timing.floorSolo)checkFloorTrack(phrases);
     }
@@ -169,7 +175,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     const answer=swapped?JSON.stringify({...pair,modelPrompt:pair.displayPrompt,displayPrompt:pair.modelPrompt}):JSON.stringify(pair);
     try {
       const result=workflow.validateAndRestore({text:answer,context:trusted.validation.context,current:trusted.validation.current});
-      return actingCues && !swapped ? {...result,actingCues} : result;
+      return actingCues && !swapped ? {...result,actingCues,...(danceScene?{danceScene}:{})} : result;
     } catch(error) {invalidBecause(error?.message);}
   }
   return Object.freeze({canonicalize,validateResult});
@@ -209,7 +215,8 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
     .filter((word,i,all)=>all.indexOf(word)===i&&!(word==='跳舞' && danced)&&!display.includes(word.slice(0,1))&&!new RegExp('(?:不要|不需要|不用|不再|别再?|去掉|停止|停下|取消)[^，。；,;\\n]{0,4}'+word).test(asked));
   if(DIRECTED_MOTION.test(asked)&&!/[向往朝从]\S{0,3}[左右上下]|[左右]侧?(?:前进|流|划|飘|飞|跑|冲|吹)/.test(display.split('【环境声音】')[0]))invalidBecause('动作没有写方向：按画面写清朝哪边前进或用力（向左、向右、向上、向下），水、尘土、头发、衣服、烟或泡泡的反应和动作方向一致');
   // Live 2.0.606: a raft on a purple sea, and the water was never given any motion of its own: it stood still.
-  if(asked&&/\b(?:water|sea|ocean|river|lake|pond|smoke|fire|flames?|clouds?|steam|mist)\b/i.test(model)&&!/\b(?:water|sea|ocean|river|lake|pond|surface|smoke|fire|flames?|clouds?|steam|mist)\b[^.]{0,50}\b(?:ripple|wave|flow|swirl|drift|flicker|roll|rise|rising|swell|lap|churn|billow|curl|sway|undulat|surg|heav|bob)\w*|\b(?:ripple|wave|flow|swirl|drift|flicker|roll|swell|lap|churn|billow|curl|sway|undulat|surg|heav|bob)\w*[^.]{0,30}\b(?:water|sea|ocean|river|lake|pond|surface|smoke|fire|flames?|clouds?|steam|mist)\b/i.test(model))
+  const scene=result.danceScene??model;
+  if(asked&&/\b(?:water|sea|ocean|river|lake|pond|smoke|fire|flames?|clouds?|steam|mist)\b/i.test(scene)&&!/\b(?:water|sea|ocean|river|lake|pond|surface|smoke|fire|flames?|clouds?|steam|mist)\b[^.]{0,50}\b(?:ripple|wave|flow|swirl|drift|flicker|roll|rise|rising|swell|lap|churn|billow|curl|sway|undulat|surg|heav|bob)\w*|\b(?:ripple|wave|flow|swirl|drift|flicker|roll|swell|lap|churn|billow|curl|sway|undulat|surg|heav|bob)\w*[^.]{0,30}\b(?:water|sea|ocean|river|lake|pond|surface|smoke|fire|flames?|clouds?|steam|mist)\b/i.test(scene))
     invalidBecause('画面里的水、烟、火或云没有写怎么动：按图写出它们自己持续的动作，从开头到结尾一直在动');
   // Live 2.0.611: 「不需要气泡」 was written as "不冒出任何气泡" with the blowing kept, and H3 drew bubbles. What the user
   // removes is not named in the draft at all.
