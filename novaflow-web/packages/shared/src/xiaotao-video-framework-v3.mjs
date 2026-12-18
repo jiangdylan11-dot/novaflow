@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {restoreChineseTerms} from './h3-chinese-terms.mjs';
 import {createH3Format,createH3Workflow} from './xiaotao-h3-factory-v3.mjs';
 import {companionInput} from './companion-chat.mjs';
+import {breakingDirection} from './xiaotao-breaking-direction.mjs';
 
 const FIELDS=new Set(['mode','requestId','h3Mode','durationSeconds','prompt','requirements','references','images']);
 const REF_FIELDS=new Set(['key','kind','sourceId']);
@@ -85,7 +86,8 @@ export function createServerOwnedH3Intent({workflow}={}) {
       ? additional.replace(repeatedDip,'上版重复的发力方式不合适。恢复轻松连贯的听歌律动。看图里这个角色的体态和神情，重新设计一个只有它才会有的小习惯。')
       : timing?.autonomous==='dance'?danceBrief(additional):additional;
     const writerSource=(timing?.recompose || timing?.expandDance) ? danceContext(prepared.prompt) : timing?.autonomous==='dance'?danceBrief(prepared.prompt):prepared.prompt;
-    const userText='Source prompt:\n'+writerSource+evidence+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+writerNote+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing)+'\n\n'+LANGUAGE_CONTRACT;
+    const technique=breakingDirection(danceBrief(prompt),timing?.sameBrief?'':requirements);
+    const userText='Source prompt:\n'+writerSource+evidence+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+writerNote+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing)+technique+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
