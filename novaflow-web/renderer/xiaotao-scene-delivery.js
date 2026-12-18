@@ -32,6 +32,7 @@
   function parsePlan(raw,message){
     let p;
     try{p=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g,''));}catch{throw Error('模型没有返回完整的编辑参数，未修改画面。');}
+    if(p?.layers)return root.FoartSceneLayers.parse(p,message);
     const a=p?.art,m=p?.motion;
     // Some vision responses quote every integer. Accept only a canonical
     // decimal representation on these fields, then apply the same bounds.
@@ -56,7 +57,8 @@
       '目标 '+message,
       'art 局部材质工具选 relight 提亮暗部、clarity 增强已有材质层次、tone 拉开局部明暗。x1000,y1000 为目标中心在全图从左上角起的千分坐标 (0 到 1000)。radius 是包住该物体的半径占整图短边的百分比，整数3至14。percent 力度20到85。',
       'motion 按读点选择一个现有骨骼特效，burst 短促爆开，sparkle 星光闪烁，backlight 背光，rays 转光。tone 选 ice purple gold green fire。delay 0到6 帧，duration 14到45 帧含收尾，30fps。strength 25到90，spread 占目标直径的百分数55到135。参数均为整数。',
-      '{"target":"实图部位","reason":"一句观察和判断","art":{"tool":"工具","x1000":整数,"y1000":整数,"radius":整数,"percent":整数},"motion":{"tool":"特效","tone":"色调","delay":整数,"duration":整数,"strength":整数,"spread":整数}}'
+      '{"target":"实图部位","reason":"一句观察和判断","art":{"tool":"工具","x1000":整数,"y1000":整数,"radius":整数,"percent":整数},"motion":{"tool":"特效","tone":"色调","delay":整数,"duration":整数,"strength":整数,"spread":整数}}',
+      root.FoartSceneLayers?.prompt||''
     ].join('\n');
   }
   async function artwork(raw,w,h,plan,message){
@@ -167,7 +169,7 @@
     const {size,span}=art.placement,guide=art.guide;
     const m=guide?{tool:plan.choice,duration:plan.duration,delay:0}:plan.motion;
     const metadata={version:1,anim:'Accent',...art.placement,target:plan.target,tool:m.tool,duration:m.duration,
-      hold:m.delay+Math.round((m.duration-m.delay)*.35),pending:null};
+      hold:art.hold??(m.delay+Math.round((m.duration-m.delay)*.35)),pending:null};
     const json={skeleton:{spine:'3.8.99',fps:30,images:'textures/'},bones:[{name:'root'}],
       slots:[{name:'accent',bone:'root',attachment:'accent'}],
       skins:[{name:'default',attachments:{accent:{accent:{width:size,height:size}}}}],
@@ -206,7 +208,7 @@
   function validate(source){
     const m=source?.project.json.foartAccent;
     assert(m&&m.version===1&&number(m.duration,14,45)&&number(m.hold,2,m.duration-3)&&
-      number(m.size,32,1024)&&number(m.width,64,4096)&&number(m.height,64,4096)&&number(m.left,-512,m.width)&&
+      number(m.size,32,1024)&&number(m.frameHeight??m.size,32,1024)&&number(m.width,64,4096)&&number(m.height,64,4096)&&number(m.left,-512,m.width)&&
       number(m.top,-512,m.height)&&typeof m.target==='string'&&m.target.length<=40&&
       [null,'quicker','softer'].includes(m.pending),'请打开刚才的动效工程并选中原动作。');
     return m;
@@ -254,16 +256,20 @@ peak();
   }
   // Read the native renderer once per exported frame. Convert its premultiplied
   // output to a normal-blend PNG, retaining the additive highlights.
-  function frameReader(size){
-    const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
-    const ctx=canvas.getContext('2d'),output=ctx.createImageData(size,size);
+  function frameReader(size,height=size){
+    // Both asynchronous canvas encoders may wait for an idle slice on
+    // every large frame while the editor is active. Keep the native PNG
+    // bytes, yielding between small batches so cancellation remains usable.
+    const canvas=document.createElement('canvas');canvas.width=size;canvas.height=height;
+    let since=performance.now();
+    const ctx=canvas.getContext('2d'),output=ctx.createImageData(size,height);
     const rgba=new Uint8Array(output.data.length);
     return async(scene,i)=>{
       const gl=scene.render(i/30).getContext('webgl');
-      gl.readPixels(0,0,size,size,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+      gl.readPixels(0,0,size,height,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
       let coverage=0;
-      for(let row=0;row<size;row++){
-        let p=(size-1-row)*size*4;
+      for(let row=0;row<height;row++){
+        let p=(height-1-row)*size*4;
         const end=(row+1)*size*4;
         for(let j=row*size*4;j<end;j+=4,p+=4){
           const a=Math.max(rgba[j],rgba[j+1],rgba[j+2],rgba[j+3]);
@@ -273,7 +279,16 @@ peak();
         }
       }
       ctx.putImageData(output,0,0);
-      const frame=await new Promise(resolve=>canvas.toBlob(resolve));
+      let frame;
+      if(canvas.toDataURL){
+        const encoded=canvas.toDataURL('image/png').split(',')[1];
+        const raw=Uint8Array.fromBase64?Uint8Array.fromBase64(encoded):Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+        frame=new Blob([raw],{type:'image/png'});
+        if(performance.now()-since>40){
+          await new Promise(resolve=>setTimeout(resolve,0));
+          since=performance.now();
+        }
+      }else frame=await new Promise(resolve=>canvas.toBlob(resolve));
       assert(frame?.size,'透明帧导出失败。');
       return {frame,coverage};
     };
@@ -286,11 +301,11 @@ peak();
     if(revision){
       // Compare the two edits at the same time, where their opacity curves
       // diverge most. Comparing the retained opening would hide the retake.
-      const track=name=>source.project.json.animations[name].slots.accent.color;
-      const a=track('Accent'),b=track(m.anim);
+      const a=source.project.json.animations.Accent.slots,b=source.project.json.animations[m.anim].slots;
       let max=0;
       for(let f=m.hold+1;f<m.duration;f++){
-        const d=Math.abs(parseInt(a[f].color.slice(6),16)-parseInt(b[f].color.slice(6),16));
+        let d=0;
+        for(const name of Object.keys(a))d+=Math.abs(parseInt(a[name].color[f].color.slice(6),16)-parseInt(b[name].color[f].color.slice(6),16));
         if(d>max){max=d;i=f;}
       }
       const original=source.open('Accent');
@@ -300,17 +315,25 @@ peak();
     const ctx=board.getContext('2d');
     ctx.fillStyle='#181c23';ctx.fillRect(0,0,512,308);
     const span=Math.min(m.size,Math.ceil((m.span||m.size)*1.78)),inset=(m.size-span)/2;
+    const wide=m.size>2*m.frameHeight;
     const draw=async(blob,side,isBackground=false)=>{
       const bitmap=await root.createImageBitmap(blob);
-      try{ctx.drawImage(bitmap,inset+(isBackground?m.left:0),inset+(isBackground?m.top:0),span,span,side*256,0,256,256);}
+      try{
+        if(m.frameHeight){
+          const w=wide?512:256,h=wide?120:256;
+          const scale=Math.min(w/m.size,h/m.frameHeight),dw=m.size*scale,dh=m.frameHeight*scale;
+          ctx.drawImage(bitmap,isBackground?m.left:0,isBackground?m.top:0,m.size,m.frameHeight,
+            (wide?0:side*256)+(w-dw)/2,(wide?side*154:0)+(h-dh)/2,dw,dh);
+        }else ctx.drawImage(bitmap,inset+(isBackground?m.left:0),inset+(isBackground?m.top:0),span,span,side*256,0,256,256);
+      }
       finally{bitmap.close();}
     };
     await draw(bg.blob,0,true);await draw(bg.blob,1,true);
     if(prior)await draw(prior,0);
     await draw(frames[i],1);
     ctx.fillStyle='#fff';ctx.font='25px system-ui';ctx.textAlign='center';
-    ctx.fillText(revision?'改前 · '+(i+1)+' 帧':'原图',128,291);
-    ctx.fillText((revision?'改后':'亮起')+' · '+(i+1)+' 帧',384,291);
+    ctx.fillText(revision?'改前 · '+(i+1)+' 帧':'原图',wide?256:128,wide?143:291);
+    ctx.fillText((revision?'改后':'效果')+' · '+(i+1)+' 帧',wide?256:384,wide?297:291);
     return board.toDataURL();
   }
   async function deliver(source,valid,render=true){
@@ -324,7 +347,7 @@ peak();
     blob('Accent.json',JSON.stringify(json));
     let comparison='';
     if(render){
-      const read=frameReader(m.size),frames=[];
+      const read=frameReader(m.size,m.frameHeight),frames=[];
       const scene=source.open();
       let best=0,peak=m.hold;
       try{
@@ -341,7 +364,7 @@ peak();
       comparison=await closeup(source,m,frames,peak,read);
       blob('preview.html',preview(m,peak));
       blob('placement.json',JSON.stringify({fps:30,frames:m.duration,width:m.width,height:m.height,left:m.left,top:m.top,
-        size:m.size,animation:m.anim,blend:'normal',origin:'top-left'},null,2));
+        size:m.size,frameHeight:m.frameHeight??m.size,animation:m.anim,blend:'normal',origin:'top-left'},null,2));
     }
     check();
     const file=await root.NovaFlowFoartTools.downloadFiles(files,'Foart-'+(m.pending?'Pending':m.anim));
@@ -373,9 +396,15 @@ peak();
         '缺少动画编辑或导出能力，无法制作。');
       const answer=await ask(compare?options.brief(message):brief(message),image,current);
       assert(current(),'参考图已经切换，未修改。');
-      let p,plan,art,selected;
-      if(compare){
-        p=options.parse(answer);
+      let plan,art,selected;
+      const p=compare?options.parse(answer):parsePlan(answer,message);
+      if(p.layers){
+        decision?.(p.decision);
+        status(p.decision);
+        art=await root.FoartSceneLayers.build(url,w,h,p);
+        assert(current(),'场景已经切换，未改动。');
+        plan=art.report;
+      }else if(compare){
         decision?.(p.description);
         status(p.decision);
         const placement=await options.locate(url,w,h,p);
@@ -387,7 +416,6 @@ peak();
         const adjustment=changedAxis?'原方向靠近其他图案，已改为'+(placement.axis==='horizontal'?'左右':'上下')+'汇入。':'';
         plan=adjustment+'已完成'+p.target+'的外围引导，原图未动';
       }else{
-        p=parsePlan(answer,message);
         plan=p.target+' · '+tools[p.art.tool]+' → '+effects[p.motion.tool];
         status('改法　'+plan);
         art=await artwork(await bytes(await (await fetch(url)).blob()),w,h,p,message);
@@ -400,12 +428,12 @@ peak();
       }
       await root.NovaFlowFoartTools.open('animation');
       const api=await editor.ready(),inEditor=()=>valid()&&editor.active()&&editor.api()===api;
-      assert(inEditor()&&api?.agentSceneSource&&api.loadSource&&(compare||selected.imageUrl===art.output&&api.agentAction),
+      assert(inEditor()&&api?.agentSceneSource&&api.loadSource&&(art.guide||selected.imageUrl===art.output&&api.agentAction),
         '无法确认动画编辑器权限，未交付。');
       const source=await create(api,art,url,p,inEditor);
       status('已写入骨骼轨道，正在导出透明序列和实景预览。');
       const file=await deliver(source,inEditor);
-      return {file,text:(compare?'':p.reason+'\n')+plan+'。解压打开 preview.html 看实景，在动画编辑器导入工程文件夹可继续改。'};
+      return {file,text:(art.guide?'':p.reason+'\n')+plan+'。解压打开 preview.html 看实景，在动画编辑器导入工程文件夹可继续改。'};
     }
     const source=liveSource(),m=validate(source);
     assert(m.anim==='Accent'&&source.project.json.animations.Accent&&!source.project.json.animations.Refined,'请选中未改动的原稿。');
@@ -414,7 +442,7 @@ peak();
     const next=copy(source.project.json);
     const defer=kind==='feedback'&&/下次|重开|先记|先存|打开再|稍后/.test(message);
     const request=message.slice(message.search(/后面|收尾|尾段|尾巴|余光|拖/));
-    const pending=kind==='resume'?m.pending:/快|短|干净|拖|利落/.test(request)?'quicker':/淡|弱|轻|太亮|抢|存在感/.test(request)?'softer':'';
+    const pending=kind==='resume'?m.pending:/快|短|干净|拖|利落/.test(request)?'quicker':/淡|弱|轻|柔和|太亮|抢|存在感/.test(request)?'softer':'';
     assert(pending,'请明确要减弱尾光还是更快收住。');
     if(defer){
       next.foartAccent.pending=pending;

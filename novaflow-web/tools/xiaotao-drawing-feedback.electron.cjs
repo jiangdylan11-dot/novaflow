@@ -7,6 +7,9 @@
 //   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=reward --id=job1 --live
 //   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=reward --id=job2 --resume=job1
 //   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=reward --resume=job2 --inspect-final
+// For layered scene work use --case=hierarchy or --case=sunset instead:
+//   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=sunset --id=scene1 --live
+//   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=sunset --resume=scene1 --inspect-final
 // Only the model transport is live. Account, billing and GPU services stay disconnected.
 // Recheck downloaded copies with the same --case and --verify --id=<prior run id>.
 // The fixtures live under the workspace's untracked work/ directory.
@@ -19,19 +22,22 @@ assert.ok(!(verify&&live));
 const id=args.find(s=>s.startsWith('--id='))?.slice(5)||String(Date.now());
 assert.match(id,/^[a-z0-9-]{1,40}$/);
 const sample=args.find(s=>s.startsWith('--case='))?.slice(7)||'train';
-assert.ok(['train','reward','shop','sea'].includes(sample));
+const openBrief=['hierarchy','sunset'].includes(sample);
+assert.ok(openBrief||['train','reward','shop','sea'].includes(sample));
 const shop=sample==='shop',sea=sample==='sea',fullPage=sample!=='train';
 if(fullPage)assert.ok(!args.includes('--source'),'drawing route needs the built web-dist');
 const delivery=args.includes('--delivery');
 const resume=args.find(s=>s.startsWith('--resume='))?.slice(9);
 const inspectFinal=args.includes('--inspect-final');
 const alternative=args.includes('--alternate-brief');
-if(alternative)assert.ok(sea&&delivery&&!resume);
+if(alternative)assert.ok((sea||sample==='hierarchy')&&delivery&&!resume);
 if(inspectFinal)assert.ok(resume&&!live);
 if(resume)assert.ok(delivery&&/^[a-z0-9-]{1,40}$/.test(resume));
-if(delivery)assert.ok(['reward','shop','sea'].includes(sample)&&!verify&&(!sea||!resume||inspectFinal));
-const dir=path.resolve(delivery&&sea?'.artifacts/peach-open-direction':delivery?'.artifacts/peach-commission-20261218':fullPage?'.artifacts/peach-ui-20261218':'.artifacts/peach-drawing-20261218',id);
-const asset=path.resolve(sea?'../work/ui-layer-split-lab/inputs/slot_sea.png':shop?'../work/ui-layer-split-lab/inputs/scifi_shop.png':fullPage?'../work/ui-layer-split-lab/inputs/card_reward.png':'../work/xiaotao-motion-lab/cases/UI_train/images/prop_red_steam_train_prop.png');
+const direct=sea||openBrief;
+if(openBrief)assert.ok(delivery);
+if(delivery)assert.ok((direct||['reward','shop'].includes(sample))&&!verify&&(!direct||!resume||inspectFinal));
+const dir=path.resolve(openBrief?'.artifacts/peach-art-direction':delivery&&sea?'.artifacts/peach-open-direction':delivery?'.artifacts/peach-commission-20261218':fullPage?'.artifacts/peach-ui-20261218':'.artifacts/peach-drawing-20261218',id);
+const asset=path.resolve(sample==='sunset'?'../work/xiaotao-motion-lab/cases/UI_train/images/bg_background.png':sea?'../work/ui-layer-split-lab/inputs/slot_sea.png':shop?'../work/ui-layer-split-lab/inputs/scifi_shop.png':fullPage?'../work/ui-layer-split-lab/inputs/card_reward.png':'../work/xiaotao-motion-lab/cases/UI_train/images/prop_red_steam_train_prop.png');
 const web=path.resolve(args.includes('--source')?'renderer':'web-dist');
 const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'peach-drawing-'));
 const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
@@ -123,7 +129,7 @@ async function main(){
     }
     if(verify)return await checkCopies();
     if(delivery)await run("window.electronAPI.foartOperationStart=p=>testPort.submit(JSON.parse(JSON.stringify({...p,mode:'foart'})));void 0");
-    report.setup=resume?await call(openDelivery,storedFiles(path.join(dir,'..',resume,inspectFinal&&!sea?'3.zip':'2.zip')),model):
+    report.setup=resume?await call(openDelivery,storedFiles(path.join(dir,'..',resume,inspectFinal&&!direct?'3.zip':'2.zip')),model):
       await call(init,image.toString('base64'),path.basename(asset),model,fullPage);
     save();
     console.log('ready',report.setup);
@@ -135,13 +141,28 @@ async function main(){
       assert.equal(report.setup.frame,report.setup.meta.hold);
       assert.equal(report.setup.meta.pending,null);
       assert.ok(report.setup.hasOriginal);
+      if(openBrief){
+        report.audit=inspectRetake(path.join(dir,'..',resume),image,report.setup.meta.hold);
+        save();
+      }
       return;
     }
     assert.ok(resume?report.setup.reopened==='Accent'&&report.setup.meta?.pending:
       report.setup.picker&&report.setup.ref&&report.setup.active&&report.setup.ready);
     if(delivery){
-      const messages=sea?["这张参考图是个海洋奇幻风的竖屏游戏。新玩家进来不知道怎么开始，我想让人一眼就知道下一步该点哪里。做一次像潮水一样有节奏的提示，清楚但别喧宾夺主，不挡字和图案，不动其余区域。先比较两种不同的构思，自己挑一个直接做，给我能原位叠加的透明动效、实景预览和可编辑工程。","位置和起势我认可，后面还是有点抢眼，退得轻一点。直接给我改好的版本。"]:[["这张参考图里蓝宝石是这次的大奖，跟其他奖励差不多，不够抢眼。想让它晶莹些，领到的一下有点惊喜，随后安静下来。页面、数量和其他奖励都别动。你做主，交付能叠回原图的透明动效、可改工程和实景预览。","宝石的质感和开头那一下我认可。后面有点拖，收得干净点。先记到这个工程里，下次打开接着做。","继续上次没做完的，给我新版。"],["这张参考图里的商店要推左上第一件装备，银色外壳现在太闷，想让它有高级金属感，选中的时候灵一下，别一直闪。别动其余商品、价格和人物。你自己决定怎么做，给我原位叠加的透明动效和可编辑工程，放回商店里看效果。","选中那一下和装备的样子都挺好，后面存在感还是太强，淡一点。先存到工程，重开再继续。","接着处理上次说的，交付新版本。"]][shop?1:0];
-      if(alternative)messages[0]='这张参考图是海洋奇幻风的竖屏游戏，新手不知道下一步该点哪儿。上次的提示被玩家误会成还在加载，这次别有绕圈等待的感觉，要让人感觉现在就能开始，像潮水收回来一下。文字、图案和其他区域都别动。想两种不同的方案比较一下，你选合适的直接做，交付能原位叠加的透明动画、实景预览和可改工程。';
+      const commissions={
+        "hierarchy": [
+          "这张参考图是轻松的魔法冒险游戏。玩家现在一眼看过去不知道重点，想让人先清楚自己赢了，再看清这一排拿到了多少奖励，有先后、有庆祝感。字、数字和道具原样清楚，人物和操作区都别动。你看图做主，给我原位叠加的透明动效、实景预览和可编辑工程。",
+          "开头那一下我认可。后面还是拖了点，收得利落些，别影响前面。给我新版。"
+        ],
+        "sunset": [
+          "这张参考图是暖金色的城市黄昏场景。开场像贴纸，想让玩家感到远处有阵微风拂过，有空间层次，仍然安静，保留手绘质感。太阳、天际线、悬浮物、前景平台和下面玩法都别动。你自己判断哪里适合表现，给我能叠回去的透明动效、实景预览和可编辑工程。",
+          "起势和方向都挺好，后面稍微抢眼了，退得柔和点，开头保留。直接给我新版。"
+        ]
+      };
+      const messages=openBrief?commissions[sample]:sea?["这张参考图是个海洋奇幻风的竖屏游戏。新玩家进来不知道怎么开始，我想让人一眼就知道下一步该点哪里。做一次像潮水一样有节奏的提示，清楚但别喧宾夺主，不挡字和图案，不动其余区域。先比较两种不同的构思，自己挑一个直接做，给我能原位叠加的透明动效、实景预览和可编辑工程。","位置和起势我认可，后面还是有点抢眼，退得轻一点。直接给我改好的版本。"]:[["这张参考图里蓝宝石是这次的大奖，跟其他奖励差不多，不够抢眼。想让它晶莹些，领到的一下有点惊喜，随后安静下来。页面、数量和其他奖励都别动。你做主，交付能叠回原图的透明动效、可改工程和实景预览。","宝石的质感和开头那一下我认可。后面有点拖，收得干净点。先记到这个工程里，下次打开接着做。","继续上次没做完的，给我新版。"],["这张参考图里的商店要推左上第一件装备，银色外壳现在太闷，想让它有高级金属感，选中的时候灵一下，别一直闪。别动其余商品、价格和人物。你自己决定怎么做，给我原位叠加的透明动效和可编辑工程，放回商店里看效果。","选中那一下和装备的样子都挺好，后面存在感还是太强，淡一点。先存到工程，重开再继续。","接着处理上次说的，交付新版本。"]][shop?1:0];
+      if(alternative&&sample==='hierarchy')messages[0]='这张参考图还是那款轻松的魔法冒险游戏。看了上一版，感觉庆祝得像抽中大奖了。这里只是日常过关，克制一点，别再往两边撒星星了。还是要先看清自己赢了，再看这一排拿到多少奖励。字、数字和道具保持原样，人物和操作区也别动。你看图做主，给我原位叠加的透明动效、实景预览和可编辑工程。';
+      else if(alternative)messages[0]='这张参考图是海洋奇幻风的竖屏游戏，新手不知道下一步该点哪儿。上次的提示被玩家误会成还在加载，这次别有绕圈等待的感觉，要让人感觉现在就能开始，像潮水收回来一下。文字、图案和其他区域都别动。想两种不同的方案比较一下，你选合适的直接做，交付能原位叠加的透明动画、实景预览和可改工程。';
       for(const [index,message] of messages.entries()){
         if(resume?index!==2:index===2)continue;
         trace={order:index+1,message};
@@ -156,8 +177,8 @@ async function main(){
         trace.diskMs=disk.time-data.startTime;
         trace.status=disk.status;save();
         assert.equal(disk.status,'completed');
-        assert.equal(trace.downloadLink,'Foart-'+['Accent','Pending','Refined'][sea&&index===1?2:index]+'.zip');
-        if(sea||index!==1)assert.ok(trace.comparison,'No comparison visible in the reply');
+        assert.equal(trace.downloadLink,'Foart-'+['Accent','Pending','Refined'][direct&&index===1?2:index]+'.zip');
+        if(direct||index!==1)assert.ok(trace.comparison,'No comparison visible in the reply');
       }
       if(live||resume)assert.ok(report.rows.length===(resume?1:2)&&trace.status==='completed','No complete delivery');
       return;
@@ -329,6 +350,58 @@ function storedFiles(file){
     files.push({name,content:data.subarray(p,p+size).toString('base64')});p+=size;
   }
   return files;
+}
+// Inspect actual downloaded pixels, independently of the planning model.
+// These annotations are for the two local test references only. Neither the
+// coordinates nor the expected order are sent into the editor or its prompt.
+function inspectRetake(folder,original,hold){
+  const {nativeImage}=require('electron');
+  const read=i=>new Map(storedFiles(path.join(folder,i+'.zip')).map(f=>[f.name,Buffer.from(f.content,'base64')]));
+  const a=read(1),b=read(2);
+  const meta=JSON.parse(a.get('placement.json'));
+  assert.deepEqual({...meta,animation:'Refined'},JSON.parse(b.get('placement.json')));
+  assert.ok(original.equals(a.get('textures/context.png')));
+  for(const [file,data] of a)if(file.startsWith('textures/'))assert.ok(data.equals(b.get(file)),file);
+  const first=JSON.parse(a.get('Accent.json')),second=JSON.parse(b.get('Accent.json'));
+  assert.deepEqual(second.animations.Accent,first.animations.Accent);
+  assert.deepEqual(second.animations.Refined.bones,first.animations.Accent.bones);
+  const ui=sample==='hierarchy';
+  const blocked=(x,y)=>ui?(
+    (x>=690&&x<=842&&y>=86&&y<=161)||(x>=339&&x<=1198&&y>=356&&y<=520)||
+    y>=670||(x>=1195&&y>=364)
+  ):x<120||x>=460||y<334||y>=412;
+  const {frames,left,top,size:width,frameHeight:height}=meta;
+  const changed=[],tracks=[a,b].map(()=>({firstUpper:null,firstLower:null,end:null,tail:0,protectedPixels:0}));
+  for(let i=0;i<frames;i++){
+    const name='frames/'+String(i).padStart(3,'0')+'.png';
+    const [originalFrame,retake]=[a,b].map((source,j)=>{
+      const image=nativeImage.createFromBuffer(source.get(name));
+      assert.deepEqual(image.getSize(),{width,height});
+      const data=image.toBitmap(),track=tracks[j];
+      for(let k=3;k<data.length;k+=4){
+        if(!data[k])continue;
+        const x=left+(k>>2)%width,y=top+Math.floor((k>>2)/width);
+        if(blocked(x,y))track.protectedPixels++;
+        // Split in the empty gap between the banner and item row. Soft
+        // spill immediately below the banner still belongs to the first beat.
+        if(y<320)track.firstUpper??=i;
+        else track.firstLower??=i;
+        track.end=i;
+        if(i>hold)track.tail+=data[k];
+      }
+      return data;
+    });
+    if(!originalFrame.equals(retake))changed.push(i);
+  }
+  assert.ok(changed.length&&changed[0]>hold,'Missing revision or changed opening');
+  for(const t of tracks){
+    assert.equal(t.protectedPixels,0);
+    assert.ok(t.firstLower!==null);
+    if(ui)assert.ok(t.firstUpper!==null&&t.firstUpper<t.firstLower);
+  }
+  assert.ok(tracks[1].tail<tracks[0].tail);
+  if(ui)assert.ok(tracks[1].end<tracks[0].end);
+  return {frames,hold,changed,tracks};
 }
 async function openDelivery(files,model){
   const folder=await (await navigator.storage.getDirectory()).getDirectoryHandle('Reopened',{create:true});

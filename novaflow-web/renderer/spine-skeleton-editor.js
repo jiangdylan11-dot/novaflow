@@ -4939,13 +4939,14 @@
   function agentSceneSource() {
     const json = state.json, meta = json?.foartAccent, anim = state.anim
     if (meta?.version !== 1 || !['Accent', 'Refined'].includes(anim) || !json.animations?.[anim]) return null
-    const width = meta.size
+    const width = meta.size, height = meta.frameHeight ?? width
+    if (!Number.isInteger(height) || height < 32 || height > 1024) return null
     if (!Number.isInteger(width) || width < 32 || width > 1024 || meta.anim !== anim) return null
     const source = agentRatingSource()
     if (!source) return null
     const pictures = []
     for (const {fileName, blob} of state.images.values()) {
-      if (!/^(?:accent|context|fx_guide_drop|fx_(?:sparkle|burst|backlight|rays)_[a-zA-Z0-9_-]+)\.png$/.test(fileName) || !blob?.size) return null
+      if (!/^(?:accent|context|fx_guide_drop|fx_layer_\d{1,2}|fx_(?:sparkle|burst|backlight|rays)_[a-zA-Z0-9_-]+)\.png$/.test(fileName) || !blob?.size) return null
       pictures.push({fileName, blob})
     }
     const project = {name:'Accent', fileName:'Accent.json', json, atlasText:state.atlasText, atlasName:'Accent.atlas',
@@ -4956,11 +4957,11 @@
       open(track=anim) {
         if (!current() || (track !== anim && track !== 'Accent') || !json.animations[track]) throw Error('工程已切换')
         return createMediaRenderer([{src:{json:Ops.exportable(json), anim:track, skin:state.skin, offset:{x:0,y:0},
-          atlasText:state.atlasText, images:new Map(state.images), projectImageRefs:state.projectImageRefs}}], {w:width,h:width})
+          atlasText:state.atlasText, images:new Map(state.images), projectImageRefs:state.projectImageRefs}}], {w:width,h:height})
       },
       bytes() {
         if (!current()) throw Error('工程已切换')
-        const data = JSON.stringify({format:PROJECT_FILE_FORMAT, version:2, active:0, projects:[project],artboard:{w:width,h:width}})
+        const data = JSON.stringify({format:PROJECT_FILE_FORMAT, version:2, active:0, projects:[project],artboard:{w:width,h:height}})
         return new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
       },
       update(next) {

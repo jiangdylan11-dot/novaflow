@@ -93,7 +93,7 @@ test('resuming a saved instruction packages a standalone preview paused on a vis
     open:()=>({dispose:()=>{disposed=true;},render:t=>({getContext:()=>({
       readPixels:(x,y,w,h,f,k,data)=>{data[3]=Math.round(t*30)===3?255:0;}
     })})})};
-  const {execute}=load({crypto,TextEncoder,Blob,
+  const {execute}=load({crypto,TextEncoder,Blob,performance,
     document:{createElement:()=>({toBlob:fn=>fn(new Blob(['frame'])),
       getContext:()=>({createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}})})},
     NovaFlowSkeletonEditor:{active:()=>true,api:()=>({agentSceneSource:()=>source})},
@@ -169,4 +169,95 @@ test('prefers the proposed direction when empty, switches on obstructed lanes an
   const mark=(x,y)=>{for(let j=y;j<y+18;j++)for(let i=x;i<x+22;i++)data[4*(j*w+i)]=255;};
   mark(98,43);assert.equal(axis(),'horizontal');
   mark(160,101);assert.throws(axis,/无法安全/);
+});
+
+const regionScript=readFileSync(new URL('../renderer/xiaotao-scene-layers.js',import.meta.url),'utf8');
+function regions(){
+  const deps={};
+  runInNewContext(regionScript,deps);
+  return {layers:deps.FoartSceneLayers,delivery:load(deps)};
+}
+const area={name:'上方布景',box:[220,100,780,210],direction:'right',strength:65,tool:'sweep',tone:'gold'};
+const band={...area,name:'中间一排',box:[230,400,770,590],tool:'scatter'};
+const staging={target:'信息排序',duration:36,reason:'分开显示',layers:[area,band]};
+test('orders whole groups, drops conflicting extra motions and rejects a missing beat',()=>{
+  const {delivery}=regions();
+  const parse=(p,goal)=>delivery.parsePlan(JSON.stringify(p),goal);
+  const result=parse(staging,'先看清有什么，再看有多少');
+  assert.equal(result.choice,'layers');
+  assert.match(result.decision,/上方布景.*→.*中间一排/);
+  const goal='上方布景和近景都别动。';
+  assert.equal(parse(staging,goal).layers[0].name,band.name);
+  assert.throws(()=>parse(staging,goal+'先看清有什么，再看有多少'),/后续读点/);
+  assert.throws(()=>parse({...staging,layers:[area]},goal),/冲突/);
+  for(const other of [area,{...band,box:[1,20,10,1020]},{...band,strength:0},{...band,tool:'constructor'}])
+    assert.throws(()=>parse({...staging,layers:[area,other]},'做出先后感'));
+});
+test('switches to clear side margins or a clear edge when the chosen route is occupied',()=>{
+  const {decide}=regions().layers;
+  const clearSides=(x,y,dx)=>x+dx<220||x-dx>780;
+  assert.equal(decide(area,1000,1000,clearSides).tool,'scatter');
+  assert.equal(decide(band,1000,1000,(x,y,dx)=>dx>180).tool,'sweep');
+  assert.throws(()=>decide(area,1000,1000,()=>false),/留白/);
+  assert.throws(()=>decide({...area,tool:'drift'},1000,1000,clearSides),/表面/);
+  const cropped=decide({...area,tool:'drift'},1000,1000,(x,y,dx)=>dx<140);
+  assert.equal(cropped.x,500);
+  assert.ok(cropped.w<280&&cropped.h<=110);
+});
+test('clearance checks the entire path and the texture edges',()=>{
+  const {clearance}=regions().layers;
+  const image=new Uint8Array(120*80*4).fill(255);
+  for(let y=5;y<60;y++)image[(y*120+55)*4]=0;
+  const clear=clearance(image,120,80);
+  assert.equal(clear(45,30,30,10),false);
+  assert.equal(clear(45,30,5,10),true);
+  assert.equal(clear(10,30,15,10),false);
+});
+
+test('a reference to a protected neighbour in an explanation does not disqualify the actual subject',()=>{
+  const {delivery}=regions();
+  const layers=[{...band,name:'窗前帘子，映着烛火的颜色',tool:'drift'},{...area,box:[0,0,1000,200]}];
+  const quoted=JSON.stringify({...staging,layers},(_,n)=>typeof n==='number'?String(n):n);
+  const plan=delivery.parsePlan(quoted,'烛火和桌面都别动。');
+  assert.equal(plan.layers.length,1);
+  assert.equal(plan.target,'窗前帘子');
+  assert.equal(plan.duration,36);
+  assert.equal(plan.layers[0].box[2],770);
+  assert.throws(()=>delivery.parsePlan(quoted,'先看清窗帘再看到布景'),/边界/);
+  assert.throws(()=>delivery.parsePlan(quoted.replace('"770"','"7.7e2"'),'不要动桌面'),/位置/);
+});
+
+test('keeps a quiet direction even when the first choice is full',()=>{
+  const {layers,delivery}=regions();
+  const plan=delivery.parsePlan(JSON.stringify({...staging,layers:[{...area,tool:'backlight'},band]}),
+    '不要往外撒星星，先看清第一组再看第二组');
+  const [first,next]=plan.layers;
+  assert.equal(first.tool,'backlight');
+  assert.equal(next.tool,'backlight');
+  assert.equal(layers.decide(first,1000,1000,()=>true).tool,'backlight');
+  assert.equal(layers.decide(first,1000,1000,(x,y,dx)=>dx>244).tool,'sweep');
+  assert.throws(()=>layers.decide({...next,tool:'sweep'},1000,1000,(x,y,dx)=>dx<100),/留白/);
+});
+
+test('preserving the subject still permits guidance strictly outside it, never a texture over it',()=>{
+  const {delivery}=regions();
+  const goal='先看上方再看中间。中间一排保持原样。';
+  const plan=delivery.parsePlan(JSON.stringify(staging),goal);
+  assert.equal(plan.layers.length,2);
+  const over={...staging,layers:[area,{...band,tool:'drift'}]};
+  assert.throws(()=>delivery.parsePlan(JSON.stringify(over),goal),/冲突/);
+  assert.throws(()=>delivery.parsePlan(JSON.stringify(staging),'中间一排也别动。先看上方再看中间'),/冲突/);
+});
+
+test('does not add an implied action after an explicitly ordered pair or relight a protected control',()=>{
+  const {delivery}=regions();
+  const last={...area,name:'浮动开关',box:[240,710,430,870],tool:'backlight'};
+  const parse=(goal,layers=[area,band,last])=>delivery.parsePlan(JSON.stringify({...staging,layers}),goal);
+  const pair='先看上方，再看中间。';
+  assert.equal(parse(pair).layers.length,2);
+  assert.equal(parse(pair+'操作区都别动。').layers.length,2);
+  assert.throws(()=>parse('操作区都别动。',[last]),/冲突/);
+  assert.throws(()=>parse('先看上方，然后看中间，最后看开关。操作区都别动。'),/冲突/);
+  assert.equal(parse('先看上方，然后看中间，最后看开关。').layers.length,3);
+  assert.equal(parse('别再往两侧撒星。'+pair).layers.length,2);
 });
