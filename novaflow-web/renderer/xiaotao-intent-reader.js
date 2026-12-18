@@ -1037,7 +1037,7 @@
   }
   function performanceReview(last,message,rating=false){
     const brief=[last?.request,message].join(' ');
-    if(!/角色|表情|眼神|律动|街舞|跳舞|舞蹈|舞步|机械舞|待机|点头|挑衅|重心|脚步|蹲|四肢|翅膀|\b(?:dance|dancing|idle|hip[ -]?hop|breaking|popp?ing|groove|toprock)\b/i.test(brief))return [];
+    if(!/角色|表情|眼神|律动|街舞|跳舞|舞蹈|舞步|机械舞|地板舞|地面舞|待机|点头|挑衅|重心|脚步|蹲|四肢|翅膀|\b(?:dance|dancing|idle|hip[ -]?hop|breaking|popp?ing|groove|toprock|downrock|floor[ -]?work)\b/i.test(brief))return [];
     return [
       ...(rating?[
         '先在 seen 记录两到四个画面事实，每项 [取样序号,可见姿势]，序号按时间递增，整数1到12。若有对照取样，先定位这两格，认清具体人物和衣物，比较同一身体部位的位置、朝向与表情，再看相似动作是否反复发生。用画面细节证明，不复述文案和测量。看不清就留空。',
@@ -1080,27 +1080,66 @@
       '看不清的瞳孔、嘴部及脚尖不写。请按画面位置描述，不猜哪只脚承重。'
     ];
   }
+  const floorBrief=/(?:地板舞|地板动作|地板技|地面舞|下地动作|\b(?:downrock|floor[ -]?work)\b)/i;
+  const noFloor=/(?:不要|不许|不用|不做|别|禁止|去掉|取消|避免|不需要|只做站立|全程站立)[^，。；\n]{0,6}(?:下地|地板|地面|floor[ -]?work|downrock)|\b(?:without|no|avoid|skip)\s+(?:any )?(?:floor[ -]?work|downrock)\b/i;
+  function wantsFloorwork(text){
+    return floorBrief.test(text)&&!noFloor.test(text);
+  }
+  function changedEdgeSamples(edge){
+    if(!Array.isArray(edge)||edge.length!==12||!edge.every(rgb=>Array.isArray(rgb)&&rgb.length===3&&
+       rgb.every(c=>Number.isInteger(c)&&c>=0&&c<=255)))return null;
+    return edge.flatMap((c,i)=>c.some((v,k)=>Math.abs(v-edge[0][k])>=64)?[i+1]:[]);
+  }
+  // A change in edge colour does not prove contact. When several frame
+  // samples differ, don't let a blanket denial authorize a corrective edit.
+  function contactUncertain(report,work){
+    const request=report.last?.request||'';
+    if(work.verdict!=='revise'||/待机|\bidle\b/i.test(request)||
+       !(wantsFloorwork(request)||/霹雳舞|\b(?:breaking|breakdance)\b/i.test(request)))return;
+    const changed=changedEdgeSamples(report.last.detailSamples?.travel?.edge);
+    if(!changed||changed.length<2)return;
+    const claims=[work.vocabulary,work.development,work.diagnosis];
+    if(claims.some(t=>/(?:没有|未见|全无|无|缺少|缺乏|缺)(?:任何|明显|真正的?)?(?:地面支撑|地板动作|地面动作|下地动作|撑地|地面接触)|全程(?:直立|站立)/.test(t)))return changed;
+  }
+  function travelNote(t,contacts){
+    if(!t||![t.side,t.vertical,t.deepest].every(Number.isInteger)||t.deepest<0||t.deepest>22||
+       t.side<0||t.side>500||t.vertical<0||t.vertical>500)return '';
+    const a=1+Math.floor(t.deepest/2);
+    const point=t.deepest%2?'#'+a+' 和 #'+(a+1)+' 之间':'#'+a;
+    const levels=Array.isArray(t.levels)&&t.levels.length===12&&t.levels.every(n=>Number.isInteger(n)&&Math.abs(n)<=500)
+      ?'第 #1 至 #12 格轮廓中心相对首格的下移量（起始身高百分比，负值为上升）依次为 '+t.levels.join('、')+'。':'';
+    const changed=contacts&&changedEdgeSamples(t.edge);
+    const edge=changed
+      ?'逐格前景最下缘窄带的实测中位色 '+t.edge.map((c,i)=>'#'+(i+1)+' RGB('+c.join(',')+')'+(changed.includes(i+1)?'＊':'')).join(' ')+'。＊表示与首格至少一个色通道相差 64，放大看这些格下缘是否出现其他部位。光照和遮挡也能造成差异，不可凭颜色认定接触或负重。':'';
+    return '23 个时点的前景轮廓中心，去掉两端极值后横向跨度约为起始身高的 '+t.side+'%，纵向约为 '+t.vertical+'%。最低点在 '+point+'。'+levels+edge+'结合图像检查哪里借力、哪里回弹。该数值受镜头和伸展影响，不是人体重心，不能证明撑地或踩拍。';
+  }
   // A broad genre brief does not require every discipline in the genre.
   // A reviewer sometimes rejects upright breaking solely for missing
   // floorwork. Never arm a change of discipline on that premise.
   function assumesFloorwork(report,work){
     const request=report.last.request||'';
     if(work.verdict!=='revise'||!/霹雳舞|\b(?:breaking|breakdance|toprock)\b/i.test(request))return false;
-    if(/地板|下地|地面动作|扫腿|六步|倒立|手撑|\b(?:downrock|floorwork|six.step|6.step|power moves?)\b/i.test(request+' '+report.message))return false;
-    return /(?:缺少|缺乏|欠缺|没有|未见|无)[^，。；]{0,26}(?:地板(?:动作|步|支撑|重心|舞)|下地动作|floorwork|downrock)/i.test(work.diagnosis);
+    if(!noFloor.test(request)&&/地板|下地|地面动作|扫腿|六步|倒立|手撑|\b(?:downrock|floor[ -]?work|six.step|6.step|power moves?)\b/i.test(request+' '+report.message))return false;
+    return /(?:缺少|缺乏|欠缺|缺|没有|未见|无)[^，。；]{0,26}(?:地板(?:动作|步|支撑|重心|舞)|下地动作|地面(?:动作|接触|支撑)|floorwork|downrock)/i.test(work.diagnosis);
   }
   function actingBrief(report,picks,holds){
     const {last,message}=report;
     const idle=/待机|\bidle\b/i.test(last.request);
-    const dance=!idle&&/街舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(last.request);
+    const floor=!idle&&wantsFloorwork(last.request);
+    const dance=floor||!idle&&/街舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(last.request);
     const breaking=/霹雳舞|\b(?:breaking|toprock)\b/i.test(last.request);
-    const study=dance?'"vocabulary":"静音看最像在做什么？用连续动作说明，允许不像舞蹈。","development":"前后最能体现变化或反复的两组动作",':'';
+    const checkContacts=floor||(dance&&breaking);
+    const travel=travelNote(last.detailSamples?.travel,checkContacts);
+    const study=checkContacts?'"development":"前后最能体现变化或反复的动作，分组写 #格号、躯干朝向、最低处可见的部位、腿指向哪边。","vocabulary":"去掉舞种名称，按这些画面描述支撑和移动的变化。",':dance?'"vocabulary":"静音看最像在做什么？用连续动作说明，允许不像舞蹈。","development":"前后最能体现变化或反复的两组动作",':'';
     return [
       '你是桃子，负责动画表演审片。只诊断成片，不执行任何操作。按实际画面评，不迎合用户，不猜未看见的内容。',
       '上排是同一成片第 #'+picks.join('、#')+' 格的等比例局部放大，下排按时间从左到右排列 12 格。上排为相同位置的裁切，比较身体与脚下的支撑、头脸、衣物轮廓，避开猜测人物自身左右。',
       ...outlineNotes(last.detailSamples,picks),
+      ...(dance&&travel?[travel]:[]),
       '先填 seen，比较大图中同一部位与周围的相对位置，再回到下排顺着看。优先评价动作本身是否好看。哪个瞬间最有这个人的味道？前后的动作怎样衬托它？把最值得保留的一点和最影响观感的问题写入 diagnosis，说明画面根据。不凭衣着判断舞种，不猜遮挡后的表情。',
-      dance?'先用日常语言填 vocabulary。想象去掉音乐和舞种名，观众看着脚和躯干会说他在干什么？再填 development，比较前后舞句中脚下路径、躯干的配合与重音姿势。对应的舞种特征和另一种可能的解释哪种更符合画面？不能用单次抬腿证明跳了什么舞，也不凭某格单脚离地就断定重心不稳。只按 #格号 定位取样。'+(breaking?'若片中是站立舞步，就按 Toprock 评价脚下交叉、上身反向配合与重拍变化等可见表现。它可独立成舞，只判断所选舞步是否精彩，别强加别的招式。':'按角色的真实动作辨认舞种，比较动作方式，避免和其他舞种混淆。'):
+      checkContacts?(floor?'用户明确要求地板舞。':'用户指定 Breaking。若片中是站立舞步，就按 Toprock 评价交叉步与躯干的反向节奏，站立步可以独立成舞。')+
+        '先对两张大图做一次接触检查。沿角色最下缘从画面左到右，看最低的几个位置分别是何种颜色和形状、接到哪个身体部位，把观察记入 seen。非人形角色要区分前肢末端和后脚。接地外观不能证明真实受力。按画面写 development，再归纳 vocabulary。先独立观察中间两排小图，看躯干是横着还是竖着，脚与身体最低点谁更低，接近地面的部位是否换侧。看不清就说明。再回看开头和结尾。把这些观察与原需求对照，判断舞种、动作个性和衔接。用具体格号描述力度与回弹，避免用“多数时间”概括。能看到地板动作就评它跳得怎样，只点评有证据的动作。无法区分支撑时说看不清，不要说缺失，也不能强加地板动作。':
+      dance?'先用日常语言填 vocabulary。想象去掉音乐和舞种名，观众看着脚和躯干会说他在干什么？再填 development，比较前后舞句中脚下路径、躯干的配合与重音姿势。对应的舞种特征和另一种可能的解释哪种更符合画面？不能用单次抬腿证明跳了什么舞，也不凭某格单脚离地就断定重心不稳。只按 #格号 定位取样。按角色的真实动作辨认舞种，比较动作方式，避免和其他舞种混淆。':
         idle?'反复播放时能否自然地退到背景里，又能让人看出他正在听音乐？哪一处反应透露性格？找出具体动作，没有就明说。区分松弛跟拍和整身反复用力。小幅有个性的反应值得保留，幅度小本身不是问题。':'看动作意图、受力和表情能否让人看懂角色正在做什么。',
       '只评可见部分。取样不能证明精准踩拍、音画同步、支撑稳不稳或逐帧流畅，不能凭它判定接缝跳动。',
       '原需求 '+clip(last.request,360),'本次问题 '+clip(message,400),
@@ -1403,9 +1442,15 @@
         const text=String(value||'').replace(/([，。；])\s*12格(?=多为|中|里|都|均)/g,'$1取样').replace(/下排\s*12\s*格/g,'下排');
         return /(?:姿态|脚位|重心|关节|倾斜|首尾|朝向)[^。；]{0,14}?[0-9]+(?:\.[0-9]+)?\s*(?:°|度|%|％|格)/.test(text)&&!/色差|亮度|轮廓|外框/.test(text);
       });
+      const disputed=focus&&valid&&!unmeasured&&contactUncertain(report,w);
       const wrongScope=focus&&valid&&!unmeasured&&assumesFloorwork(report,w);
-      const verdict=valid&&!unmeasured&&!wrongScope&&['keep','revise'].includes(w.verdict)?w.verdict:'uncertain';
-      if(wrongScope){
+      const verdict=valid&&!unmeasured&&!disputed&&!wrongScope&&['keep','revise'].includes(w.verdict)?w.verdict:'uncertain';
+      if(disputed){
+        w.diagnosis='取样 #'+disputed.join('、#')+' 的轮廓下缘和首格明显不同，不能断定全程只有脚着地。先保留现有动作。';
+        w.check='回放这些位置，核对身体最低处接到哪里，支撑改变时髋部和腿怎样继续运动。';
+        delete w.vocabulary;
+        delete w.development;
+      }else if(wrongScope){
         w.diagnosis='站立步可以独立成舞。原要求没有限定地板动作，不能据此否定这段表演。';
         w.check='结合回放看脚下路线和躯干反向配合有没有形成清楚的重拍。';
       }
@@ -1421,7 +1466,7 @@
         w.check='';
         w.ratings=w.ratings.map(()=>[null,'缺少有效取样依据']);
       }
-      return {verdict,seen:valid&&!unmeasured?seen.map(([n,text])=>[n,note(text,64)]):[]};
+      return {verdict,seen:valid&&!unmeasured&&!disputed?seen.map(([n,text])=>[n,note(text,64)]):[]};
     });
     const suggestions=works.map((w,i)=>{
       const issue=note(w.diagnosis),check=note(w.check);

@@ -94,7 +94,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     const compiled={input:[{role:'system',content:[{type:'input_text',text:systemText}]},
       {role:'user',content:userContent}],imageCount:images?images.length:0,textOnly:!images,systemText,userText,
       // A draft is written twice (English and Chinese); 1200 tokens cut wordier models off and it failed its checks.
-      outputTokens:3000,timedPerformance:!!timing,characterStudy:timing?.autonomous||false};
+      outputTokens:3000,timedPerformance:!!timing,characterStudy:timing?.floorSolo?'floor':timing?.autonomous||false};
     const intentHash=digest({schema:images?'nf.xiaotao.operation.video-h3-vision.v1':'nf.xiaotao.operation.video-h3-text.v1',intent});
     return {intent,compiled,intentHash,validation:{context:prepared.context,current}};
   }
@@ -139,7 +139,9 @@ export function createServerOwnedH3Intent({workflow}={}) {
         }
         delete pair.study;
       }
+      const phrases=pair.phrases;
       actingCues=composePerformance(pair,timing);
+      if(timing.floorSolo)checkFloorTrack(phrases);
     }
     if(!plain(pair)||!Object.hasOwn(pair,'modelPrompt')||!Object.hasOwn(pair,'displayPrompt')||
       Object.keys(pair).some(key=>!['modelPrompt','displayPrompt','editPolicy'].includes(key)))invalid();
@@ -289,12 +291,17 @@ function actionText(brief) {
     .replace(/\b(?:breaking (?:waves?|news|glass)|popping bubbles?)\b/gi,'');
 }
 
-const breaking=/霹雳舞|地板舞|\b(?:breaking|break[- ]?danc\w*|toprock|downrock)\b/i;
+const breaking=/霹雳舞|地板舞|地面舞|\b(?:breaking|break[- ]?danc\w*|toprock|downrock|floor[ -]?work)\b/i;
 const hipHop=/嘻哈舞|\bhip[- ]?hop\b/i;
 const popping=/震感舞|\bpopp?ing\b/i;
 const robot=/机械舞|机器人舞|\brobot dance\b/i;
 const namedStyles=[breaking,hipHop,popping,robot];
-const floorwork=/地板舞|地板动作|地面舞|地板技|\b(?:floorwork|downrock)\b/i;
+const floorwork=/地板舞|地板动作|地面舞|地板技|下地动作|\b(?:floor[ -]?work|downrock)\b/i;
+const excludesFloorwork=/(?:不要|不许|不用|不做|别|禁止|去掉|取消|避免|不需要|只做站立|全程站立)[^，。；\n]{0,6}(?:下地|地板|地面|floor[ -]?work|downrock)|\b(?:without|no|avoid|skip)\s+(?:any )?(?:floor[ -]?work|downrock)\b/i;
+function requestsFloorwork(text){
+  if(excludesFloorwork.test(text))return false;
+  return floorwork.test(actionText(text));
+}
 const isDance=action=>!idleAction.test(action) && (danceMotion.test(action) || namedStyles.some(style=>style.test(action)));
 
 function danceDirection(restricted) {
@@ -428,7 +435,8 @@ function performanceTiming(intent) {
     (isDance(activity)&&pairs&&!restrictedSupport.test(brief)?'dance':freeListener?'listen':'');
   const checkSupport=openDance && !feedback && !/手|掌|臂|翅|支撑|换撑|\b(?:hand\w*|palm\w*|arms?|wings?|support\w*)\b/i.test(source);
   const counts=autonomous==='dance'?pairs.length*2:null;
-  return {seconds,autonomous,counts,lockReturn,sameBrief,pictureFacts,ends:keep?ends:null,pairs:counts?null:pairs,recompose,checkSupport,restoreEase,halfTravel};
+  const floorSolo=autonomous==='dance'&&requestsFloorwork(styleChange(feedback)||source+'\n'+feedback);
+  return {seconds,autonomous,floorSolo,counts,lockReturn,sameBrief,pictureFacts,ends:keep?ends:null,pairs:counts?null:pairs,recompose,checkSupport,restoreEase,halfTravel};
 }
 
 // On an open first draft, flag a missing transfer, never substitute the other
@@ -448,6 +456,23 @@ function missingHandTransfer(rows) {
     return {beat:i+1,hand:(plant[1]||plant[2]).toLowerCase()==='left'?'左':'右'};
   }
   return null;
+}
+
+// Only check the moving parts of an explicitly requested floor solo.
+// A title, a sound description or feet touching the floor prove nothing.
+// Leave the choice of contact, style and timing to the choreographer.
+function checkFloorTrack(phrases){
+  const actions=lang=>phrases.map(row=>row.movement[lang]).join('\n');
+  const en=actions('en'),zh=actions('zh');
+  // Reject clear upright-only drafts conservatively. Don't whitelist tricks:
+  // unfamiliar movement or anatomy can be evaluated from the actual take.
+  const uprightEn=/\b(?:steps?|stepping|shuffle\w*|upright|standing|toprock|bounce\w*|crouch\w*|squat\w*|stamp\w*)\b/i;
+  const uprightZh=/踏步|步伐|舞步|侧步|站立|直立|弹跳|下蹲|屈膝|蹲下|踏地/;
+  const groundedEn=/\b(?:downrock|floor[ -]?work|support\w*|brac\w*|plant\w*|roll\w*|sweep\w*|spin\w*|bear\w*|inverted|scissor\w*|windmills?|backspins?)\b|\b(?:arms?|hands?|palms?|wings?|head|shoulders?|back|hips?|elbows?|torso)\b[^.!?\n]{0,30}\b(?:floor|ground|down)\b/i;
+  const groundedZh=/撑|支地|地板步|贴地|触地|落掌|支点|承重|扫腿|翻滚|倒立|旋转|背旋|风车|剪刀腿/;
+  if((uprightEn.test(en)&&!groundedEn.test(en))||(uprightZh.test(zh)&&!groundedZh.test(zh))){
+    invalidBecause('用户明确要求地板舞，但动作段没有写清下地后的表演。请在中英文 action 中描述身体怎样贴近地面、哪里承重、其余部位如何带着节奏运动，再借力衔接。站立踏步或下蹲不能代替地板舞。');
+  }
 }
 
 function validateLine(part,required) {
@@ -544,7 +569,9 @@ function composePerformance(pair,{seconds,ends,pairs,counts,checkSupport,halfTra
 // prescribed sequence, and do not override a user’s chosen interpretation.
 function movementContext(brief){
   return [
-    breaking.test(brief)?'Breaking: toprock is upright, with rhythmic foot placement and a countering upper body. In Chinese use 站立步 for toprock, never 地板步. A six-step is floor footwork with weight on the hands as the legs thread around; upright stepping cannot be called a six-step. A freeze requires a believable load-bearing shape.':'',
+    breaking.test(brief)?(excludesFloorwork.test(brief)||/站立步|保持站姿|全程站立|只跳站立|\b(?:toprock|upright only)\b/i.test(brief)
+      ?'Toprock is upright, with rhythmic placement across the body and a countering upper body. Translate toprock as 站立步. Choreograph the shape traced by the foot and the weight coming off it.'
+      :'Breaking: design a memorable battle round. Explore how this anatomy could ride the beat from its stance into moving floorwork. In study imagine the most graphic supported shape this dancer can reach and the momentum that carries them through it. Favour an idea whose change of level and moving support show what makes the genre unique. Adapt to any limits in the request or picture. Technique check: a six-step is floor footwork with weight on the hands as the legs thread around. A freeze needs a believable load-bearing shape.'): '',
     hipHop.test(brief)?'Hip-hop: groove is the elastic connection through the weight changes and the rebound between beats. A bounce or rock can keep its pulse while the steps, timing, direction and upper-body attitude play against it.':'',
     popping.test(brief)?'Popping: a pop is a brief local contraction and release inside an ongoing groove. The tension and its disappearance are visible against the parts that stay loose. A large gesture or a robot pose on its own is not a hit.':''
   ].filter(Boolean).join(' ');
@@ -557,8 +584,14 @@ function directCharacterTake(timing,source) {
     'portrait: read the held pose and face. What does this individual want to show or hide right now? Give that impulse a distinctive physical tell. mechanics: how does this body carry that impulse, where does the weight go, and what follows late? silhouette: describe the strongest readable pose in motion and how it differs from the pose on either side.',
   ];
   if(autonomous==='dance'){
-    brief.push(movementContext(actionText(source)),
-      'Think like a dancer improvising to a break. Hear the track. Choose its vocabulary and musical phrasing yourself. Find authentic material for this body. In performance name the dance and pitch its most exciting physical idea in one sentence. Could a practitioner identify the style from the movement alone?',
+    if(timing.floorSolo){
+      const form=breaking.test(source)&&!hipHop.test(source)&&!popping.test(source)?'BREAKING FLOORWORK':'FLOORWORK in the requested style';
+      brief.push(
+        'Direct the requested floor dance ('+form+'). Imagine the music first. From the held attitude invent a personal groove. In study describe how the dancer plays with a recurring accent and how that rhythm changes when the support changes. What makes it feel danced even in the moments between tricks?',
+        'Pitch the signature floorwork and its rhythm together in performance. Carry that groove through the entry, the action down on the floor and the way back out. Give the viewer time to read a changing shape supported near the ground. Show the hips and free limbs travelling around the contact, with the push out answering an earlier accent. Choose your own moves and phrase lengths. Let the face and one loose detail reveal the attitude at the clearest moment.');
+    }else brief.push(movementContext(excludesFloorwork.test(source)?source:actionText(source)),
+      'Make the groove readable on mute. Carry a body pulse through the space between accents. Let a change of weight travel off the centre line and rebound into a contrasting shape. Choose the amount of travel and the point of resistance from the genre and character. Show the difference between an easy pickup and a sharp arrival. Let the expression answer a specific accent.');
+    brief.push('Think like a dancer improvising to a break. Hear the track. Choose its vocabulary and musical phrasing yourself. Find authentic material for this body. In performance name the dance and pitch its most exciting physical idea in one sentence. Could a practitioner identify the style from the movement alone?',
       'Fit '+counts+' counts into '+seconds+' seconds. A phrase can span multiple counts. Choose phrase lengths from the movement and music. Use cumulative endBeat for timing, ending at '+counts+'. The renderer adds seconds. In action demonstrate the movement in plain English without reciting beat numbers. Make the accents visible through contrasting paths, levels, spacing or suspension. Spend the available time dancing.',
       'Play the whole solo in your head. If the back half only mirrors the first or winds down early, rediscover the idea from a new direction unless repetition was requested. Let each landing propel the next idea. The last phrase deserves a dance idea as strong as the first. Reach the opening shape through that action instead of spending a phrase resetting.');
   }else{
@@ -608,7 +641,7 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
   if(!preserveAction && (!revision || reviseAction || beats!==previous)){
     notes.push('For a requested physical performance, silently remove the style name, counts and soundtrack from the draft. Could a viewer recognize the specific activity and the character’s attitude from the moving silhouette alone? If generic, redesign before answering. Keep the scale of the requested activity, including a quiet idle. When asked to dance, choose a signature movement from the requested dance form. Name it in the visual track and develop it through a connected variation. Show the '+(isolation?'impulse travelling between adjacent joints against a steady base':'weight transfer, opposing torso action')+', change of speed, and a character-specific glance or expression on the strongest accent when visible. Cut unrelated tricks.');
     if(mode==='first_last' || mode==='image_video')notes.push('Adapt contacts and their sounds to the visible limbs and actual materials. Preserve the reference facing implicitly. Omit a static pose inventory.');
-    if(!recoverGroove && floorwork.test(action))notes.push('For floorwork, trace the moving center of mass over planted supports. If it is the main task, devote most of the shot to one connected low travelling phrase. Show where the hips travel close to the ground, the precise path of the free limbs relative to the body, how the support changes and which way the torso faces as a result. Keep the exit connected to the last push.');
+    if(!recoverGroove && requestsFloorwork(action))notes.push('For floorwork, trace the moving center of mass over planted supports. If it is the main task, devote most of the shot to one connected low travelling phrase. Show where the hips travel close to the ground, the precise path of the free limbs relative to the body, how the support changes and which way the torso faces as a result. Keep the exit connected to the last push.');
   }
   if(!revision && !preserveAction)notes.push('In both languages, lead the visual track with a single active sentence naming the requested action, its exact style, timing and the character’s attitude. Keep that name in the final text. Then describe the visible movement. Weave a reaction of the face and a delayed response of a visible loose detail into the same accent where appropriate.');
   if(revision) {

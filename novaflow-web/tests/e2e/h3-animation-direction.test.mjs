@@ -822,3 +822,34 @@ test('a self-directed take develops a physical idea across the seam without impo
   assert.match(draft(idle).phrases.items.properties.action.properties.en.description,/rhythmic contrast/)
   assert.doesNotMatch(idle.compiled.userText,/last phrase deserves|Toprock|head bob|shoulder roll/i)
 })
+
+test('explicit floorwork needs support in the action, not just a title or soundtrack',()=>{
+  const take=animation('做一段4秒12拍的Breaking地板舞，跳出街舞律动，循环。')
+  assert.equal(take.compiled.characterStudy,'floor')
+  for(const request of ['4秒12拍Breaking不要地板舞','4秒12拍Breaking without floorwork','4秒12拍Toprock']){
+    const shot=animation(request)
+    assert.match(shot.compiled.userText,/Toprock is upright/)
+    assert.doesNotMatch(shot.compiled.userText,/moving floorwork|BREAKING FLOORWORK/)
+  }
+  assert.match(take.compiled.userText,/BREAKING FLOORWORK/)
+  for(const style of ['Breaking','Breaking，不要地板舞','Breaking without floorwork','Toprock','Popping']){
+    assert.equal(animation('4秒12拍'+style+'舞蹈，循环').compiled.characterStudy,'dance')
+  }
+  const schema=xiaotaoVideoResponseFormat('first_last',true,take.compiled.characterStudy).schema
+  assert.deepEqual(schema.properties.phrases.items.required,['endBeat','action','acting'])
+  const line=(en='',zh='')=>({en,zh})
+  const standing=line('Feet stamp on the floor, shoulders rock back on each beat.','双脚踏地，双肩跟随重拍后摇。')
+  const low=line('One palm plants as hips swing low, legs sweep out, then spring up.','单掌撑地，髋部低位摆动，双腿向外扫过借力弹起。')
+  const pair=action=>({
+    study:{portrait:'沉着',mechanics:'手掌撑地',silhouette:'横向展开'},
+    style:line('3D CG','三维动画'),silhouette:line(),
+    performance:line('A breaking solo with a hand plant and a leg sweep.','地板舞，单掌撑地扫腿。'),
+    phrases:[{endBeat:4,action:standing,acting:line()},{endBeat:12,action,acting:line()}],
+    overall_soundscape:line('Palm hits floor.','手掌拍地声。'),non_diegetic_music:line('Funk.','放克节拍。')
+  })
+  assert.match(readDance(take,pair(low)).modelPrompt,/legs sweep/)
+  for(const action of [standing,line(low.en,standing.zh),line(standing.en,low.zh)]){
+    assert.throws(()=>readDance(take,pair(action)))
+  }
+  assert.ok(readDance(animation('做一段4秒12拍Breaking舞蹈，循环。'),pair(standing)))
+})

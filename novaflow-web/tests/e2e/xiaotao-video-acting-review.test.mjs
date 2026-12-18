@@ -474,9 +474,57 @@ test('a style label alone cannot turn a missing discipline into permission to re
     {surface:'video',diagnostic:true,names:['首稿'],message:'点评这段动画是否符合原需求',videoSamples:12,last:{request,detailSamples:{indices:[3,6]}}})
   const generic=read('4秒Breaking舞蹈')
   assert.match(generic.reply,/站立步可以独立成舞/)
+  assert.equal(read('四秒Breaking，只跳站立步，不要地板舞').items[0].canEdit,false)
   assert.doesNotMatch(generic.reply,/加入一次|角度/)
   assert.equal(generic.items[0].canEdit,false)
+  assert.equal(read('4秒Breaking舞蹈','有姿势但缺地面支撑').items[0].canEdit,false)
   assert.equal(generic.items[0].performance.verdict,'uncertain')
   assert.equal(read('4秒Breaking地板舞蹈').items[0].performance.verdict,'revise')
   assert.equal(read('4秒Breaking舞蹈','两段重心没有随脚步变化。').items[0].performance.verdict,'revise')
+})
+
+test('ground contact is an explicit brief and silhouette travel is limited to image evidence',async()=>{
+  const f=fixture({pixels:t=>{
+    const data=new Uint8ClampedArray(48*48*4)
+    for(let y=t>.5&&t<1.5?18:8;y<40;y++)for(let x=12;x<26;x++)data[(y*48+x)*4]=255
+    return data
+  }})
+  f.video.videoWidth=f.video.videoHeight=48
+  const shot=await f.run('exact',true)
+  const {travel}=shot.detailSamples
+  assert.ok(travel.vertical>0)
+  assert.equal(travel.side,0)
+  assert.equal(travel.levels.length,12)
+  assert.equal(travel.edge.length,12)
+  assert.deepEqual([...travel.edge[0]],[255,0,0])
+  assert.ok(travel.levels[5]>0&&travel.levels.at(-1)===0)
+  const root={}
+  vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
+  const ask=request=>root.FoartXiaotaoIntent.buildRatingQuestion({surface:'video',diagnostic:true,names:['首稿'],
+    message:'请点评这段角色动画的表演是否符合原需求。',videoSamples:12,last:{request,detailSamples:shot.detailSamples}})
+  assert.match(ask('4秒Breaking地板舞'),/用户明确要求地板舞/)
+  assert.match(ask('4秒Breaking舞蹈'),/沿角色最下缘/)
+  assert.match(ask('4秒Breaking舞蹈'),/窄带的实测中位色/)
+  assert.doesNotMatch(ask('4秒Popping舞蹈'),/窄带的实测中位色/)
+  assert.doesNotMatch(ask('4秒Popping舞蹈'),/沿角色最下缘/)
+  assert.match(ask('4秒Breaking地板舞'),/前景轮廓中心.*下移量/)
+  assert.doesNotMatch(ask('4秒Breaking，不要地板舞'),/用户明确要求地板舞/)
+  assert.doesNotMatch(ask('听音乐待机'),/用户明确要求地板舞|前景轮廓中心/)
+})
+
+test('a categorical denial of contact cannot trigger edits across conflicting lower-edge samples',()=>{
+  const root={}
+  vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
+  const review={seen:[[3,'前倾抬腿'],[6,'后脚站立']],vocabulary:'扭身，无地面支撑动作',development:'全程站立',
+    verdict:'revise',canEdit:true,diagnosis:'只有站立步',next:'改成单手支撑',check:'看支撑变化'}
+  const edge=Array.from({length:12},()=>[140,85,42])
+  const read=()=>root.FoartXiaotaoIntent.readRating(JSON.stringify({works:[review]}),
+    {surface:'video',diagnostic:true,names:['首稿'],message:'点评这段动画是否符合原需求',videoSamples:12,
+     last:{request:'四秒Breaking地板舞',detailSamples:{indices:[3,6],travel:{edge}}}})
+  assert.equal(read().items[0].performance.verdict,'revise')
+  edge[2]=edge[5]=[180,200,145]
+  assert.equal(read().items[0].performance.verdict,'uncertain')
+  assert.equal(read().items[0].canEdit,false)
+  assert.match(read().reply,/取样 #3、#6/)
+  assert.doesNotMatch(read().reply,/改成单手支撑|全程站立/)
 })

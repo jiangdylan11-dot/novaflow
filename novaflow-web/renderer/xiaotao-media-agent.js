@@ -624,7 +624,29 @@
     }
     return best?.seconds||null;
   }
-  function poseContrast(samples,rows,report){
+  // Relative movement of the visible silhouette, never an estimate of
+  // skeletal joints or physical centre of gravity. Include the unnumbered
+  // samples so a brief dip between thumbnails isn't mistaken for a hold.
+  function travelTrace(rows,ratio){
+    if(rows.length!==23||!Number.isFinite(ratio)||ratio<=0||
+       rows.some(r=>!r.box||r.box.rgb.some((v,i)=>Math.abs(v-rows[0].box.rgb[i])>=48)))return;
+    const points=rows.map(({box})=>{
+      let x=0,y=0,count=0;
+      for(let i=0;i<box.mask.length;i++)if(box.mask[i]){
+        count++;x+=i%48;y+=Math.floor(i/48);
+      }
+      return [x/count*ratio,y/count];
+    });
+    const unit=100/rows[0].box.height;
+    const span=axis=>{
+      const v=points.map(p=>p[axis]).sort((a,b)=>a-b);
+      return Math.round((v.at(-2)-v[1])*unit);
+    };
+    const deepest=points.reduce((best,p,i)=>p[1]>points[best][1]?i:best,0);
+    const levels=points.filter((_,i)=>i%2===0).map(p=>Math.round((p[1]-points[0][1])*unit));
+    return {side:span(0),vertical:span(1),deepest,levels};
+  }
+  function poseContrast(samples,rows,report,ratio){
     let a,b,min=1;
     for(const [i,left] of samples.entries()){
       for(const right of samples.slice(i+1)){
@@ -642,7 +664,7 @@
     };
     const notes=[];
     if(a&&min<.85){
-      contrasts.set(report,{indices:[a.label,b.label],repeatSeconds:repeatedMotion(rows),
+      contrasts.set(report,{indices:[a.label,b.label],repeatSeconds:repeatedMotion(rows),travel:travelTrace(rows,ratio),
         similar:[neighbors(a),neighbors(b)]});
     }
     if(a&&min<.85)notes.push('对照取样 '+pose(a)+' 和 '+pose(b)+'，这两格前景轮廓差别最大。');
@@ -658,7 +680,7 @@
     }
     return notes.length?notes.join('')+'测量网格为48×48，不能据此推断关节或重心。':'';
   }
-  function silhouetteEvidence(rows,report){
+  function silhouetteEvidence(rows,report,ratio){
     const samples=rows.filter(r=>r.label);
     if(samples.length!==12||samples.some(r=>!r.box))return '';
     const changes=[];
@@ -681,7 +703,7 @@
     // Each uniform border was measured independently. A change of key
     // colour is a separate issue. Keep the paired pictures for inspection,
     // but don't report periodicity from potentially changing segmentation.
-    const profile=poseContrast(samples,rows,report);
+    const profile=poseContrast(samples,rows,report,ratio);
     if(shift>=48&&contrasts.has(report)){
       const {indices}=contrasts.get(report);
       contrasts.set(report,{indices,backdrop:{at:at.label,start,end:at.box.rgb}});
@@ -755,7 +777,7 @@
         const i=Math.max(1,rows.indexOf(peak));
         const report={axis:axisChange(rows),bands:bandEvidence(rows),...(overlay?{overlay}:{}),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
           cadence:cadenceEvidence(rows),end:difference(first,prev),tail:rows.at(-1).delta};
-        report.silhouette=silhouetteEvidence(rows,report);
+        report.silhouette=silhouetteEvidence(rows,report,ratio);
         const samples=rows.filter(r=>r.label);
         if(samples.length===12&&samples.every(r=>r.box))outlines.set(report,{ratio,samples});
         return report;
@@ -856,11 +878,37 @@
     return (prior?compareOutlines(m,prior):'')+overlap+(m.bands||'')+(m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
       '，末段 '+m.tail+'%，首尾 '+m.end+'%。变化可能来自动作、镜头或闪光，不能单独证明打击点或循环质量。'+(m.cadence||'')+(m.silhouette||'');
   }
+  // A low hand and a planted foot can be the same height. Sample the
+  // actual lower edge at thumbnail resolution, before drawing any labels.
+  // Report colour, never infer a limb or a load-bearing contact from it.
+  function edgeColour(g,x,y,w,h,box){
+    const pixels=g.getImageData(x,y,w,h).data;
+    if(pixels.length!==w*h*4)return;
+    const band=Math.max(3,Math.round(h*box.height/48*.05));
+    const [red,green,blue]=box.rgb;
+    const inside=z=>Math.max(Math.abs(pixels[z]-red),Math.abs(pixels[z+1]-green),Math.abs(pixels[z+2]-blue))>=100;
+    const colours=[[],[],[]];
+    let start;
+    for(let j=h-2;j>0&&(start==null||start-j<band);j--){
+      for(let i=1;i<w-1;i++){
+        const z=4*(j*w+i);
+        if(!inside(z)||!inside(z+4*w)||!inside(z-4*w)||!inside(z-4)||!inside(z+4))continue;
+        start??=j;
+        for(let k=0;k<3;k++)colours[k].push(pixels[z+k]);
+      }
+    }
+    if(colours[0].length>=8)return colours.map(c=>c.sort((a,b)=>a-b)[Math.floor(c.length/2)]);
+  }
   // Use one shared crop for both details. Independent auto-zoom would
   // conceal the very changes of position and scale we want to see.
   function actingSheet(canvas,report,w,h,label,columns,times){
     const details=contrasts.get(report),selected=details?.indices,samples=outlines.get(report)?.samples;
     if(!selected||!samples)return;
+    if(details.travel){
+      const source=canvas.getContext('2d');
+      const edge=samples.map(({box},i)=>edgeColour(source,i%columns*(w+2),Math.floor(i/columns)*(h+label),w,h,box));
+      if(edge.every(Boolean))details.travel.edge=edge;
+    }
     let x0=48,x1=0,y0=48,y1=0;
     for(const {box} of samples){
       for(let i=0;i<box.mask.length;i++){
