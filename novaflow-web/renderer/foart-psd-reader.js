@@ -333,7 +333,13 @@
     const whole=await renderWhole(doc)
     ctx.drawImage(whole.canvas,(width-doc.width*scale)/2,0,doc.width*scale,h)
     whole.canvas.width=1
-    if(overviewOnly)return current()?{ids:[],dataUrl:canvas.toDataURL('image/jpeg',0.91)}:null
+    // Encode only the reference sheet. Preserve every label and pixel dimension;
+    // the original document is still used for extraction, never this preview.
+    const snapshot=()=>{
+      const webp=canvas.toDataURL('image/webp',0.92)
+      return webp.startsWith('data:image/webp;')?webp:canvas.toDataURL('image/jpeg',0.91)
+    }
+    if(overviewOnly)return current()?{ids:[],dataUrl:snapshot()}:null
     ctx.textAlign='center';ctx.font='bold 20px sans-serif'
     for (const [i,layer] of layers.entries()) {
       if (!current()) return null
@@ -345,7 +351,7 @@
       tile.width=1
       ctx.fillStyle='#fff';ctx.fillText(layer.id,x+step/2,y+row-7)
     }
-    return current()?{ids:layers.map(layer=>layer.id),dataUrl:canvas.toDataURL('image/jpeg',0.91)}:null
+    return current()?{ids:layers.map(layer=>layer.id),dataUrl:snapshot()}:null
   }
 
   root.FoartPsd = Object.freeze({ read, layerRgba, render, renderWhole, find, summary, needsVisualIndex, alignment, visualIndex })

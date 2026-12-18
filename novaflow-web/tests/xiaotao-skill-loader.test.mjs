@@ -221,3 +221,23 @@ test('indexed projects expose actual layer identifiers separately from similarly
   assert.deepEqual(extract.properties.layers.items.enum,['L1','L12']);
   assert.match(xiaotaoSkillSystemFor(ctx,'选设置入口').system,/adjacent/);
 });
+
+test('a project may offer a dependent image tool without making its source a live image',async()=>{
+  const {FOART_TOOL_SCHEMA,readFoartPlan}=await import('../packages/shared/src/foart-tool-plan.mjs');
+  const ctx={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:'upload-0',name:'art.psd',summary:'PSD 2 layers',kind:'tool'}]};
+  const schema=()=>xiaotaoSkillResponseFormat(ctx,'两件素材供网页用').schema.properties.operations.items.anyOf
+    .find(entry=>entry.properties.action.const==='psd').properties;
+  assert.equal(schema().nextTool,undefined);
+  const op={action:'psd',operation:'extract',uploadId:'upload-0',layers:['L3','L4'],nextTool:'image_format_convert',targetFormat:'webp',download:true};
+  const read=(...operations)=>readFoartPlan(JSON.stringify({schema:FOART_TOOL_SCHEMA,status:'act',reply:'提取两件',operations}),ctx);
+  assert.throws(()=>read(op));
+  ctx.projectTools=[{name:'image_format_convert',formats:['webp']},{name:'png_compress'}];
+  assert.deepEqual(schema().nextTool.enum,['image_format_convert','png_compress']);
+  assert.deepEqual(schema().targetFormat.enum,['webp']);
+  assert.deepEqual(read(op).operations,[op]);
+  assert.equal(read({...op,nextTool:'png_compress',targetFormat:undefined}).operations.length,1);
+  for(const invalid of [{operation:'open'},{nextTool:'mp4_compress'},{targetFormat:'jpg'},{download:'true'},
+    {nextTool:undefined},{layers:['L8','L8']},{layers:[]},{layers:['x']},{nextTool:'png_compress'}])
+    assert.throws(()=>read({...op,...invalid}));
+  assert.throws(()=>read(op,op));
+});

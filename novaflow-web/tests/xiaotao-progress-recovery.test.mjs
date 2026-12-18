@@ -190,8 +190,9 @@ test('a split delivery closes only after distinct file receipts cover both sourc
   const extract={action:'psd',operation:'extract',uploadId:'upload-0',layers:['L1','L2']};
   const branch=(id,name,remainingGoals)=>()=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'act',reply:'处理选中的文件',remainingGoals,
     operations:[{action:'tool',name,operation:'run',inputIds:[id],download:true}]},foartOperationSession:{opaque:1}}});
+  const noisy=()=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'done',reply:'1234567890123_abc123',operations:[]}}});
   for(const second of ids){
-    const p=await probe({page:'other',plans:[extract,branch(ids[0],'image_format_convert',['另一份']),branch(second,'png_compress',[]),null]});
+    const p=await probe({page:'other',plans:[extract,branch(ids[0],'image_format_convert',['另一份']),branch(second,'png_compress',[]),noisy]});
     const tools=p.root.NovaFlowFoartTools;
     const outputs=ids.map((id,i)=>({id,name:'tile'+i+'.png',kind:'image',width:2,height:2}));
     tools.capture=()=>({schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:'upload-0',kind:'tool',name:'shop.psd'},...outputs],
@@ -201,6 +202,7 @@ test('a split delivery closes only after distinct file receipts cover both sourc
         outputs:[{name:op.name+'.png',id:'native',bytes:7},{name:'batch.zip',downloadInitiated:true,downloadId:op.name,count:1}]};
     const result=await p.say('从原工程里分别下载两份独立的素材，保持原尺寸。');
     assert.equal(p.resumes.length,second===ids[0]?3:2,JSON.stringify(result));
+    if(second===ids[0])assert.doesNotMatch(result.reply,/1234567890123_abc123/);
   }
 });
 
@@ -246,4 +248,75 @@ test('stop during project identification cancels its live request and cannot dis
   await task;
   assert.equal(stoppedId,id);
   assert.equal(p.starts.length,0);
+});
+
+test('dependent tool binds only new complete material receipts, with no second planning call',async()=>{
+  for(const fault of ['','stale','missing','changed','notRequested']){
+    const project={id:'upload-0',name:'panel.psd',kind:'tool'};
+    const tool={name:'image_format_convert',formats:['webp']};
+    const op={action:'psd',uploadId:project.id,operation:'extract',layers:['L1','L2'],nextTool:tool.name,targetFormat:'webp',download:true};
+    const plans=[()=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'act',operations:[op],reply:'准备两个入口',remainingGoals:[]},foartOperationSession:{opaque:1}}})];
+    const p=await probe({page:'other',plans});
+    const tools=p.root.NovaFlowFoartTools;
+    const items=[3,7].map(i=>({id:'tool-result-psd-'+i,name:i+'.png',kind:'image',width:15,height:30}));
+    const received=[];
+    let uploads=fault==='stale'?[project,items[0]]:[project],active=true;
+    p.api().captureFoartSessionGuard=()=>()=>active;
+    tools.capture=()=>({schema:FOART_TOOL_SCHEMA,controls:[],uploads,projectTools:[tool],transferTools:[tool]});
+    tools.execute=async step=>{
+      if(step.action==='psd'){
+        if(fault==='changed')active=false;
+        uploads=[project,...items];
+        return {action:'psd',operation:'extract',phase:'completed',outputs:fault==='missing'?items.slice(0,1):items};
+      }
+      received.push(step);
+      return {action:'tool',operation:'run',name:tool.name,phase:'completed',
+        inputs:step.inputIds.map(id=>({id,sourceMaterialId:id})),outputs:[{name:'batch.zip',downloadId:'z',downloadInitiated:true,count:2}]};
+    };
+    const result=await p.say('把两个入口从工程里取出来，转成透明 WebP'+(fault==='notRequested'?'。':'直接下载。'));
+    assert.equal(received.length,fault?0:1,JSON.stringify({fault,result}));
+    if(!fault){
+      assert.deepEqual(Array.from(received[0].inputIds),items.map(f=>f.id));
+      assert.equal(received[0].download,true);
+      assert.equal(p.resumes.length,0);
+    }
+  }
+});
+
+test('answer during visual indexing waits for the same confirmed question and is consumed only once',async()=>{
+  for(const mode of ['answer','stop','changed','both','double']){
+    const p=await probe({page:'other',plans:[null]});
+    let finish,stream;
+    const started=new Promise(resolve=>{stream=resolve;});
+    const line=(mode==='both'?'判断：入口在右侧。\n':'')+'问：要左边还是右边？'+(mode==='double'?'是否用左边？':'');
+    p.api().artAgentChat=req=>new Promise(resolve=>{
+      finish=resolve;
+      req.onDelta(line);
+      assert.equal(p.c.state.canAnswerProject,false);
+      req.onDelta('\nL5:红色包');
+      stream();
+    });
+    p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
+      visualIndex:async()=>({ids:['L5','L6'],dataUrl:'data:image/jpeg;base64,AAAA'})};
+    p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'source.psd'},name:'source.psd',psd:{layers:[]},described:'PSD 2层',projectKind:'psd',ext:'psd'});
+    const first=p.say('帮我取一个包，先问我再选。');
+    await started;
+    assert.ok(p.c.state.canAnswerProject);
+    const queued=p.c.send('左边那个，继续。');
+    assert.equal(p.c.state.waitingProjectAnswer,true);
+    assert.equal(await p.c.send('右边那个'),false);
+    assert.equal(p.starts.length,0);
+    if(mode==='stop')await p.c.stop();
+    finish({ok:true,data:{reply:(mode==='changed'?'问：要大号还是小号？':line)+'\nL5:红色包\nL6:蓝色包'}});
+    const result=await first;
+    await queued;
+    assert.equal(p.c.state.canAnswerProject,false);
+    assert.equal(p.c.state.waitingProjectAnswer,false);
+    const accepted=mode==='answer'||mode==='both'||mode==='double';
+    assert.equal(p.starts.length,accepted?1:0,JSON.stringify({mode,result}));
+    if(accepted){
+      assert.equal(result.reply,'要左边还是右边？');
+      assert.match(p.starts[0].message,/左边那个/);
+    }
+  }
 });

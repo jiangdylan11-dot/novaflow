@@ -492,7 +492,10 @@ test('cross-tool batch keeps encoded siblings distinct, ignores a selected old f
   png_compress:{snapshot:()=>({name:'png_compress',active:true,items:input}),run:async()=>input.forEach(i=>Object.assign(i,{status:'done',output:{id:i.id,name:i.name,bytes:1}})),
    files:()=>input.map(i=>({id:i.id,name:i.name,blob:new Blob([i.id],{type:'image/png'})}))},
   image_format_convert:{snapshot:()=>({name:'image_format_convert',active:true,selectedId:'old',settings:{format,formats:['png','webp']},items:second}),
-   setFormat:f=>{format=f;},addFiles:async([file])=>{transferred.push(await file.text());second.push({id:file.name,name:file.name,sourceMaterialId:file.__nfFoartMaterialId,inputBytes:1})},
+   setFormat:f=>{format=f;},bindsMaterialBatch:true,addFiles:async files=>{
+    assert.equal(files.length,2);
+    for(const file of files){transferred.push(await file.text());second.unshift({id:file.name,name:file.name,sourceMaterialId:file.__nfFoartMaterialId,inputBytes:1});}
+   },
    run:async ids=>{clicked.push(...ids);for(const item of second.filter(i=>ids.includes(i.id)))Object.assign(item,{status:'done',output:{id:item.id,name:item.id+'.webp',format,bytes:9}});},files:()=>[]}
  };
  const api=root.NovaFlowFoartTools;
@@ -505,7 +508,7 @@ test('cross-tool batch keeps encoded siblings distinct, ignores a selected old f
  assert.deepEqual(transferred,['b','a']);
  assert.deepEqual(clicked,['b.png','a.png']);
  assert.equal(format,'webp');
- assert.equal(second[0].status,'idle');
+ assert.equal(second.find(item=>item.id==='old').status,'idle');
  assert.equal(result.outputs.length,2);
  await assert.rejects(api.execute({...command,operation:'export',targetFormat:undefined},{requirements:'请导出文件'}),/不完整下载/);
  await assert.rejects(api.execute({...command,inputIds:['tool-result-missing']}),/没有唯一/);
@@ -577,4 +580,12 @@ test('only an authorized previously opened project is discoverable, and the guar
  await assert.rejects(tools.execute({action:'psd',operation:'extract',uploadId:'conversation-0',layers:['L1']}),/会话已变化/);
  tools.setConversationInputs([source]);
  assert.equal(tools.capture().uploads.length,0);
+});
+
+test('an exact project handoff cannot fall back to similarly named artwork',async()=>{
+ const root=load(),tools=root.NovaFlowFoartTools;
+ root.NovaFlowFoartToolContract={FOART_TOOL_SCHEMA};
+ tools.setUploads([{name:'icons.psd',kind:'tool',file:{},summary:'PSD'}]);
+ root.FoartPsd={read:async()=>({layers:[]}),find:()=>[{name:'L8 backup',id:'L1'}]};
+ await assert.rejects(tools.execute({action:'psd',operation:'extract',uploadId:'upload-0',layers:['L8'],nextTool:'png_compress'}),/图层编号不匹配/);
 });

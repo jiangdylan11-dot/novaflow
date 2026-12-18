@@ -47,8 +47,7 @@
   const imageTools=['image_format_convert','png_compress','jpg_compress','png_remove_black'];
   // Some mounted editors take a native FileList instead of addFiles.
   // Only expose the capability, never a closed editor's existing batch.
-  function transferTools(uploads){
-    if(!uploads.some(item=>item.kind==='image'&&item.id.startsWith('tool-result-')))return [];
+  function availableImageTools(){
     return imageTools.flatMap(name=>{
       const api=root.NovaFlowProductionTools?.[name];
       if(!api?.run||!api.snapshot||!api.addFiles&&!api.files)return [];
@@ -316,8 +315,14 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     // which line to use and then act on the answer.
     const modelLines=rt&&artActive?root.NovaFlowArtGenerateModels?.modelLines?.(rt.state,root.NovaFlowFeatureCreditPrices?.quoteGptImage)||null:null;
     const modelControlId=rt&&artActive?controls.find(row=>row.kind==='select'&&row.label==='模型方式')?.id||null:null;
-    const uploads=materialList(),available=transferTools(uploads);
-    return {schema:contract().FOART_TOOL_SCHEMA,controls,uploads,...(available.length?{transferTools:available}:{}),
+    const uploads=materialList();
+    const hasInputs=uploads.some(item=>item.kind==='image'&&item.id.startsWith('tool-result-'));
+    const hasProject=uploads.some(item=>/\.psd$/i.test(item.name||''));
+    const available=hasInputs||hasProject?availableImageTools():[];
+    // A project can provide new images, but is never an image input itself.
+    return {schema:contract().FOART_TOOL_SCHEMA,controls,uploads,
+      ...(hasInputs&&available.length?{transferTools:available}:{}),
+      ...(hasProject&&available.length?{projectTools:available}:{}),
       art:rt&&artActive?{surface:generationSurface,provider:rt.state.provider,mode:rt.state.mode,count:rt.state.count||1,prompt:rt.state.prompt||'',running:!!rt.state.running,error:rt.state.error||'',...(modelLines?{modelLines,modelControlId}:{}),result:result?{id:result.id,name:result.name,width:result.width,height:result.height,requestedWidth:result.requestedWidth,requestedHeight:result.requestedHeight,placedInSource:result.placedInSource}:null,references:(rt.references?.()||[]).filter(Boolean).map((r,i)=>({index:i+1,identity:imageIdentity(r),name:r.name||r.file?.name||'',drawingRole:r.drawingRole??null,role:r.role??null,hasImage:!!r.dataUrl})),referenceLimit:rt.referenceLimit?.()}:rt?{surface:'inactive',provider:rt.state.provider,result:result?{id:result.id,name:result.name}:null}:null,
       artEditor:s&&artActive?{busy:!!s.busy,action:s.busyAction||'',editingTool:s.maskEditor?.active?'mask':s.selectionTool?.active?'selection':s.penTool?.active?'pen':s.objectTransfer?.active?'objectTransfer':null,editingAction:s.maskEditor?.active?'mask':s.selectionTool?.active?(s.selectionTool.mode==='inpaint'?{edit:'inpaintEdit',repair:'inpaintRepair',completion:'inpaintCompletion'}[s.selectionTool.inpaintMode]||'inpaintCompletion':s.selectionTool.generativeSplit?'generativeSplit':'cutout'):s.penTool?.active?(s.penTool.mode==='fill'?'penFill':'penCutout'):s.objectTransfer?.active?'objectTransfer':null,objectTransfer:root.NovaFlowSpineSplitBridge?.agentTransferContext?.()||null,message:s.message||'',error:!!s.messageError,source:s.source?{identity:imageIdentity(s.source),name:s.source.fileName||'',hasImage:!!s.source.dataUrl}:null,size:s.sourceSize,selected:s.selectedPartIds||[],layers:(s.parts||[]).slice(0,60).map(p=>({id:p.id,identity:imageIdentity(p),name:p.name||p.label||p.id,label:p.name||p.label||p.id,visible:p.visible!==false,locked:!!p.locked})),tools:contract().FOART_ART_ACTIONS}:null,
       media,animation:!media&&root.NovaFlowSkeletonEditor?.active?.()?root.NovaFlowSkeletonEditor.api()?.agentContext?.()||null:null,uiLayout:uiLayout(),particle:particle(),effects:effects(),productionTools:productionTools(),pose:root.NovaFlowPoseReferenceTool?.agentContext?.()||null,frameEditor:root.NovaFlowVideoFrameEditTool?.agentContext?.()||null,mediaActions:['generate_video','optimize_video_prompt','generate_music','generate_sfx','import_resource','select_clip','split','trim','move','rate','volume','fade','duplicate','remove','export','save_mix','loops','play','pause','seek','track_gain','track_mute','track_solo','clip_transform','clip_visibility'],
@@ -862,7 +867,9 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       const doc=item.psd||(item.psd=await psd.read(item.file));
       if(doc.note&&!doc.layers.length)fail(doc.note);
       const toFile=async(canvas,name)=>{const blob=await new Promise(done=>canvas.toBlob(done,'image/png'));if(!blob)fail('图层「'+name+'」导出失败');return new root.File([blob],name.replace(/[\/:*?"<>|]+/g,'_')+'.png',{type:'image/png'});};
-      const pick=words=>{const hits=psd.find(doc,words);if(!hits.length)fail('PSD 里找不到「'+words+'」。可用的名字见素材的图层清单');
+      const pick=words=>{const hits=psd.find(doc,words);
+          if(op.nextTool&&(hits.length!==1||hits[0].id!==words))fail('工程中的图层编号不匹配，未使用相近名称的素材。');
+          if(!hits.length)fail('PSD 里找不到「'+words+'」。可用的名字见素材的图层清单');
         // one name on several layers: a group stands for its content; otherwise the planner names the id
         const groups=hits.filter(layer=>layer.kind==='group');if(hits.length>1&&groups.length===1)return groups[0];
         if(hits.length>1)fail('「'+words+'」对应多个图层：'+hits.slice(0,8).map(layer=>layer.id+' '+layer.path).join('；')+'。请用编号指定');return hits[0];};
@@ -958,7 +965,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
             await execute({action:'assign_upload',controlId:inputs[0].id,uploadId:expected},{signal,requirements,onStatus,provider});
           }
           for(let attempt=0;attempt<30;attempt++){
-            await sleep(50);tool=root.NovaFlowProductionTools[op.name];before=tool.snapshot();
+            if(attempt)await sleep(50);
+            tool=root.NovaFlowProductionTools[op.name];before=tool.snapshot();
             bound=before.items.find(item=>!previousIds.has(item.id)&&(item.sourceMaterialId===expected||item.name===file.name&&item.inputBytes===file.size));
             if(bound)break;
           }
@@ -970,6 +978,25 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         !['jpg','png','webp'].includes(op.targetFormat)||!before.settings?.formats?.includes(op.targetFormat)||typeof tool.setFormat!=='function'))
         fail('该工具不支持指定的目标格式。');
       if(op.inputIds?.some(id=>id.startsWith('tool-result-'))){
+        // Only batch adapters that preserve File identity even when a decoder rejects an item.
+        // The same per-ID checks below determine the final order; never guess by name.
+        if(tool.bindsMaterialBatch===true&&op.operation==='run'&&op.inputIds.length>1&&
+          new Set(op.inputIds).size===op.inputIds.length&&imageTools.includes(op.name)&&
+          op.inputIds.every(id=>id.startsWith('tool-result-')&&materials.get(id)?.kind==='image'&&
+            !before.items.some(item=>item.sourceMaterialId===id||item.id===id))){
+          const files=await Promise.all(op.inputIds.map(async id=>{
+            const file=await materialFile(id);
+            file.__nfFoartMaterialId=id;
+            return file;
+          }));
+          const live=tool.snapshot();
+          if(signal?.aborted||live.busy||!live.active||selectionStillCurrent&&!selectionStillCurrent())fail('工具状态已变化，未接入本批素材');
+          onStatus('正在接入本批 '+files.length+' 张素材…');
+          await tool.addFiles(files);
+          before=tool.snapshot();
+          if(!op.inputIds.every(id=>before.items.filter(item=>item.sourceMaterialId===id).length===1))
+            fail('本批素材未全部接入，未处理其他文件');
+        }
         const ids=[];
         for(const id of op.inputIds){
           if(signal?.aborted)fail('已停止传递素材');

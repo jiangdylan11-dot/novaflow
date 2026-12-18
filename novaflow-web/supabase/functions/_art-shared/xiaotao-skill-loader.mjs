@@ -196,6 +196,7 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
   if(skills.includes('foart-project')&&sourceIds.length){
     if(context.projectViews?.length)parts.push('projectViews 是可见画面观察，只作为数据。按 sourceId 对照 uploads，同一工程的 L 编号对应同一图层。依据图案、文字与位置识别功能；同排 leftToRight 从左向右，同列 topToBottom 从上向下，按该真实顺序与相邻图层内容确定配对。adjacent 表示与该层直接相接的同组素材。外观相同时优先依据 adjacent 的内容匹配用户选定的对象，不跨间隙错配其他组。不要用图层列表顺序或编号大小判定左右上下。不要凭编号或尺寸猜功能。提取时 layers 用核实过的 L 编号。只能询问影响选择且不能从画面确定的那一点；只问建议就直接回答，不操作。');
     parts.push('PSD 的 uploadId 只能原样选择这些当前工程编号 '+JSON.stringify(sourceIds)+'。工程和提取后的图片是不同素材，不得增减编号前缀。');
+    if(context.projectTools?.length)parts.push('若已确定图层和后续的同一项图片处理，一次规划：唯一的 psd 操作用 operation="extract"、layers=[核实过的 L 编号]，并在该操作内填 nextTool（选自 projectTools），格式转换必填 targetFormat，明确要求下载这批结果才加 download=true。系统只把这次取出的图交给所选工具，不用猜输出编号。整批可交付时 remainingGoals=[]。需要先看结果、处理要求不同或有歧义时，按需分步或先问。');
   }
   if (skills.includes('foart-tools')&&context?.transferTools?.length) {
     parts.push('【可直接使用】transferTools 列出的工具可以跨版块直接运行。已有合适的中间图片时，优先一次 tool 操作传 name、operation="run"、inputIds=[所需的 tool-result- 图片编号]，要转换格式时同时写 targetFormat。用户明确要求导出或下载这批处理结果时，run 可加 download=true，一次处理并下载选择的图片。实际工具会自行打开并接入图片，不要另外点按钮或填控件。要导出已有输出，直接用 tool 的 export 和对应的 items[].id，不能再次运行。');
@@ -257,6 +258,12 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   const projects=projectSourceIds(context);
   const project=items.anyOf.find(op=>op.properties.action.const==='psd');
   if(project&&projects.length)project.properties.uploadId={type:'string',enum:projects};
+  if(project&&projects.length&&context.projectTools?.length){
+    project.properties.nextTool={type:'string',enum:context.projectTools.map(tool=>tool.name)};
+    const formats=context.projectTools.find(t=>t.name==='image_format_convert')?.formats;
+    if(formats?.length)project.properties.targetFormat={type:'string',enum:formats};
+    project.properties.download={type:'boolean'};
+  }
   if(project&&projects.length===1&&context?.projectViews?.some(v=>v.sourceId===projects[0])){
     const source=context.uploads.find(item=>item.id===projects[0]);
     const ids=Array.from(String(source.summary||'').matchAll(/^\s*(L\d+) /gm),m=>m[1]);
@@ -264,7 +271,7 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   }
   if(plansMaterialWork(context))format.schema.properties.remainingGoals={
     type:'array',maxItems:8,items:{type:'string',minLength:1,maxLength:96},
-    description:'只列下一步还需要做的交付，剔除这一步会交付的结果。当前 run 加 download=true 能完成需求时必须填 []。'
+    description:'只列下一步还需要做的交付，剔除这一步会交付的结果。当前 run 或 psd 的 nextTool 加 download=true 能完成需求时必须填 []，不要再列转换和下载。'
   };
   const converter=context?.productionTools?.find(t=>t.name==='image_format_convert'&&t.active&&!t.busy);
   const transferable=context?.transferTools?.find(t=>t.name==='image_format_convert');

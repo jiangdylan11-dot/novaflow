@@ -634,6 +634,8 @@
     },
     run: processAll,
     export: exportAll,
+    // addFiles resolves only after each decoded File has its own sourceMaterialId.
+    bindsMaterialBatch: true,
     addFiles: async (files) => {
       const list = Array.from(files || [])
       const added = await addFiles(list)
