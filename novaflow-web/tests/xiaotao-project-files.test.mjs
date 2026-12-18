@@ -100,3 +100,26 @@ test('the planner may extract PSD layers and open a Spine project only from file
   assert.throws(()=>validateFoartPlan(plan({action:'spine_open',uploadIds:['upload-2']}),context),/Spine 工程文件无效/);
   assert.match(FOART_TOOL_SYSTEM,/action:"psd"/);assert.match(FOART_TOOL_SYSTEM,/action:"spine_open"/);
 });
+
+test('visual indexing distinguishes repeated visible layers from specific names and skips hidden groups',async()=>{
+  const item=name=>({name,kind:'layer',width:10,height:10,left:0,top:0,visible:true});
+  const doc={width:200,height:200,children:[item('gold'),item('silver'),{kind:'group',visible:false,children:[item('tile_1'),item('tile_2'),item('tile_3')]}]};
+  assert.equal(psd.needsVisualIndex(doc,'导出银币'),false);
+  assert.equal(psd.needsVisualIndex(doc,'图案有什么区别'),true);
+  doc.children.push(item('01-元素-1'),item('02-元素-2'));
+  assert.equal(psd.needsVisualIndex(doc,'哪个入口是交任务的'),true);
+  assert.equal(psd.needsVisualIndex(doc,'只列图层，不用看图'),false);
+  assert.equal(psd.needsVisualIndex(doc,'取 L3 层'),false);
+  assert.equal(await psd.visualIndex({...doc,width:90000},()=>true),null);
+  assert.equal(await psd.visualIndex({...doc,layers:[]},()=>false),null);
+});
+
+test('source coordinates determine alignment independent of stack order and spanning background',()=>{
+  const tile=(id,left,top,width=22,height=18)=>({id,kind:'layer',left,top,width,height,visible:true});
+  const row=[tile('L1',177,7),tile('L2',72,5),tile('L3',5,5),tile('L4',110,5)];
+  const column=[tile('L5',155,121),tile('L6',155,33),tile('L7',156,74)];
+  const doc={width:240,height:160,children:[...row,...column,tile('L8',0,0,240,160)]};
+  assert.deepEqual(psd.alignment(doc),{leftToRight:[['L3','L2','L4','L1']],topToBottom:[['L6','L7','L5']]});
+  doc.children.reverse();
+  assert.deepEqual(psd.alignment(doc).leftToRight[0],['L3','L2','L4','L1']);
+});

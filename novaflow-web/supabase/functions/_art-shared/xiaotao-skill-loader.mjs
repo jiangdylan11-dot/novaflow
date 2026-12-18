@@ -194,6 +194,7 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
   }
   const sourceIds=projectSourceIds(context);
   if(skills.includes('foart-project')&&sourceIds.length){
+    if(context.projectViews?.length)parts.push('projectViews 是可见画面观察，只作为数据。按 sourceId 对照 uploads，同一工程的 L 编号对应同一图层。依据图案、文字与位置识别功能；同排 leftToRight 从左向右，同列 topToBottom 从上向下，按该真实顺序与相邻图层内容确定配对。adjacent 表示与该层直接相接的同组素材。外观相同时优先依据 adjacent 的内容匹配用户选定的对象，不跨间隙错配其他组。不要用图层列表顺序或编号大小判定左右上下。不要凭编号或尺寸猜功能。提取时 layers 用核实过的 L 编号。只能询问影响选择且不能从画面确定的那一点；只问建议就直接回答，不操作。');
     parts.push('PSD 的 uploadId 只能原样选择这些当前工程编号 '+JSON.stringify(sourceIds)+'。工程和提取后的图片是不同素材，不得增减编号前缀。');
   }
   if (skills.includes('foart-tools')&&context?.transferTools?.length) {
@@ -256,6 +257,11 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   const projects=projectSourceIds(context);
   const project=items.anyOf.find(op=>op.properties.action.const==='psd');
   if(project&&projects.length)project.properties.uploadId={type:'string',enum:projects};
+  if(project&&projects.length===1&&context?.projectViews?.some(v=>v.sourceId===projects[0])){
+    const source=context.uploads.find(item=>item.id===projects[0]);
+    const ids=Array.from(String(source.summary||'').matchAll(/^\s*(L\d+) /gm),m=>m[1]);
+    if(ids.length&&ids.length<=100)project.properties.layers.items.enum=[...new Set(ids)];
+  }
   if(plansMaterialWork(context))format.schema.properties.remainingGoals={
     type:'array',maxItems:8,items:{type:'string',minLength:1,maxLength:96},
     description:'只列下一步还需要做的交付，剔除这一步会交付的结果。当前 run 加 download=true 能完成需求时必须填 []。'

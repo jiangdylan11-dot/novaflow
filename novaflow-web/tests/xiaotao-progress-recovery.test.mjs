@@ -203,3 +203,47 @@ test('a split delivery closes only after distinct file receipts cover both sourc
     assert.equal(p.resumes.length,second===ids[0]?3:2,JSON.stringify(result));
   }
 });
+
+test('visual project answers and questions are read-only, mapped to present layer IDs, and do not request a second decision',async()=>{
+  for(const advice of [true,false]){
+    const seen=[];
+    const answer=advice?'左边有两个入口。':'问：你选左边还是右边？可选金色或蓝色。\nL5:金色图标\nL6:蓝色图标\nL9:不存在的内容';
+    const previews=[];
+    const p=await probe({page:'other',plans:[],onPreview:text=>previews.push(text)});
+    p.api().artAgentChat=async req=>{
+      seen.push(req);
+      req.onDelta?.(advice?answer:'观察：有两个可选图标。\nL5:金色图标\nL6:蓝色图标');
+      return {ok:true,data:{reply:answer}};
+    };
+    p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
+      visualIndex:async(doc,current)=>current()?{ids:['L5','L6'],dataUrl:'data:image/jpeg;base64,AAAA'}:null};
+    const source={status:'ready',kind:'tool',file:{name:'sample.psd'},name:'sample.psd',psd:{layers:[]},described:'PSD 2层',projectKind:'psd',ext:'psd'};
+    p.c.state.staged.push(source);
+    const result=await p.say(advice?'两个入口的图案有什么区别？只说建议。':'其中一个按钮有用，先问我再决定交哪个。');
+    assert.equal(seen.length,1,JSON.stringify(result));
+    assert.equal(p.starts.length,0);
+    assert.equal(result.reply,answer.split('\n')[0].replace('问：',''));
+    assert.ok(previews.includes(advice?answer:'有两个可选图标。'));
+    assert.ok(!previews.some(text=>/L5:|L6:/.test(text)));
+    assert.equal(result.ops.length,0);
+    assert.equal(JSON.stringify(p.c.state.history).includes('base64,'),false);
+  }
+});
+
+test('stop during project identification cancels its live request and cannot dispatch a plan',async()=>{
+  const p=await probe({page:'other',plans:[]});
+  let started,resolve,stoppedId;
+  const waiting=new Promise(done=>{started=done;});
+  p.api().artAgentChat=req=>new Promise(done=>{resolve=done;started(req.requestId);});
+  p.api().artAgentStop=async req=>{stoppedId=req.requestId;return {ok:true};};
+  p.root.FoartPsd={needsVisualIndex:()=>true,alignment:()=>({leftToRight:[],topToBottom:[]}),
+    visualIndex:async()=>({ids:['L2'],dataUrl:'data:image/jpeg;base64,AAAA'})};
+  p.c.state.staged.push({status:'ready',kind:'tool',file:{name:'draft.psd'},name:'draft.psd',psd:{layers:[]},described:'PSD 2层',projectKind:'psd',ext:'psd'});
+  const task=p.say('请选出能领奖的按钮，直接下载 PNG。');
+  const id=await waiting;
+  await p.c.stop();
+  resolve({ok:true,data:{reply:'L2:蓝色按钮'}});
+  await task;
+  assert.equal(stoppedId,id);
+  assert.equal(p.starts.length,0);
+});

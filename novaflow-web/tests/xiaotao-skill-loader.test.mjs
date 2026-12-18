@@ -212,3 +212,12 @@ test('a project used in a prior turn remains distinct from its derivative files'
   assert.deepEqual(props('tool').inputIds.items.enum,['tool-result-psd-1']);
   assert.match(xiaotaoSkillSystemFor(ctx,task).system,/conversation-0/);
 });
+
+test('indexed projects expose actual layer identifiers separately from similarly numbered file names',()=>{
+  const ctx={uploads:[{id:'upload-0',name:'panels.psd',summary:'PSD 2 layers\nL1 22_tile_4 4×4@20,8\n  L12 01_tile_3 4×4@10,8',kind:'tool'}],
+    projectViews:[{sourceId:'upload-0',layers:[{id:'L1',description:'扳手'},{id:'L12',description:'锁'}]}],controls:[]};
+  const ops=xiaotaoSkillResponseFormat(ctx,'选设置入口').schema.properties.operations.items.anyOf;
+  const extract=ops.find(op=>op.properties.action.const==='psd');
+  assert.deepEqual(extract.properties.layers.items.enum,['L1','L12']);
+  assert.match(xiaotaoSkillSystemFor(ctx,'选设置入口').system,/adjacent/);
+});

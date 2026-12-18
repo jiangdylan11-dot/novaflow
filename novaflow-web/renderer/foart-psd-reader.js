@@ -275,5 +275,78 @@
     return text
   }
 
-  root.FoartPsd = Object.freeze({ read, layerRgba, render, renderWhole, find, summary })
+  // The numbered contact sheet uses the same IDs as find(). Names and screen
+  // position alone cannot distinguish two visually different numbered layers.
+  function visibleLayers(doc) {
+    const out = []
+    const walk = children => {
+      for (const item of children || []) {
+        if (!item.visible) continue
+        if (item.kind === 'group') walk(item.children)
+        else if (item.width && item.height && !item.clipping && item.left < doc.width && item.top < doc.height &&
+          item.left + item.width > 0 && item.top + item.height > 0) out.push(item)
+      }
+    }
+    walk(doc.children)
+    return out
+  }
+
+  function needsVisualIndex(doc, request) {
+    const visible = visibleLayers(doc)
+    if (!visible.length || /不(?:要|用|必|许)?(?:上传|看图|外发)|仅看图层名|只看图层名|只读结构|只列图层/i.test(request)) return false
+    if (/看(?:一下|看)?(?:画面|图)|图案|视觉|长什么样|长啥样|颜色|外形|样式/.test(request)) return true
+    if (/\bL\d+\b/i.test(request)) return false
+    const counts = new Map()
+    const stems = visible.map(layer => layer.name.toLowerCase().replace(/[\d\s_./-]+/g,''))
+    for (const stem of stems) counts.set(stem,(counts.get(stem)||0)+1)
+    return stems.filter(stem => !stem || counts.get(stem)>1).length*2 >= visible.length
+  }
+
+  // Group by centers on the original canvas. The layer stack is paint order,
+  // often the reverse of reading order. Never use it to assign a neighbor.
+  function alignment(doc) {
+    const visible=visibleLayers(doc).filter(l=>l.width<doc.width*.8&&l.height<doc.height*.8)
+    const lines=(axis,size,order)=>{
+      const center=l=>l[axis]+l[size]/2, groups=[]
+      for(const item of visible.sort((a,b)=>center(a)-center(b))){
+        const group=groups.find(row=>row.every(l=>Math.abs(center(item)-center(l))<=Math.min(item[size],l[size])*.33))
+        if(group)group.push(item)
+        else groups.push([item])
+      }
+      return groups.filter(row=>row.length>1).map(row=>row.sort((a,b)=>a[order]-b[order]).map(l=>l.id))
+    }
+    return {leftToRight:lines('top','height','left'),topToBottom:lines('left','width','top')}
+  }
+
+  async function visualIndex(doc, current, {overviewOnly=false}={}) {
+    const layers = visibleLayers(doc).sort((a,b)=>a.top-b.top||a.left-b.left)
+    // Bound local decoding, before allocating the full composite. Large
+    // files keep their structural inventory until the user narrows scope.
+    if (!layers.length || (!overviewOnly&&layers.length>48) || doc.width*doc.height>12000000 ||
+      doc.layers.reduce((n,l)=>n+l.width*l.height,0)>32000000 || !current()) return null
+    const width=1152, columns=6, step=width/columns, row=114
+    const scale=Math.min(width/doc.width,620/doc.height,1)
+    const h=Math.ceil(doc.height*scale)
+    const canvas=makeCanvas(width,h+(overviewOnly?0:row*Math.ceil(layers.length/columns)))
+    const ctx=canvas.getContext('2d')
+    ctx.fillStyle='#151924';ctx.fillRect(0,0,canvas.width,canvas.height)
+    const whole=await renderWhole(doc)
+    ctx.drawImage(whole.canvas,(width-doc.width*scale)/2,0,doc.width*scale,h)
+    whole.canvas.width=1
+    if(overviewOnly)return current()?{ids:[],dataUrl:canvas.toDataURL('image/jpeg',0.91)}:null
+    ctx.textAlign='center';ctx.font='bold 20px sans-serif'
+    for (const [i,layer] of layers.entries()) {
+      if (!current()) return null
+      const {canvas:tile}=await render(doc,layer.id)
+      const x=i%columns*step, y=h+Math.floor(i/columns)*row
+      ctx.fillStyle='#465160';ctx.fillRect(x+2,y+2,step-4,row-31)
+      const k=Math.min((step-8)/tile.width,(row-35)/tile.height,2)
+      ctx.drawImage(tile,x+(step-k*tile.width)/2,y+(row-27-k*tile.height)/2,k*tile.width,k*tile.height)
+      tile.width=1
+      ctx.fillStyle='#fff';ctx.fillText(layer.id,x+step/2,y+row-7)
+    }
+    return current()?{ids:layers.map(layer=>layer.id),dataUrl:canvas.toDataURL('image/jpeg',0.91)}:null
+  }
+
+  root.FoartPsd = Object.freeze({ read, layerRgba, render, renderWhole, find, summary, needsVisualIndex, alignment, visualIndex })
 })(typeof window === 'undefined' ? globalThis : window)
