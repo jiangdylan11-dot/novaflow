@@ -676,8 +676,15 @@
     }
     // Pick contrasting visible poses and look for returns to each, without
     // assigning a joint, genre, or quality score to the outline.
-    const profile=shift<48?poseContrast(samples,rows,report):'';
-    return color+sustainedOutline(rows,report)+profile+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
+    // Each uniform border was measured independently. A change of key
+    // colour is a separate issue. Keep the paired pictures for inspection,
+    // but don't report periodicity from potentially changing segmentation.
+    const profile=poseContrast(samples,rows,report);
+    if(shift>=48&&contrasts.has(report)){
+      const {indices}=contrasts.get(report);
+      contrasts.set(report,{indices,backdrop:{at:at.label,start,end:at.box.rgb}});
+    }
+    return color+sustainedOutline(rows,report)+(shift<48?profile:'')+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
   }
   // Describe runs of low change between the numbered samples. The samples
   // cannot recover individual beats, or tell a deliberate hold from a stall.

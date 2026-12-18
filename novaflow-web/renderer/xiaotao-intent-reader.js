@@ -1057,7 +1057,15 @@
       !report.capability&&!report.dual&&!report.editor&&report.names.length===1&&
       report.last?.detailSamples&&characterDiagnosis(report.last.request,report.message)&&contrastForReview(report);
   }
+  function backdropChange(details){
+    const change=details?.backdrop;
+    const valid=v=>Array.isArray(v)&&v.length===3&&v.every(n=>Number.isInteger(n)&&n>=0&&n<=255);
+    if(!Number.isInteger(change?.at)||change.at<2||change.at>12||!valid(change.start)||!valid(change.end)||
+       !change.start.some((v,i)=>Math.abs(v-change.end[i])>=48))return '';
+    return '背景另查　纯色边缘从 #1 的 RGB('+change.start.join(',')+') 变为 #'+change.at+' 的 RGB('+change.end.join(',')+')。如需固定底色，这段需要修正。';
+  }
   function outlineNotes(details,picks){
+    const change=backdropChange(details);
     const {repeatSeconds,similar}=details;
     const echoes=picks.map((n,i)=>{
       const near=similar?.[i];
@@ -1066,6 +1074,7 @@
     }).join('');
     const repeated=Number.isFinite(repeatSeconds)&&repeatSeconds>0;
     return [
+      ...(change?[change+'单独判断角色，勿把背景变色计作表演变化。']:[]),
       ...(echoes?[echoes+'请核对相似轮廓中的姿态，不把相似当成静止。']:[]),
       ...(repeated?['本地检查23个时点发现，部分前景轮廓约隔 '+repeatSeconds+' 秒成组重现，中间有不同姿态。观察主动作是在重复、呼应还是发展。仅凭轮廓不能判断具体舞步和踩拍。']:[]),
       '看不清的瞳孔、嘴部及脚尖不写。请按画面位置描述，不猜哪只脚承重。'
@@ -1073,18 +1082,22 @@
   }
   function actingBrief(report,picks,holds){
     const {last,message}=report;
+    const dance=/街舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(last.request);
+    const breaking=/霹雳舞|\b(?:breaking|toprock)\b/i.test(last.request);
+    const study=dance?'"vocabulary":"从实际动作看最接近哪种舞步及依据","development":"哪几格出现过相同动作，后段有何变化",':'';
     return [
       '你是桃子，负责动画表演审片。只诊断成片，不执行任何操作。按实际画面评，不迎合用户，不猜未看见的内容。',
       '上排是同一成片第 #'+picks.join('、#')+' 格的等比例局部放大，下排按时间从左到右排列 12 格。上排为相同位置的裁切，比较身体与脚下的支撑、头脸、衣物轮廓，避开猜测人物自身左右。',
       ...outlineNotes(last.detailSamples,picks),
       '先填 seen，分别说清两张大图中同一可见部位相对于另一部位在哪里，具体姿态有何区别，再回到下排找这种反应是否反复出现。按画面说人物的态度和动作到底像什么。不要凭衣着判断舞种，不猜测遮挡后的表情。',
-      '对照原要求写 diagnosis。待机能否一直放在游戏背景中，轻微但有性格的反应也可以很好。区分松弛地随音乐律动和全身重复用力打拍，着重看哪些部位一起用力、哪些保持放松，不能因为幅度小就建议加大。舞蹈要从真实的动作方式判断是否有相应舞种的特征。区分层次和变化，不把动作名称当成已经实现。只评可见部分，无法判断精准踩拍、音画同步或逐帧流畅不影响你评价姿态和表现。',
-      '评舞蹈时说清舞种辨识来自什么动作。不要把某个动作当作全舞种的必要条件，例如 Breaking 的站立步也可以独立成舞。判断的是有没有相应的发力、路径、节奏变化和人物态度，避免为变复杂而强加动作。',
+      dance?'先填 vocabulary，辨认画面本身的步法、发力方式和躯干配合，允许说看不清。再填 development，比较前后舞句怎么变化。只在实际跳的舞步范围内评水平，结合动作、眼神和随动写 diagnosis。用户没点名的其他招式不能作为扣分依据或修改目标。只按 #格号 定位取样，禁止把格号当作秒数或拍号。'+(breaking?'Breaking 的站立舞步 Toprock 本身就是完整舞种表达，评它的脚下路径、反向配合和重音变化。':'按角色的真实动作辨认舞种，比较动作方式，避免和其他舞种混淆。'):
+        '对照原要求写 diagnosis。待机能否一直放在游戏背景中，轻微但有性格的反应也可以很好。区分松弛地随音乐律动和全身重复用力打拍，着重看哪些部位一起用力、哪些保持放松，不能因为幅度小就建议加大。',
+      '只评可见部分，不能从取样证明精准踩拍、音画同步或逐帧流畅。',
       '原需求 '+clip(last.request,360),'本次问题 '+clip(message,400),
       ...(holds.text?['保留 '+holds.text]:[]),
       ...(last.attempts?.length?['已尝试 '+last.attempts.join(' / ')]:[]),
       '可见表演适合时 keep。明确有可见冲突时 revise，next 只写一条能直接执行、保留原有优点的动作调整。仅当画面无法判断所问问题时 uncertain。不可测量角度百分比。check 写回放中应看哪处。只有能明确修改时 canEdit 才为 true。',
-      '只返回一个 JSON，各描述 60 字以内。{"works":[{"seen":[['+picks[0]+',"画面事实"],['+picks[1]+',"画面事实"]],"diagnosis":"表演判断及证据","verdict":"keep/revise/uncertain","canEdit":false,"next":"改法或保留原因","check":"回放观察点"}]}'
+      '只返回一个 JSON，各描述 60 字以内。{"works":[{"seen":[['+picks[0]+',"画面事实"],['+picks[1]+',"画面事实"]],'+study+'"diagnosis":"表演判断及证据","verdict":"keep/revise/uncertain","canEdit":false,"next":"改法或保留原因","check":"回放观察点"}]}'
     ].join('\n');
   }
   // A delegated correction asks for one implementable action. Do not spend
@@ -1306,8 +1319,20 @@
     const {surface,names,proofSize,proofAssumed,videoSamples,versions=false}=report;
     const text=String(raw||'');
     let works;
+    const focus=closeReading(report);
     const json=text.slice(text.indexOf('{'),text.lastIndexOf('}')+1);
-    try{works=JSON.parse(json).works;}catch{
+    try{
+      const parsed=JSON.parse(json);
+      works=parsed.works;
+      // A single qualitative review sometimes comes back without its
+      // envelope. Accept only the complete record, never a partial score,
+      // a list fragment or an executable edit masquerading as evidence.
+      if(focus&&text.trim()===json&&!('works' in parsed)&&
+         Object.keys(parsed).every(k=>['seen','diagnosis','verdict','canEdit','next','check','vocabulary','development'].includes(k))&&
+         typeof parsed.canEdit==='boolean'&&['diagnosis','next','check'].every(k=>typeof parsed[k]==='string'&&parsed[k].trim())){
+        works=[parsed];
+      }
+    }catch{
       // Known wire errors: misplaced colon in the final key or missing
       // outer close after a complete work. Never complete a score or row.
       const repaired=json.replace(/\],\s*"next:\s*""?/g,'],"next":"')
@@ -1323,10 +1348,16 @@
     const drawing=report.capability?.kind==='drawing'&&surface==='image'&&!!drawingIntent(report.message);
     const direct=directEffect(report)||!!pose||drawing;
     const axes=ratingAxes[surface];
-    const focus=closeReading(report);
     if(focus&&Array.isArray(works)&&works.length===1){
       const w=works[0];
       if(!w||!Array.isArray(w.seen)||!['keep','revise','uncertain'].includes(w.verdict))return '';
+      // The sheet labels are #1…#12. Accept their literal forms as well
+      // as numbers. The order and selected pair are still checked below.
+      w.seen=w.seen.map(row=>{
+        if(!Array.isArray(row)||row.length!==2||typeof row[0]!=='string')return row;
+        const label=/^#?([1-9]|1[0-2])$/.exec(row[0]);
+        return label?[Number(label[1]),row[1]]:row;
+      });
       // This is a qualitative review. Do not manufacture scores.
       w.ratings=[];
     }
@@ -1356,8 +1387,12 @@
         (!contrast||contrast.every(index=>seen.some(([n])=>n===index)));
       // Neither a colour difference nor a silhouette gives a joint angle
       // or a percentage of pose error. Discard advice based on such claims.
-      const claims=[w.diagnosis,...w.ratings.map(row=>row[1]),...(valid?seen.map(row=>row[1]):[])];
-      const unmeasured=claims.some(text=>/(?:姿态|脚位|重心|关节|倾斜|首尾|朝向)[^。；]{0,14}?[0-9]+(?:\.[0-9]+)?\s*(?:°|度|%|％|格)/.test(text)&&!/色差|亮度|轮廓|外框/.test(text));
+      const claims=[w.diagnosis,...(focus?[w.vocabulary,w.development]:[]),...w.ratings.map(row=>row[1]),...(valid?seen.map(row=>row[1]):[])];
+      // “下排12格” describes the sheet, not an alleged displacement.
+      const unmeasured=claims.some(value=>{
+        const text=String(value||'').replace(/下排\s*12\s*格/g,'下排');
+        return /(?:姿态|脚位|重心|关节|倾斜|首尾|朝向)[^。；]{0,14}?[0-9]+(?:\.[0-9]+)?\s*(?:°|度|%|％|格)/.test(text)&&!/色差|亮度|轮廓|外框/.test(text);
+      });
       const verdict=valid&&!unmeasured&&['keep','revise'].includes(w.verdict)?w.verdict:'uncertain';
       if(verdict!=='revise') {
         w.canEdit=false;
@@ -1425,10 +1460,16 @@
       lines.push('「'+clip(names[i],70)+'」'+(diagnostic?'':scores[i]===null?'证据不足，暂不给总分':scores[i]+' / 100'));
       const reading=readings[i];
       if(reading){
+        const change=focus&&backdropChange(report.last.detailSamples);
+        if(change)lines.push(change,'以下仅评角色表演。');
         const period=focus&&report.last.detailSamples.repeatSeconds;
         if(Number.isFinite(period)&&period>0)lines.push('成组的前景轮廓约隔 '+period+' 秒重现，可回看动作在重复中有哪些变化。');
         lines.push(({keep:'建议保留',revise:'建议调整',uncertain:'暂不能判断'})[reading.verdict]);
         if(reading.seen.length)lines.push(reading.seen.map(([n,text])=>'#'+n+' '+text).join('　'));
+      }
+      if(focus&&readings[i]?.seen.length&&readings[i].verdict!=='uncertain'){
+        const vocabulary=note(work.vocabulary,70),development=note(work.development,70);
+        if(vocabulary&&development&&!/秒|[0-9]s\b/i.test(vocabulary+development))lines.push(vocabulary,development);
       }
       if(issue)lines.push(issue);
       if(!diagnostic)work.ratings.forEach(([score,reason],j)=>lines.push('· '+axes[j]+' '+(score===null?'无法判断':score+'/5')+'　'+clip(reason,70)));

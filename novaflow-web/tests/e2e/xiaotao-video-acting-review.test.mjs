@@ -381,3 +381,72 @@ test('a moving repeated silhouette has a review interval while a hold or a trans
   assert.equal((await sample(()=>0).run('exact',true)).detailSamples,undefined)
   assert.equal((await sample(i=>i).run('exact',true)).detailSamples.repeatSeconds,null)
 })
+
+test('only a complete bare single review can recover a missing works wrapper',()=>{
+  const root={}
+  vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
+  const report={surface:'video',diagnostic:true,names:['首稿'],message:'请点评这段角色动画的表演是否符合原需求。',videoSamples:12,
+    last:{request:'两秒听音乐待机',detailSamples:{indices:[3,6]}}}
+  const read=(value,params=report)=>root.FoartXiaotaoIntent.readRating(JSON.stringify(value),params)
+  const review={seen:[[3,'画面左脚抬高'],[6,'画面右脚抬高']],diagnosis:'双脚交替抬高使待机变成走步。',verdict:'revise',canEdit:true,
+    next:'减小脚下的移动，保留上身的轻晃。',check:'回放时核对脚底位置。'}
+  const valid=read(review)
+  assert.equal(valid.items[0].performance.verdict,'revise')
+  assert.equal(valid.reply,read({works:[review]}).reply)
+  assert.equal(read({...review,seen:[[3,'画面左脚抬高'],[7,'画面右脚抬高']]}).items[0].canEdit,false)
+  assert.equal(read({...review,verdict:'keep'}).items[0].canEdit,false)
+  for(const v of [[review],{...review,check:''},{...review,canEdit:'true'},{...review,works:null},
+    {...review,edit:{mode:'replace'}},{...review,ratings:[]},{...review,seen:undefined}])assert.equal(read(v),'')
+  assert.equal(read(review,{...report,names:['A','B'],versions:true}),'')
+  assert.equal(read(review,{...report,diagnostic:false}),'')
+})
+
+test('judge the requested form of dance, distinguish a grid label from a measured change',()=>{
+  const root={}
+  vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
+  const report={surface:'video',diagnostic:true,names:['首稿'],message:'请点评这段角色动画的表演是否符合原需求。',videoSamples:12,
+    last:{request:'4秒12拍的Hip-hop舞蹈，循环',detailSamples:{indices:[3,6]}}}
+  const reader=root.FoartXiaotaoIntent
+  const question=request=>reader.buildRatingQuestion({...report,last:{...report.last,request}})
+  assert.match(question('4秒Breaking舞蹈'),/Toprock/)
+  assert.doesNotMatch(question(report.last.request),/Toprock|Breaking/)
+  assert.match(question('4秒Popping舞蹈'),/development/)
+  assert.doesNotMatch(question('2秒听音乐待机'),/vocabulary/)
+  const review={seen:[['3','身体前倾'],['6','身体回正']],diagnosis:'重心偏移与翅膀松弛起伏，下排12格重复。',
+    vocabulary:'前后摇摆配合摆臂',development:'后段重复相同姿态',verdict:'revise',canEdit:true,
+    next:'让肩膀晚一些跟上重心。',check:'看肩膀的转向。'}
+  const read=changes=>reader.readRating(JSON.stringify({works:[{...review,...changes}]}),report)
+  assert.match(read({}).reply,/前后摇摆配合摆臂/)
+  assert.equal(read({}).items[0].performance.verdict,'revise')
+  assert.equal(read({diagnosis:'重心偏移12格，下排12格重复。'}).items[0].performance.verdict,'uncertain')
+  assert.doesNotMatch(read({development:'第3到9秒变化不明显'}).reply,/第3到9秒/)
+  for(const key of ['6.0','06','第6格','6秒',true,7])assert.equal(read({seen:[[3,'身体前倾'],[key,'身体回正']]}).items[0].canEdit,false)
+})
+
+test('a changing solid backdrop keeps the visual pair and a separate factual warning',async()=>{
+  const f=fixture({pixels:time=>{
+    const data=new Uint8ClampedArray(48*48*4)
+    const middle=time>.6&&time<1.4
+    for(let y=0;y<48;y++)for(let x=0;x<48;x++){
+      const left=middle?20:9
+      data.set(y>8&&y<40&&x>=left&&x<left+12?[210,0,0,255]:middle?[0,0,220,255]:[0,255,30,255],4*(48*y+x))
+    }
+    return data
+  }})
+  const shot=await f.run('exact',true)
+  assert.equal(shot.detailSamples.indices.length,2)
+  assert.equal(shot.detailSamples.repeatSeconds,undefined)
+  const root={}
+  vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
+  const report={surface:'video',diagnostic:true,names:['首稿'],message:'请点评这段角色动画的表演是否符合原需求。',videoSamples:12,
+    last:{request:'4秒舞蹈',detailSamples:shot.detailSamples}}
+  const reader=root.FoartXiaotaoIntent
+  assert.match(reader.buildRatingQuestion(report),/勿把背景变色计作表演变化/)
+  const review={seen:shot.detailSamples.indices.map(i=>['#'+i,'头部略低']),diagnosis:'双脚保持原位',verdict:'keep',canEdit:false,
+    next:'保留重心变化',check:'看身体朝向'}
+  const result=reader.readRating(JSON.stringify({works:[review]}),report)
+  assert.match(result.reply,/RGB\(0,255,30\).*RGB\(0,0,220\)/)
+  assert.match(result.reply,/以下仅评角色表演/)
+  assert.equal(result.items[0].performance.verdict,'keep')
+  assert.equal(result.items[0].canEdit,false)
+})
