@@ -742,3 +742,29 @@ test('placement respects the actual canvas, current brief, locked layers and unc
  assert.equal(fresh.state.parts[2].width,80);
  assert.match(result.message,/向右132 像素、向下114 像素/);
 });
+
+test('a design pass renders compatible tone edits once and rejects scope conflicts, duplicates and stale targets',async()=>{
+ const {root,tools,state}=liveBoard(),calls=[];
+ for(const part of state.parts)part.metadata.legacyUiLayer={type:'image'};
+ root.NovaFlowSpineSplitBridge.adjustUiLayerTone=async(edits,current)=>{
+   assert.equal(current(),true);
+   calls.push(edits.map(e=>e.id).join(','));
+   for(const {id,lightness,contrast} of edits)
+     state.parts.find(p=>p.id===id).metadata.legacyUiLayer.toneAdjustment={lightness,contrast};
+   return edits.length;
+ };
+ const a={action:'art_layer',operation:'tone',layerIds:['floor'],lightness:-10,contrast:12};
+ const b={...a,layerIds:['item'],lightness:6};
+ const snapshot=tools.capture(),apply=(requirements='优化这张界面，给我可编辑成稿',toneBatch=[a,b])=>
+   tools.execute(a,{snapshot,requirements,toneBatch});
+ for(const brief of ['只调整位置','只调整这一组的位置，让主体更突出','优化整体画面但颜色别动'])
+   await assert.rejects(apply(brief),/未应用/);
+ await assert.rejects(apply('调整画面的明暗',[a,a]),/参数/);
+ state.parts[2].locked=true;
+ await assert.rejects(apply(),/已变化/);
+ state.parts[2].locked=false;
+ assert.equal((await apply()).changed,2);
+ assert.deepEqual(calls,['floor,item']);
+ assert.equal(state.parts[0].metadata.legacyUiLayer.toneAdjustment,undefined);
+ assert.equal(state.parts[2].metadata.legacyUiLayer.toneAdjustment.lightness,6);
+});

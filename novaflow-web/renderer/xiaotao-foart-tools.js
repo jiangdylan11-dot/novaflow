@@ -36,6 +36,14 @@
     const live=new Set(active.parts.map(p=>p.id));
     return new Map([...source.ids].filter(([,id])=>live.has(id)));
   }
+  // Distinguish an invitation to design the whole composition from a
+  // request about a particular property, a critique, or a locked layout.
+  function projectDesignBrief(text){
+    const brief=String(text||'').split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
+    if(/[?？]|(?:只|仅)(?:能|要|需|想|允许)?(?:改|调|优化|处理|看|说|给|讨论)|建议|先分析|不要动|别动|不许|不改|先不|不需要改|只读|不要改|保持.{0,6}(?:位置|布局|排版)/.test(brief))return false;
+    return /界面|版面|布局|构图|画面|页面|整[体张稿]|视觉|\bUI\b/i.test(brief)&&
+      /优化|改版|重做|重排|改善|调整|打磨|提升|润色|设计|改好|做成|做好|精修/.test(brief);
+  }
   // A requested file is different from a request to inspect a preview.
   function requestedProjectPreview(text){
     const brief=String(text||'').split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
@@ -343,6 +351,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     const rawMedia=root.NovaFlowMediaAgent?.capture?.().artContext;
     const media=rawMedia?.active?rawMedia.sub==='audio'?{surface:'media',active:true,sub:'audio',audio:rawMedia.audio,audioResources:rawMedia.audioResources,videoResources:rawMedia.videoResources,audioSettings:rawMedia.audioSettings}:{...rawMedia,audio:undefined,audioResources:undefined,audioSettings:undefined}:null;
     const movable=p=>p?.metadata?.kind==='legacy-ui-project'&&[p.x,p.y,p.width,p.height].every(Number.isSafeInteger);
+    const canTone=typeof root.NovaFlowSpineSplitBridge?.adjustUiLayerTone==='function';
     const canPlace=typeof root.NovaFlowSpineSplitBridge?.patchUiLayer==='function'&&!!s?.sourceSize&&s.parts?.some(movable);
     const generationSurface=rt?.captureContext?.().generationSurface,artActive=!media&&['drawing','ui'].includes(generationSurface);
     const controls=catalog();
@@ -356,15 +365,21 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     // Source IDs are only offered before import, never for a populated editor.
     const fresh=hasProject&&!s?.busy&&!s?.parts?.length&&uploads.filter(item=>/^upload-\d+$/.test(item.id)&&/\.psd$/i.test(item.name));
     const source=fresh?.length===1&&materials.get(fresh[0].id);
-    const refs=source?.psd?.layers?.filter(l=>l.kind==='layer'&&l.shown&&l.width&&l.height).map(l=>l.id);
+    const leaves=source?.psd?.layers?.filter(l=>l.kind==='layer'&&l.shown&&l.width&&l.height);
+    const refs=leaves?.map(l=>l.id);
+    // The source layout contains measurements only. Native IDs are bound and
+    // the full plan checked a second time after a successful import.
+    const layout=refs?.length&&refs.length<=60&&typeof root.NovaFlowSpineSplitBridge?.patchUiLayer==='function'
+      ?{size:{width:source.psd.width,height:source.psd.height},
+        rects:Object.fromEntries(leaves.map(l=>[l.id,[l.left,l.top,l.width,l.height]]))}:null;
     const available=hasInputs||hasProject?availableImageTools():[];
     // A project can provide new images, but is never an image input itself.
     return {schema:contract().FOART_TOOL_SCHEMA,controls,uploads,
       ...(hasInputs&&available.length?{transferTools:available}:{}),
       ...(hasProject&&available.length?{projectTools:available}:{}),
-      ...(refs?.length&&refs.length<=60?{projectImport:{sourceId:source.id,layerIds:refs}}:{}),
+      ...(refs?.length&&refs.length<=60?{projectImport:{sourceId:source.id,layerIds:refs,...layout,...(canTone&&layout?{canTone:true}:{})}}:{}),
       art:rt&&artActive?{surface:generationSurface,provider:rt.state.provider,mode:rt.state.mode,count:rt.state.count||1,prompt:rt.state.prompt||'',running:!!rt.state.running,error:rt.state.error||'',...(modelLines?{modelLines,modelControlId}:{}),result:result?{id:result.id,name:result.name,width:result.width,height:result.height,requestedWidth:result.requestedWidth,requestedHeight:result.requestedHeight,placedInSource:result.placedInSource}:null,references:(rt.references?.()||[]).filter(Boolean).map((r,i)=>({index:i+1,identity:imageIdentity(r),name:r.name||r.file?.name||'',drawingRole:r.drawingRole??null,role:r.role??null,hasImage:!!r.dataUrl})),referenceLimit:rt.referenceLimit?.()}:rt?{surface:'inactive',provider:rt.state.provider,result:result?{id:result.id,name:result.name}:null}:null,
-      artEditor:s&&artActive?{busy:!!s.busy,action:s.busyAction||'',editingTool:s.maskEditor?.active?'mask':s.selectionTool?.active?'selection':s.penTool?.active?'pen':s.objectTransfer?.active?'objectTransfer':null,editingAction:s.maskEditor?.active?'mask':s.selectionTool?.active?(s.selectionTool.mode==='inpaint'?{edit:'inpaintEdit',repair:'inpaintRepair',completion:'inpaintCompletion'}[s.selectionTool.inpaintMode]||'inpaintCompletion':s.selectionTool.generativeSplit?'generativeSplit':'cutout'):s.penTool?.active?(s.penTool.mode==='fill'?'penFill':'penCutout'):s.objectTransfer?.active?'objectTransfer':null,objectTransfer:root.NovaFlowSpineSplitBridge?.agentTransferContext?.()||null,message:s.message||'',error:!!s.messageError,source:s.source?{identity:imageIdentity(s.source),name:s.source.fileName||'',hasImage:!!s.source.dataUrl}:null,size:s.sourceSize,...(canPlace?{canPlace:true}:{}),selected:s.selectedPartIds||[],layers:(s.parts||[]).slice(0,60).map(p=>({id:p.id,identity:imageIdentity(p),...(canPlace&&movable(p)?{movable:true,x:p.x,y:p.y,width:p.width,height:p.height}:{}),name:p.name||p.label||p.id,label:p.name||p.label||p.id,visible:p.visible!==false,locked:!!p.locked})),tools:contract().FOART_ART_ACTIONS}:null,
+      artEditor:s&&artActive?{busy:!!s.busy,action:s.busyAction||'',editingTool:s.maskEditor?.active?'mask':s.selectionTool?.active?'selection':s.penTool?.active?'pen':s.objectTransfer?.active?'objectTransfer':null,editingAction:s.maskEditor?.active?'mask':s.selectionTool?.active?(s.selectionTool.mode==='inpaint'?{edit:'inpaintEdit',repair:'inpaintRepair',completion:'inpaintCompletion'}[s.selectionTool.inpaintMode]||'inpaintCompletion':s.selectionTool.generativeSplit?'generativeSplit':'cutout'):s.penTool?.active?(s.penTool.mode==='fill'?'penFill':'penCutout'):s.objectTransfer?.active?'objectTransfer':null,objectTransfer:root.NovaFlowSpineSplitBridge?.agentTransferContext?.()||null,message:s.message||'',error:!!s.messageError,source:s.source?{identity:imageIdentity(s.source),name:s.source.fileName||'',hasImage:!!s.source.dataUrl}:null,size:s.sourceSize,...(canPlace?{canPlace:true}:{}),...(canTone&&canPlace?{canTone:true}:{}),selected:s.selectedPartIds||[],layers:(s.parts||[]).slice(0,60).map(p=>({id:p.id,identity:imageIdentity(p),...(canTone&&p.metadata?.legacyUiLayer?.type==='image'?{tone:p.metadata.legacyUiLayer.toneAdjustment||null}:{}),...(canPlace&&movable(p)?{movable:true,x:p.x,y:p.y,width:p.width,height:p.height}:{}),name:p.name||p.label||p.id,label:p.name||p.label||p.id,visible:p.visible!==false,locked:!!p.locked})),tools:contract().FOART_ART_ACTIONS}:null,
       media,animation:!media&&root.NovaFlowSkeletonEditor?.active?.()?root.NovaFlowSkeletonEditor.api()?.agentContext?.()||null:null,uiLayout:uiLayout(),particle:particle(),effects:effects(),productionTools:productionTools(),pose:root.NovaFlowPoseReferenceTool?.agentContext?.()||null,frameEditor:root.NovaFlowVideoFrameEditTool?.agentContext?.()||null,mediaActions:['generate_video','optimize_video_prompt','generate_music','generate_sfx','import_resource','select_clip','split','trim','move','rate','volume','fade','duplicate','remove','export','save_mix','loops','play','pause','seek','track_gain','track_mute','track_solo','clip_transform','clip_visibility'],
       shortcuts:root.NovaFlowShortcutHelp?.text?.()||'',lastToolOutput:lastToolOutput?{...lastToolOutput}:null,pending:nativePending?{id:nativePending.id,name:nativePending.name,state:nativePending.state,error:nativePending.error||''}:null,lastOutput:lastResult?{id:lastResult.id,name:lastResult.name}:null};
   }
@@ -798,14 +813,45 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       }
       const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,central.reduce((n,e)=>n+e.length,0),true);v.setUint32(16,offset,true);blob=new root.Blob([...locals,...central,end],{type:'application/zip'});name=baseName+'.zip';
     }
-    const url=root.URL.createObjectURL(blob),downloadId='download-'+(++downloadSequence),a=root.document.createElement('a');a.href=url;a.download=name;
+    const downloadId=retainFile(name,blob),a=root.document.createElement('a');
+    a.href=downloads.get(downloadId).url;a.download=name;a.click();
+    return {name,bytes:blob.size,count:entries.length,downloadId,downloadInitiated:true};
+  }
+  function retainFile(name,blob){
+    const url=root.URL.createObjectURL(blob),downloadId='download-'+(++downloadSequence);
     // Keep a real file link in the reply when an asynchronous browser download
     // is blocked or the user needs to download it again. Bound session memory.
     downloads.set(downloadId,{url,name,bytes:blob.size});
     let retained=0;for(const item of downloads.values())retained+=item.bytes;
     while(downloads.size>1&&(downloads.size>5||retained>256*1024*1024)){const [id,item]=downloads.entries().next().value;downloads.delete(id);retained-=item.bytes;root.URL.revokeObjectURL(item.url);}
-    a.click();
-    return {name,bytes:blob.size,count:entries.length,downloadId,downloadInitiated:true};
+    return downloadId;
+  }
+  // A layered draft and its preview belong to the same edit. Provide a local
+  // link on request, without triggering a second automatic browser download.
+  function artDelivery(bridge,format,doc,brief){
+    const binding=doc&&boardSources.get(doc);
+    const wantsSource=/(?:可(?:继续|再)?编辑|可修改|分层)(?:的)?(?:稿|版本|文件|工程|源图|副本)|可编辑源文件/.test(brief);
+    const previewAlone=/(?:只|仅)(?:需要|给|要|下载|导出)?(?:一张|一个)?\s*(?:整图|预览|PNG)|(?:别|不用|不要|不需要|无需|禁止|不必)[^，。；\n]{0,12}(?:稿|分层|源|工程|文件|JSON|可编辑)/i.test(brief);
+    const attach=format==='png'&&binding&&!previewAlone&&(wantsSource||binding.editableDraft)&&
+      typeof bridge.exportUiLayerProject==='function';
+    const parts=attach&&bridge.getState()?.parts;
+    return async file=>{
+      const result=await downloadFiles([file],'Foart-美工导出');
+      if(!attach||!parts?.length||parts!==bridge.getState()?.parts||
+         currentProjectLayers(doc)?.size!==parts.length||binding.ids.size!==parts.length)return result;
+      try{
+        const project=bridge.exportUiLayerProject();
+        if(project.layers?.length!==parts.length)return result;
+        const blob=new root.Blob([JSON.stringify(project)],{type:'application/json'});
+        if(blob.size+result.bytes>256*1024*1024)return result;
+        result.projectDownloadId=retainFile('可编辑稿.ui-layers.json',blob);
+        binding.editableDraft=true;
+      }catch{
+        // The preview was already sent. Never repeat that download on failure.
+        result.projectLinkError=true;
+      }
+      return result;
+    };
   }
   function setControl(el,value){
     if(el.matches?.('[data-novaflow-export-name-input="1"]')&&root.NovaFlowAgentExportSession?.purpose==='particle-export'){if(root.NovaFlowExportDialogAgent?.setName(el,value)!==true)fail('原生粒子导出名称未写入');return;}
@@ -820,7 +866,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
   function missingSurface(surface,message){
     throw Object.assign(new Error(message),{code:'foart-surface-closed',surface,dispatched:false});
   }
-  async function execute(op,{snapshot,fingerprint,signal,reviewed,requirements='',optimizerRequirements=requirements,projectDownload=false,onStatus=()=>{},provider='local',modelId,selectionStillCurrent,onlineBusiness,currentDrawingTextOnly,currentDrawingVisionOnly,referenceSource,projectStillCurrent,referenceRoles,uploadReferences,attachmentStillCurrent,replacePageReferencesConfirmed}={}){
+  async function execute(op,{snapshot,toneBatch,projectDoc,fingerprint,signal,reviewed,requirements='',optimizerRequirements=requirements,projectDownload=false,onStatus=()=>{},provider='local',modelId,selectionStillCurrent,onlineBusiness,currentDrawingTextOnly,currentDrawingVisionOnly,referenceSource,projectStillCurrent,referenceRoles,uploadReferences,attachmentStillCurrent,replacePageReferencesConfirmed}={}){
     if(currentDrawingTextOnly===true&&op?.action!=='image_optimize')
       fail('该入口只支持当前绘图的纯文字提示词优化，未提交或扣费。');
     if(signal?.aborted)fail('Foart 操作已停止');
@@ -1220,9 +1266,41 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         const actual=await bridge.agentSelectLayers(op.layerIds);return {action:op.action,operation:op.operation,...actual,message:'已选中图层：'+actual.selectedLayerNames.join('、')};
       }
       const bridge=root.NovaFlowSpineSplitBridge;if(typeof bridge?.agentLayerAction!=='function')fail('图层操作入口尚未更新');
+      if(op.operation==='tone'){
+        const latest=String(optimizerRequirements||requirements).split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
+        if(/(?:只|仅)(?:允许|要|需)?(?:调整|改变|改|移动|挪动|动)[^，。；]{0,8}(?:位置|间距|布局|排版)/.test(latest)||
+           (!projectDesignBrief(latest)&&!/明暗|亮度|压暗|提亮|太亮|太暗|太灰|对比|层次|反差|调色|深浅|显眼|醒目|突出/.test(latest))||
+           /(?:不|别|禁止)(?:再|要)?(?:调色|修改|改变|动|调整|改)(?:[^，。；]{0,10})?(?:明暗|亮度|颜色|原色|对比|色调)|(?:明暗|亮度|颜色|原色|对比度|色调)(?:不变|别动)/.test(latest))
+          fail('本轮没有确认调整图层明暗，未应用。');
+        const steps=toneBatch||[op];
+        if(steps[0]!==op||!steps.every(s=>s.action==='art_layer'&&s.operation==='tone'&&Array.isArray(s.layerIds)&&
+          s.layerIds.length&&[s.lightness,s.contrast].every(v=>Number.isInteger(v)&&Math.abs(v)<=60)))fail('调色方案无效。');
+        const edits=steps.flatMap(s=>s.layerIds.map(id=>({id,lightness:s.lightness,contrast:s.contrast})));
+        const ids=edits.map(e=>e.id),board=bridge.getState?.(),set=board?.activeSplitSetId;
+        if(!set||typeof bridge.adjustUiLayerTone!=='function'||!snapshot?.artEditor?.canTone||
+           !ids.length||ids.length>60||new Set(ids).size!==ids.length)fail('图层调色参数无效。');
+        const prior=snapshot.artEditor.layers;
+        const current=()=>{
+          const live=bridge.getState();
+          return !signal?.aborted&&(!selectionStillCurrent||selectionStillCurrent())&&live.activeSplitSetId===set&&ids.every(id=>{
+            const expected=prior.find(p=>p.id===id),layer=live.parts.find(p=>p.id===id);
+            return expected?.visible&&!expected.locked&&expected.tone!==undefined&&layer&&!layer.locked&&layer.visible!==false&&
+              expected.identity===imageIdentity(layer)&&['x','y','width','height'].every(k=>expected[k]===layer[k]);
+          });
+        };
+        if(!current())fail('目标图层或项目已变化，未调整明暗。');
+        const changed=await bridge.adjustUiLayerTone(edits,current);
+        const after=bridge.getState();
+        if(after.activeSplitSetId!==set||!Number.isInteger(changed)||changed<=0||changed>ids.length||edits.some(({id,lightness,contrast})=>{
+          const layer=after.parts.find(p=>p.id===id),tone=layer?.metadata?.legacyUiLayer?.toneAdjustment;
+          return !layer||layer.visible===false||tone?.lightness!==lightness||tone?.contrast!==contrast;
+        }))fail('未能核实调色结果，已停止后续操作。');
+        return {action:op.action,phase:'applied',operation:'tone',layerIds:ids,changed,adjustments:edits,
+          message:'已调整 '+changed+' 个图层的明暗与对比度，保留原始图像。'};
+      }
       if(op.operation==='place'){
         const latest=String(optimizerRequirements||requirements).split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
-        if(!/布局|重排|排版|移动|挪|移到|移近|靠近|靠拢|靠左|靠右|居中|对齐|位置|贴边|间距|间隔|太远|太偏|往[上下左右]|向[上下左右]/.test(latest)||
+        if(!projectDesignBrief(latest)&&!/布局|重排|排版|移动|挪|移到|移近|靠近|靠拢|靠左|靠右|居中|对齐|位置|贴边|间距|间隔|太远|太偏|往[上下左右]|向[上下左右]/.test(latest)||
            /(?:保持|保留|维持)(?:现在的|当前的|原来的|原有的)?(?:原位|位置)|位置(?:保持|别动|不动|不变|别改|不要改|不要动)|不移动|不挪|(?:不要|别|禁止|不许|不)(?:再)?(?:移动|挪|(?:调整|改变|动|改)[^，。；]{0,8}位置)/.test(latest))fail('本轮没有确认调整图层位置，未移动。');
         const board=bridge.getState?.(),set=board?.activeSplitSetId;
         const expected=snapshot?.artEditor?.layers?.find(p=>p.id===op.layerId);
@@ -1300,7 +1378,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       }
       const toolLabel=op.name==='export'?exportFormat.toUpperCase()+'导出':root.document.querySelector('[data-novaflow-spine-split-control-action="'+op.name+'"]')?.textContent?.trim()||({imageUpscale:'高清放大',imageOutpaint:'无限扩图',imageAngleAdjust:'角度调整',objectTransfer:'万物迁移',poseReference:'姿势参考',canvasResize:'画布调整',split:'一键拆图',uiSplitCoarse:'界面拆分',uiSplitFine:'对象拆分',cutout:'智能抠图',penCutout:'钢笔抠图',generativeSplit:'智能抠图',inpaintCompletion:'智能补图',inpaintEdit:'局部编辑',inpaintRepair:'去除物体',merge:'合并图层',mask:'蒙版'}[op.name]||'美工工具');
       const pending={id:root.crypto.randomUUID(),name:op.name,label:toolLabel,state:'running'};nativePending=pending;
-      pending.done=Promise.resolve().then(()=>bridge.agentAction(op.name,{format:exportFormat,...(op.name==='export'?{deliverFile:file=>downloadFiles([file],'Foart-美工导出')}:{}),...(op.name==='imageOutpaint'&&op.prompt?{outpaintPrompt:op.prompt}:{}),...(['canvasResize','imageOutpaint'].includes(op.name)&&op.width!==undefined?{canvasResize:{width:op.width,height:op.height,anchor:op.anchor||'center'}}:{})})).then(value=>{pending.state='completed';pending.value=value;},error=>{pending.state='failed';pending.error=String(error?.message||error);});
+      pending.done=Promise.resolve().then(()=>bridge.agentAction(op.name,{format:exportFormat,...(op.name==='export'?{deliverFile:artDelivery(bridge,exportFormat,projectDoc,latestRequirements)}:{}),...(op.name==='imageOutpaint'&&op.prompt?{outpaintPrompt:op.prompt}:{}),...(['canvasResize','imageOutpaint'].includes(op.name)&&op.width!==undefined?{canvasResize:{width:op.width,height:op.height,anchor:op.anchor||'center'}}:{})})).then(value=>{pending.state='completed';pending.value=value;},error=>{pending.state='failed';pending.error=String(error?.message||error);});
       if(op.name!=='export')await sleep(120);
       return {action:op.action,phase:'started',taskId:pending.id,name:op.name,label:toolLabel,message:'已启动'+toolLabel+'，等待参数或实际结果'};
     }
@@ -1491,7 +1569,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(finished.state==='failed')fail(finished.error);
     const state=root.NovaFlowSpineSplitBridge?.getState?.();if(state?.messageError)fail(state.message||'美工工具未完成');
     const actualOutput=finished.value?.output||(finished.value?.phase==='completed'&&(finished.value?.layersChanged||finished.value?.sourceChanged)?await rememberNativeResult():null);
-    return {action:'art_action',phase:finished.value?.phase||'returned',name:finished.name,label:finished.label,taskId:finished.id,...(finished.value?.fileName?{fileName:finished.value.fileName}:{}),...(actualOutput?{outputs:[actualOutput]}:{}),message:state?.message||'原生工具已返回',result:finished.value,sources:root.NovaFlowSpineSplitBridge?.getSourceResources?.().map(r=>({id:r.id,name:r.fileName||r.name})),layers:(state?.parts||[]).map(p=>({id:p.id,name:p.name||p.label||p.id,label:p.name||p.label||p.id}))};
+    return {action:'art_action',phase:finished.value?.phase||'returned',name:finished.name,label:finished.label,taskId:finished.id,...(finished.value?.fileName?{fileName:finished.value.fileName}:{}),...(actualOutput?{outputs:[actualOutput]}:{}),message:(state?.message||'原生工具已返回')+(actualOutput?.projectLinkError?'。未能生成分层文件，画板仍可编辑。':''),result:finished.value,sources:root.NovaFlowSpineSplitBridge?.getSourceResources?.().map(r=>({id:r.id,name:r.fileName||r.name})),layers:(state?.parts||[]).map(p=>({id:p.id,name:p.name||p.label||p.id,label:p.name||p.label||p.id}))};
   }
   // Keep the community selection capability separate from the general animation
   // action bridge: no generic agentAction call can serve as user approval.
@@ -1607,5 +1685,5 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;
     pendingImageReview.uploadTransaction?.cancel();pendingImageReview=null;return true;
   }
-  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,requestedProjectPreview,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
+  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,projectDesignBrief,requestedProjectPreview,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
 })(typeof window!=='undefined'?window:globalThis);

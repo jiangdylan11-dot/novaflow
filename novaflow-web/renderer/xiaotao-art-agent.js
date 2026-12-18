@@ -3611,6 +3611,7 @@
       // routing instructions (which themselves mention an unrelated task).
       const boardBrief=answering?.foart&&!answering.retryProject&&lastUploads.some(item=>item.psd)&&answering.message
         ?answering.message+'\n用户回答：'+message:null;
+      const designProject=()=>!prepareOnly&&!intent?.discussion&&tools.projectDesignBrief?.(boardBrief||taskGoal);
       const wantsProjectPreview=()=>!intent?.discussion&&!prepareOnly&&tools.requestedProjectPreview?.(boardBrief||taskGoal);
       const exportRequested=()=>/导出|下载|保存/.test(positiveRequest)||continuingDownload()||wantsProjectPreview();
       const projectDownloadInputs=(op,ctx)=>{
@@ -4386,7 +4387,7 @@
         const resultSurface=!intent?.discussion&&!promptOnly&&!effectsTurn&&['image','video','audio'].includes(intent?.surface)?intent.surface:'';
         // A PSD or a Spine project came with the sentence: the page hint ("draw this here") would send a layer name off to be painted.
         const projectFiles=lastUploads.filter(item=>item.summary);
-        const wantsResult=!resultSurface||projectFiles.length?'':intent.go?'用户让你现在就开始：按页面上已有的提示词和素材直接生成，不要改写内容，也不要再询问。'
+        const wantsResult=!resultSurface||projectFiles.length?'':intent.layeredRevision?'继续编辑当前分层工程。依照用户保留要求操作，勿重新生成或导入。对照各层宽高和边距检查画布边缘。':intent.go?'用户让你现在就开始：按页面上已有的提示词和素材直接生成，不要改写内容，也不要再询问。'
           :intent.fromPage&&!intent.revision&&!intent.fromReading?'当前'+({image:'绘图',video:'视频生成',audio:'音频生成'}[resultSurface])+'页面仅是上下文线索。结合原话判断要讨论、修改还是生成，不能仅凭页面推断用户授权生成。明确要成品时不要只优化提示词。':intent.revision||intent.fromReading?'用户正停在'+({image:'绘图',video:'视频生成',audio:'音频生成'}[resultSurface])+'页面，这句话'+(intent.revision?'是对刚完成的结果提的修改':'没有点名别的功能，说的就是这个页面要出的内容')+'：直接用生成操作出结果，不要只优化提示词，也不要让用户自己点生成。'+(resultSurface==='image'?'该先问绘图线路时照常先问一次。':''):'';
         // A picture brought after a finished task starts over: the earlier turns would only lend it their scene (live: a new toy picture kept the last picture's dusk).
         const ownPictureTask=turnBroughtFiles&&!!priorTask&&!intent?.revision&&resultSurface==='image';
@@ -4577,7 +4578,9 @@
                 (edge?'\n本机核对 '+contact.front+' 与 '+contact.back+'。'+edge+'视觉前后关系请看合成图，不以图层顺序推断。':'');
               const question=advice?'直接回答用户提出的各点，给出可见依据，若问到风险或取舍也要说明。最多三句，不追问是否采用，不操作或提内部编号。':
                 (answering?.foart?'用户回答比原先未确定的选择优先，已选定就直接判断，不重复问。若仍无法认准对象，问一个关键区别，不能猜测。':'')+
-                '首行只用一句话，不说内部编号或执行操作。尚需选择用「问：」按用途推荐并说明可见依据或遮挡风险，只问一个关键问题；已确定用「判断：」说位置与依据。约35字。'+
+                (designProject()?'用户委托你负责整稿。先从实际用途判断谁应该最先被看见，再用整幅缩略图检验这一点。用「判断：」开头，一句话说出妨碍阅读的主要视觉关系、它对使用者的影响和整稿方向。可逆的美术取舍你来定，只有认不准关键对象或会改变功能、损失内容且没有安全做法时才用「问：」问一个关键问题。':
+                  '尚需选择用「问：」按用途推荐并说明可见依据或遮挡风险，只问一个关键问题；已确定用「判断：」说位置与依据。')+
+                '首行约35字，不说内部编号或声称已经执行。'+
                 '\n接着按缩略图顺序逐行标注全部'+sheet.ids.length+'层，每行 L编号:可见文字、图案颜色（12字内，认不清写未知）。相似项用原位置区分，不漏项。';
               // Show advice or the first human-readable finding as it arrives.
               // Layer records stay out of chat and never authorize actions.
@@ -4632,7 +4635,9 @@
               :'已读到图层目录，但还不能凭编号确认画面内容。能指定目标图层或发一张对应区域的截图吗？';
             projectReply={schema:contract.FOART_TOOL_SCHEMA,status:'clarify',reply,operations:[]};
           }
-          projectViews.push(projectView(item.psd,sourceId,layers||[]));
+          const view=projectView(item.psd,sourceId,layers||[]);
+          if(projectFiles.length===1&&designProject()&&projectFinding)view.finding=projectFinding;
+          projectViews.push(view);
         }
         const namedIds=[...new Set(projectRequirement.match(/\bL\d+\b/gi)?.map(id=>id.toUpperCase())||[])];
         const exclusiveLayer=sources.length===1&&sources[0]?.psd&&namedIds.length===1&&
@@ -4899,6 +4904,8 @@
               const editor=wireContext.artEditor;
               if(visible.length===1&&sources.length===1&&editor?.layers?.length){
                 const refs=tools.currentProjectLayers?.(sources[0].psd);
+                if(refs?.size&&intent?.layeredRevision&&!/[0-9０-９]|像素|坐标|齐左|左对齐|顶对齐|上对齐/.test(message))
+                  editor.fitGroupEdges=true;
                 if(refs)for(const [sourceLayerId,nativeId] of refs){
                   const layer=editor.layers.find(l=>l.id===nativeId);
                   if(layer)layer.sourceLayerId=sourceLayerId;
@@ -5298,10 +5305,12 @@
             const explanation=replyMatches&&said&&said!==receiptText&&!internalId?said:'';
             const detail=compactDelivery&&explanation&&/已发起下载|下载已发起/.test(explanation)&&
               batches.every(r=>r.outputs.every(o=>o.downloadInitiated||!o.keptOriginal&&explanation.includes(o.name)))?'':fileSummary||receiptText;
-            const content=recap+((receipts.length?[explanation,detail].filter(Boolean).join('\n\n'):plan.reply).trim()||actual)+(incomplete?'\n\n'+(remaining.length?remaining.map(row=>row.label).join('、'):missing.label)+'还没有生成结果。进度已保留，'+(needsAnswer?'可以补充要求后继续。':'说“继续”就能接着做。'):stuck?'\n\n后面的步骤这次没做完。工具连续返回相同的操作，我停下了，避免重复执行。说“继续”就能从当前进度接着做。':'');
+            const finding=done&&designProject()&&projectFinding&&artifactRows.some(r=>r.action==='art_layer')&&
+              !/https?:|data:|[<>{}]|\bL\d+\b/i.test(projectFinding)&&!explanation.includes(projectFinding)?projectFinding+'\n\n':'';
+            const content=recap+finding+((receipts.length?[explanation,detail].filter(Boolean).join('\n\n'):plan.reply).trim()||actual)+(incomplete?'\n\n'+(remaining.length?remaining.map(row=>row.label).join('、'):missing.label)+'还没有生成结果。进度已保留，'+(needsAnswer?'可以补充要求后继续。':'说“继续”就能接着做。'):stuck?'\n\n后面的步骤这次没做完。工具连续返回相同的操作，我停下了，避免重复执行。说“继续”就能从当前进度接着做。':'');
             if(done&&slot&&!consumeProgress(slot))fail('进度已变化，请查看任务列表。');
             const quota=billingReceipt(billing);
-            const downloads=receipts.flatMap(r=>(r.outputs||[]).map(output=>output.downloadId).filter(Boolean));
+            const downloads=receipts.flatMap(r=>(r.outputs||[]).flatMap(output=>[output.downloadId,output.projectDownloadId]).filter(Boolean));
             // What the person may want to change next, offered under a finished picture or video (Dylan 2026-12-14).
             const offerNext=hasOutput&&!stuck&&['video','image'].includes(resultSurface),suggestions=stuck?['任务列表']:offerNext?plannedNext:[];plannedNext=[];
             const reply={role:'assistant',content,...workLog(stuck||plan.status==='clarify',linkedWork),...(downloads.length?{downloads}:{}),...(quota?{receipt:creditReceipt(quota)}:{}),...(suggestions.length?{suggestions}:{})};
@@ -5366,6 +5375,14 @@
             state.status=stuck?'已保留进度，等待继续':plan.status==='clarify'?'等待补充需求':done?'工具执行已完成':receipts.length?'已按实际回执更新':'已回复';state.operation=null;return true;
           }
           if(discussionOnly(requestMessage))fail('本次仅讨论，未授权工具修改');
+          // Opening a file, selecting/renaming a layer and downloading it
+          // cannot satisfy a visual redesign. Do not ship the unchanged source.
+          if(designProject()&&projectViews.length===1&&plan.operations.some(op=>op.action==='art_action'&&op.name==='export')&&
+             ![...receipts,...plan.operations].some(op=>op.action==='art_layer'
+               ?['place','tone','visibility'].includes(op.operation)&&op.changed!==0
+               :!['open','psd','art_action'].includes(op.action)||op.action==='art_action'&&op.name!=='export')){
+            fail((projectFinding?projectFinding+' ':'')+'这次方案还没有改变画面，未把原稿当成新稿导出。');
+          }
           const stableControls=new Set(snapshot.controls.filter(c=>!c.volatile).map(c=>c.id));
           const attemptKey=JSON.stringify(plan.operations)+'|'+toolBinding(snapshot,stableControls),attempts=(attemptedPlans.get(attemptKey)||0)+1;attemptedPlans.set(attemptKey,attempts);
           if(attempts>2){stuck=true;continue;}
@@ -5428,6 +5445,20 @@
                 fail('本轮只允许操作原稿 '+exclusiveLayer+'，画板目标不一致，已停止。');
             }
             contract.validateFoartPlan({...plan,operations:[op]},current);
+            // Consecutive independent curves can share one native render and
+            // undo record. Keep the model's plan and all scopes unchanged.
+            let toneBatch;
+            if(!exclusiveLayer&&op.action==='art_layer'&&op.operation==='tone'){
+              const start=executionSteps.indexOf(op),ids=new Set(op.layerIds);
+              toneBatch=[op];
+              for(const next of executionSteps.slice(start+1)){
+                if(next.action!=='art_layer'||next.operation!=='tone'||next.layerIds.some(id=>ids.has(id)))break;
+                contract.validateFoartPlan({...plan,operations:[next]},current);
+                next.layerIds.forEach(id=>ids.add(id));
+                toneBatch.push(next);
+              }
+              if(toneBatch.length>1)executionSteps.splice(start+1,toneBatch.length-1);
+            }
             const destination=browseOnly&&op.action==='activate_control'&&current.controls.find(c=>c.id===op.controlId);
             if(browseOnly&&op.action!=='open'&&!destination?.navigation)fail('本次只允许打开入口，没有执行其他操作。');
             // A value that already stands needs no second write: say so and let the plan move on
@@ -5572,7 +5603,7 @@
             else if(op.action==='media'&&op.operation?.action==='generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await dispatchTool(framed,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});}
             else {
               try{
-                receipt=await dispatchTool(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,projectDownload:projectDownloadInputs(op,current),onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
+                receipt=await dispatchTool(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,toneBatch,projectDoc:op.action==='art_action'&&op.name==='export'&&sources.length===1?sources[0].psd:undefined,fingerprint,signal,requirements:requestMessage,optimizerRequirements:op.action==='art_layer'&&boardBrief?boardBrief:message,projectDownload:projectDownloadInputs(op,current),onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
               }catch(error){
                 if(signal.aborted||operation!==serial||error?.dispatched!==false)throw error;
                 if(error.code==='foart-control-stale')refreshControl(op);
@@ -5608,11 +5639,27 @@
             if(receipt?.phase==='applied'&&op.action==='art_layer'&&sources.length===1&&projectViews.length===1){
               const ids=tools.currentProjectLayers?.(sources[0].psd);
               if(ids?.size){
-                const labels=new Map(projectViews[0].layers.map(row=>[ids.get(row.id),row.description.split(/[，、,。]/)[0].trim().slice(0,22)]));
+                const labels=new Map(projectViews[0].layers.map(row=>{
+                  const label=row.description.replace(/^(?:无文字|无字|没有文字|无文本|无)[，、,。\s]*/,'').split(/[，、,。]/)[0].trim().slice(0,22);
+                  return [ids.get(row.id),/^(?:未知|不清楚|看不清)$/.test(label)?'':label];
+                }));
                 const prior=current.artEditor?.layers||[];
-                if(op.operation==='place'&&labels.get(op.layerId)){
-                  const name=prior.find(p=>p.id===op.layerId)?.name;
-                  if(name)receipt.message=receipt.message.replace('“'+name+'”',()=>'“'+labels.get(op.layerId)+'”');
+                if(op.operation==='tone'){
+                  const notes=(toneBatch||[op]).map(step=>{
+                    const names=[...new Set(step.layerIds.map(id=>labels.get(id)).filter(Boolean))];
+                    const what=names.length?names.slice(0,3).join('、')+(names.length>3?'等':''):step.layerIds.length+' 个图层';
+                    return what+'（明暗 '+step.lightness+'，对比度 '+step.contrast+'）';
+                  });
+                  receipt.message='已调整 '+receipt.changed+' 个图层。'+notes.join('，')+'。原图保留，可在图层属性中继续调。';
+                }else if(op.operation==='place'&&labels.get(op.layerId)){
+                  const layer=prior.find(p=>p.id===op.layerId),label=labels.get(op.layerId),size=current.artEditor.size;
+                  let where='';
+                  if(size?.width&&size.height&&layer?.movable&&prior.some(p=>p.id!==op.layerId&&labels.get(p.id)===label)){
+                    const x=(layer.x+layer.width/2)/size.width,y=(layer.y+layer.height/2)/size.height;
+                    const side=(x<1/3?'左':x>2/3?'右':'')+(y<1/3?'上':y>2/3?'下':'');
+                    where='原来在'+(side||'中间')+'的';
+                  }
+                  if(layer?.name)receipt.message=receipt.message.replace('“'+layer.name+'”',()=>where+'“'+label+'”');
                 }else if(op.operation==='visibility'&&op.layerIds&&receipt.changed&&!op.visible){
                   const kept=prior.filter(p=>p.visible&&!op.layerIds.includes(p.id));
                   if(kept.length&&kept.length<=5&&kept.every(p=>labels.get(p.id)))
@@ -5741,7 +5788,7 @@
             const rows=[...new Map(meaningful.map(row=>[row.action+'|'+row.control+'|'+String(row.value)+'|'+(row.deliveryId||row.id),row])).values()];
             const facts=[rows.length?summarize(rows.slice(-8)):resumable?'':'已打开工具，但实际修改尚未完成。',
               resumable?(pictureFailed?'这张图生成失败。':preparingPicture?'下一张尚未提交。':'下一步规划中断了。')+'说“继续”就能接着做，已完成的生成会跳过。'+(pendingIntent.key?'本机进度已更新。':(saveWanted?'未能更新本机进度。':'')+'可以说“保存任务 '+pendingIntent.number+'”留到下次。'):''].filter(Boolean).join('\n\n');
-            const downloads=receipts.flatMap(row=>(row.outputs||[]).map(output=>output.downloadId).filter(Boolean));
+            const downloads=receipts.flatMap(row=>(row.outputs||[]).flatMap(output=>[output.downloadId,output.projectDownloadId]).filter(Boolean));
             state.messages.push({role:'assistant',content:facts,...workLog(true),...(resumable?{suggestions:['继续任务 '+pendingIntent.number,...(pendingIntent.key?[]:['保存任务 '+pendingIntent.number])]}:{}),...(downloads.length?{downloads}:{})});state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'实际执行事实：'+JSON.stringify(receipts.map(compactFoartReceipt)).slice(-8000)+'\n未完成：'+state.error}].slice(-12);
           } else state.history=[...previousHistory,{role:'user',content:message},{role:'assistant',content:'未完成：'+state.error}].slice(-12);
         }return false;
@@ -6690,7 +6737,7 @@
         feedbackRequest(message)&&/下载|导出/.test(uploadApi()?.positiveTaskText?.(message)||'')&&
         openedProjectFiles.get(delivered)?.()===true&&projectObservations.get(delivered)?.current()===true&&
         !!root.NovaFlowFoartTools?.currentProjectLayers?.(conversationInputs[0].psd)?.size;
-      if(reviseBoard)task={...task,surface:'image',mode:state.activeTask.mode,revision:true};
+      if(reviseBoard)task={...task,surface:'image',mode:state.activeTask.mode,revision:true,layeredRevision:true};
       const continuation=!acceptedPlan&&answersQuestion(message)&&!task?.discussion&&!ownWork ? pendingIntent : null;
       // An answered question is spent. Left standing by a turn that then failed, it made the next sentences answers to it
       // too: they skipped the reading and a picture brought with them was not placed (live 2.0.393).

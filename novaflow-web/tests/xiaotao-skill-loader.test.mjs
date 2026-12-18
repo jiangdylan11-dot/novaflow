@@ -283,3 +283,31 @@ test('an empty active rig exposes actual file skills without changing the inspec
   assert.ok(!actions({...ctx,animation:{active:true,loaded:true,bones:[{name:'arm'}]}},brief).has('psd'));
   assert.ok(!actions({controls:[],animation:ctx.animation},brief).has('psd'));
 });
+
+test('a visual finding informs the project planner without granting actions the board lacks',()=>{
+  const sourceId='upload-0',context={controls:[],uploads:[{id:sourceId,name:'field.psd',kind:'tool',summary:'PSD 3 layers'}],
+    projectImport:{sourceId,layerIds:['L3'],rects:{L3:[4,4,36,80]},size:{width:160,height:160},canTone:true},
+    projectViews:[{sourceId,finding:'标题和装饰挤在一起',layers:[{id:'L3',description:'蓝色标题'}]}]};
+  const task='改善这张活动页的整体视觉，交付一张 PNG 预览';
+  const get=()=>xiaotaoSkillResponseFormat(context,task).schema.properties.operations.items.anyOf
+    .filter(op=>op.properties.action.const==='art_layer').map(op=>op.properties.operation.const);
+  assert.match(xiaotaoSkillSystemFor(context,task).system,/projectViews.finding/);
+  assert.ok(get().includes('tone')&&get().includes('place'));
+  delete context.projectImport.canTone;delete context.projectImport.rects;
+  assert.ok(!get().includes('tone')&&!get().includes('place'));
+});
+
+test('layout evidence reports measured spacing across both axes without promoting untrusted observations to instructions',()=>{
+  const sourceId='upload-0',layerIds=['L3','L7','L8'],task='改善活动页的整体视觉';
+  const view={sourceId,finding:'自由文本不应写入系统',layers:[],leftToRight:[layerIds]};
+  const board={sourceId,layerIds,size:{width:600,height:600},rects:{L3:[2,2,20,20],L7:[25,2,20,20],L8:[300,2,20,20]}};
+  const context={controls:[],uploads:[{id:sourceId,name:'field.psd',kind:'tool',summary:'PSD 3 layers'}],projectImport:board,projectViews:[view]};
+  const read=()=>xiaotaoSkillSystemFor(context,task).system;
+  assert.match(read(),/横向L3→L7→L8 相邻净距 3、255 像素/);
+  assert.doesNotMatch(read(),/自由文本不应写入系统/);
+  view.topToBottom=view.leftToRight;delete view.leftToRight;
+  board.rects.L7=[2,25,20,20];board.rects.L8=[2,300,20,20];
+  assert.match(read(),/纵向L3→L7→L8 相邻净距 3、255 像素/);
+  view.finding='';assert.doesNotMatch(read(),/相邻净距/);
+  view.finding='检查留白';board.rects.L8[1]=48;assert.doesNotMatch(read(),/相邻净距/);
+});

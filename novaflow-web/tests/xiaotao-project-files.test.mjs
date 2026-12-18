@@ -230,3 +230,44 @@ test('a download described by one visibility change needs the matching board nam
     assert.deepEqual(check(plan,other),[other]);
   assert.deepEqual(check(plan,goal,{...context,projectDeliveryFormat:undefined}),[goal]);
 });
+
+test('source layout and tone changes require a verified full import, then a new check against the live canvas',()=>{
+  const sourceId='upload-0',open={action:'psd',operation:'open',uploadId:sourceId};
+  const place={action:'art_layer',operation:'place',layerId:'L4',x:60,y:30};
+  const tone={action:'art_layer',operation:'tone',layerIds:['L4','L8'],lightness:-16,contrast:26};
+  const board={sourceId,layerIds:['L4','L8'],rects:{L4:[40,30,135,48],L8:[90,60,65,30]},size:{width:200,height:140},canTone:true};
+  const context={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:sourceId,name:'field.psd'}],projectImport:board};
+  const check=(ctx,...operations)=>validateFoartPlan({schema:FOART_TOOL_SCHEMA,status:'act',reply:'调整画面',operations},ctx);
+  check(context,open,place,tone);
+  for(const op of [{...place,x:66},{...place,layerId:'L6'},{...tone,layerIds:['L8','L8']},
+      {...tone,layerIds:['L5']},{...tone,contrast:90},{...tone,lightness:0,contrast:0},{...tone,name:'unexpected'},
+      {...place,lightness:3},tone]){
+    assert.throws(()=>op===tone?check(context,op):check(context,open,op));
+  }
+  assert.throws(()=>check({...context,projectImport:{...board,rects:undefined}},open,place));
+  assert.throws(()=>check(context,{...open,layers:['L4']},tone));
+  const artEditor={canTone:true,layers:[{id:'native',visible:true,tone:null}]};
+  const live={...context,projectImport:undefined,artEditor};
+  const apply=()=>check(live,{...tone,layerIds:['native']});
+  apply();artEditor.layers[0].locked=true;assert.throws(apply);
+  artEditor.layers[0].locked=false;artEditor.layers[0].visible=false;assert.throws(apply);
+  artEditor.layers[0].visible=true;delete artEditor.layers[0].tone;assert.throws(apply);
+});
+
+test('a delegated group move can preserve a verified common edge but never conceal a bad target or numeric request',()=>{
+  const layers=[
+    {id:'a',sourceLayerId:'L8',x:200,y:20,width:90,height:35,visible:true,movable:true},
+    {id:'b',sourceLayerId:'L4',x:168,y:260,width:122,height:44,visible:true,movable:true}
+  ];
+  const ctx={schema:FOART_TOOL_SCHEMA,controls:[],artEditor:{canPlace:true,fitGroupEdges:true,layers,size:{width:300,height:320}}};
+  const op=(id,x,y)=>({action:'art_layer',operation:'place',layerId:id,x,y});
+  const read=(...operations)=>readFoartPlan(JSON.stringify({schema:FOART_TOOL_SCHEMA,status:'act',reply:'同组靠拢',operations}),ctx);
+  const apply=()=>read(op('L8',200,20),op('L4',200,64));
+  assert.deepEqual(apply().operations,[op('b',168,64)]);
+  assert.throws(()=>read(op('a',200,20),op('b',168,260)),/相同/);
+  ctx.artEditor.fitGroupEdges=false;
+  assert.throws(apply,/画板/);
+  ctx.artEditor.fitGroupEdges=true;
+  layers[1].x=152;assert.throws(apply,/画板/);layers[1].x=168;
+  layers[0].locked=true;assert.throws(apply,/画板/);
+});

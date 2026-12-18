@@ -12564,6 +12564,36 @@
       await commitUiLayerParts(set, [...parts, part], id); return id
     })
   }
+  async function adjustUiLayerTone(edits, current) {
+    assertUiLayerMutation()
+    const set = activeSplitSet(), ids = new Map(edits.map(({ id, lightness, contrast }) => [id, { lightness, contrast }]))
+    const targets = state.parts.filter(part => ids.has(part.id))
+    if (!set?.uiLayerProject || !isUiLayerMode() || !ids.size || ids.size !== edits.length || ids.size > 60 ||
+        targets.length !== ids.size || new Set(targets.map(p => p.id)).size !== ids.size ||
+        targets.some(p => p.locked || p.visible === false || p.metadata?.legacyUiLayer?.type !== 'image') ||
+        targets.reduce((n, p) => n + p.width * p.height, 0) > 16777216 ||
+        !edits.every(e => [e.lightness, e.contrast].every(v => Number.isInteger(v) && Math.abs(v) <= 60)))
+      throw new Error('请核对画板、图层状态与调色范围，没有改动')
+    return runUiLayerMutation(async () => {
+      const prior = state.parts, project = uiLayerProjectForSet(set, targets)
+      const layers = project.layers.map(layer => ({ ...layer, toneAdjustment: ids.get(layer.id) }))
+      const prepared = await window.NovaFlowUiDesignLayers.prepareProject({ ...project, layers }, document, { partsOnly: true })
+      const byId = new Map(prepared.parts.map(part => [part.id, part]))
+      if (activeSplitSet() !== set || state.parts !== prior || state.busy || !current() ||
+          targets.some(p => !byId.has(p.id) || ['x', 'y', 'width', 'height'].some(k => p[k] !== byId.get(p.id)[k])))
+        throw new Error('画板或目标已变化，未应用调色')
+      const changed = targets.filter(p => p.dataUrl !== byId.get(p.id).dataUrl).length
+      if (!changed) throw new Error('调整没有改变画面，未生成新稿')
+      const next = prior.map(part => {
+        const raster = byId.get(part.id)
+        return raster ? { ...part, dataUrl: raster.dataUrl, imageDataUrl: raster.imageDataUrl,
+          metadata: { ...part.metadata, ...raster.metadata, legacyLayerIndex: part.metadata.legacyLayerIndex } } : part
+      })
+      pushSplitLayerUndoSnapshot('ui layer tone', '')
+      await commitUiLayerParts(set, next, targets[0].id)
+      return changed
+    })
+  }
   async function patchUiLayer(id, patch) {
     const part = state.parts.find(item => item.id === id)
     if (!part) throw new Error('请选择右侧图层')
@@ -12573,7 +12603,7 @@
       const next = { ...layer, ...patch, id }
       for (const key of ['x', 'y', 'width', 'height', 'opacity', ...(next.type === 'text' ? ['fontSize'] : [])]) if (!Number.isFinite(Number(next[key]))) throw new Error('图层数值无效，原图层保留')
       if (next.width < 1 || next.height < 1 || next.width > 8192 || next.height > 8192 || next.opacity < 0 || next.opacity > 1) throw new Error('图层尺寸或透明度无效，原图层保留')
-      const project = uiLayerProjectForSet(set, state.parts), prepared = await window.NovaFlowUiDesignLayers.prepareProject({ ...project, layers: [next] }, document)
+      const project = uiLayerProjectForSet(set, state.parts), prepared = await window.NovaFlowUiDesignLayers.prepareProject({ ...project, layers: [next] }, document, { partsOnly: true })
       const replacement = { ...part, ...prepared.parts[0], layer: part.layer, manualLayer: true, metadata: { ...part.metadata, ...prepared.parts[0].metadata } }
       pushSplitLayerUndoSnapshot('ui layer properties', '')
       await commitUiLayerParts(set, state.parts.map(item => item.id === id ? replacement : item), id)
@@ -36525,7 +36555,7 @@
       return {ok:true,action,sourceChanged,layersChanged,resources:addedResources,...(fileName?{fileName,output:{name:fileName,...exportResult}}:{}),message:state.message || '',phase:state.maskEditor?.active||state.selectionTool?.active||state.penTool?.active||state.objectTransfer?.active?'opened':sourceChanged || layersChanged || addedResources.length || exported?'completed':'returned'}
     },
     supportsSilentSourceResourceRegistration: true,
-    getUiLayerEditingSnapshot, subscribeUiLayerState, getUiLayerToolbarHost, addUiLayer, patchUiLayer, removeUiLayer, moveUiLayer, exportUiLayerProject, getUiLayerExport, regenerateUiLayer, cancelUiLayerGeneration,
+    getUiLayerEditingSnapshot, subscribeUiLayerState, getUiLayerToolbarHost, addUiLayer, patchUiLayer, adjustUiLayerTone, removeUiLayer, moveUiLayer, exportUiLayerProject, getUiLayerExport, regenerateUiLayer, cancelUiLayerGeneration,
     undoUiLayerEdit: undoSplitLayerEdit, redoUiLayerEdit: redoSplitLayerEdit,
     importUiLayerProject,
     async extractUiObject(dataUrl, options = {}) {

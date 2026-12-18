@@ -84,3 +84,29 @@ test('native centered text renders exact content with stored font weight and mul
   assert.equal(draws[0].args[1], 85); assert.equal(draws[1].args[2], 50)
   assert.equal(draws[0].font, 'bold 25px Georgia'); assert.equal(draws[0].align, 'center')
 })
+
+test('non-destructive layer tone preserves source data, endpoints, alpha and reopens without a second curve',async()=>{
+  let last,draws=0
+  const original=[0,0,0,255,90,90,90,255,187,187,187,107,255,255,255,255,5,44,201,0]
+  const doc={defaultView:{Image:class{set src(value){this.onload()}}},createElement(){
+    const canvas={toDataURL(){return 'data:image/png;base64,rendered'},getContext(){return {
+      drawImage(){draws++},save(){},restore(){},
+      getImageData(){return {data:new Uint8ClampedArray(original)}},putImageData(v){last=Array.from(v.data)}
+    }}}
+    return canvas
+  }}
+  const model={version:1,width:128,height:128,layers:[{id:'stamp',x:12,y:14,width:5,height:1,type:'image',dataUrl:'data:image/png;base64,original',toneAdjustment:{lightness:0,contrast:24}}]}
+  const {parts}=await api.prepareProject(model,doc,{partsOnly:true})
+  const first=last
+  assert.equal(draws,2)
+  assert.ok(last[4]<90&&last[8]>187)
+  for(const i of [0,1,2,3,7,11,12,13,14,15,16,17,18,19])assert.equal(last[i],original[i])
+  const saved=api.projectFromParts(model,parts)
+  assert.equal(saved.layers[0].dataUrl,model.layers[0].dataUrl)
+  await api.prepareProject(saved,doc)
+  assert.deepEqual(last,first)
+  const replaced=api.projectFromParts(saved,[{...parts[0],dataUrl:'data:image/png;base64,replaced'}])
+  assert.equal(replaced.layers[0].toneAdjustment,undefined)
+  saved.layers[0].toneAdjustment.contrast=99
+  await assert.rejects(api.prepareProject(saved,doc),/对比度/)
+})
