@@ -114,6 +114,30 @@ test('visual indexing distinguishes repeated visible layers from specific names 
   assert.equal(await psd.visualIndex({...doc,layers:[]},()=>false),null);
 });
 
+test('a dense sheet shows every source label without relaxing decode or readability limits',async()=>{
+  const doc=await psd.read(file),sample=doc.layers[2];
+  const labels=[];
+  const context={fillRect(){},drawImage(){},putImageData(){},fillText(id,x,y){labels.push([id,x,y]);}};
+  const previous={document:globalThis.document,ImageData:globalThis.ImageData};
+  try{
+    globalThis.document={createElement:()=>({getContext:()=>context,toDataURL:()=>'data:image/webp;base64,AA=='})};
+    globalThis.ImageData=class {};
+    const inventory=n=>{
+      const layers=Array.from({length:n},(_,i)=>({...sample,id:'L'+(1+i)}));
+      return {...doc,layers,children:layers};
+    };
+    const sheet=await psd.visualIndex(inventory(67),()=>true);
+    assert.equal(sheet.ids.length,67);
+    assert.deepEqual(new Set(labels.map(([id])=>id)),new Set(sheet.ids));
+    assert.equal(new Set(labels.map(([,x,y])=>x+','+y)).size,67);
+    assert.equal(await psd.visualIndex(inventory(101),()=>true),null);
+    const huge=inventory(67);huge.layers[0].width=6000;huge.layers[0].height=6000;
+    assert.equal(await psd.visualIndex(huge,()=>true),null);
+  }finally{
+    for(const [key,value] of Object.entries(previous))if(value===undefined)delete globalThis[key];else globalThis[key]=value;
+  }
+});
+
 test('source coordinates determine alignment independent of stack order and spanning background',()=>{
   const tile=(id,left,top,width=22,height=18)=>({id,kind:'layer',left,top,width,height,visible:true});
   const row=[tile('L1',177,7),tile('L2',72,5),tile('L3',5,5),tile('L4',110,5)];

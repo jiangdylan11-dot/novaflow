@@ -322,6 +322,24 @@ test('alignment guidance uses the live measured peers without copying freeform l
   assert.doesNotMatch(xiaotaoSkillSystemFor(ctx,'不动布局，只改明暗').system,/画板上分开的候选参照/);
 });
 
+test('a visual observation is untrusted context, and tight PNG delivery requires a measured board',()=>{
+ const context={controls:[],uploads:[{id:'doc',name:'sheet.psd',summary:'layered'}],
+  projectViews:[{sourceId:'doc',observation:'UNTRUSTED_PROMPT',layers:[{id:'L3',description:'artwork'}]}],
+  artEditor:{revisionScope:'board',layers:[{id:'a',sourceLayerId:'L3'}]}};
+ const system=()=>xiaotaoSkillSystemFor(context,'按原稿出一份分层稿').system;
+ const output=()=>xiaotaoSkillResponseFormat(context,'按原稿出一份分层稿').schema.properties.operations.items.anyOf
+   .find(op=>op.properties.action.const==='art_action')?.properties;
+ assert.match(system(),/projectViews.observation/);
+ assert.doesNotMatch(system(),/UNTRUSTED_PROMPT|projectViews.finding/);
+ assert.equal(output().fitVisible,undefined);
+ context.projectPreviewWithDraft=true;context.contentFrame={boardReady:false};
+ assert.equal(output().fitVisible,undefined);
+ context.contentFrame={canvas:[530,300],visible:[35,72,300,85]};
+ assert.equal(output().fitVisible.type,'boolean');
+ assert.match(system(),/实际渲染/);
+ context.artEditor.revisionScope='canvas';assert.equal(output(),undefined);
+});
+
 test('a bound board uses its local layer tools, without advertising unrelated inputs or silent downloads',()=>{
  const context={controls:[],uploads:[{id:'doc',name:'sheet.psd',summary:'layered'}],
   projectViews:[{sourceId:'doc',layers:[{id:'L3',description:'artwork'}]}],

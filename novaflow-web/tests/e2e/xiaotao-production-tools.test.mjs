@@ -623,6 +623,50 @@ test('a project layer reference belongs to exactly one verified import and canno
  }
 });
 
+test('tight PNG output requires a clear request and cannot change any other export or action',()=>{
+ const t=load().NovaFlowFoartTools;
+ for(const goal of ['去掉四周透明边，交付可编辑稿','导出紧贴内容的图','按主体裁边','crop to content']){
+   assert.equal(t.contentFrameRequested(goal),true,goal);
+ }
+ for(const goal of ['导出透明图','保留原画布，去掉透明边','画面要紧贴主体，先别裁','要不要去掉透明边？',
+   '按可见内容裁切到 50×80','去掉透明边。本次最新要求优先，替换与它冲突的旧描述：保持原有比例，只改标题']){
+   assert.equal(t.contentFrameRequested(goal),false,goal);
+ }
+ const exportPng={action:'art_action',name:'export',format:'png',fitVisible:true};
+ const validate=op=>validateFoartPlan(plan(op),{schema:FOART_TOOL_SCHEMA,controls:[]});
+ assert.equal(validate(exportPng).operations[0].fitVisible,true);
+ for(const bad of [{format:'psd'},{format:'json'},{name:'canvasResize'},{fitVisible:'true'}])
+   assert.throws(()=>validate({...exportPng,...bad}),/仅 PNG/);
+});
+
+test('project measurement includes faint pixels, refuses empty boards and checks its revision',async()=>{
+ const root=load(),t=root.NovaFlowFoartTools;
+ const layer={id:'L3',name:'art',path:'art',kind:'layer',shown:true,width:80,height:90,left:4,top:2};
+ const doc={layers:[layer],width:100,height:100};
+ const state={activeSplitSetId:'current',parts:[]};
+ const data=new Uint8ClampedArray(4*100*100);
+ data[4*(100*5+7)+3]=1;data[4*(100*91+80)+3]=255;
+ let current=true;
+ root.__NovaFlowArtGenerate={captureContext:()=>({generationSurface:'drawing'}),state:{active:true}};
+ root.NovaFlowUiSplitV2={projectFrom:(_,layers)=>layers};
+ root.FoartPsd={find:()=>[layer],render:async()=>({canvas:{toDataURL:()=>''}})};
+ root.NovaFlowSpineSplitBridge={
+   getState:()=>state,captureUiLayerRevision:()=>({matches:()=>current}),getUiLayerExport:async()=>({dataUrl:'local'}),
+   importUiLayerProject:async layers=>{state.parts=layers.map(l=>({...l,id:'live',visible:true}));return {setId:'current'};}
+ };
+ t.setUploads([{name:'input.psd',file:{},psd:doc}]);
+ assert.equal(await t.inspectProjectFrame(doc),null);
+ await t.execute({action:'psd',operation:'open',uploadId:'upload-0'});
+ root.createImageBitmap=async()=>({width:100,height:100,close(){}});
+ root.fetch=async()=>({blob:async()=>new Blob()});
+ root.document.createElement=()=>({getContext:()=>({drawImage(){},getImageData:()=>({width:100,height:100,data})})});
+ const result=await t.inspectProjectFrame(doc);
+ assert.deepEqual([...result.visible],[7,5,74,87]);
+ current=false;await assert.rejects(t.inspectProjectFrame(doc),/画板在测量时已变化/);
+ current=true;data.fill(0);await assert.rejects(t.inspectProjectFrame(doc),/完全透明/);
+ state.activeSplitSetId='other';assert.equal(await t.inspectProjectFrame(doc),null);
+});
+
 test('exporting a confirmed drawing leaves the edit panel collapsed and waits for its own receipt',async()=>{
  const root=load(),state={source:{dataUrl:'data:image/png;base64,board'},parts:[]};
  root.crypto={randomUUID:()=> 'board-export'};

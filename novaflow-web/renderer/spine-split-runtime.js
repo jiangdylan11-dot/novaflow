@@ -13988,7 +13988,7 @@
     if(typeof deliverFile==='function')delivered=await deliverFile({name:fileName,blob})
     else{const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=fileName;document.body.appendChild(link);link.click();link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),10000)}
     setMessage('已发起文件下载：'+fileName);render();syncSplitWorkspace()
-    return {...delivered,fileName,bytes:blob.size,format,downloadInitiated:true,saved:false}
+    return {...delivered,fileName,bytes:delivered?.bytes||blob.size,format,downloadInitiated:true,saved:false}
   }
 
   async function exportPsd() {

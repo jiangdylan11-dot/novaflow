@@ -4800,7 +4800,9 @@
             if(finalArtExport&&pending.action==='art_action'&&pending.name==='export'&&pending.phase==='completed'&&
                pending.taskId===finalArtExport.id&&receipts.at(-1)?.taskId===pending.taskId&&pending.fileName?.toLowerCase().endsWith('.'+finalArtExport.format)&&
                !remainingGoals.length&&!redirect&&selectionStillCurrent()&&exportRequested()){
-              pending.message='已发起文件下载：'+pending.fileName;
+              const frame=pending.outputs?.[0]?.frame;
+              pending.message=(frame?'原画板 '+frame.sourceWidth+' × '+frame.sourceHeight+'，按可见内容导出 '+frame.width+' × '+frame.height+'，保留原图层比例。'+
+                (pending.outputs[0].projectDownloadId?'分层稿可在下方下载。':''):'')+'已发起文件下载：'+pending.fileName;
               pending.plannerPrompt=true;
               spoken='';
             }
@@ -5010,14 +5012,25 @@
                   if(layer)layer.sourceLayerId=sourceLayerId;
                 }
               }
-              if(intent?.localLayers&&visible.length===1&&tools.focusLayerRevision)
-                visible[0]=tools.focusLayerRevision(wireContext,visible[0],intent.canvasOnly);
+              const frameRequested=!deliveries&&visible.length===1&&sources.length===1&&wantsProjectPreview()&&
+                tools.includeDraft?.(boardBrief||taskGoal)&&tools.contentFrameRequested?.(boardBrief||taskGoal);
+              const imported=frameRequested&&tools.currentProjectLayers?.(sources[0].psd)?.size;
+              if((intent?.localLayers||imported)&&visible.length===1&&tools.focusLayerRevision)
+                visible[0]=tools.focusLayerRevision(wireContext,visible[0],intent?.canvasOnly);
               if(visible.length&&editor?.layers?.length&&!editor.editingTool&&!editor.busy&&tools.projectControls&&
                  !/删除|删掉|移除|遮罩|蒙版|复制|剪贴|mask|delete|remove|copy/i.test(requestMessage)){
                 wireContext.controls=tools.projectControls(wireContext.controls,editor.layers);
               }
               if(visible.length&&JSON.stringify({...wireContext,projectViews:visible}).length<=19000){
                 wireContext.projectViews=visible;
+                // A per-layer inventory loses the visual relationship between
+                // layers. Keep this turn's reading as evidence, never in the
+                // reusable file cache or as a new request on the next edit.
+                if(projectFiles.length===1&&visible.length===1&&projectFinding&&!designProject()&&
+                   !/[<>{}]|https?:|data:/i.test(projectFinding)){
+                  const views=[{...visible[0],observation:projectFinding}];
+                  if(JSON.stringify({...wireContext,projectViews:views}).length<=19000)wireContext.projectViews=views;
+                }
                 // A single final format is a completion hint, never export permission.
                 if(!deliveries&&exportRequested()&&exportFormats.length===1&&
                    !/两种格式|源文件|工程文件|可编辑文件|两[张份版]|多[张份版]|各一|分别|多个|另存|另一|第二|再做|接着|随后|然后再|(?:下载|导出)[^。；\n]*后.{0,24}(?:改|做|生成|导出|下载|制作|上传|调整)/.test(boardBrief||requestMessage))
@@ -5026,8 +5039,18 @@
                 // Describe the capability without implying any delivery occurred.
                 if(!deliveries&&visible.length===1&&sources.length===1&&wantsProjectPreview()&&
                    tools.includeDraft?.(boardBrief||taskGoal)&&typeof root.NovaFlowSpineSplitBridge?.exportUiLayerProject==='function'&&
-                   (wireContext.projectImport?.sourceId===visible[0].sourceId||tools.currentProjectLayers?.(sources[0].psd)?.size))
+                   (frameRequested||wireContext.projectImport?.sourceId===visible[0].sourceId||tools.currentProjectLayers?.(sources[0].psd)?.size))
                   wireContext.projectPreviewWithDraft=true;
+                if(frameRequested&&wireContext.projectPreviewWithDraft){
+                  // Feed back the measured result, not a prediction based on
+                  // layer names. A set of extracted files has no joint canvas.
+                  const frame=imported&&await tools.inspectProjectFrame(sources[0].psd);
+                  if(!selectionStillCurrent()||signal.aborted||!imageGuard())fail('项目或会话已变化，未继续。');
+                  wireContext.contentFrame=frame||{boardReady:false};
+                  if(frame)showProgress('画板 '+frame.canvas.join(' × ')+'，实际内容 '+frame.visible.slice(2).join(' × ')+'。正在核对交付范围。');
+                  else if(receipts.some(r=>r.action==='psd'&&r.operation==='extract'))
+                    showProgress('已取出素材，还没有可编辑的合稿。正在核对来源和下一步。');
+                }
                 // Keep semantic names: a thumbnail can look identical in two roles.
                 // Replace opaque numbered labels to avoid a second ID system.
                 for(const view of visible){
@@ -5430,7 +5453,8 @@
             const artifactRows=receipts.filter(r=>r.phase==='completed'||['image_optimize','animation','art_layer'].includes(r.action)&&r.phase==='applied');
             const meaningfulRows=receipts.filter(r=>r.action==='set_control'||r.action==='draw'||r.action==='pose_select'||r.action==='use_result'||r.message&&!/已操作原生控件；/.test(r.message)&&!['open','activate_control','assign_upload'].includes(r.action));
             const auditRows=artifactRows.length?artifactRows:meaningfulRows.length?[...new Map(meaningfulRows.map(row=>[row.action+'|'+row.control+'|'+String(row.value),row])).values()]:receipts;
-            const receiptText=summarize(auditRows).split('\n').filter(text=>text&&!/已操作原生控件；/.test(text)).filter((text,index,all)=>all.indexOf(text)===index).slice(-8).join('\n');
+            const framed=done&&auditRows.find(r=>r.action==='art_action'&&r.phase==='completed'&&r.outputs?.some(o=>o.frame&&o.projectDownloadId));
+            const receiptText=summarize(framed?auditRows.filter(r=>r.action!=='psd'):auditRows).split('\n').filter(text=>text&&!/已操作原生控件；/.test(text)).filter((text,index,all)=>all.indexOf(text)===index).slice(-8).join('\n');
             const said=allDelivered?'':finishNow&&!chooseFrame?spoken:plan.reply;
             const knownNames=new Set(receipts.flatMap(r=>[r.name,r.fileName,...(r.outputs||[]).map(v=>v.name),...(r.resources||[]).map(v=>v.name),...(r.results||[]).flatMap(v=>[v.name,v.fileName,...(v.resources||[]).map(w=>w.name)])]).filter(Boolean));
             const mentioned=said.match(/[^\s，。；：:（）()“”"<>]+\.(?:png|jpe?g|webp|mp4|webm|wav|mp3|psd)/gi)||[];
@@ -5617,6 +5641,13 @@
                 if(op.operation==='tone')toneBatch=batch;
                 else placeBatch=batch;
               }
+            }
+            if(op.action==='art_action'&&op.name==='export'&&wireContext?.contentFrame&&
+               (!wireContext.contentFrame.canvas||!op.fitVisible)){
+              // Stop a premature export. The next plan sees the actual
+              // composite first, without repeating the import or download.
+              if(!wireContext.contentFrame.canvas&&receipts.slice(receiptsBefore).some(r=>r.action==='psd'&&r.operation==='open'))break;
+              fail('当前方案没有核对可见范围，保留画板，未下载不合要求的文件。');
             }
             const destination=browseOnly&&op.action==='activate_control'&&current.controls.find(c=>c.id===op.controlId);
             if(browseOnly&&op.action!=='open'&&!destination?.navigation)fail('本次只允许打开入口，没有执行其他操作。');
@@ -5820,6 +5851,9 @@
                   const name=prior.find(p=>p.id===op.layerId)?.name;
                   if(name)receipt.message=receipt.message.replace('“'+name+'”',()=>'“'+labels.get(op.layerId)+'”');
                 }else if(op.operation==='visibility'&&op.layerIds&&receipt.changed&&!op.visible){
+                  const hidden=op.layerIds.map(id=>labels.get(id)).filter(Boolean);
+                  if(hidden.length===op.layerIds.length&&new Set(hidden).size===1)
+                    receipt.message='已隐藏 '+receipt.changed+' 个“'+hidden[0]+'”图层，可在画板上恢复显示。';
                   const kept=prior.filter(p=>p.visible&&!op.layerIds.includes(p.id));
                   if(kept.length&&kept.length<=5&&kept.every(p=>labels.get(p.id)))
                     receipt.message='已隐藏 '+receipt.changed+' 个图层，保留了'+kept.map(p=>labels.get(p.id)).join('、')+'。图层可以恢复显示。';

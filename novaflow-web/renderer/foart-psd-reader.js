@@ -375,11 +375,14 @@
 
   async function visualIndex(doc, current, {overviewOnly=false}={}) {
     const layers = visibleLayers(doc).sort((a,b)=>a.top-b.top||a.left-b.left)
-    // Cover the full 60-layer editable inventory (at most ten rows of
-    // six previews). Keep the independent composite and decode budgets.
-    if (!layers.length || (!overviewOnly&&layers.length>60) || doc.width*doc.height>12000000 ||
+    // The editor's mutation limit is not a limit on what we can inspect.
+    // Fit a larger inventory in the same sheet, keeping labels legible and
+    // the independent source/decode budgets. Never silently omit layers.
+    const width=1152, row=114
+    const columns=overviewOnly?6:Math.max(6, Math.ceil(layers.length/10))
+    if (!layers.length || width/columns<112 || doc.width*doc.height>12000000 ||
       doc.layers.reduce((n,l)=>n+l.width*l.height,0)>32000000 || !current()) return null
-    const width=1152, columns=6, step=width/columns, row=114
+    const step=width/columns
     const scale=Math.min(width/doc.width,620/doc.height,1)
     const h=Math.ceil(doc.height*scale)
     const canvas=makeCanvas(width,h+(overviewOnly?0:row*Math.ceil(layers.length/columns)))
