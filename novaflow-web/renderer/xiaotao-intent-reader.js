@@ -1099,7 +1099,7 @@
     const changed=changedEdgeSamples(report.last.detailSamples?.travel?.edge);
     if(!changed||changed.length<2)return;
     const claims=[work.vocabulary,work.development,work.diagnosis];
-    if(claims.some(t=>/(?:没有|未见|全无|无|缺少|缺乏|缺)(?:任何|明显|真正的?)?(?:地面支撑|地板动作|地面动作|下地动作|撑地|地面接触)|全程(?:直立|站立)/.test(t)))return changed;
+    if(claims.some(t=>/(?:没有|未见|全无|无|缺少|缺乏|缺)(?:任何|明显|明确的?|清晰的?|真正的?)?(?:地面支撑|地板动作|地面动作|下地动作|撑地|地面接触)|全程(?:直立|站立)/.test(t)))return changed;
   }
   function travelNote(t,contacts){
     if(!t||![t.side,t.vertical,t.deepest].every(Number.isInteger)||t.deepest<0||t.deepest>22||
@@ -1122,6 +1122,13 @@
     if(!noFloor.test(request)&&/地板|下地|地面动作|扫腿|六步|倒立|手撑|\b(?:downrock|floor[ -]?work|six.step|6.step|power moves?)\b/i.test(request+' '+report.message))return false;
     return /(?:缺少|缺乏|欠缺|缺|没有|未见|无)[^，。；]{0,26}(?:地板(?:动作|步|支撑|重心|舞)|下地动作|地面(?:动作|接触|支撑)|floorwork|downrock)/i.test(work.diagnosis);
   }
+  function replacesFloorwork(report,work){
+    const request=report.last.request||'';
+    if(work.verdict!=='revise'||!/霹雳舞|地板舞|\b(?:breaking|breakdance|downrock)\b/i.test(request))return false;
+    if(noFloor.test(request)||/站立步|只做站立|保持站姿|全程站立|\btoprock\b/i.test(request+' '+report.message))return false;
+    return /(?:地板|低姿|低位|横置|撑地|倒立|下地|扫腿|地面动作)/.test([work.diagnosis,work.vocabulary,work.development].join(' '))&&
+      /(?:改成|改为|换成|换为|替换成|变成)[^，。；]{0,8}(?:站立|直立|toprock)/i.test(work.next);
+  }
   function actingBrief(report,picks,holds){
     const {last,message}=report;
     const idle=/待机|\bidle\b/i.test(last.request);
@@ -1129,16 +1136,20 @@
     const dance=floor||!idle&&/街舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(last.request);
     const breaking=/霹雳舞|\b(?:breaking|toprock)\b/i.test(last.request);
     const checkContacts=floor||(dance&&breaking);
+    const upright=/(?:站立步|保持站姿|全程站立|只跳站立)|\btoprock\b/i.test(last.request)||noFloor.test(last.request);
+    const discipline=floor?'用户明确要求地板舞。':upright?'用户指定站立步或限制下地，请尊重动作范围。':
+      '用户只指定 Breaking。站立和地板段落都能独立成立。先按画面辨认每段实际跳法，再评节奏和个性，保留已成立的舞步类型，不要用另一种跳法评判或替换。';
     const travel=travelNote(last.detailSamples?.travel,checkContacts);
-    const study=checkContacts?'"development":"前后最能体现变化或反复的动作，分组写 #格号、躯干朝向、最低处可见的部位、腿指向哪边。","vocabulary":"去掉舞种名称，按这些画面描述支撑和移动的变化。",':dance?'"vocabulary":"静音看最像在做什么？用连续动作说明，允许不像舞蹈。","development":"前后最能体现变化或反复的两组动作",':'';
+    const study=checkContacts?'"development":"按开头、发展、收尾分别给出 #格号，比较脚下或支撑换向时胸肩怎样呼应、节奏怎样延续。看不清就标明。","vocabulary":"去掉舞种名称，按这些画面描述支撑和移动的变化。",':dance?'"vocabulary":"静音看最像在做什么？用连续动作说明，允许不像舞蹈。","development":"前后最能体现变化或反复的两组动作",':'';
     return [
       '你是桃子，负责动画表演审片。只诊断成片，不执行任何操作。按实际画面评，不迎合用户，不猜未看见的内容。',
       '上排是同一成片第 #'+picks.join('、#')+' 格的等比例局部放大，下排按时间从左到右排列 12 格。上排为相同位置的裁切，比较身体与脚下的支撑、头脸、衣物轮廓，避开猜测人物自身左右。',
       ...outlineNotes(last.detailSamples,picks),
       ...(dance&&travel?[travel]:[]),
       '先填 seen，比较大图中同一部位与周围的相对位置，再回到下排顺着看。优先评价动作本身是否好看。哪个瞬间最有这个人的味道？前后的动作怎样衬托它？把最值得保留的一点和最影响观感的问题写入 diagnosis，说明画面根据。不凭衣着判断舞种，不猜遮挡后的表情。',
-      checkContacts?(floor?'用户明确要求地板舞。':'用户指定 Breaking。若片中是站立舞步，就按 Toprock 评价交叉步与躯干的反向节奏，站立步可以独立成舞。')+
-        '先对两张大图做一次接触检查。沿角色最下缘从画面左到右，看最低的几个位置分别是何种颜色和形状、接到哪个身体部位，把观察记入 seen。非人形角色要区分前肢末端和后脚。接地外观不能证明真实受力。按画面写 development，再归纳 vocabulary。先独立观察中间两排小图，看躯干是横着还是竖着，脚与身体最低点谁更低，接近地面的部位是否换侧。看不清就说明。再回看开头和结尾。把这些观察与原需求对照，判断舞种、动作个性和衔接。用具体格号描述力度与回弹，避免用“多数时间”概括。能看到地板动作就评它跳得怎样，只点评有证据的动作。无法区分支撑时说看不清，不要说缺失，也不能强加地板动作。':
+      ...(dance?['先用一句话评整套舞是否好看、是否符合需求，写在 diagnosis 开头。依据是重心如何传递、节奏如何发展和角色怎样回应。招式和顺序可以自由变化，不用固定套路或某一帧作标准。分清有意的停顿与动作断掉。局部接触若只因取样看不清，放在 check 里复核，不据此要求改动作。']:[]),
+      checkContacts?discipline+
+        '用两张大图核对接触。沿角色最下缘从画面左到右，看最低的几个位置分别是何种颜色和形状、接到哪个身体部位，把观察记入 seen。非人形角色要区分前肢末端和后脚。接地外观不能证明真实受力。按画面写 development，再归纳 vocabulary。按时间看完整段。沿前后几组动作看重心和节奏怎样发展，最鲜明的瞬间如何蓄势、如何带出后面的反应。把这些观察与原需求对照，判断舞种、动作个性和衔接。用具体格号描述力度与回弹，避免用“多数时间”概括。能看到地板动作就评它跳得怎样，只点评有证据的动作。无法区分支撑时说看不清，不要说缺失，也不能强加地板动作。':
       dance?'先用日常语言填 vocabulary。想象去掉音乐和舞种名，观众看着脚和躯干会说他在干什么？再填 development，比较前后舞句中脚下路径、躯干的配合与重音姿势。对应的舞种特征和另一种可能的解释哪种更符合画面？不能用单次抬腿证明跳了什么舞，也不凭某格单脚离地就断定重心不稳。只按 #格号 定位取样。按角色的真实动作辨认舞种，比较动作方式，避免和其他舞种混淆。':
         idle?'反复播放时能否自然地退到背景里，又能让人看出他正在听音乐？哪一处反应透露性格？找出具体动作，没有就明说。区分松弛跟拍和整身反复用力。小幅有个性的反应值得保留，幅度小本身不是问题。':'看动作意图、受力和表情能否让人看懂角色正在做什么。',
       '只评可见部分。取样不能证明精准踩拍、音画同步、支撑稳不稳或逐帧流畅，不能凭它判定接缝跳动。',
@@ -1146,7 +1157,7 @@
       ...(holds.text?['保留 '+holds.text]:[]),
       ...(last.attempts?.length?['已尝试 '+last.attempts.join(' / ')]:[]),
       '看动作能否传达要求的感觉和个性，别把仅仅出现动作名对应的姿势当作成功。表演有说服力时 keep，偶发小瑕疵单列，不推翻好表演。关键动作有可见冲突时 revise，next 只改最影响观感的一处，保留原有优点。仅当画面无法判断所问问题时 uncertain。不可测量角度百分比。check 写回放中应看哪处。只有能明确修改时 canEdit 才为 true。',
-      '只返回一个 JSON，各描述 60 字以内。{"works":[{"seen":[['+picks[0]+',"画面事实"],['+picks[1]+',"画面事实"]],'+study+'"diagnosis":"表演判断及证据","verdict":"keep/revise/uncertain","canEdit":false,"next":"改法或保留原因","check":"回放观察点"}]}'
+      '只返回一个 JSON，'+(dance?'development 与 diagnosis 各 100 字以内，其他':'各')+'描述 60 字以内。{"works":[{"seen":[['+picks[0]+',"画面事实"],['+picks[1]+',"画面事实"]],'+study+'"diagnosis":"表演判断及证据","verdict":"keep/revise/uncertain","canEdit":false,"next":"改法或保留原因","check":"回放观察点"}]}'
     ].join('\n');
   }
   // A delegated correction asks for one implementable action. Do not spend
@@ -1443,13 +1454,17 @@
         return /(?:姿态|脚位|重心|关节|倾斜|首尾|朝向)[^。；]{0,14}?[0-9]+(?:\.[0-9]+)?\s*(?:°|度|%|％|格)/.test(text)&&!/色差|亮度|轮廓|外框/.test(text);
       });
       const disputed=focus&&valid&&!unmeasured&&contactUncertain(report,w);
-      const wrongScope=focus&&valid&&!unmeasured&&assumesFloorwork(report,w);
+      const replaces=focus&&valid&&!unmeasured&&replacesFloorwork(report,w);
+      const wrongScope=replaces||focus&&valid&&!unmeasured&&assumesFloorwork(report,w);
       const verdict=valid&&!unmeasured&&!disputed&&!wrongScope&&['keep','revise'].includes(w.verdict)?w.verdict:'uncertain';
       if(disputed){
         w.diagnosis='取样 #'+disputed.join('、#')+' 的轮廓下缘和首格明显不同，不能断定全程只有脚着地。先保留现有动作。';
         w.check='回放这些位置，核对身体最低处接到哪里，支撑改变时髋部和腿怎样继续运动。';
         delete w.vocabulary;
         delete w.development;
+      }else if(replaces){
+        w.diagnosis='地板动作属于 Breaking。目前没有要求换成站立步，先保留原动作。';
+        w.check='回看进入低位和起身时的速度、支撑和躯干律动。';
       }else if(wrongScope){
         w.diagnosis='站立步可以独立成舞。原要求没有限定地板动作，不能据此否定这段表演。';
         w.check='结合回放看脚下路线和躯干反向配合有没有形成清楚的重拍。';
@@ -1528,7 +1543,7 @@
         if(reading.seen.length)lines.push(reading.seen.map(([n,text])=>'#'+n+' '+text).join('　'));
       }
       if(focus&&readings[i]?.seen.length&&readings[i].verdict!=='uncertain'){
-        const vocabulary=note(work.vocabulary,70),development=note(work.development,70);
+        const vocabulary=note(work.vocabulary,100),development=note(work.development,160);
         if(vocabulary&&development&&!/秒|[0-9]s\b/i.test(vocabulary+development))lines.push(vocabulary,development);
       }
       if(issue)lines.push(issue);

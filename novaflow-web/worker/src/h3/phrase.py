@@ -137,8 +137,8 @@ def prepare(source, original, revision, number, directory):
         'How the reference pictures align with the target video — Picture 1 (from Shot 1) '
         'aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) '
         f'aligns with the {seconds:.2f}-second mark of the target video.\n\n'
-        'integrated_multimodal_description: [Shot 1] One continuous move from Picture 1 to Picture 2 '
-        f'with a single strong accent at the midpoint. {action} Carry the momentum into the exact '
+        'integrated_multimodal_description: [Shot 1] Continue the movement from Picture 1 to Picture 2 '
+        f'with the timing of the revised phrase. {action} Carry the momentum into the exact '
         'final pose of Picture 2. Lock camera, framing, scale and background color.\n\n'
         'overall_soundscape: N/A\n\nnon_diegetic_music: N/A'
     )

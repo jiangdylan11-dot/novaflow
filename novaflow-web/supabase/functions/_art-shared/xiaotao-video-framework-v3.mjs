@@ -470,7 +470,12 @@ function checkFloorTrack(phrases){
   const uprightZh=/踏步|步伐|舞步|侧步|站立|直立|弹跳|下蹲|屈膝|蹲下|踏地/;
   const groundedEn=/\b(?:downrock|floor[ -]?work|support\w*|brac\w*|plant\w*|roll\w*|sweep\w*|spin\w*|bear\w*|inverted|scissor\w*|windmills?|backspins?)\b|\b(?:arms?|hands?|palms?|wings?|head|shoulders?|back|hips?|elbows?|torso)\b[^.!?\n]{0,30}\b(?:floor|ground|down)\b/i;
   const groundedZh=/撑|支地|地板步|贴地|触地|落掌|支点|承重|扫腿|翻滚|倒立|旋转|背旋|风车|剪刀腿/;
-  if((uprightEn.test(en)&&!groundedEn.test(en))||(uprightZh.test(zh)&&!groundedZh.test(zh))){
+  // A standing sweep, a lowered wing or a planted foot can accompany
+  // upright steps. Check the level of the body before taking these as proof.
+  const stanceOnly=/\b(?:wide stance|standing|upright|toprock)\b/i.test(en) &&
+    !/\b(?:low|downrock|floorwork|hips? down|crouch\w*|squat\w*|kneel\w*|knelt|seated|sit\w*|inverted|windmills?|backspins?|flares?|freeze|prone|supine|horizontal|floor|ground)\b/i.test(en) &&
+    !/撑|支地|低位|贴地|触地|落掌|支点|承重|翻滚|倒立|背旋|风车|下地|跪|坐|蹲|卧/.test(zh);
+  if(stanceOnly||(uprightEn.test(en)&&!groundedEn.test(en))||(uprightZh.test(zh)&&!groundedZh.test(zh))){
     invalidBecause('用户明确要求地板舞，但动作段没有写清下地后的表演。请在中英文 action 中描述身体怎样贴近地面、哪里承重、其余部位如何带着节奏运动，再借力衔接。站立踏步或下蹲不能代替地板舞。');
   }
 }

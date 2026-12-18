@@ -408,7 +408,9 @@ test('judge the requested form of dance, distinguish a grid label from a measure
     last:{request:'4秒12拍的Hip-hop舞蹈，循环',detailSamples:{indices:[3,6]}}}
   const reader=root.FoartXiaotaoIntent
   const question=request=>reader.buildRatingQuestion({...report,last:{...report.last,request}})
-  assert.match(question('4秒Breaking舞蹈'),/Toprock/)
+  assert.match(question('4秒Breaking舞蹈'),/站立和地板段落都能独立成立/)
+  assert.doesNotMatch(question('4秒Breaking舞蹈'),/Toprock/)
+  assert.match(question('4秒Toprock舞蹈'),/用户指定站立步/)
   assert.doesNotMatch(question(report.last.request),/Toprock|Breaking/)
   assert.match(question('4秒Popping舞蹈'),/development/)
   assert.doesNotMatch(question('2秒听音乐待机'),/vocabulary/)
@@ -460,7 +462,7 @@ test('the critic follows listening intent over the music genre and judges the mo
   assert.match(rest,/松弛跟拍/)
   assert.doesNotMatch(rest,/vocabulary|development|Toprock/)
   const dance=ask('4秒舞蹈，十二拍Breaking')
-  assert.match(dance,/前后最能体现变化/)
+  assert.match(dance,/开头、发展、收尾.*节奏怎样延续/)
   assert.match(dance,/偶发小瑕疵/)
   assert.doesNotMatch(dance,/下压|挥翅/)
 })
@@ -480,6 +482,12 @@ test('a style label alone cannot turn a missing discipline into permission to re
   assert.equal(read('4秒Breaking舞蹈','有姿势但缺地面支撑').items[0].canEdit,false)
   assert.equal(generic.items[0].performance.verdict,'uncertain')
   assert.equal(read('4秒Breaking地板舞蹈').items[0].performance.verdict,'revise')
+  review.next='把横置低姿改为站立交叉步'
+  const disputed=read('4秒Breaking舞蹈','中段是地面动作而非站立交叉步')
+  assert.equal(disputed.items[0].canEdit,false)
+  assert.doesNotMatch(disputed.reply,/改为站立交叉步/)
+  assert.equal(read('4秒Breaking Toprock','中段是地面动作').items[0].performance.verdict,'revise')
+  review.next='保留地板动作，让肩部迟一点跟上重拍'
   assert.equal(read('4秒Breaking舞蹈','两段重心没有随脚步变化。').items[0].performance.verdict,'revise')
 })
 
@@ -503,6 +511,9 @@ test('ground contact is an explicit brief and silhouette travel is limited to im
   const ask=request=>root.FoartXiaotaoIntent.buildRatingQuestion({surface:'video',diagnostic:true,names:['首稿'],
     message:'请点评这段角色动画的表演是否符合原需求。',videoSamples:12,last:{request,detailSamples:shot.detailSamples}})
   assert.match(ask('4秒Breaking地板舞'),/用户明确要求地板舞/)
+  assert.match(ask('4秒Breaking地板舞'),/开头、发展、收尾.*胸肩/)
+  assert.match(ask('4秒Breaking地板舞'),/评整套舞.*招式和顺序可以自由变化.*放在 check 里复核/)
+  assert.doesNotMatch(ask('听音乐待机'),/评整套舞/)
   assert.match(ask('4秒Breaking舞蹈'),/沿角色最下缘/)
   assert.match(ask('4秒Breaking舞蹈'),/窄带的实测中位色/)
   assert.doesNotMatch(ask('4秒Popping舞蹈'),/窄带的实测中位色/)
@@ -527,4 +538,9 @@ test('a categorical denial of contact cannot trigger edits across conflicting lo
   assert.equal(read().items[0].canEdit,false)
   assert.match(read().reply,/取样 #3、#6/)
   assert.doesNotMatch(read().reply,/改成单手支撑|全程站立/)
+  Object.assign(review,{diagnosis:'翼尖近地却未见明确撑地',vocabulary:'低姿',development:'手脚靠近地面'})
+  assert.equal(read().items[0].canEdit,false)
+  assert.equal(read().items[0].performance.verdict,'uncertain')
+  review.diagnosis='落地后反复下探，缺乏重音'
+  assert.equal(read().items[0].performance.verdict,'revise')
 })

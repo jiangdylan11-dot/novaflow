@@ -847,6 +847,12 @@ test('explicit floorwork needs support in the action, not just a title or soundt
     phrases:[{endBeat:4,action:standing,acting:line()},{endBeat:12,action,acting:line()}],
     overall_soundscape:line('Palm hits floor.','手掌拍地声。'),non_diegetic_music:line('Funk.','放克节拍。')
   })
+  const shuffle=line('Sweep the foot out. Shift into a wide stance and lift the chest.','脚向外扫过，换成宽站姿，挺起胸口。')
+  const upright=pair(shuffle)
+  upright.phrases[0].action=shuffle
+  assert.throws(()=>readDance(take,upright),/地板舞/)
+  const explicitTempo=animation('4秒12拍Breaking地板舞，配90 BPM音乐')
+  assert.doesNotMatch(explicitTempo.compiled.userText,/180 BPM/)
   assert.match(readDance(take,pair(low)).modelPrompt,/legs sweep/)
   for(const action of [standing,line(low.en,standing.zh),line(standing.en,low.zh)]){
     assert.throws(()=>readDance(take,pair(action)))

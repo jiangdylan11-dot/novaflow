@@ -42,6 +42,7 @@ class TestRetake(unittest.TestCase):
         api['prepare'](self.source,root/'a',root/'b',2,self.directory)
         prompt = json.loads((self.directory/'shot.json').read_text(encoding='utf8'))['prompt']
         self.assertIn('Arms reach.',prompt)
+        self.assertNotIn('single strong accent at the midpoint',prompt)
         self.assertNotIn('Turn.',prompt)
 
     def test_carry_only_a_non_conflicting_expression(self):
