@@ -2,6 +2,7 @@
 // Default is offline. --live permits at most one RunningHub review per edit.
 // For the full local editor, use --case=reward, --case=shop or --case=sea.
 // Example: electron tools/xiaotao-drawing-feedback.electron.cjs --case=shop --live
+// For an open visual brief with an immediate retake, use --delivery --case=sea --live.
 // Cross-tool commission and a separate, offline reopening of its pending project:
 //   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=reward --id=job1 --live
 //   electron tools/xiaotao-drawing-feedback.electron.cjs --delivery --case=reward --id=job2 --resume=job1
@@ -24,10 +25,12 @@ if(fullPage)assert.ok(!args.includes('--source'),'drawing route needs the built 
 const delivery=args.includes('--delivery');
 const resume=args.find(s=>s.startsWith('--resume='))?.slice(9);
 const inspectFinal=args.includes('--inspect-final');
+const alternative=args.includes('--alternate-brief');
+if(alternative)assert.ok(sea&&delivery&&!resume);
 if(inspectFinal)assert.ok(resume&&!live);
 if(resume)assert.ok(delivery&&/^[a-z0-9-]{1,40}$/.test(resume));
-if(delivery)assert.ok(['reward','shop'].includes(sample)&&!verify);
-const dir=path.resolve(delivery?'.artifacts/peach-commission-20261218':fullPage?'.artifacts/peach-ui-20261218':'.artifacts/peach-drawing-20261218',id);
+if(delivery)assert.ok(['reward','shop','sea'].includes(sample)&&!verify&&(!sea||!resume||inspectFinal));
+const dir=path.resolve(delivery&&sea?'.artifacts/peach-open-direction':delivery?'.artifacts/peach-commission-20261218':fullPage?'.artifacts/peach-ui-20261218':'.artifacts/peach-drawing-20261218',id);
 const asset=path.resolve(sea?'../work/ui-layer-split-lab/inputs/slot_sea.png':shop?'../work/ui-layer-split-lab/inputs/scifi_shop.png':fullPage?'../work/ui-layer-split-lab/inputs/card_reward.png':'../work/xiaotao-motion-lab/cases/UI_train/images/prop_red_steam_train_prop.png');
 const web=path.resolve(args.includes('--source')?'renderer':'web-dist');
 const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'peach-drawing-'));
@@ -120,7 +123,7 @@ async function main(){
     }
     if(verify)return await checkCopies();
     if(delivery)await run("window.electronAPI.foartOperationStart=p=>testPort.submit(JSON.parse(JSON.stringify({...p,mode:'foart'})));void 0");
-    report.setup=resume?await call(openDelivery,storedFiles(path.join(dir,'..',resume,inspectFinal?'3.zip':'2.zip')),model):
+    report.setup=resume?await call(openDelivery,storedFiles(path.join(dir,'..',resume,inspectFinal&&!sea?'3.zip':'2.zip')),model):
       await call(init,image.toString('base64'),path.basename(asset),model,fullPage);
     save();
     console.log('ready',report.setup);
@@ -137,7 +140,8 @@ async function main(){
     assert.ok(resume?report.setup.reopened==='Accent'&&report.setup.meta?.pending:
       report.setup.picker&&report.setup.ref&&report.setup.active&&report.setup.ready);
     if(delivery){
-      const messages=[["这张参考图里蓝宝石是这次的大奖，跟其他奖励差不多，不够抢眼。想让它晶莹些，领到的一下有点惊喜，随后安静下来。页面、数量和其他奖励都别动。你做主，交付能叠回原图的透明动效、可改工程和实景预览。","宝石的质感和开头那一下我认可。后面有点拖，收得干净点。先记到这个工程里，下次打开接着做。","继续上次没做完的，给我新版。"],["这张参考图里的商店要推左上第一件装备，银色外壳现在太闷，想让它有高级金属感，选中的时候灵一下，别一直闪。别动其余商品、价格和人物。你自己决定怎么做，给我原位叠加的透明动效和可编辑工程，放回商店里看效果。","选中那一下和装备的样子都挺好，后面存在感还是太强，淡一点。先存到工程，重开再继续。","接着处理上次说的，交付新版本。"]][shop?1:0];
+      const messages=sea?["这张参考图是个海洋奇幻风的竖屏游戏。新玩家进来不知道怎么开始，我想让人一眼就知道下一步该点哪里。做一次像潮水一样有节奏的提示，清楚但别喧宾夺主，不挡字和图案，不动其余区域。先比较两种不同的构思，自己挑一个直接做，给我能原位叠加的透明动效、实景预览和可编辑工程。","位置和起势我认可，后面还是有点抢眼，退得轻一点。直接给我改好的版本。"]:[["这张参考图里蓝宝石是这次的大奖，跟其他奖励差不多，不够抢眼。想让它晶莹些，领到的一下有点惊喜，随后安静下来。页面、数量和其他奖励都别动。你做主，交付能叠回原图的透明动效、可改工程和实景预览。","宝石的质感和开头那一下我认可。后面有点拖，收得干净点。先记到这个工程里，下次打开接着做。","继续上次没做完的，给我新版。"],["这张参考图里的商店要推左上第一件装备，银色外壳现在太闷，想让它有高级金属感，选中的时候灵一下，别一直闪。别动其余商品、价格和人物。你自己决定怎么做，给我原位叠加的透明动效和可编辑工程，放回商店里看效果。","选中那一下和装备的样子都挺好，后面存在感还是太强，淡一点。先存到工程，重开再继续。","接着处理上次说的，交付新版本。"]][shop?1:0];
+      if(alternative)messages[0]='这张参考图是海洋奇幻风的竖屏游戏，新手不知道下一步该点哪儿。上次的提示被玩家误会成还在加载，这次别有绕圈等待的感觉，要让人感觉现在就能开始，像潮水收回来一下。文字、图案和其他区域都别动。想两种不同的方案比较一下，你选合适的直接做，交付能原位叠加的透明动画、实景预览和可改工程。';
       for(const [index,message] of messages.entries()){
         if(resume?index!==2:index===2)continue;
         trace={order:index+1,message};
@@ -152,8 +156,8 @@ async function main(){
         trace.diskMs=disk.time-data.startTime;
         trace.status=disk.status;save();
         assert.equal(disk.status,'completed');
-        assert.equal(trace.downloadLink,'Foart-'+['Accent','Pending','Refined'][index]+'.zip');
-        if(index!==1)assert.ok(trace.comparison,'No comparison visible in the reply');
+        assert.equal(trace.downloadLink,'Foart-'+['Accent','Pending','Refined'][sea&&index===1?2:index]+'.zip');
+        if(sea||index!==1)assert.ok(trace.comparison,'No comparison visible in the reply');
       }
       if(live||resume)assert.ok(report.rows.length===(resume?1:2)&&trace.status==='completed','No complete delivery');
       return;
@@ -358,6 +362,12 @@ async function deliver(message){
     if(s&&s!==result.steps.at(-1)?.[1])result.steps.push([t,s]);
     if(s&&/已读到|已核对工程|已读取.*像素/.test(s))result.firstMs??=t;
     if(s&&/改法|按工程记录|保留前段/.test(s))result.planMs??=t;
+    if(s&&/^取舍/.test(s)&&!result.judgmentMs){
+      const decision=agent.state.messages.slice(prior).find(x=>x.role==='assistant'&&x.content.includes('取舍'));
+      if(decision&&Array.from(document.querySelectorAll('.nf-xiaotao-message')).at(-1)?.textContent.includes('取舍')){
+        result.judgmentMs=t;result.judgment=decision.content;
+      }
+    }
     const a=agent.state.messages.slice(prior).filter(x=>x.role==='assistant').at(-1);
     if(a){result.answer=a.content;result.replyMs??=t;}
     if(rt.state.results.length&&!result.artMs)result.artMs=t;

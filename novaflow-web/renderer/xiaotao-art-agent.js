@@ -5558,11 +5558,18 @@
           if(!answer?.ok||!answer.data?.reply||!current())throw Error('没有获得可执行的场景方案。');
           return answer.data.reply;
         };
-        const {file,text}=await root.FoartSceneDelivery.execute(kind,message,{valid,status,thumb:readerThumb,ask});
+        let choice='';
+        const decision=content=>{
+          if(!valid())return;
+          choice=content;
+          state.messages.push({role:'assistant',content});
+          notify();
+        };
+        const {file,text}=await root.FoartSceneDelivery.execute(kind,message,{valid,status,thumb:readerThumb,ask,decision});
         if(!valid())return false;
         pushUser(message);
         state.messages.push({role:'assistant',content:text,downloads:[file.downloadId],imageUrl:file.comparison,sceneComparison:!!file.comparison});
-        state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:text}].slice(-12);
+        state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content:choice?choice+'\n'+text:text}].slice(-12);
         state.status='已打包 '+file.count+' 个文件，已发起下载';return true;
       }catch(e){
         if(!valid())return false;

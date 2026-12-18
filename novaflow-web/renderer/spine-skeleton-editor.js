@@ -4945,7 +4945,7 @@
     if (!source) return null
     const pictures = []
     for (const {fileName, blob} of state.images.values()) {
-      if (!/^(?:accent|context|fx_(?:sparkle|burst|backlight|rays)_[a-zA-Z0-9_-]+)\.png$/.test(fileName) || !blob?.size) return null
+      if (!/^(?:accent|context|fx_guide_drop|fx_(?:sparkle|burst|backlight|rays)_[a-zA-Z0-9_-]+)\.png$/.test(fileName) || !blob?.size) return null
       pictures.push({fileName, blob})
     }
     const project = {name:'Accent', fileName:'Accent.json', json, atlasText:state.atlasText, atlasName:'Accent.atlas',

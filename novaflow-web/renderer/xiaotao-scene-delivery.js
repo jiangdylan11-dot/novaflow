@@ -164,7 +164,8 @@
     return anim;
   }
   async function create(api,art,ref,plan,valid){
-    const {size,span}=art.placement,m=plan.motion;
+    const {size,span}=art.placement,guide=art.guide;
+    const m=guide?{tool:plan.choice,duration:plan.duration,delay:0}:plan.motion;
     const metadata={version:1,anim:'Accent',...art.placement,target:plan.target,tool:m.tool,duration:m.duration,
       hold:m.delay+Math.round((m.duration-m.delay)*.35),pending:null};
     const json={skeleton:{spine:'3.8.99',fps:30,images:'textures/'},bones:[{name:'root'}],
@@ -172,17 +173,26 @@
       skins:[{name:'default',attachments:{accent:{accent:{width:size,height:size}}}}],
       animations:{Accent:{slots:{accent:{color:[{time:0,color:'ffffff00'},{time:m.duration/30,color:'ffffff00'}]}}}},
       foartAccent:metadata};
+    let pictures;
+    if(guide){
+      const {pictures:assets,...structure}=guide;
+      Object.assign(json,structure);
+      pictures=assets;
+    }else pictures=[{fileName:'accent.png',dataUrl:art.texture}];
     assert(valid(),'工作区已变化。');
     await api.loadSource({skeleton:{fileName:'Accent.json',text:JSON.stringify(json)},atlas:{fileName:'',text:''},
-      images:[{fileName:'accent.png',dataUrl:art.texture},{fileName:'context.png',dataUrl:ref}]},
+      images:[...pictures,{fileName:'context.png',dataUrl:ref}]},
       {operation:'append',noFolderAsk:true});
     assert(valid()&&api.json()?.foartAccent?.target===plan.target,'骨骼编辑器没有载入本次素材。');
-    const fx=await api.agentAction({action:'animation',operation:'add_effect',effect:m.tool,
-      name:'Accent',scale:span*m.spread/51200,x:0,y:0,time:0,tone:m.tone});
+    if(!guide){
+      const fx=await api.agentAction({action:'animation',operation:'add_effect',effect:m.tool,
+        name:'Accent',scale:span*m.spread/51200,x:0,y:0,time:0,tone:m.tone});
+      assert(fx?.phase==='applied','特效未能写入工程。');
+    }
     const source=api.agentSceneSource();
-    assert(valid()&&fx?.phase==='applied'&&source,'特效未能写入工程。');
+    assert(valid()&&source,'未能读取新工程。');
     const next=copy(source.project.json);
-    shape(next,m);
+    if(!guide)shape(next,m);
     next.foartAccent.fingerprint=await fingerprint(source,next);
     assert(valid()&&source.current(),'写入前工程已变化。');
     source.update(next);
@@ -335,9 +345,14 @@ peak();
     }
     check();
     const file=await root.NovaFlowFoartTools.downloadFiles(files,'Foart-'+(m.pending?'Pending':m.anim));
+    assert(file?.downloadInitiated&&file.downloadId&&file.bytes>0,'未收到有效的下载凭据，请检查导出权限。');
     return {...file,comparison};
   }
-  async function execute(kind,message,{valid,status,thumb,ask}){
+  function requested(message){
+    return /(?:两|二|2|几|多)(?:个|套|种|条|版)(?:不同的?)?(?:构思|方案|做法|思路|方向|创意|设计)/.test(message)||
+      /(?:比较|比一比|对比|择优)[^。！？]{0,10}(?:构思|方案|做法|思路|创意)/.test(message);
+  }
+  async function execute(kind,message,{valid,status,thumb,ask,decision}){
     const editor=host(),rt=root.__NovaFlowArtGenerate;
     if(kind==='make'){
       const ctx=rt?.captureContext?.(),refs=ctx?.references?.filter(r=>r?.dataUrl)||[];
@@ -351,25 +366,46 @@ peak();
       const image=await thumb(url,img=>{w=img.naturalWidth;h=img.naturalHeight;});
       assert(current()&&image&&Math.min(w,h)>=128&&Math.max(w,h)<=4096&&w*h<=8388608,'画面或参考图已变化，未提交。');
       status('已读到 '+w+' × '+h+' 像素的场景，原页面将保留。');
-      const answer=await ask(brief(message),image,current);
+      const options=root.FoartMotionChoice;
+      const compare=requested(message);
+      assert(!compare||options?.brief&&options.parse&&options.locate&&options.build,'方案比较组件未加载，未生成或修改作品。');
+      assert(editor?.ready&&root.NovaFlowFoartTools?.open&&root.NovaFlowFoartTools?.downloadFiles,
+        '缺少动画编辑或导出能力，无法制作。');
+      const answer=await ask(compare?options.brief(message):brief(message),image,current);
       assert(current(),'参考图已经切换，未修改。');
-      const p=parsePlan(answer,message);
-      const plan=p.target+' · '+tools[p.art.tool]+' → '+effects[p.motion.tool];
-      status('改法　'+plan);
-      const art=await artwork(await bytes(await (await fetch(url)).blob()),w,h,p,message);
-      const id='input_'+crypto.randomUUID();
-      assert(current()&&rt.publishCornerRepair(id,url,art.output,p.art.tool,{id,name:ref.name,url,current}),
-        '绘图目标已变化，原图未动。');
-      status('材质副本已就绪，正在将局部图层送入骨骼编辑器。');
-      const selected=rt.selectedResult();
-      assert(selected?.imageUrl===art.output,'素材选择已变化，未进入动画编辑器。');
+      let p,plan,art,selected;
+      if(compare){
+        p=options.parse(answer);
+        decision?.(p.description);
+        status(p.decision);
+        const placement=await options.locate(url,w,h,p);
+        assert(current(),'素材已变化，未制作。');
+        const changedAxis=placement.axis&&placement.axis!==p.axis;
+        if(changedAxis&&/只能|必须|指定|只从|仅从/.test(message)&&/上下|左右|横向|纵向|垂直|水平/.test(message))
+          throw Error('指定方向没有足够留白，未更改方向。');
+        art={placement,guide:options.build(p,placement)};
+        const adjustment=changedAxis?'原方向靠近其他图案，已改为'+(placement.axis==='horizontal'?'左右':'上下')+'汇入。':'';
+        plan=adjustment+'已完成'+p.target+'的外围引导，原图未动';
+      }else{
+        p=parsePlan(answer,message);
+        plan=p.target+' · '+tools[p.art.tool]+' → '+effects[p.motion.tool];
+        status('改法　'+plan);
+        art=await artwork(await bytes(await (await fetch(url)).blob()),w,h,p,message);
+        const id='input_'+crypto.randomUUID();
+        assert(current()&&rt.publishCornerRepair(id,url,art.output,p.art.tool,{id,name:ref.name,url,current}),
+          '绘图目标已变化，原图未动。');
+        status('材质副本已就绪，正在将局部图层送入骨骼编辑器。');
+        selected=rt.selectedResult();
+        assert(selected?.imageUrl===art.output,'素材选择已变化，未进入动画编辑器。');
+      }
       await root.NovaFlowFoartTools.open('animation');
       const api=await editor.ready(),inEditor=()=>valid()&&editor.active()&&editor.api()===api;
-      assert(inEditor()&&selected.imageUrl===art.output,'无法确认骨骼编辑器，绘图副本已保留。');
+      assert(inEditor()&&api?.agentSceneSource&&api.loadSource&&(compare||selected.imageUrl===art.output&&api.agentAction),
+        '无法确认动画编辑器权限，未交付。');
       const source=await create(api,art,url,p,inEditor);
       status('已写入骨骼轨道，正在导出透明序列和实景预览。');
       const file=await deliver(source,inEditor);
-      return {file,text:p.reason+'\n'+plan+'。解压打开 preview.html 看实景，在动画编辑器导入工程文件夹可继续改。'};
+      return {file,text:(compare?'':p.reason+'\n')+plan+'。解压打开 preview.html 看实景，在动画编辑器导入工程文件夹可继续改。'};
     }
     const source=liveSource(),m=validate(source);
     assert(m.anim==='Accent'&&source.project.json.animations.Accent&&!source.project.json.animations.Refined,'请选中未改动的原稿。');
@@ -395,5 +431,5 @@ peak();
     const file=await deliver(liveSource(),valid);
     return {file,text:'已保留原动作及开头，新动作 Refined '+(pending==='quicker'?'更早收住。':'减弱了收尾余光。')+'已导出新工程、透明序列和预览。'};
   }
-  root.FoartSceneDelivery=Object.freeze({intent,parsePlan,execute,refine});
+  root.FoartSceneDelivery=Object.freeze({intent,parsePlan,execute,refine,requested});
 })(globalThis);

@@ -69,7 +69,7 @@ test('does not send multiple references or write a stale reply to the editor',as
   const ctx={generationSurface:'drawing',state:{active:true,mode:'img2img'},references:[ref,ref],referenceRevision:1};
   const rt={captureContext:()=>({...ctx}),capturePromptSourceGuard:()=>({isCurrent:()=>true}),
     selectedResult:()=>null,publishCornerRepair:()=>writes++};
-  const {execute}=load({__NovaFlowArtGenerate:rt});
+  const {execute}=load({__NovaFlowArtGenerate:rt,NovaFlowSkeletonEditor:{ready(){}},NovaFlowFoartTools:{open(){},downloadFiles(){}}});
   const callbacks={valid:()=>true,status:()=>{},thumb:async(url,fn)=>{fn({naturalWidth:500,naturalHeight:500});return url;},
     ask:async()=>{requests++;ctx.referenceRevision++;return JSON.stringify(proposal);}};
   await assert.rejects(execute('make',goal,callbacks),/选一张/);
@@ -97,7 +97,7 @@ test('resuming a saved instruction packages a standalone preview paused on a vis
     document:{createElement:()=>({toBlob:fn=>fn(new Blob(['frame'])),
       getContext:()=>({createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}})})},
     NovaFlowSkeletonEditor:{active:()=>true,api:()=>({agentSceneSource:()=>source})},
-    NovaFlowFoartTools:{downloadFiles:list=>{files=list;}}
+    NovaFlowFoartTools:{downloadFiles:list=>{files=list;return {downloadInitiated:true,downloadId:'test',bytes:400};}}
   });
   const callbacks={valid:()=>true,status:()=>{}};
   await execute('resume','继续上次',callbacks);
@@ -111,4 +111,62 @@ test('resuming a saved instruction packages a standalone preview paused on a vis
   source.project.json=json;
   json.animations.Accent.slots.accent.color[0].color='ffff0000';
   await assert.rejects(execute('resume','继续上次',callbacks),/未覆盖/);
+});
+
+const choiceSource=readFileSync(new URL('../renderer/xiaotao-motion-choice.js',import.meta.url),'utf8');
+function direction(deps={}){
+  runInNewContext(choiceSource,deps);
+  return deps.FoartMotionChoice;
+}
+const briefPlan={target:'入口图案',x1000:230,y1000:620,radius:7,trace:'沿轮廓，不占两边的留白',
+  gather:'两侧进入，向中间引导目光',choice:'gather',reason:'两侧较暗且没有相邻文字',tone:'green',
+  axis:'horizontal',clockwise:false,duration:36,strength:64};
+test('requires two distinct concepts and a bounded executable direction',()=>{
+  const {parse}=direction(),{requested}=load();
+  assert.ok(requested('先比较两种做法再定'));
+  assert.equal(requested('做成透明动画'),false);
+  assert.equal(requested('这套设计比较暗，做成透明动画'),false);
+  assert.equal(parse(JSON.stringify(briefPlan)).choice,'gather');
+  assert.match(parse(JSON.stringify(briefPlan)).description,/方案预估/);
+  for(const invalid of [{trace:briefPlan.gather},{target:''},{choice:'constructor'},{clockwise:'yes'},
+    {duration:90},{strength:-1},{axis:'any'},{radius:'Infinity'},{reason:null}]){
+    assert.throws(()=>parse(JSON.stringify({...briefPlan,...invalid})));
+  }
+});
+test('checks the outer edge against pixels and refuses a blank surface',()=>{
+  const {fit}=direction(),w=192,h=250,cx=58,cy=110,r=33;
+  const arr=new Uint8ClampedArray(w*h*4);
+  assert.throws(()=>fit(arr,w,h,cx,cy,r));
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const length=Math.hypot(i-cx,j-cy);
+    if(length<=r&&length>=r-5||length<21)arr[(j*w+i)*4]=235;
+  }
+  const c=fit(arr,w,h,cx+5,cy-2,r);
+  assert.ok(Math.hypot(c.x-cx,c.y-cy)<3&&Math.abs(c.r-r)<3);
+});
+
+test('an absent motion tool or missing export capability never falls through to a different task',async()=>{
+  const rt={captureContext:()=>({generationSurface:'drawing',state:{active:true,mode:'img2img'},
+    references:[{dataUrl:'data:image/png;base64,AAAA'}]}),capturePromptSourceGuard:()=>({isCurrent:()=>true}),
+    selectedResult:()=>null};
+  const deps={__NovaFlowArtGenerate:rt,NovaFlowSkeletonEditor:{ready(){}},NovaFlowFoartTools:{open(){},downloadFiles(){}}};
+  const {execute}=load(deps);
+  let called=false;
+  const cb={valid:()=>true,status:()=>{},thumb:async(url,fn)=>{fn({naturalWidth:500,naturalHeight:500});return url;},
+    ask:async()=>{called=true;return JSON.stringify(proposal);}};
+  await assert.rejects(execute('make',goal+'先比较两种做法再决定',cb),/方案比较/);
+  deps.FoartMotionChoice=direction();
+  delete deps.NovaFlowFoartTools.downloadFiles;
+  await assert.rejects(execute('make',goal,cb),/导出能力/);
+  assert.equal(called,false);
+});
+
+test('prefers the proposed direction when empty, switches on obstructed lanes and stops if both are busy',()=>{
+  const {flowAxis}=direction(),w=220,h=220,anchor={x:110,y:110,r:40};
+  const data=new Uint8ClampedArray(w*h*4);
+  const axis=()=>flowAxis(data,w,h,anchor,'vertical');
+  assert.equal(axis(),'vertical');
+  const mark=(x,y)=>{for(let j=y;j<y+18;j++)for(let i=x;i<x+22;i++)data[4*(j*w+i)]=255;};
+  mark(98,43);assert.equal(axis(),'horizontal');
+  mark(160,101);assert.throws(axis,/无法安全/);
 });
