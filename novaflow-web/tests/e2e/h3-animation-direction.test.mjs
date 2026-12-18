@@ -1013,6 +1013,15 @@ test('open character studies stay off the bilingual camera track and keep expres
   const accepted=readDance(take,battle)
   assert.match(accepted.modelPrompt,/competitive fire/)
   assert.ok(!Object.hasOwn(accepted,'danceScene'))
+  const spring=structuredClone(battle)
+  spring.phrases[1].action.en+=' The dancer is ready to fire again.'
+  spring.phrases[1].action.zh+=' 舞者蓄势待发。'
+  assert.match(readDance(take,spring).modelPrompt,/ready to fire again/)
+  spring.silhouette=line('A fire behind the dancer.','舞者身后有火。')
+  assert.throws(()=>readDance(take,spring),/水、烟、火或云/)
+  spring.silhouette=battle.silhouette
+  spring.phrases[1].action.zh+=' 身后还有火焰。'
+  assert.throws(()=>readDance(take,spring),/水、烟、火或云/)
   for(const prop of ['fire','water']){
     const scene=structuredClone(battle)
     scene.silhouette.en='A pool of '+prop+' behind the dancer.'

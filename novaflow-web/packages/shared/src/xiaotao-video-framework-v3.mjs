@@ -160,8 +160,12 @@ export function createServerOwnedH3Intent({workflow}={}) {
       // A dance pitch describes attitude ("competitive fire"), and the music
       // describes sound. Only the set and the performed action establish scenery.
       if(overviewFirst && timing.autonomous==='dance' && typeof pair.silhouette?.en==='string' && pair.silhouette.en.trim()){
-        danceScene=[pair.silhouette.en,...phrases.flatMap(row=>[row.movement?.en,row.acting?.en])]
-          .filter(value=>typeof value==='string' && value.trim()).join('. ');
+        // "Ready to fire again" describes a release of energy. Keep literal
+        // fire in the set and in any action whose translation names it.
+        const visibleAction=line=>typeof line?.en!=='string' ? '' :
+          /火|焰/.test(line.zh) ? line.en : line.en.replace(/\b(?:ready|poised|about)\s+to\s+fire\b/gi,'');
+        danceScene=[pair.silhouette.en,...phrases.flatMap(row=>[visibleAction(row.movement),visibleAction(row.acting)])]
+          .filter(value=>value.trim()).join('. ');
       }
       actingCues=composePerformance(pair,timing,overviewFirst);
       if(timing.floorSolo)checkFloorTrack(phrases);
