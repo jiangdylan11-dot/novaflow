@@ -36,13 +36,20 @@
     const live=new Set(active.parts.map(p=>p.id));
     return new Map([...source.ids].filter(([,id])=>live.has(id)));
   }
+  // A requested file is different from a request to inspect a preview.
+  function requestedProjectPreview(text){
+    const brief=String(text||'').split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
+    if(/(?:先不|暂不|不需要|不要|不用|无需|别|不)(?:再|额外|给我|帮我|自动)?(?:生成|给|发|下载|保存|导出|出图|做|执行|提供|修改|预览|PNG)|只(?:看|说|聊|问|讨论|给建议)|先(?:讨论|说说)|给我看|建议|[?？]/i.test(brief))return false;
+    return brief.split(/[，。；,;\n]/).some(s=>!/(?:别|不要|无需|不用|先不|不需要|禁止|不必|暂不)/.test(s)&&
+      /(?:给我|交付|提供|另给|给一)[^。]{0,36}\bPNG\b\s*(?:预览|文件|整图|图片|成品)/i.test(s));
+  }
   function bindImportedLayers(receipt,steps){
     const imported=importTargets.get(receipt);
     importTargets.delete(receipt);
     if(!imported||root.NovaFlowSpineSplitBridge?.getState?.()?.activeSplitSetId!==imported.setId)
       fail('未核实导入后的图层，已保留画板，没有继续编辑或导出。');
     const resolve=id=>imported.ids.get(id)||fail('原稿和画板的图层无法一一对应，没有继续操作。');
-    return steps.map(op=>op.action!=='art_layer'?op:op.operation==='select'
+    return steps.map(op=>op.action!=='art_layer'?op:Array.isArray(op.layerIds)
       ?{...op,layerIds:op.layerIds.map(resolve)}:{...op,layerId:resolve(op.layerId)});
   }
   function setUploads(files=[]){for(const key of materials.keys())if(key.startsWith('upload-'))materials.delete(key);for(const [i,item] of files.entries())materials.set('upload-'+i,{...item,id:'upload-'+i});}
@@ -335,6 +342,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     const rt=root.__NovaFlowArtGenerate,s=root.NovaFlowSpineSplitBridge?.getState?.(),result=rt?.selectedResult?.();
     const rawMedia=root.NovaFlowMediaAgent?.capture?.().artContext;
     const media=rawMedia?.active?rawMedia.sub==='audio'?{surface:'media',active:true,sub:'audio',audio:rawMedia.audio,audioResources:rawMedia.audioResources,videoResources:rawMedia.videoResources,audioSettings:rawMedia.audioSettings}:{...rawMedia,audio:undefined,audioResources:undefined,audioSettings:undefined}:null;
+    const movable=p=>p?.metadata?.kind==='legacy-ui-project'&&[p.x,p.y,p.width,p.height].every(Number.isSafeInteger);
+    const canPlace=typeof root.NovaFlowSpineSplitBridge?.patchUiLayer==='function'&&!!s?.sourceSize&&s.parts?.some(movable);
     const generationSurface=rt?.captureContext?.().generationSurface,artActive=!media&&['drawing','ui'].includes(generationSurface);
     const controls=catalog();
     // The drawable model lines and the 模型方式 select 小桃 switches with set_control, so it can ask
@@ -355,7 +364,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       ...(hasProject&&available.length?{projectTools:available}:{}),
       ...(refs?.length&&refs.length<=60?{projectImport:{sourceId:source.id,layerIds:refs}}:{}),
       art:rt&&artActive?{surface:generationSurface,provider:rt.state.provider,mode:rt.state.mode,count:rt.state.count||1,prompt:rt.state.prompt||'',running:!!rt.state.running,error:rt.state.error||'',...(modelLines?{modelLines,modelControlId}:{}),result:result?{id:result.id,name:result.name,width:result.width,height:result.height,requestedWidth:result.requestedWidth,requestedHeight:result.requestedHeight,placedInSource:result.placedInSource}:null,references:(rt.references?.()||[]).filter(Boolean).map((r,i)=>({index:i+1,identity:imageIdentity(r),name:r.name||r.file?.name||'',drawingRole:r.drawingRole??null,role:r.role??null,hasImage:!!r.dataUrl})),referenceLimit:rt.referenceLimit?.()}:rt?{surface:'inactive',provider:rt.state.provider,result:result?{id:result.id,name:result.name}:null}:null,
-      artEditor:s&&artActive?{busy:!!s.busy,action:s.busyAction||'',editingTool:s.maskEditor?.active?'mask':s.selectionTool?.active?'selection':s.penTool?.active?'pen':s.objectTransfer?.active?'objectTransfer':null,editingAction:s.maskEditor?.active?'mask':s.selectionTool?.active?(s.selectionTool.mode==='inpaint'?{edit:'inpaintEdit',repair:'inpaintRepair',completion:'inpaintCompletion'}[s.selectionTool.inpaintMode]||'inpaintCompletion':s.selectionTool.generativeSplit?'generativeSplit':'cutout'):s.penTool?.active?(s.penTool.mode==='fill'?'penFill':'penCutout'):s.objectTransfer?.active?'objectTransfer':null,objectTransfer:root.NovaFlowSpineSplitBridge?.agentTransferContext?.()||null,message:s.message||'',error:!!s.messageError,source:s.source?{identity:imageIdentity(s.source),name:s.source.fileName||'',hasImage:!!s.source.dataUrl}:null,size:s.sourceSize,selected:s.selectedPartIds||[],layers:(s.parts||[]).slice(0,60).map(p=>({id:p.id,identity:imageIdentity(p),name:p.name||p.label||p.id,label:p.name||p.label||p.id,visible:p.visible!==false,locked:!!p.locked})),tools:contract().FOART_ART_ACTIONS}:null,
+      artEditor:s&&artActive?{busy:!!s.busy,action:s.busyAction||'',editingTool:s.maskEditor?.active?'mask':s.selectionTool?.active?'selection':s.penTool?.active?'pen':s.objectTransfer?.active?'objectTransfer':null,editingAction:s.maskEditor?.active?'mask':s.selectionTool?.active?(s.selectionTool.mode==='inpaint'?{edit:'inpaintEdit',repair:'inpaintRepair',completion:'inpaintCompletion'}[s.selectionTool.inpaintMode]||'inpaintCompletion':s.selectionTool.generativeSplit?'generativeSplit':'cutout'):s.penTool?.active?(s.penTool.mode==='fill'?'penFill':'penCutout'):s.objectTransfer?.active?'objectTransfer':null,objectTransfer:root.NovaFlowSpineSplitBridge?.agentTransferContext?.()||null,message:s.message||'',error:!!s.messageError,source:s.source?{identity:imageIdentity(s.source),name:s.source.fileName||'',hasImage:!!s.source.dataUrl}:null,size:s.sourceSize,...(canPlace?{canPlace:true}:{}),selected:s.selectedPartIds||[],layers:(s.parts||[]).slice(0,60).map(p=>({id:p.id,identity:imageIdentity(p),...(canPlace&&movable(p)?{movable:true,x:p.x,y:p.y,width:p.width,height:p.height}:{}),name:p.name||p.label||p.id,label:p.name||p.label||p.id,visible:p.visible!==false,locked:!!p.locked})),tools:contract().FOART_ART_ACTIONS}:null,
       media,animation:!media&&root.NovaFlowSkeletonEditor?.active?.()?root.NovaFlowSkeletonEditor.api()?.agentContext?.()||null:null,uiLayout:uiLayout(),particle:particle(),effects:effects(),productionTools:productionTools(),pose:root.NovaFlowPoseReferenceTool?.agentContext?.()||null,frameEditor:root.NovaFlowVideoFrameEditTool?.agentContext?.()||null,mediaActions:['generate_video','optimize_video_prompt','generate_music','generate_sfx','import_resource','select_clip','split','trim','move','rate','volume','fade','duplicate','remove','export','save_mix','loops','play','pause','seek','track_gain','track_mute','track_solo','clip_transform','clip_visibility'],
       shortcuts:root.NovaFlowShortcutHelp?.text?.()||'',lastToolOutput:lastToolOutput?{...lastToolOutput}:null,pending:nativePending?{id:nativePending.id,name:nativePending.name,state:nativePending.state,error:nativePending.error||''}:null,lastOutput:lastResult?{id:lastResult.id,name:lastResult.name}:null};
   }
@@ -1211,17 +1220,62 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         const actual=await bridge.agentSelectLayers(op.layerIds);return {action:op.action,operation:op.operation,...actual,message:'已选中图层：'+actual.selectedLayerNames.join('、')};
       }
       const bridge=root.NovaFlowSpineSplitBridge;if(typeof bridge?.agentLayerAction!=='function')fail('图层操作入口尚未更新');
+      if(op.operation==='place'){
+        const latest=String(optimizerRequirements||requirements).split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
+        if(!/布局|重排|排版|移动|挪|移到|移近|靠近|靠拢|靠左|靠右|居中|对齐|位置|贴边|间距|间隔|太远|太偏|往[上下左右]|向[上下左右]/.test(latest)||
+           /(?:保持|保留|维持)(?:现在的|当前的|原来的|原有的)?(?:原位|位置)|位置(?:保持|别动|不动|不变|别改|不要改|不要动)|不移动|不挪|(?:不要|别|禁止|不许|不)(?:再)?(?:移动|挪|(?:调整|改变|动|改)[^，。；]{0,8}位置)/.test(latest))fail('本轮没有确认调整图层位置，未移动。');
+        const board=bridge.getState?.(),set=board?.activeSplitSetId;
+        const expected=snapshot?.artEditor?.layers?.find(p=>p.id===op.layerId);
+        const layer=board?.parts?.find(p=>p.id===op.layerId);
+        if(!set||typeof bridge.patchUiLayer!=='function'||board.busy||!layer||layer.locked||layer.visible===false||
+           board.parts.filter(p=>p.id===op.layerId).length!==1||!expected?.visible||expected.locked||
+           !expected?.movable||layer.metadata?.kind!=='legacy-ui-project'||expected.identity!==imageIdentity(layer)||
+           ['x','y','width','height'].some(key=>expected[key]!==layer[key])||
+           ![op.x,op.y,board.sourceSize?.width,board.sourceSize?.height].every(Number.isSafeInteger)||
+           op.x<0||op.y<0||op.x+layer.width>board.sourceSize.width||op.y+layer.height>board.sourceSize.height||
+           signal?.aborted)fail('图层位置、画板或可编辑状态不匹配，没有移动。');
+        if(layer.x===op.x&&layer.y===op.y)fail('该图层已经位于目标位置，未重复移动。');
+        await bridge.patchUiLayer(layer.id,{x:op.x,y:op.y});
+        const current=bridge.getState(),actual=current.parts?.find(p=>p.id===layer.id);
+        if(current.activeSplitSetId!==set||!actual||actual.x!==op.x||actual.y!==op.y||
+           actual.width!==expected.width||actual.height!==expected.height||actual.visible===false)
+          fail('无法核对移动后的图层，已停止后续操作。');
+        const dx=actual.x-expected.x,dy=actual.y-expected.y;
+        const delta=[dx&&(dx>0?'向右':'向左')+Math.abs(dx)+' 像素',dy&&(dy>0?'向下':'向上')+Math.abs(dy)+' 像素'].filter(Boolean).join('、');
+        return {action:op.action,phase:'applied',operation:'place',layerId:layer.id,x:op.x,y:op.y,
+          message:'已将“'+layer.name+'”移动到新位置（'+delta+'），尺寸不变。'};
+      }
+      if(op.operation==='visibility'&&Array.isArray(op.layerIds)){
+        const ids=op.layerIds,board=bridge.getState?.(),setId=board?.activeSplitSetId;
+        const valid=state=>state&&state.activeSplitSetId===setId&&!state.busy&&ids.every(id=>{
+          const matches=state.parts?.filter(p=>p.id===id);
+          return matches?.length===1&&!matches[0].locked;
+        });
+        if(!ids.length||ids.length>60||ids.some(id=>typeof id!=='string'||!id)||new Set(ids).size!==ids.length||
+           typeof op.visible!=='boolean'||op.layerId!==undefined||!valid(board))fail('图层或画板已变化，没有批量调整。');
+        if(signal?.aborted||typeof bridge.agentLayerVisibility!=='function')fail('当前画板无法批量调整图层，未改动。');
+        const changed=await bridge.agentLayerVisibility(ids,op.visible);
+        const after=bridge.getState?.();
+        if(!valid(after)||ids.some(id=>(after.parts.find(p=>p.id===id).visible!==false)!==op.visible))
+          fail('未能核实全部图层状态，已停止后续操作。');
+        return {action:op.action,phase:'applied',operation:op.operation,layerIds:ids,visible:op.visible,changed,
+          message:'已'+(op.visible?'显示':'隐藏')+ids.length+' 个指定图层，本次更改 '+changed+' 层。'};
+      }
       const actual=await bridge.agentLayerAction(op);
       return {action:op.action,...actual,message:op.operation==='rename'?'已将实际图层命名为“'+actual.name+'”':(actual.visible?'已显示图层“':'已隐藏图层“')+actual.name+'”'};
     }
     if(op.action==='art_action'){
       if(nativePending&&nativePending.state==='running')fail('上一个美工工具尚未完成');
-      if(op.name==='export'&&!/导出|下载|PSD|保存.{0,8}文件/i.test(requirements))fail('本次仅要求保留资源，未额外导出文件');
       const latestRequirements=requirements.split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
-      const formatRequest=latestRequirements.replace(/(?:不要|不用|无需|别)(?:导出|保存)?(?:为|成)?\s*(?:PNG|PSD|JSON)\b/gi,'');
+      const previewOnly=op.name==='export'&&!/导出|下载|PSD|保存.{0,8}文件/i.test(latestRequirements);
+      if(op.name==='export'&&(/(?:不要|不用|不必|不需要|无需|别|先不|暂不|禁止|不)(?:再|自动|直接|额外)?(?:下载|导出)(?!\s*(?:PNG|PSD|JSON))/i.test(latestRequirements)||
+         previewOnly&&(op.format==='layer'||!requestedProjectPreview(latestRequirements))))fail('本次仅要求保留资源，未额外导出文件');
+      const formatRequest=latestRequirements.replace(/(?:不要|不用|无需|别|不必|先不|暂不|不需要|禁止|不)(?:再|自动|直接|额外)?(?:导出|下载|保存)?(?:为|成)?\s*(?:PNG|PSD|JSON)\b/gi,'');
+      if(op.name==='export'&&formatRequest!==latestRequirements&&!/\b(?:PNG|PSD|JSON)\b/i.test(formatRequest))
+        fail('本次仅要求保留资源，未额外导出文件');
       const requestedFormats=[...new Set((formatRequest.match(/\b(?:PNG|PSD|JSON)\b/gi)||[]).map(v=>v.toLowerCase()))];
       const requestedFormat=op.name==='export'&&requestedFormats.length===1?requestedFormats[0]:undefined;
-      const exportFormat=op.format==='layer'?'layer':requestedFormat||(op.format||'psd');
+      const exportFormat=op.format==='layer'?'layer':requestedFormat||(previewOnly?'png':op.format||'psd');
       await open('drawing');
       // Export reads the current canvas directly. Opening the edit panel
       // triggers a workspace render and changes the user's panel layout.
@@ -1553,5 +1607,5 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;
     pendingImageReview.uploadTransaction?.cancel();pendingImageReview=null;return true;
   }
-  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
+  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,requestedProjectPreview,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
 })(typeof window!=='undefined'?window:globalThis);

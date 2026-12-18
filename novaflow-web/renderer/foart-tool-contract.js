@@ -285,8 +285,9 @@ function foartPlanResponseFormat(context,{communityAnimationInspection=false,com
     animationSchemas.push(op('animation',{operation:{const:'inspect_bones'},name:animationName,boneNames:{type:'array',items:boneName,minItems:1,maxItems:4}}));
   }
   const uiBlock=object({id:str,name:str,purpose:str,requirements:str,x:int,y:int,width:int,height:int},['name','x','y','width','height']);
-  const artLayerSchemas=[op('art_layer',{operation:{const:'select'},layerIds:{type:'array',items:str,minItems:1,maxItems:60}}),op('art_layer',{operation:{const:'rename'},layerId:str,name:str}),op('art_layer',{operation:{const:'visibility'},layerId:str,visible:bool})];
+  const artLayerSchemas=[op('art_layer',{operation:{const:'select'},layerIds:{type:'array',items:str,minItems:1,maxItems:60}}),op('art_layer',{operation:{const:'rename'},layerId:str,name:str}),op('art_layer',{operation:{const:'visibility'},layerId:str,visible:bool}),op('art_layer',{operation:{const:'visibility'},layerIds:{type:'array',items:str,minItems:1,maxItems:60},visible:bool})];
   const outpaintSchema=op('art_outpaint',{width:{type:'integer',minimum:1,maximum:8192},height:{type:'integer',minimum:1,maximum:8192},prompt:{...str,description:'Concrete Chinese Qwen image editing instruction for the new borders, derived from the actual source and user request.'},uploadId:str,anchor:enumOf(['top-left','top','top-right','left','center','right','bottom-left','bottom','bottom-right'])},['width','height','prompt']);
+  if(context?.artEditor?.canPlace)artLayerSchemas.push(op('art_layer',{operation:{const:'place'},layerId:str,x:int,y:int}));
   const operations=[...artLayerSchemas,...animationSchemas,op('open',{surface:enumOf(['drawing','ui','video','audio','effects','particle','tools','animation'])}),op('set_control',{controlId:str,value:{type:['string','number','boolean']}}),op('activate_control',{controlId:str}),op('assign_upload',{controlId:str,uploadId:str,uploadIds:{type:'array',items:str}},['controlId']),op('draw',{controlId:str,points:{type:'array',items:{type:'array',items:num,minItems:2,maxItems:2}}}),op('frame_open',{resourceId:str}),op('frame_select',{startFrame:int,endFrame:int}),op('pose_select',{boneName:str}),op('art_transfer_place',{x:num,y:num,scale:num}),op('image_generate',{...image,...imageIntent,count:int},Object.keys(image)),op('image_optimize',{...image,...imageIntent},Object.keys(image)),outpaintSchema,op('art_action',{name:{...enumOf(FOART_ART_ACTIONS.filter(name=>name!=='imageOutpaint')),description:'Original art tools; imageUpscale only increases resolution. For 无限扩图 use the separate art_outpaint action. canvasResize requires width and height.'},uploadId:str,format:enumOf(['psd','png','layer','json']),width:{type:'integer',minimum:1,maximum:8192},height:{type:'integer',minimum:1,maximum:8192},anchor:enumOf(['top-left','top','top-right','left','center','right','bottom-left','bottom','bottom-right'])},['name']),op('ui_select',{blockId:str}),op('ui_layout',{width:int,height:int,blocks:{type:'array',items:uiBlock,minItems:1,maxItems:40}}),op('ui_theme',{theme:str,layout:enumOf(['reskin','follow','free']),inventory:str,keepText:bool,note:str,uploadIds:{type:'array',items:str,maxItems:8}},['theme']),op('media',{operation:mediaSchema}),op('tool',{name:enumOf(FOART_NATIVE_TOOLS.filter(n=>!['spine_viewer','spine_atlas'].includes(n))),operation:enumOf(['run','export']),inputIds:{type:'array',items:str}},['name','operation']),op('tool',{name:{const:'spine_atlas'},operation:enumOf(['run','export'])}),op('particle',{operation:enumOf(['export_config','open_export','export_sequence','export_video']),all:bool,fps:int,seconds:num,width:int,height:int,scale:int,transparent:bool,format:enumOf(['mp4','webm']),fileName:str},['operation']),op('effect_generate',{mode:enumOf(['picture','video','restyle'])},[]),op('effect_export',{format:enumOf(['video','seq','spine'])}),op('use_result'),op('psd',{uploadId:str,operation:enumOf(['extract','open']),layers:{type:'array',items:str,maxItems:40}},['uploadId','operation']),op('spine_open',{uploadIds:{type:'array',items:str,minItems:1,maxItems:80}})];
   // A transition remains available from every surface. After opening it, the
   // next current snapshot supplies that surface's execution tools. Do not send
@@ -484,7 +485,7 @@ function validateFoartPlan(plan,context){
   }
   for(const op of plan.operations){
     need(plain(op)&&FOART_ACTIONS.includes(op.action),'Foart 工具类型无效');
-    const fields={open:['surface'],set_control:['controlId','value'],activate_control:['controlId'],assign_upload:['controlId','uploadId','uploadIds'],draw:['controlId','points'],frame_open:['resourceId'],frame_select:['startFrame','endFrame'],pose_select:['boneName'],image_generate:['prompt','generationMode','useResult','count','deliveryId',...IMAGE_INTENT_FIELDS],image_optimize:['prompt','generationMode','useResult',...IMAGE_INTENT_FIELDS],art_action:['name','uploadId','format','width','height','anchor','prompt'],art_transfer_place:['x','y','scale'],art_layer:['operation','layerId','layerIds','name','visible'],animation:['operation','effect','tone','time','scale','x','y','under','flip','rotation','motion','targets','duration','intensity','loop','delay','merge','facing','constraintKind','boneNames','targetName','kind','format','packed','version','mode','transparent','skinName','slotName','attachmentName','boneName','parentBoneName','name','values','keys','frame','percent','attachments','lock'],ui_select:['blockId'],ui_layout:['width','height','blocks'],ui_theme:['theme','layout','inventory','keepText','note','uploadIds'],media:['operation'],tool:['name','operation','inputIds','targetFormat','download'],particle:['operation','all','fps','seconds','width','height','scale','transparent','format','fileName'],effect_generate:['mode'],effect_export:['format'],use_result:[],psd:['uploadId','operation','layers','nextTool','targetFormat','download'],spine_open:['uploadIds']}[op.action];
+    const fields={open:['surface'],set_control:['controlId','value'],activate_control:['controlId'],assign_upload:['controlId','uploadId','uploadIds'],draw:['controlId','points'],frame_open:['resourceId'],frame_select:['startFrame','endFrame'],pose_select:['boneName'],image_generate:['prompt','generationMode','useResult','count','deliveryId',...IMAGE_INTENT_FIELDS],image_optimize:['prompt','generationMode','useResult',...IMAGE_INTENT_FIELDS],art_action:['name','uploadId','format','width','height','anchor','prompt'],art_transfer_place:['x','y','scale'],art_layer:['operation','layerId','layerIds','name','visible','x','y'],animation:['operation','effect','tone','time','scale','x','y','under','flip','rotation','motion','targets','duration','intensity','loop','delay','merge','facing','constraintKind','boneNames','targetName','kind','format','packed','version','mode','transparent','skinName','slotName','attachmentName','boneName','parentBoneName','name','values','keys','frame','percent','attachments','lock'],ui_select:['blockId'],ui_layout:['width','height','blocks'],ui_theme:['theme','layout','inventory','keepText','note','uploadIds'],media:['operation'],tool:['name','operation','inputIds','targetFormat','download'],particle:['operation','all','fps','seconds','width','height','scale','transparent','format','fileName'],effect_generate:['mode'],effect_export:['format'],use_result:[],psd:['uploadId','operation','layers','nextTool','targetFormat','download'],spine_open:['uploadIds']}[op.action];
     // A stray field on a picture request is not worth stopping for; what it cannot do is reach the tool.
     if(op.action.startsWith('image_'))cleanImageOperation(op,fields);
     need(Object.keys(op).every(k=>k==='action'||fields.includes(k)),'Foart 工具含未知参数（'+op.action+'）：'+Object.keys(op).filter(k=>k!=='action'&&!fields.includes(k)).join(',')+'；允许参数：'+fields.join(','));
@@ -492,8 +493,30 @@ function validateFoartPlan(plan,context){
     if(op.action==='art_transfer_place')need(context.artEditor?.objectTransfer?.active&&['x','y','scale'].every(key=>typeof op[key]==='number'&&Number.isFinite(op[key]))&&op.scale>0,'万物迁移的位置或缩放无效');
     if(op.action==='art_layer'){
       need(!context.artEditor?.editingTool,'请先应用或退出当前美工编辑，再选择、命名或隐藏图层');
+      if(op.operation==='place'){
+        const board=context.artEditor;
+        const matches=board?.layers?.filter(layer=>layer.id===op.layerId),layer=matches?.[0];
+        need(!imported&&board?.canPlace===true&&!board.busy&&matches?.length===1&&layer.movable===true&&
+          layer.visible&&!layer.locked&&typeof op.layerId==='string'&&Object.keys(op).length===5&&
+          [op.x,op.y,layer.width,layer.height,board.size?.width,board.size?.height].every(Number.isSafeInteger)&&
+          op.x>=0&&op.y>=0&&layer.width>0&&layer.height>0&&op.x+layer.width<=board.size.width&&
+          op.y+layer.height<=board.size.height,'只能在当前画板内移动已核实、可见且未锁定的图层');
+        continue;
+      }
+      need(op.x===undefined&&op.y===undefined,'仅图层定位可提供坐标');
       if(op.operation==='select'){
         need((imported||context.artEditor&&!context.artEditor.busy)&&Array.isArray(op.layerIds)&&op.layerIds.length>0&&op.layerIds.length<=60&&new Set(op.layerIds).size===op.layerIds.length&&op.layerIds.every(id=>imported?context.projectImport.layerIds.includes(id):context.artEditor.layers?.some(layer=>layer.id===id))&&op.layerId===undefined&&op.name===undefined&&op.visible===undefined,'当前图层选择无效');continue;
+      }
+      if(op.operation==='visibility'&&op.layerIds!==undefined){
+        const ids=op.layerIds;
+        need(op.layerId===undefined&&op.name===undefined&&typeof op.visible==='boolean'&&Array.isArray(ids)&&
+          ids.length>0&&ids.length<=60&&new Set(ids).size===ids.length&&ids.every(id=>{
+            if(typeof id!=='string'||!id)return false;
+            if(imported)return context.projectImport.layerIds.includes(id);
+            const matches=context.artEditor?.layers?.filter(layer=>layer.id===id);
+            return !context.artEditor?.busy&&matches?.length===1&&!matches[0].locked;
+          }),'批量显隐需要明确、不重复且可编辑的图层');
+        continue;
       }
       need(op.layerIds===undefined,'单图层操作不接受批量选择');
       const layer=context.artEditor?.layers?.find(layer=>layer.id===op.layerId);
@@ -720,7 +743,7 @@ function validateFoartPlan(plan,context){
     for(const step of plan.operations){
       if(step.action!=='art_layer'||step.operation!=='visibility')continue;
       const clause=goal.match(/^(隐藏|显示)(?:图层)?(l\d+)(?:图层)?(?:之后|然后|后|并|再|，|,)/);
-      if(clause&&(clause[1]==='显示')===step.visible&&clause[2]===step.layerId.toLowerCase())
+      if(clause&&(clause[1]==='显示')===step.visible&&clause[2]===step.layerId?.toLowerCase())
         goal=goal.slice(clause[0].length);
     }
     // A single can be described by the state it contains. Require
@@ -780,6 +803,22 @@ function readFoartPlan(text,context){
     const {action,...fields}=operation;return {...fields,action:'art_action',name:'imageOutpaint'};
   })};
   if(Array.isArray(value?.operations)&&value.operations.length>0&&['reply','clarify','done'].includes(value.status))value={...value,status:'act'};
+  // Consecutive visibility changes have the same preconditions. Keep the
+  // exact ordered targets together before the six-step budget is applied.
+  if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length>6){
+    const grouped=[];
+    for(const step of value.operations){
+      const prev=grouped.at(-1);
+      if(step?.action==='art_layer'&&step.operation==='visibility'&&typeof step.layerId==='string'&&
+         typeof step.visible==='boolean'&&Object.keys(step).length===4){
+        if(prev?.action==='art_layer'&&prev.operation==='visibility'&&Array.isArray(prev.layerIds)&&
+           Object.keys(prev).length===4&&prev.visible===step.visible&&prev.layerIds.length>0&&prev.layerIds.length<60){
+          grouped[grouped.length-1]={...prev,layerIds:[...prev.layerIds,step.layerId]};
+        }else grouped.push({action:step.action,operation:step.operation,layerIds:[step.layerId],visible:step.visible});
+      }else grouped.push(step);
+    }
+    if(grouped.length<=6)value={...value,operations:grouped};
+  }
   // Native buttons can replace controls or enable a previously disabled tool.
   // Execute only the independently valid prefix, then inspect its real result.
   // A brain that answers without acting sometimes leaves operations out; a long list is cut to the six this plan may run
@@ -799,6 +838,19 @@ function readFoartPlan(text,context){
       Array.isArray(run.inputIds)&&run.inputIds.length&&run.inputIds.every(id=>typeof id==='string'&&
         id.startsWith('tool-result-')&&context.uploads?.some(item=>item.kind==='image'&&item.id===id))){
       value={...value,operations:value.operations.slice(1)};
+    }
+    // If the user specified one file for this board, a model may still
+    // propose redundant exports of that same state. Keep the requested
+    // operation verbatim. Never skip edits or infer a missing deliverable.
+    const format=context.projectDeliveryFormat;
+    if(['png','psd','json'].includes(format)&&Array.isArray(value.remainingGoals)&&!value.remainingGoals.length){
+      const firstExport=value.operations.findIndex(op=>op?.action==='art_action'&&op.name==='export');
+      const edits=value.operations.slice(0,firstExport),exports=value.operations.slice(firstExport);
+      const requested=exports.find(step=>step?.format===format);
+      if(firstExport>0&&requested&&exports.length>1&&edits.some(step=>step?.action==='art_layer')&&
+         edits.every((step,i)=>step?.action==='art_layer'||i===0&&step?.action==='psd'&&step.operation==='open')&&
+         exports.every(step=>step?.action==='art_action'&&step.name==='export'&&Object.keys(step).length===3&&
+           ['png','psd','json'].includes(step.format)))value={...value,operations:[...edits,requested]};
     }
     const boundary=value.operations.findIndex(op=>['open','art_action','assign_upload','ui_layout','ui_theme','frame_open','tool'].includes(op?.action)||op?.action==='activate_control'&&context.controls.some(c=>c.id===op.controlId&&c.kind==='button'));
     if(boundary>=0){

@@ -605,9 +605,14 @@ test('a project layer reference belongs to exactly one verified import and canno
    t.setUploads([{name:'input.psd',file:{},psd:{layers:[source],width:20,height:20}}]);
    const receipt=await t.execute({action:'psd',operation:'open',uploadId:'upload-0'},{onStatus:()=>{}});
    if(change==='switched')state.activeSplitSetId='other';
-   const bind=()=>t.bindImportedLayers(receipt,[{action:'art_layer',operation:'visibility',layerId:'L3',visible:false}]);
+   const bind=()=>t.bindImportedLayers(receipt,[{action:'art_layer',operation:'visibility',layerId:'L3',visible:false},
+     {action:'art_layer',operation:'visibility',layerIds:['L3'],visible:false}]);
    if(change==='reused')bind();
-   if(change==='none')assert.equal(bind()[0].layerId,'native-layer');
+   if(change==='none'){
+     const [single,batch]=bind();
+     assert.equal(single.layerId,'native-layer');
+     assert.deepEqual([...batch.layerIds],['native-layer']);
+   }
    else assert.throws(bind,/未核实/);
  }
 });
@@ -630,11 +635,110 @@ test('exporting a confirmed drawing leaves the edit panel collapsed and waits fo
  };
  const tools=root.NovaFlowFoartTools;
  const op={action:'art_action',name:'export',format:'png'};
- await assert.rejects(tools.execute(op,{requirements:'看下构图'}),/未额外导出/);
+ for(const requirements of ['看下构图','给我看看 PNG 预览','给我 PNG 预览，先别下载','不用导出 PNG','只看建议，给我 PNG 预览']){
+   await assert.rejects(tools.execute(op,{requirements}),/未额外导出/);
+ }
  await tools.execute(op,{requirements:'导出整张 PNG'});
  const receipt=await tools.settlePending();
  assert.equal(receipt.fileName,'preview.png');
  assert.equal(receipt.phase,'completed');
  assert.equal(await tools.settlePending(),null);
  assert.equal(calls,1);
+});
+
+test('batch visibility preserves explicit targets and a following export before the step limit',()=>{
+ const layerIds=Array.from({length:9},(_,i)=>'L'+(i+1));
+ const context={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:'upload-0',name:'art.psd',kind:'file'}],
+   projectImport:{sourceId:'upload-0',layerIds},projectDeliveryFormat:'png'};
+ const open={action:'psd',operation:'open',uploadId:'upload-0'};
+ const hide={action:'art_layer',operation:'visibility',visible:false};
+ const write={action:'art_action',name:'export',format:'png'};
+ const parse=(operations,ctx=context)=>readFoartPlan(JSON.stringify({...plan(open),operations,remainingGoals:[]}),ctx);
+ const raw=layerIds.map(layerId=>({...hide,layerId}));
+ assert.deepEqual(parse([open,...raw,write]).operations,[open,{...hide,layerIds},write]);
+ assert.throws(()=>parse([open,...raw,raw[2],write]),/批量显隐/);
+ for(const bad of [{layerIds:[]},{layerIds:['L10']},{layerIds:['L7','L7']},{layerIds,layerId:'L1'},{layerIds,visible:'false'},{layerIds,x:4}]){
+   assert.throws(()=>parse([open,{...hide,...bad},write]));
+ }
+ const two=[open,{...hide,layerIds},{...write,format:'psd'},write];
+ assert.deepEqual(parse(two).operations,[open,{...hide,layerIds},write]);
+ const multi=parse(two,{...context,projectDeliveryFormat:undefined});
+ assert.equal(parse(two,{...context,projectDeliveryFormat:'json'}).remainingGoals,undefined);
+ assert.equal(parse([...two.slice(0,-1),{...hide,layerIds},write]).remainingGoals,undefined);
+ assert.equal(multi.operations.at(-1).format,'psd');
+ assert.equal(multi.remainingGoals,undefined);
+});
+
+test('a named preview needs delivery intent, not a mention of a file or a review request',()=>{
+ const tools=load().NovaFlowFoartTools;
+ assert.equal(tools.requestedProjectPreview('给我可继续编辑的版本和一张原尺寸整图 PNG 预览，原工程别动。'),true);
+ for(const s of ['这张 PNG 预览有点暗','直接给我 PNG 预览可以吗？','别给我 PNG 预览','只看建议，给我 PNG 预览','给我 PNG 预览，先不要导出','给我 PNG 预览\n本次最新要求优先，替换与它冲突的旧描述：先别下载']){
+   assert.equal(tools.requestedProjectPreview(s),false,s);
+ }
+});
+
+function liveBoard(){
+ const root=load(),tools=root.NovaFlowFoartTools;
+ const state={activeSplitSetId:'board',sourceSize:{width:500,height:400},source:{dataUrl:'data:image/png;base64,AA'},
+   parts:['foreground','floor','item'].map((id,i)=>({id,name:id,metadata:{kind:'legacy-ui-project'},visible:true,
+   x:i*85,y:60,width:80,height:40,dataUrl:'data:image/png;base64,AA'}))};
+ const calls=[];
+ root.NovaFlowFoartToolContract={FOART_TOOL_SCHEMA,FOART_ART_ACTIONS:[]};
+ root.__NovaFlowArtGenerate={captureContext:()=>({generationSurface:'drawing'}),state:{active:true}};
+ root.NovaFlowSpineSplitBridge={
+   getState:()=>state,agentLayerAction:()=>assert.fail('no scalar fallback'),
+   agentLayerVisibility(ids,visible){calls.push([...ids]);for(const p of state.parts)if(ids.includes(p.id))p.visible=visible;return ids.length;},
+   patchUiLayer(id,patch){calls.push([id,{...patch}]);Object.assign(state.parts.find(p=>p.id===id),patch);}
+ };
+ return {root,tools,state,calls};
+}
+
+test('batch visibility checks all targets before one reversible native edit, then verifies the result',async()=>{
+ const {root,tools,state,calls}=liveBoard();
+ const op={action:'art_layer',operation:'visibility',layerIds:['floor','item'],visible:false};
+ const snap=()=>tools.capture();
+ const apply=()=>tools.execute(op,{snapshot:snap()});
+ state.parts[2].locked=true;
+ assert.throws(()=>validateFoartPlan(plan(op),snap()),/批量显隐/);
+ await assert.rejects(apply(),/没有批量/);
+ assert.equal(calls.length,0);
+ state.parts[2].locked=false;
+ validateFoartPlan(plan(op),snap());
+ assert.equal((await apply()).changed,2);
+ assert.deepEqual(calls,[['floor','item']]);
+ assert.deepEqual(state.parts.map(p=>p.visible),[true,false,false]);
+ root.NovaFlowSpineSplitBridge.agentLayerVisibility=()=>2;
+ op.visible=true;
+ await assert.rejects(apply(),/未能核实/);
+});
+
+test('placement respects the actual canvas, current brief, locked layers and unchanged dimensions',async()=>{
+ const {root,tools,state,calls}=liveBoard();
+ const snapshot=tools.capture();
+ const op={action:'art_layer',operation:'place',layerId:'item',x:302,y:174};
+ const apply=(requirements='把这个入口往右靠近一点')=>tools.execute(op,{snapshot,requirements});
+ validateFoartPlan(plan(op),snapshot);
+ for(const bad of [{x:-1},{y:361},{x:421},{y:3.5},{visible:false},{width:120},{layerId:'absent'}]){
+   assert.throws(()=>validateFoartPlan(plan({...op,...bad}),snapshot));
+ }
+ for(const requirements of ['这张比较暗','位置别动','保留位置，只改字','别改入口的位置'])await assert.rejects(apply(requirements),/未移动/);
+ const layer=state.parts[2];
+ for(const flag of ['locked','visible']){
+   layer[flag]=flag==='locked';
+   assert.throws(()=>validateFoartPlan(plan(op),tools.capture()));
+   await assert.rejects(apply(),/没有移动/);
+   layer[flag]=flag==='visible';
+ }
+ layer.x++;
+ await assert.rejects(apply(),/没有移动/);
+ layer.x--;
+ assert.equal(calls.length,0);
+ root.NovaFlowSpineSplitBridge.patchUiLayer=()=>{};
+ await assert.rejects(apply(),/无法核对/);
+ const fresh=liveBoard(),before=fresh.tools.capture();
+ const result=await fresh.tools.execute(op,{snapshot:before,requirements:'调整一下排版'});
+ assert.equal(result.phase,'applied');
+ assert.deepEqual(fresh.calls,[['item',{x:302,y:174}]]);
+ assert.equal(fresh.state.parts[2].width,80);
+ assert.match(result.message,/向右132 像素、向下114 像素/);
 });

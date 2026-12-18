@@ -3535,7 +3535,7 @@
     // consent to pay for the same look twice. Keep this state off the wire.
     const guardedLooks=new WeakMap();
     const freshLookRequested=text=>/^(?:请|可以|确认|同意|那就|帮我|再)?(?:重新识别|重新看图|重试识图|再看一次|再看一遍)(?:一下|原稿|画面|图片)?[！!。\s]*$/.test(text);
-    const openedProjectFiles=new WeakMap(),projectObservations=new WeakMap();
+    const openedProjectFiles=new WeakMap(),projectObservations=new WeakMap(),layeredDeliveries=new WeakMap();
     // Never place image bytes or session guards in history, checkpoints or planner state.
     let sourcePreview=null;
     function projectPreview(){
@@ -3607,7 +3607,12 @@
         previousGrant.model===initialSelection.modelId&&previousGrant.epoch===initialSelection.epoch&&
         previousGrant.current()===true&&!intent?.discussion&&!prepareOnly&&
         !/取消|暂停|停止|先别|先不|不用|不要再|不需要|别再|另一个任务|换个任务|只看|只想|只问|先聊|只说|只需说明|[?？]/.test(message);
-      const exportRequested=()=>/导出|下载|保存/.test(positiveRequest)||continuingDownload();
+      // Keep the actual brief and the answer together, without the assistant's
+      // routing instructions (which themselves mention an unrelated task).
+      const boardBrief=answering?.foart&&!answering.retryProject&&lastUploads.some(item=>item.psd)&&answering.message
+        ?answering.message+'\n用户回答：'+message:null;
+      const wantsProjectPreview=()=>!intent?.discussion&&!prepareOnly&&tools.requestedProjectPreview?.(boardBrief||taskGoal);
+      const exportRequested=()=>/导出|下载|保存/.test(positiveRequest)||continuingDownload()||wantsProjectPreview();
       const projectDownloadInputs=(op,ctx)=>{
         if(op.action!=='tool'||!(op.download||op.operation==='export')||!continuingDownload())return false;
         const ids=new Set(receipts.filter(r=>r.action==='psd'&&r.operation==='extract'&&r.phase==='completed')
@@ -4765,6 +4770,7 @@
           activeRequest=root.crypto.randomUUID();if(round===0)activeStartedAt=Date.now();state.status=(receipts.length?summarize(receipts.slice(-1)).slice(0,100)+'；':'')+'桃子正在安排下一步…';notify();
           const exportBrief=(continuingDownload()?requestMessage:positiveRequest).split(/[。；;\n]/).map(clause=>clause.match(/(?:导出|下载)[\s\S]*/)?.[0]||'').join('；');
           const exportFormats=[...new Set((exportBrief.match(/\b(?:PNG|PSD|JSON)\b/gi)||[]).map(value=>value.toLowerCase()))];
+          if(!exportFormats.length&&wantsProjectPreview()&&!/\b(?:PSD|JSON)\b|(?:分层|可编辑|工程)(?:的)?(?:源)?文件/i.test(boardBrief||taskGoal))exportFormats.push('png');
           // A prompt written through the online optimizer ends the run here; the pending operation settles in finally.
           // stuck: the planner kept repeating a step that changes nothing. The turn closes on what was done, in plain words, never as an error.
           const generatedKinds=completedKinds(),missing=missingDelivery(generatedKinds);
@@ -4906,7 +4912,7 @@
                 wireContext.projectViews=visible;
                 // A single final format is a completion hint, never export permission.
                 if(!deliveries&&exportRequested()&&exportFormats.length===1&&
-                   !/两[张份版]|多[张份版]|各一|分别|多个|另存|另一|第二|再做|接着|随后|然后再|(?:下载|导出)[^。；\n]*后.{0,24}(?:改|做|生成|导出|下载|制作|上传|调整)/.test(requestMessage))
+                   !/两种格式|源文件|工程文件|可编辑文件|两[张份版]|多[张份版]|各一|分别|多个|另存|另一|第二|再做|接着|随后|然后再|(?:下载|导出)[^。；\n]*后.{0,24}(?:改|做|生成|导出|下载|制作|上传|调整)/.test(boardBrief||requestMessage))
                   wireContext.projectDeliveryFormat=exportFormats[0];
                 // Avoid a second, conflicting numbering system (e.g. file 03 vs
                 // layer L03). Keep native names whenever the user refers to one.
@@ -5308,7 +5314,12 @@
             const actualSurface=(receipts.some(r=>r.action==='animation')?'animation':receipts.some(r=>r.action==='particle'||r.particle)?'particle':receipts.some(r=>r.action==='tool')?'tools':receipts.some(r=>r.action==='effect_generate'||r.action==='effect_export')?'effects':lastMedia?(lastMedia.target||(/^generate_(music|sfx)$/.test(lastMedia.action)?'audio':lastMedia.action==='generate_video'?'video':null)):nativeVideoResult?'video':receipts.some(r=>['image_generate','image_optimize','art_action','ui_layout','use_result'].includes(r.action)||r.layers?.length)?'image':null)||({drawing:'image',ui:'image',video:'video',audio:'audio',tools:'tools',effects:'effects',particle:'particle',animation:'animation'}[openedSurface]||null);
             const actualMode=actualSurface==='animation'?(receipts.findLast(r=>r.context?.animation)?.context.animation||'spine'):generatedMedia?.mode||(generatedMedia?.action==='generate_music'?'music':generatedMedia?.action==='generate_sfx'?'sfx':'')||(actualSurface==='image'?receipts.findLast(r=>r.action==='image_generate')?.mode:priorTask?.surface===actualSurface?priorTask?.mode:actualSurface==='audio'?'audio_edit':(actualSurface||intent?.surface)==='video'?(['text_video','image_video','first_last','multi_reference'].includes(root.NovaFlowAiSequenceGeneration?.capture?.()?.genType)?root.NovaFlowAiSequenceGeneration.capture().genType:'video_edit'):'')||'';
             const navigationOnly=receipts.every(r=>['open','skipped'].includes(r.action));
-            if(receipts.length&&!navigationOnly)state.activeTask={...(intent?.revision?priorTask:{}),...(linkedWork?{sourceWork:linkedWork}:{}),...(workConstraints.length?{constraints:workConstraints}:{}),...(typeof intent?.loop==='boolean'?{loop:intent.loop}:{}),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{}),executor:'foart',surface:actualSurface||intent?.surface||priorTask?.surface||'image',mode:actualMode,baseRequest:intent?.revision?priorTask?.baseRequest||taskGoal:taskGoal,revisions:intent?.revision?[...(priorTask?.revisions||[]),message].slice(-8):[],status:done?'completed':'applied',outputs:receipts.flatMap(r=>r.outputs?.length?r.outputs:r.resources?.length?r.resources:r.result?.resources?.length?r.result.resources:r.id?[{id:r.id,name:r.name}]:r.results?.flatMap(v=>v.resources||[])||[])};
+            if(receipts.length&&!navigationOnly)state.activeTask={...(intent?.revision?priorTask:{}),...(linkedWork?{sourceWork:linkedWork}:{}),...(workConstraints.length?{constraints:workConstraints}:{}),...(typeof intent?.loop==='boolean'?{loop:intent.loop}:{}),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{}),executor:'foart',surface:actualSurface||intent?.surface||priorTask?.surface||'image',mode:actualMode,baseRequest:intent?.revision?priorTask?.baseRequest||taskGoal:boardBrief||taskGoal,revisions:intent?.revision?[...(priorTask?.revisions||[]),message].slice(-8):[],status:done?'completed':'applied',outputs:receipts.flatMap(r=>r.outputs?.length?r.outputs:r.resources?.length?r.resources:r.result?.resources?.length?r.result.resources:r.id?[{id:r.id,name:r.name}]:r.results?.flatMap(v=>v.resources||[])||[])};
+            if(done&&!navigationOnly&&actualSurface==='image'&&sources.length===1&&sources[0].psd&&
+               receipts.some(r=>r.action==='art_action'&&r.name==='export'&&r.phase==='completed'&&r.fileName)&&
+               tools.currentProjectLayers?.(sources[0].psd)?.size){
+              layeredDeliveries.set(state.activeTask,sources[0].file);
+            }
             if(done&&!navigationOnly&&(generatedMedia||actualSurface==='image'&&madeImages?.length))indexDeliveredWork(state.activeTask);
             if(done&&submittedVideoInputs!==undefined&&generatedMedia?.action==='generate_video'&&state.activeTask?.surface==='video'){
               videoInputs.set(state.activeTask,submittedVideoInputs);
@@ -5593,6 +5604,21 @@
                 Object.assign(images[0],{before,accepted,attempts:[...(old.attempts||[]),intent.approvedChange].filter(Boolean).slice(-3),approved:intent.approvedChange,revisions:[...(old.revisions||[]),message].slice(-8)});
                 madeImages=reviewEvidence.get(priorTask).images.map(row=>row===old?images[0]:row);
               }else madeImages=receipt.deliveryId?[...(madeImages||[]),...images].sort((a,b)=>imageOrder(a)-imageOrder(b)):images;
+            }
+            if(receipt?.phase==='applied'&&op.action==='art_layer'&&sources.length===1&&projectViews.length===1){
+              const ids=tools.currentProjectLayers?.(sources[0].psd);
+              if(ids?.size){
+                const labels=new Map(projectViews[0].layers.map(row=>[ids.get(row.id),row.description.split(/[，、,。]/)[0].trim().slice(0,22)]));
+                const prior=current.artEditor?.layers||[];
+                if(op.operation==='place'&&labels.get(op.layerId)){
+                  const name=prior.find(p=>p.id===op.layerId)?.name;
+                  if(name)receipt.message=receipt.message.replace('“'+name+'”',()=>'“'+labels.get(op.layerId)+'”');
+                }else if(op.operation==='visibility'&&op.layerIds&&receipt.changed&&!op.visible){
+                  const kept=prior.filter(p=>p.visible&&!op.layerIds.includes(p.id));
+                  if(kept.length&&kept.length<=5&&kept.every(p=>labels.get(p.id)))
+                    receipt.message='已隐藏 '+receipt.changed+' 个图层，保留了'+kept.map(p=>labels.get(p.id)).join('、')+'。图层可以恢复显示。';
+                }
+              }
             }
             rememberStage(receipt,op,linkedWork);
             receipts.push(receipt);
@@ -6653,6 +6679,18 @@
         ratedVideo:acceptedPlan.target?.videoSource,inputKey:acceptedPlan.target?.inputKey,fromRating:!!acceptedPlan.target?.fromRating,reviewedImage:acceptedPlan.target?.image,reviewedReference:acceptedPlan.target?.referenceImage,approvedChange:acceptedPlan.plan,
         reviewedDelivery:acceptedPlan.target?.image&&acceptedPlan.target?.output?.deliveryId?acceptedPlan.target.output:
           acceptedPlan.target?.fromRating&&acceptedPlan.target.image?{...acceptedPlan.target.output,deliveryLabel:acceptedPlan.target.output.name||'本次成图'}:null};
+      // A revision plus an explicit file request on the same live board goes
+      // straight to the planner with verified layer observations and geometry.
+      // Generic feedback review only has an export filename in this case.
+      const delivered=layeredDeliveries.get(state.activeTask);
+      const reviseBoard=!!delivered&&!acceptedPlan&&!pendingIntent&&!includeResult&&!reverseImage&&
+        !invocationUploads.length&&!state.staged.length&&conversationInputs.length===1&&conversationInputs[0].file===delivered&&
+        state.provider==='api'&&state.activeTask?.status==='completed'&&!task?.discussion&&!discussionOnly(message)&&
+        !/(?:不要|不用|别|先不|不许|禁止|暂不|不必|无需|不)(?:再|自动|直接|实际)?(?:执行|下载|导出|操作|动手)|建议|先问我|等我确认|只看|先看看/.test(message)&&
+        feedbackRequest(message)&&/下载|导出/.test(uploadApi()?.positiveTaskText?.(message)||'')&&
+        openedProjectFiles.get(delivered)?.()===true&&projectObservations.get(delivered)?.current()===true&&
+        !!root.NovaFlowFoartTools?.currentProjectLayers?.(conversationInputs[0].psd)?.size;
+      if(reviseBoard)task={...task,surface:'image',mode:state.activeTask.mode,revision:true};
       const continuation=!acceptedPlan&&answersQuestion(message)&&!task?.discussion&&!ownWork ? pendingIntent : null;
       // An answered question is spent. Left standing by a turn that then failed, it made the next sentences answers to it
       // too: they skipped the reading and a picture brought with them was not placed (live 2.0.393).
@@ -6710,7 +6748,7 @@
       const extraVariant=turnReading?.kind==='make'&&/(?:再|另|多)(?:帮我|给我)?(?:做|画|出|生成|来)(?:一|1)?(?:个|版|张|条|段|份)/.test(message)
         &&!/不满意|不对|不符合|不够|有问题|错了|不行/.test(message);
       // Feedback on a finished picture or video: 桃子 says what it will change and waits for the person's go-ahead.
-      if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&(!talkOnly||critique)&&!reverseImage&&!capabilityOnly
+      if(state.provider==='api'&&recordMessage&&!folderItem&&!acceptedPlan&&!continuation&&!reviseBoard&&(!talkOnly||critique)&&!reverseImage&&!capabilityOnly
         &&(critique||(!extraVariant&&task?.revision&&!task.discussion&&['video','image'].includes(task.surface)&&state.activeTask?.status==='completed'&&state.activeTask.surface===task.surface))&&!invocationUploads.length&&!state.staged.length
         &&!uploadApi()?.goAhead?.(message)&&(critique||!/提示词|提示语|prompt|先不要生成|只优化/i.test(message))){
         const feedback=proposalFeedback?proposalFeedback.replace(/[。！!，,\s]+$/,'')+'，'+message:message;
@@ -6724,9 +6762,9 @@
       // Anything that is not a question or small talk is something to do: the planner reads it with the page in view.
       // Keep explicit discussion and image Q&A on streaming chat. Let the planner
       // decide whether ambiguous project requests need actions or just a reply.
-      const discussionOnly=task?.surface==='chat'&&!task.revision&&!turnReading&&!includeResult&&!state.activeTask&&
+      const chatDiscussion=task?.surface==='chat'&&!task.revision&&!turnReading&&!includeResult&&!state.activeTask&&
         (visionUploads||(!invocationUploads.length&&task.discussion));
-      const operationNeedsTools=!reverseImage&&!talkOnly&&!discussionOnly;
+      const operationNeedsTools=!reverseImage&&!talkOnly&&!chatDiscussion;
       const operationGeneral=state.provider==='api'&&!capabilityOnly&&!!operationNeedsTools;
       deferDrawing=operationGeneral;
       if (!(await ensureStaged())) return false;

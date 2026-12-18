@@ -36461,6 +36461,29 @@
       if (state.selectedPartIds.length !== layerIds.length || layerIds.some(id => !state.selectedPartIds.includes(id))) throw new Error('图层选择未实际应用')
       return {phase:'applied',selectedLayerIds:state.selectedPartIds.slice(),selectedLayerNames:state.selectedPartIds.map(id=>state.parts.find(part=>part.id===id)?.name || id)}
     },
+    // Preflight every target before changing any layer. One history entry and
+    // one preview refresh keep a group edit reversible as a single gesture.
+    agentLayerVisibility(layerIds, visible) {
+      assertUiLayerMutation()
+      if (window.__NovaFlowArtGenerate?.state.running || !Array.isArray(layerIds) ||
+          !layerIds.length || layerIds.length > 60 || typeof visible !== 'boolean' ||
+          layerIds.some(id => typeof id !== 'string' || !id)) throw new Error('当前图层批量显隐无效')
+      const ids = new Set(layerIds)
+      const targets = state.parts.filter(part => ids.has(part.id))
+      if (ids.size !== layerIds.length || targets.length !== ids.size || new Set(targets.map(part => part.id)).size !== ids.size ||
+          targets.some(part => part.locked)) throw new Error('目标图层缺失、重复或已锁定，未改变显隐')
+      const changed = targets.filter(part => (part.visible !== false) !== visible).length
+      if (!changed) return 0
+      if (isMaskStencilActive()) resetMaskStencil({ silent: true, render: false })
+      if (isUiLayerMode() && activeSplitSet()?.uiLayerProject) pushSplitLayerUndoSnapshot('ui layer visibility', '')
+      state.parts = state.parts.map(part => ids.has(part.id) && (part.visible !== false) !== visible ? { ...part, visible } : part)
+      markSplitPreviewStale(activeSplitSet())
+      syncActiveSplitSet()
+      normalizeSelection()
+      scheduleSplitPreviewRefresh({ delayMs: 40, idle: false })
+      syncSplitWorkspace()
+      return changed
+    },
     agentLayerAction({operation,layerId,name,visible} = {}) {
       if (state.busy || window.__NovaFlowArtGenerate?.state.running || isSplitEditToolActive()) throw new Error('已有美工编辑运行中，请先完成当前操作')
       const part = state.parts.find(item => item.id === layerId)
