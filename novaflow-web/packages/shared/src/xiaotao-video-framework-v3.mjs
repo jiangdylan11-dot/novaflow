@@ -93,7 +93,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     const compiled={input:[{role:'system',content:[{type:'input_text',text:systemText}]},
       {role:'user',content:userContent}],imageCount:images?images.length:0,textOnly:!images,systemText,userText,
       // A draft is written twice (English and Chinese); 1200 tokens cut wordier models off and it failed its checks.
-      outputTokens:3000,timedPerformance:!!timing,characterStudy:timing?.freestyle?'freestyle':timing?.floorSolo?'floor':timing?.autonomous||false};
+      outputTokens:3000,timedPerformance:!!timing,characterStudy:timing?.freestyle?(timing.recompose?'rework':'freestyle'):timing?.floorSolo?'floor':timing?.autonomous||false};
     const intentHash=digest({schema:images?'nf.xiaotao.operation.video-h3-vision.v1':'nf.xiaotao.operation.video-h3-text.v1',intent});
     return {intent,compiled,intentHash,validation:{context:prepared.context,current}};
   }
@@ -119,7 +119,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
       const authoredDance=Object.hasOwn(pair,'study') && timing.autonomous==='dance' && !timing.floorSolo;
       if(Object.hasOwn(pair,'study')){
         const study=pair.study;
-        const fields=timing.freestyle?['portrait','silhouette']:['portrait','mechanics','silhouette'];
+        const fields=timing.freestyle && !timing.recompose?['portrait','silhouette']:['portrait','mechanics','silhouette'];
         if(!timing.autonomous||!plain(study)||Object.keys(study).length!==fields.length||
            !fields.every(k=>Object.hasOwn(study,k)&&
              typeof study[k]==='string'&&study[k].trim()&&study[k].length<=400))invalid();
@@ -276,13 +276,18 @@ function styleChange(feedback) {
   return change && isDance(change[1]) ? change[1] : '';
 }
 const scopedEdit=feedback=>/只(?:改|调整|修改)|仅(?:改|调整|修改)|动作不变|不改动作|保留.{0,5}动作|第.{1,4}(?:拍|段)|\b(?:only|keep the motion|beat \d+)\b/i.test(feedback);
-const rejectsDance=feedback=>!scopedEdit(feedback) && /不像.{0,4}(?:跳舞|在跳|街舞|舞蹈)|(?:没有|没|缺少|丢了).{0,4}(?:舞感|律动|节奏感)|像.{0,3}摆(?:动作|姿势)|(?:舞步|舞蹈|跳得).{0,5}(?:呆板|生硬|僵硬)|doesn.t look like dancing|lost the groove/i.test(feedback);
+const rejectsDance=feedback=>!scopedEdit(feedback) &&
+  !/(?:保留|不动|不改|别改|保持)(?:原来|原有)?(?:的)?(?:开头|结尾|前半|后半)|(?:开头|结尾|前半|后半)(?:段)?(?:不变|不改|不动)/.test(feedback) &&
+  /不(?:太|大|怎么|够)?像.{0,4}(?:跳舞|在跳|街舞|舞蹈)|(?:没有|没|缺少|丢了).{0,4}(?:舞感|律动|节奏感)|像.{0,3}摆(?:动作|姿势)|(?:舞步|舞蹈|跳得).{0,5}(?:呆板|生硬|僵硬)|doesn.t look like dancing|lost the groove/i.test(feedback);
 // An overall critique may reopen the phrasing. Keep targeted edits local.
 function varyDance(source,feedback) {
   if(scopedEdit(feedback) || /保留|不变|保持|开头|结尾|前半|后半|秒|不改|不动|照旧|沿用|原样|继续用|仅调整|keep|preserve/i.test(feedback))return false;
   const critique=/(?:^|[，。！,!?\s])(?:整体|整套|这段|感觉)?(?:动作|舞步|舞蹈|编舞)(?:有点|太|很|过于)?单调/.test(feedback);
   const expand=requestedBeats(feedback)!=null && /(?:动作|舞步|编舞|舞蹈)[，。！,!?\s]*(?:再|更|要)?丰富/.test(feedback);
-  return (critique || expand) && isDance(actionText(source));
+  // A negative verdict on the whole dance reopens its pulse. An authored
+  // count or a bounded correction still belongs to the existing timing path.
+  const lostPulse=rejectsDance(feedback) && requestedBeats(actionText(source))==null && requestedBeats(feedback)==null;
+  return (critique || expand || lostPulse) && isDance(actionText(source));
 }
 const restageRequested = feedback => rejectsDance(feedback) || /(?:动作|舞蹈|舞步).{0,6}(?:丰富|单一|不合理|重复|无聊|太少|太小)|上下蹲|只会蹲|重做动作|只有点头|重新编舞|repetitive|only squats/i.test(feedback) || !!styleChange(feedback);
 const danceMotion=/街舞|斗舞|舞蹈|跳舞|舞步|芭蕾|\b(?:danc\w*|footwork)\b/i;
@@ -609,17 +614,25 @@ function movementContext(brief){
 function directCharacterTake(timing,source) {
   const {seconds,counts,autonomous}=timing;
   if(autonomous==='dance' && !timing.floorSolo){
-    const style=movementContext(excludesFloorwork.test(source)?source:actionText(source));
+    const activity=excludesFloorwork.test(source)?source:actionText(source);
+    const style=movementContext(activity);
     return '\n\n'+[
       'Write performance first. In one compact sentence identify the dancer by the clearest costume cues and pitch the entire combination by dance style, tempo, power and attitude. Aim for 25–40 English words. Reserve individual steps, signature poses and the ending for the timed actions. The reference establishes the opening pose and orientation. Mention the initial view only if clear. Keep anatomy, rendered style, static poses and body-part instructions out of performance. Use style only for the rendering medium and silhouette only for the setting.',
-      timing.redesign && !timing.expandDance?'The user finds the dance monotonous. Read the old choreography to locate the repetition. Keep its successful groove and attitude. Replace the repeated material with a fresh progression, retaining all requested details and the original sound.':'',
+      timing.redesign && timing.recompose?'The user could not recognize a dance. Rebuild the movement from the music and the dancer. Pick a recognizable groove from this dance tradition. Show how its defining action recurs and develops with a clear change in direction, level or syncopation. Preserve the performer, framing and sound. Make the dance unmistakable even in silhouette.':'',
+      timing.redesign && !timing.recompose && !timing.expandDance?'The user finds the dance monotonous. Read the old choreography to locate the repetition. Keep its successful groove and attitude. Replace the repeated material with a fresh progression, retaining all requested details and the original sound.':'',
       timing.expandDance?'Build a richer combination from the original overview. Preserve the performer, genre, character, setting, sound and requested details. Choose a clear physical accent for every requested count. In study map how the dancer takes weight and uses that momentum to change the main step, level and upper-body rhythm across the solo. Within each action, number consecutive counts in parentheses across phrases from (1) to the requested total in both languages. Give each count one short active clause, letting the weight transfer drive the next accent. Vary which body part leads the beat so the feet can keep the groove without needing a new step every time. Include a decisive change of movement in the second half. Write a facial reaction only once, in acting.':'',
       'In study read the character from stance, proportions, face and clothing. Choose its vocabulary and musical phrasing yourself. Imagine how this individual hears the music. Could a practitioner identify the style on mute? In study contrast the strongest readable pose with the moving shapes before and after it.',
       style,
       counts ? 'Fit '+counts+' counts into '+seconds+' seconds. Include the total in performance. A phrase can span multiple counts. Choose phrase lengths from the movement and music. Use cumulative endBeat ending at '+counts+'. Give each count a visible accent within connected actions.'
         : 'Choose the pulse and natural phrase lengths. Use cumulative endSeconds ending at '+seconds+'.',
-      'Write each action as a compact phrase a dancer can perform. Start in motion. Spend the words on what changes and follow each landing through to the next accent. Make the support clear: where the weight lands, how the hips absorb it and the torso answers, which side carries the impulse onward. Link the release to the next move. Show decisive directions in screen space. Use uneven spacing so fast footwork and sustained accents can play off one another. Let expression and a delayed response of an accessory reveal the attitude at a musical accent.',
-      'Watch the whole sequence in your mind. If the back half merely mirrors the first, develop the groove into different footwork and an answering upper-body rhythm unless repetition is requested. The last phrase deserves a dance idea as strong as the first. Arrive at the intended end pose through that action. Preserve deliberate holds.',
+      timing.recompose && hipHop.test(activity) ? [
+        'Let the groove lead. Invent a specific, unmistakable way this dancer puts their whole body into the music. Give that idea the lead in performance and in action. Do not default to a footwork showcase unless requested.',
+        'Imagine the dancer with the legs cropped out. Could you still see the pulse, which side takes the weight, the syncopation and the attitude? If not, redesign the dance before writing. Let a planted foot keep carrying the weight while the upper body plays with the beat. Give each accent a visible path, direction and size. Let different parts catch the beat at different moments.',
+        'Write short decisive active sentences. Keep cause and response together: finish the landing, the follow-through and its rebound inside the same phrase. Open the next phrase with what that rebound sets in motion. Keep a clear screen direction through the join. Change the groove in the second half without losing it. Dance into the final pose.'
+      ].join(' ') : [
+        'Write each action as a compact phrase a dancer can perform. Start in motion. Spend the words on what changes and follow each landing through to the next accent. Make the support clear: where the weight lands, how the hips absorb it and the torso answers, which side carries the impulse onward. Link the release to the next move. Show decisive directions in screen space. Use uneven spacing so fast footwork and sustained accents can play off one another. Let expression and a delayed response of an accessory reveal the attitude at a musical accent.',
+        'Watch the whole sequence in your mind. If the back half merely mirrors the first, develop the groove into different footwork and an answering upper-body rhythm unless repetition is requested. The last phrase deserves a dance idea as strong as the first. Arrive at the intended end pose through that action. Preserve deliberate holds.'
+      ].join(' '),
       'Use natural matched English and Chinese. Only bilingual fields reach the animator. Keep contact sounds faithful to the picture. Describe only the environment in silhouette, with no standing or pose instructions. Leave timestamps, reference labels, camera and technical closure to the renderer.'
     ].filter(Boolean).join(' ');
   }

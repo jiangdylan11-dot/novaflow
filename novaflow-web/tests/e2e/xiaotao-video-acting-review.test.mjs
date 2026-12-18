@@ -420,6 +420,19 @@ test('judge the requested form of dance, distinguish a grid label from a measure
   const read=changes=>reader.readRating(JSON.stringify({works:[{...review,...changes}]}),report)
   assert.match(read({}).reply,/前后摇摆配合摆臂/)
   assert.equal(read({}).items[0].performance.verdict,'revise')
+  const unsupported=read({diagnosis:'第32帧右脚落地，肩部接得慢。'})
+  assert.equal(unsupported.items[0].performance.verdict,'uncertain')
+  assert.equal(unsupported.items[0].canEdit,false)
+  assert.doesNotMatch(unsupported.reply,/第32帧右脚落地/)
+  assert.match(unsupported.reply,/间隔取样/)
+  assert.equal(read({development:'F32 左脚落地，随即起跳。'}).items[0].performance.verdict,'uncertain')
+  const neighbors={...report,last:{...report.last,detailSamples:{indices:[3,6],neighbors:true,
+    lower:[[[10,20],[10,14],[10,21]],[[16,18],[19,26],[20,24]]]}}}
+  assert.match(reader.buildRatingQuestion(neighbors),/10–20 → 10–14 → 10–21/)
+  assert.doesNotMatch(question(report.last.request),/before → 大图/)
+  neighbors.last.detailSamples.lower[1][0]=[90,91]
+  assert.doesNotMatch(reader.buildRatingQuestion(neighbors),/90–91/)
+
   assert.equal(read({diagnosis:'重心偏移12格，下排12格重复。'}).items[0].performance.verdict,'uncertain')
   assert.doesNotMatch(read({development:'第3到9秒变化不明显'}).reply,/第3到9秒/)
   for(const key of ['6.0','06','第6格','6秒',true,7])assert.equal(read({seen:[[3,'身体前倾'],[key,'身体回正']]}).items[0].canEdit,false)
@@ -543,4 +556,20 @@ test('a categorical denial of contact cannot trigger edits across conflicting lo
   assert.equal(read().items[0].performance.verdict,'uncertain')
   review.diagnosis='落地后反复下探，缺乏重音'
   assert.equal(read().items[0].performance.verdict,'revise')
+})
+
+test('acting enlargement uses the intervening samples in temporal order at a common scale',async()=>{
+  const f=fixture({pixels:t=>{
+    const a=new Uint8ClampedArray(48*48*4)
+    const n=Math.round(t*11)
+    const x=n===6?10:n===12?22:16
+    for(let y=8;y<39;y++)for(let j=x;j<x+10;j++)a[4*(48*y+j)]=255
+    return a
+  }})
+  const shot=await f.run('exact',true)
+  assert.equal(shot.times.length,12)
+  assert.equal(shot.detailSamples.neighbors,true)
+  assert.deepEqual([...shot.detailSamples.indices],[4,7])
+  assert.deepEqual(f.labels.filter(t=>/^(?:before|after) #/.test(t)),['before #4','after #4','before #7','after #7'])
+  assert.equal(JSON.stringify(shot.detailSamples.lower),JSON.stringify([[[16,25],[10,19],[16,25]],[[16,25],[22,31],[16,25]]]))
 })

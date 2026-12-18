@@ -311,6 +311,21 @@ test('the whole dance leads the shot and two rounds of variation keep the perfor
   assert.match(first.modelPrompt,/the dancer in denim performs a buoyant Hip-hop combination\. 3D CG\. An empty studio\. 0–1\.25s:/)
   assert.match(first.displayPrompt,/舞者表演.*Hip-hop组合。三维动画。空旷舞室。0–1\.25秒：/)
   assert.doesNotMatch(first.displayPrompt,/表演意图|12拍/)
+  for(const feedback of ['这个不太像跳舞','不怎么像在跳街舞','不像跳舞']){
+    const fresh=animation(first.displayPrompt,feedback)
+    assert.equal(fresh.compiled.characterStudy,'rework')
+    const schema=xiaotaoVideoResponseFormat('first_last',true,fresh.compiled.characterStudy).schema
+    assert.ok(schema.properties.study.required.includes('mechanics'))
+    assert.ok(schema.properties.phrases.items.required.includes('endSeconds'))
+    assert.match(fresh.compiled.userText,/Rebuild the movement from the music/)
+    assert.doesNotMatch(fresh.compiled.userText,/Fit 12 counts|phrase ends in order|以左脚跟为轴/)
+    assert.match(fresh.compiled.userText,/放克/)
+    const recast=readDance(fresh,{...reply,study:{...reply.study,mechanics:'重心和回应'}})
+    assert.doesNotMatch(recast.modelPrompt,/重心和回应/)
+  }
+  for(const scoped of ['不太像跳舞，保留开头','这个不太像跳舞，只改第二段','不太像跳舞，前半段不变']){
+    assert.match(animation(first.displayPrompt,scoped).compiled.userText,/phrase ends in order: 1.25, 4/)
+  }
   const vary=animation(first.displayPrompt,'动作太单调了。')
   assert.equal(vary.compiled.characterStudy,'freestyle')
   assert.match(vary.compiled.userText,/locate the repetition/)

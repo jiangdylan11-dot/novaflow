@@ -646,6 +646,19 @@
     const levels=points.filter((_,i)=>i%2===0).map(p=>Math.round((p[1]-points[0][1])*unit));
     return {side:span(0),vertical:span(1),deepest,levels};
   }
+  // Horizontal extent near the bottom of an isolated silhouette. This is
+  // image evidence only: neither anatomical side nor a support classifier.
+  function lowerSpan(box){
+    if(!box)return null;
+    const bottom=Math.floor(box.mask.lastIndexOf(1)/48);
+    let lo=48,hi=-1;
+    for(let y=bottom;y>=bottom-1;y--){
+      for(let x=0;x<48;x++)if(box.mask[y*48+x]){
+        lo=Math.min(lo,x);hi=Math.max(hi,x);
+      }
+    }
+    return hi>=lo?[lo,hi]:null;
+  }
   function poseContrast(samples,rows,report,ratio){
     let a,b,min=1;
     for(const [i,left] of samples.entries()){
@@ -665,7 +678,11 @@
     const notes=[];
     if(a&&min<.85){
       contrasts.set(report,{indices:[a.label,b.label],repeatSeconds:repeatedMotion(rows),travel:travelTrace(rows,ratio),
-        similar:[neighbors(a),neighbors(b)]});
+        similar:[neighbors(a),neighbors(b)],
+        lower:rows.length===23?[a,b].map(row=>{
+          const i=rows.indexOf(row);
+          return [-1,0,1].map(d=>lowerSpan(rows[i+d]?.box));
+        }):undefined});
     }
     if(a&&min<.85)notes.push('对照取样 '+pose(a)+' 和 '+pose(b)+'，这两格前景轮廓差别最大。');
     if(rows.length>samples.length&&rows.every(r=>r.box&&Number.isFinite(r.time))){
@@ -901,7 +918,7 @@
   }
   // Use one shared crop for both details. Independent auto-zoom would
   // conceal the very changes of position and scale we want to see.
-  function actingSheet(canvas,report,w,h,label,columns,times){
+  function actingSheet(canvas,report,w,h,label,columns,times,between){
     const details=contrasts.get(report),selected=details?.indices,samples=outlines.get(report)?.samples;
     if(!selected||!samples)return;
     if(details.travel){
@@ -922,7 +939,11 @@
     x1=Math.min(48,x1+2);y1=Math.min(48,y1+2);
     const cw=w*(x1-x0)/48,ch=h*(y1-y0)/48;
     const board=root.document.createElement('canvas');
-    board.width=960;board.height=1216;
+    // Reuse the intermediate seeks already made by dense motion sampling.
+    // A still pose alone cannot show whether the body is landing or leaving.
+    const context=between && !details.backdrop && selected.every(n=>n>1 && n<times.length);
+    const extra=context?244:0;
+    board.width=960;board.height=1216+extra;
     const g=board.getContext('2d');
     g.fillStyle='#191b22';g.fillRect(0,0,960,1216);
     g.fillStyle='#fff';g.font='bold 22px monospace';
@@ -936,10 +957,21 @@
       g.fillText('#'+number+(detail?'    '+times[n].toFixed(2)+'s':''),ox+6,oy+size+22);
     };
     selected.forEach((number,i)=>paint(number,i*480,0,448,true));
-    for(let i=0;i<12;i++)paint(i+1,i%4*240,484+Math.floor(i/4)*244,216,false);
+    if(context){
+      selected.forEach((number,i)=>{
+        for(let side=0;side<2;side++){
+          const n=number-2+side,ox=i*480+side*240;
+          const scale=212/Math.max(cw,ch);
+          g.drawImage(between,(n%4*w+w*x0/48)/2,(Math.floor(n/4)*h+h*y0/48)/2,cw/2,ch/2,
+            ox+(216-cw*scale)/2,484+(216-ch*scale)/2,cw*scale,ch*scale);
+          g.fillText((side?'after #':'before #')+number,ox+6,722);
+        }
+      });
+    }
+    for(let i=0;i<12;i++)paint(i+1,i%4*240,484+extra+Math.floor(i/4)*244,216,false);
     for(const q of [.84,.68,.5]){
       const dataUrl=board.toDataURL('image/jpeg',q);
-      if(dataUrl.length<500000)return {dataUrl,detailSamples:details};
+      if(dataUrl.length<500000)return {dataUrl,detailSamples:context?{...details,neighbors:true}:details};
     }
   }
   async function sheet(scene,video,wait,valid,{timeline,measureHighlights,dense,acting}){
@@ -959,6 +991,11 @@
       let motion;
       if(timeline&&dense)try{motion=motionSampler(width/height);}catch{}
       const step=motion?(scene?Math.max(1,Math.min(3,Math.floor((scene.count-1)/11))):2):1;
+      let between;
+      if(acting&&!scene&&step===2){
+        between=root.document.createElement('canvas');
+        between.width=2*w;between.height=Math.ceil(1.5*h);
+      }
       let lastFrame=-1;
       for(let n=0;n<=(count-1)*step;n++){
         const index=n/step;
@@ -978,7 +1015,14 @@
         if(motion&&scene?.original){
           try{motion.compareOriginal(scene.original(frame),frame,n%step?null:index+1);}catch{ /* preview remains usable */ }
         }
-        if(n%step)continue;
+        if(n%step){
+          if(between){
+            const j=(n-1)/2;
+            try{between.getContext('2d').drawImage(image,j%4*w/2,Math.floor(j/4)*h/2,w/2,h/2);}
+            catch{between=null;}
+          }
+          continue;
+        }
         if(timeline){
           times.push(scene&&!scene.time?null:Number(time.toFixed(2)));
           g.fillText('#'+(index+1)+(time==null?'  frame '+(frame+1):'  ~'+time.toFixed(2)+'s'),x+4,y+h+16,Math.max(1,w-8));
@@ -991,7 +1035,7 @@
       if(acting&&!scene&&report&&times.length===12&&times.every(Number.isFinite)){
         // A failed optional enlargement must not lose the original review.
         try{
-          const detail=actingSheet(canvas,report,w,h,label,columns,times);
+          const detail=actingSheet(canvas,report,w,h,label,columns,times,between);
           if(detail)return {...detail,count,times,motion:report,...(highlights?{highlights}:{})};
         }catch{}
       }

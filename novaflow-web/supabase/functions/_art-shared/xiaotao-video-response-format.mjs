@@ -23,7 +23,7 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
       acting:bilingual('One independently editable facial cue, timed to the impulse. Use a visible feature and a motivated target. Only describe an eye movement if a pupil is clearly visible. Put head angles, posture and body motion in movement or accent, even when they express attitude. Keep this field empty for a hidden or fixed face.'),
       response:bilingual('Choose one visible loose detail. Describe how its attachment, material and weight affect its direction and delayed settling on a reversal. Empty when irrelevant.')
     };
-    const dance=characterStudy==='dance'||characterStudy==='freestyle';
+    const dance=characterStudy==='dance'||characterStudy==='freestyle'||characterStudy==='rework';
     if(dance){
       properties.performance=bilingual('One sentence on the dancer, key outfit cues and the entire combination: dance style, musical energy and attitude. No list of body parts, specific poses, gestures or rendering details.');
     }
@@ -34,8 +34,10 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
         mechanics:'选最适合这个身体的表演，写出快慢、松紧和力量怎样沿身体传递。舞蹈说清所选舞步的辨识特点。',
         silhouette:'从相邻姿势的反差设计最有味道的一瞬。动作怎样进入它，又怎样借势离开？'
       };
-      if(characterStudy==='freestyle'){
-        delete fields.mechanics;
+      if(characterStudy==='freestyle'||characterStudy==='rework'){
+        if(characterStudy==='rework'){
+          fields.mechanics='像舞者一样，在心里走完这段舞。选出能体现舞种和这个角色的核心律动，用清晰的画面方位说明发力的一侧、接住重心后的上身反应及如何接到下一动作。再设计一次节奏变奏。把这条完整的动作关系写进实际 action。';
+        }else delete fields.mechanics;
         fields.silhouette='像看完整支舞一样写出最鲜明的反差。前一瞬如何把它带出来，它怎样顺势发展出新的变化？';
       }
       if(characterStudy==='dance'){

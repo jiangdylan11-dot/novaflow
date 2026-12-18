@@ -1135,6 +1135,15 @@
     return /(?:地板|低姿|低位|横置|撑地|倒立|下地|扫腿|地面动作)/.test([work.diagnosis,work.vocabulary,work.development].join(' '))&&
       /(?:改成|改为|换成|换为|替换成|变成)[^，。；]{0,8}(?:站立|直立|toprock)/i.test(work.next);
   }
+  function edgeSequence(details,picks){
+    const run=details?.lower;
+    if(!details?.neighbors||!Array.isArray(run)||run.length!==2||
+      !run.every(row=>Array.isArray(row)&&row.length===3&&row.every(pair=>
+        Array.isArray(pair)&&pair.length===2&&pair.every(x=>Number.isInteger(x)&&x>=0&&x<48)&&pair[0]<=pair[1])))return [];
+    return ['画面横向从左至右 0–47 格，前景轮廓最下两行的左右范围（前 → 本格 → 后）：'+
+      run.map((row,i)=>'#'+picks[i]+' '+row.map(v=>v.join('–')).join(' → ')).join('，')+
+      '。用它核对画面下缘的位置和宽窄变化，不把它当作脚或承重证明。seen 只描述中间大图确实可见的姿势，不能把前后的姿势安到这一格。'];
+  }
   function actingBrief(report,picks,holds){
     const {last,message}=report;
     const idle=/待机|\bidle\b/i.test(last.request);
@@ -1150,6 +1159,11 @@
     return [
       '你是桃子，负责动画表演审片。只诊断成片，不执行任何操作。按实际画面评，不迎合用户，不猜未看见的内容。',
       '上排是同一成片第 #'+picks.join('、#')+' 格的等比例局部放大，下排按时间从左到右排列 12 格。上排为相同位置的裁切，比较身体与脚下的支撑、头脸、衣物轮廓，避开猜测人物自身左右。',
+      ...(last.detailSamples?.neighbors?[
+        '两张大图下方各有 before / after 小图，是同一部位在该格前、后的中间取样。按 before → 大图 → after 比较动作怎样进来、怎样接出去。它们不是相邻视频帧，不能报具体落脚帧或断言哪侧承重。结论若依赖看不清的先后顺序，写明需要复核，不把它当作改稿依据。',
+        ...(dance?['先不看脚，比较躯干的方向、倾角和幅度能否独立读出节奏。再核对脚下变化与上身动作是否呼应。给出能从画面核实的证据，不用姿势数量判好坏。']:[])
+      ]:[]),
+      ...edgeSequence(last.detailSamples,picks),
       ...outlineNotes(last.detailSamples,picks),
       ...(dance&&travel?[travel]:[]),
       '先填 seen，比较大图中同一部位与周围的相对位置，再回到下排顺着看。优先评价动作本身是否好看。哪个瞬间最有这个人的味道？前后的动作怎样衬托它？把最值得保留的一点和最影响观感的问题写入 diagnosis，说明画面根据。不凭衣着判断舞种，不猜遮挡后的表情。',
@@ -1476,11 +1490,20 @@
         const text=String(value||'').replace(/([，。；])\s*12格(?=多为|中|里|都|均)/g,'$1取样').replace(/下排\s*12\s*格/g,'下排');
         return /(?:姿态|脚位|重心|关节|倾斜|首尾|朝向)[^。；]{0,14}?[0-9]+(?:\.[0-9]+)?\s*(?:°|度|%|％|格)/.test(text)&&!/色差|亮度|轮廓|外框/.test(text);
       });
+      // The enlarged neighbors are still samples, not a source-frame clock.
+      // A purported frame-exact landing cannot justify an automatic edit.
+      const exactContact=focus&&valid&&!unmeasured&&claims.some(value=>
+        /(?:第\s*\d+\s*帧|\bF\d+)[^。；]{0,12}(?:落地|落脚|着地|踩实|离地|承重|腾空)/i.test(String(value||'')));
       const disputed=focus&&valid&&!unmeasured&&contactUncertain(report,w);
       const replaces=focus&&valid&&!unmeasured&&replacesFloorwork(report,w);
       const wrongScope=replaces||focus&&valid&&!unmeasured&&assumesFloorwork(report,w);
-      const verdict=valid&&!unmeasured&&!disputed&&!wrongScope&&['keep','revise'].includes(w.verdict)?w.verdict:'uncertain';
-      if(disputed){
+      const verdict=valid&&!unmeasured&&!exactContact&&!disputed&&!wrongScope&&['keep','revise'].includes(w.verdict)?w.verdict:'uncertain';
+      if(exactContact){
+        w.diagnosis='这些画面是间隔取样，无法确定接触发生在哪一帧。先保留动作。';
+        w.check='逐帧核对接触前后的脚下位置、躯干惯性和下一步。';
+        delete w.vocabulary;
+        delete w.development;
+      }else if(disputed){
         w.diagnosis='取样 #'+disputed.join('、#')+' 的轮廓下缘和首格明显不同，不能断定全程只有脚着地。先保留现有动作。';
         w.check='回放这些位置，核对身体最低处接到哪里，支撑改变时髋部和腿怎样继续运动。';
         delete w.vocabulary;
@@ -1504,7 +1527,7 @@
         w.check='';
         w.ratings=w.ratings.map(()=>[null,'缺少有效取样依据']);
       }
-      return {verdict,seen:valid&&!unmeasured&&!disputed?seen.map(([n,text])=>[n,note(text,64)]):[]};
+      return {verdict,seen:valid&&!unmeasured&&!exactContact&&!disputed?seen.map(([n,text])=>[n,note(text,64)]):[]};
     });
     const suggestions=works.map((w,i)=>{
       const issue=note(w.diagnosis),check=note(w.check);
