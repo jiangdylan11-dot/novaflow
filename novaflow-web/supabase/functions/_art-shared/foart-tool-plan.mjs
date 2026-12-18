@@ -498,7 +498,7 @@ export function independentImageJobs(steps,context){
 // The size of a bound local edit is driven by its live layers. Other kinds
 // of work, especially paid or asynchronous calls, keep their existing limit.
 function localEditBudget(context){
-  const layers=context.artEditor?.layers?.length||context.projectImport?.layerIds?.length||0;
+  const layers=context?.artEditor?.layers?.length||context?.projectImport?.layerIds?.length||0;
   return Math.max(6,Math.min(60,layers)+2);
 }
 function isLayerSequence(ops){
