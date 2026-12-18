@@ -509,6 +509,7 @@
   // backdrop. A bounding box cannot identify joints, steps or orientation.
   // Keep coarse masks local and only for the lifetime of a review.
   const outlines=new WeakMap();
+  const contrasts=new WeakMap();
   function foregroundBox(frame){
     const mask=new Uint8Array(48*48);
     let left=48,right=-1,top=48,bottom=-1,area=0;
@@ -595,7 +596,33 @@
     const visible=rows.filter(r=>r.label&&r.time>=span.from&&r.time<=span.to).map(r=>'#'+r.label);
     return '约 '+span.from+'–'+span.to+' 秒的 '+span.count+' 次取样中，'+region+'前景轮廓两两重合至少 85%（交集占并集），与首尾取样重合均不足七成。可对照图中'+visible.join('、')+'核对是否有意定格，轮廓相近不能证明表情或局部停住。';
   }
-  function poseContrast(samples,rows){
+  // Compare sequences, not isolated matching poses. A stationary take has
+  // high overlap at every offset, so also require a different intermediate
+  // shape. The estimate is only a pointer into the take, never a beat count.
+  function repeatedMotion(rows){
+    if(rows.length!==23||rows.some((r,i)=>!r.box||!Number.isFinite(r.time)||
+      i&&r.time<=rows[i-1].time||r.box.rgb.some((v,j)=>Math.abs(v-rows[0].box.rgb[j])>=48)))return null;
+    const dt=(rows.at(-1).time-rows[0].time)/22;
+    if(rows.some((r,i)=>Math.abs(r.time-rows[0].time-i*dt)>.002))return null;
+    const median=values=>{
+      values.sort((a,b)=>a-b);
+      return (values[Math.floor((values.length-1)/2)]+values[Math.floor(values.length/2)])/2;
+    };
+    const overlap=[1];
+    for(let lag=1;lag<=11;lag++){
+      const pairs=[];
+      for(let j=1;j<22-lag;j++)pairs.push(outlineOverlap(rows[j].box,rows[j+lag].box));
+      overlap.push(median(pairs));
+    }
+    let best;
+    for(let lag=4;lag<=11;lag++){
+      const score=overlap[lag],contrast=score-overlap[Math.floor(lag/2)];
+      if(score<.85||contrast<.12||score<=overlap[lag-1]||score<(overlap[lag+1]||0))continue;
+      if(!best||contrast>best.contrast)best={seconds:+(lag*dt).toFixed(2),contrast};
+    }
+    return best?.seconds||null;
+  }
+  function poseContrast(samples,rows,report){
     let a,b,min=1;
     for(const [i,left] of samples.entries()){
       for(const right of samples.slice(i+1)){
@@ -612,6 +639,10 @@
         (similar.length?'，与'+similar.join('、')+'轮廓接近':'');
     };
     const notes=[];
+    if(a&&min<.85){
+      contrasts.set(report,{indices:[a.label,b.label],repeatSeconds:repeatedMotion(rows),
+        similar:[neighbors(a),neighbors(b)]});
+    }
     if(a&&min<.85)notes.push('对照取样 '+pose(a)+' 和 '+pose(b)+'，这两格前景轮廓差别最大。');
     if(rows.length>samples.length&&rows.every(r=>r.box&&Number.isFinite(r.time))){
       // A peak between thumbnails should be checked in playback, not
@@ -645,7 +676,7 @@
     }
     // Pick contrasting visible poses and look for returns to each, without
     // assigning a joint, genre, or quality score to the outline.
-    const profile=shift<48?poseContrast(samples,rows):'';
+    const profile=shift<48?poseContrast(samples,rows,report):'';
     return color+sustainedOutline(rows,report)+profile+(changes.length?'纯色边缘内前景外框相对画面'+changes.join('；')+'。结合取样识别姿态，不能由外框推断关节或步数。':'');
   }
   // Describe runs of low change between the numbered samples. The samples
@@ -816,7 +847,44 @@
     return (prior?compareOutlines(m,prior):'')+overlap+(m.bands||'')+(m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
       '，末段 '+m.tail+'%，首尾 '+m.end+'%。变化可能来自动作、镜头或闪光，不能单独证明打击点或循环质量。'+(m.cadence||'')+(m.silhouette||'');
   }
-  async function sheet(scene,video,wait,valid,{timeline,measureHighlights,dense}){
+  // Use one shared crop for both details. Independent auto-zoom would
+  // conceal the very changes of position and scale we want to see.
+  function actingSheet(canvas,report,w,h,label,columns,times){
+    const details=contrasts.get(report),selected=details?.indices,samples=outlines.get(report)?.samples;
+    if(!selected||!samples)return;
+    let x0=48,x1=0,y0=48,y1=0;
+    for(const {box} of samples){
+      for(let i=0;i<box.mask.length;i++){
+        if(!box.mask[i])continue;
+        const x=i%48,y=Math.floor(i/48);
+        x0=Math.min(x0,x);x1=Math.max(x1,x+1);
+        y0=Math.min(y0,y);y1=Math.max(y1,y+1);
+      }
+    }
+    x0=Math.max(0,x0-2);y0=Math.max(0,y0-2);
+    x1=Math.min(48,x1+2);y1=Math.min(48,y1+2);
+    const cw=w*(x1-x0)/48,ch=h*(y1-y0)/48;
+    const board=root.document.createElement('canvas');
+    board.width=960;board.height=1216;
+    const g=board.getContext('2d');
+    g.fillStyle='#191b22';g.fillRect(0,0,960,1216);
+    g.fillStyle='#fff';g.font='bold 22px monospace';
+    const paint=(number,ox,oy,size,detail)=>{
+      const n=number-1,x=n%columns*(w+2),y=Math.floor(n/columns)*(h+label);
+      const width=detail?cw:w,height=detail?ch:h;
+      const scale=(size-4)/Math.max(width,height);
+      g.drawImage(canvas,x+(detail?w*x0/48:0),y+(detail?h*y0/48:0),width,height,
+        ox+(size-width*scale)/2,oy+(size-height*scale)/2,width*scale,height*scale);
+      g.fillText('#'+number+(detail?'    '+times[n].toFixed(2)+'s':''),ox+6,oy+size+22);
+    };
+    selected.forEach((number,i)=>paint(number,i*480,0,448,true));
+    for(let i=0;i<12;i++)paint(i+1,i%4*240,484+Math.floor(i/4)*244,216,false);
+    for(const q of [.84,.68,.5]){
+      const dataUrl=board.toDataURL('image/jpeg',q);
+      if(dataUrl.length<500000)return {dataUrl,detailSamples:details};
+    }
+  }
+  async function sheet(scene,video,wait,valid,{timeline,measureHighlights,dense,acting}){
       const duration=video?.duration;
       const width=scene?.width||video?.videoWidth,height=scene?.height||video?.videoHeight;
       if(!width||!height||scene&&scene.count<2)return "";
@@ -861,9 +929,17 @@
       const lightMap=scene?.measureLayer?[]:null;
       const focus=lightMap&&scene.compareLayer?{zone:scene.zone,means:[]}:null;
       const highlights=timeline&&measureHighlights?sampleHighlights(g,w,h,columns,label,count,lightMap,focus):null;
+      const report=motion?.report();
+      if(acting&&!scene&&report&&times.length===12&&times.every(Number.isFinite)){
+        // A failed optional enlargement must not lose the original review.
+        try{
+          const detail=actingSheet(canvas,report,w,h,label,columns,times);
+          if(detail)return {...detail,count,times,motion:report,...(highlights?{highlights}:{})};
+        }catch{}
+      }
       for(const quality of [0.82,0.68,0.5]){
         const dataUrl=canvas.toDataURL('image/jpeg',quality);
-        if(dataUrl.length<500000)return timeline?{dataUrl,count,times,...(motion?{motion:motion.report()}:{}),...(highlights?{highlights}:{}),...(highlights&&lightMap?.length===count?{lightMap}:{}),...(focus?.means.length===count?{focus}:{})}:dataUrl;
+        if(dataUrl.length<500000)return timeline?{dataUrl,count,times,...(report?{motion:report}:{}),...(highlights?{highlights}:{}),...(highlights&&lightMap?.length===count?{lightMap}:{}),...(focus?.means.length===count?{focus}:{})}:dataUrl;
       }
       return '';
   }
@@ -1065,7 +1141,7 @@
     }
     return selectMotionWindows(takes,anchors,feedback,frames);
   }
-  async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false,editorSource,dense=false}={}){
+  async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false,editorSource,dense=false,acting=false}={}){
     if(editorSource&&current()){
       const scene=editorSource.open();
       if(!scene)return "";
@@ -1097,7 +1173,7 @@
       });
       await wait('loadeddata',()=>{video.src=url;});
       if(!valid()||!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth||!video.videoHeight)return '';
-      const preview=await sheet(null,video,wait,valid,{timeline,measureHighlights,dense});
+      const preview=await sheet(null,video,wait,valid,{timeline,measureHighlights,dense,acting});
       if(!preview||!timeline)return preview;
       // The asset bridge owns the file. A weak reference lets the gallery
       // release large removed media even if the review stays in the chat.

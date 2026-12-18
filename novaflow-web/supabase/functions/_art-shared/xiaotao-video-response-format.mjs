@@ -1,7 +1,7 @@
 // GENERATED COPY - source: packages/shared/src/xiaotao-video-response-format.mjs
 // The provider must return both language halves, not a single prose prompt.
 // The existing H3 semantic validator remains authoritative after JSON decoding.
-export function xiaotaoVideoResponseFormat(mode, timedPerformance = false) {
+export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, characterStudy = false) {
   const reference=mode==='multi_reference';
   const fields=reference
     ? ['subject_definitions','summary','retention_analysis','detailed_description','overall_soundscape','non_diegetic_music']
@@ -23,10 +23,38 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false) {
       acting:bilingual('One independently editable facial cue, timed to the impulse. Use a visible feature and a motivated target. Only describe an eye movement if a pupil is clearly visible. Put head angles, posture and body motion in movement or accent, even when they express attitude. Keep this field empty for a hidden or fixed face.'),
       response:bilingual('Choose one visible loose detail. Describe how its attachment, material and weight affect its direction and delayed settling on a reversal. Empty when irrelevant.')
     };
+    if(characterStudy){
+      // Elicit a production design, not a rationale or a sequence of moves.
+      const fields={
+        portrait:'简短中文角色小传。写出图里真正看得见的体态、性格线索及当下的表演意图，避免泛用形容词。',
+        mechanics:'一句中文动作定义。舞蹈写所选舞步成立所必需的支点、动力和节奏特性，待机写原姿势如何在放松中自然延续。以参考图的真实身体结构为准。',
+        silhouette:'无声剪影中也看得懂的标志性动作瞬间。写出动作的形状与个性，禁止只列衣服、颜色、外形。'
+      };
+      properties.study={type:'object',additionalProperties:false,required:Object.keys(fields),
+        properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}]))};
+      // One choreographic sentence may contain several actions. A change
+      // of expression stays independently editable; no mandatory hit or prop.
+      row.action=bilingual('A connected physical phrase in real time, in plain camera-visible terms. Include the key mechanics that actually distinguish it. Let momentum carry across the boundary. Weave any visible follow-through into its cause. No list of body parts.');
+      row.acting=bilingual('Empty unless there is a visible expressive change at this moment. Only mention eye direction if a pupil is clearly visible. Avoid describing a constant expression over and over.');
+    }
     properties.style=bilingual('The visible rendering medium only, e.g. 3D CG. No shot markers.');
     properties.silhouette=bilingual('Look closely at Picture 1. One short sentence about ONE verified item defining the outer contour in motion. Prefer the outermost headwear or garment. Distinguish skin, eyelids, markings and fur from worn objects. Omit ambiguous details around the eyes. Empty for an uncostumed subject.');
+    if(characterStudy==='listen'){
+      // For a resting take, support is a visible part of the shot. Do not
+      // waste the identity clause on a second catalogue of the clothes.
+      delete properties.silhouette;
+      properties.support=bilingual('Short, concrete statement of what visibly bears the weight, where those contacts remain and the resting orientation. Use only supported observations. Empty if no support can be seen.');
+    }
     properties.performance=bilingual('One vivid active sentence naming the performance, the character’s attitude and the recognisable movement that expresses it. Show how it develops across the shot. For dance name the moving motif and its contrast. Identify by role or pronoun. Include the total number of dance counts when supplied. Omit labels, shot markers and time codes.');
-    properties.phrases={type:'array',items:{type:'object',additionalProperties:false,required:Object.keys(row),properties:row}};
+    if(characterStudy==='listen'){
+      properties.performance=bilingual('The characteristic listening habit in one vivid, economical sentence. Express the character through the distinctive quality of a physical gesture. Do not list extra movements or describe the ending here.');
+      row.action=bilingual('Describe how the characteristic gesture unfolds, with the visible detail that feels alive on this particular body. Preserve the original support and orientation unless the user asks otherwise.');
+    }
+    const clock=characterStudy==='dance'
+      ? {endBeat:{type:'integer',description:'Cumulative last count of this phrase. Group the requested pulse around this dancer’s material. End exactly at the total count.'}}
+      : {endSeconds:row.endSeconds};
+    const phrase=characterStudy?{...clock,action:row.action,acting:row.acting}:row;
+    properties.phrases={type:'array',items:{type:'object',additionalProperties:false,required:Object.keys(phrase),properties:phrase}};
     properties.overall_soundscape=bilingual('One sentence of plausible sounds of this action and its surroundings. Match footfalls to the actual contact surface and footwear visible in the image. Use N/A for requested silence.');
     properties.non_diegetic_music=bilingual('A specific musical pulse and instrumentation serving the performance. Use N/A for requested silence.');
   }

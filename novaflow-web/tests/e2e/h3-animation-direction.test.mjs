@@ -744,3 +744,66 @@ test('a character review needs distinct visible samples before suggesting an edi
     assert.equal(item.score,null)
   }
 })
+
+test('open character studies stay off the bilingual camera track and keep expression editable',()=>{
+  const take=animation('做一段4秒12拍Breaking舞蹈，循环。')
+  const schema=xiaotaoVideoResponseFormat('first_last',take.compiled.timedPerformance,take.compiled.characterStudy).schema
+  assert.ok(schema.required.includes('study'))
+  assert.deepEqual(schema.properties.phrases.items.required,['endBeat','action','acting'])
+  assert.match(take.compiled.userText,/six-step is floor footwork/)
+  assert.doesNotMatch(take.compiled.userText,/local contraction and release/)
+  assert.match(animation('做一段4秒12拍Popping').compiled.userText,/local contraction and release/)
+  assert.match(animation('做一段4秒12拍hiphop').compiled.userText,/elastic connection/)
+  const listen=animation('两秒听音乐待机','',2)
+  assert.ok(listen.compiled.characterStudy)
+  assert.doesNotMatch(listen.compiled.userText,/six-step|contraction|bounce or rock/)
+  const line=(en,zh)=>({en,zh})
+  const pair={
+    study:{portrait:'角色观察',mechanics:'动作定义',silhouette:'表演设计'},
+    style:line('3D CG','三维动画'),silhouette:line('',''),
+    performance:line('The dancer performs a breaking toprock.','舞者表演站立步。'),
+    phrases:danceReply().phrases.map(({movement,acting},i)=>({endBeat:i?12:5,action:movement,acting})),
+    overall_soundscape:line('Fabric rustles.','布料摩擦声。'),
+    non_diegetic_music:line('A funk beat.','放克节拍。')
+  }
+  const draft=readDance(take,pair)
+  assert.doesNotMatch(JSON.stringify(draft),/角色观察|动作定义|表演设计/)
+  assert.match(draft.displayPrompt,/12拍/)
+  assert.equal(draft.actingCues.length,2)
+  assert.match(draft.modelPrompt,/0–1\.667s:.*1\.667–4s:/)
+  assert.match(draft.displayPrompt,/0–1\.667秒：.*1\.667–4秒：/)
+  for(const endBeat of [0,2.5,12,13]){
+    const invalid=structuredClone(pair)
+    invalid.phrases[0].endBeat=endBeat
+    assert.throws(()=>readDance(take,invalid))
+  }
+  assert.throws(()=>readDance(take,{...pair,study:{...pair.study,extra:'skip'}}))
+  assert.throws(()=>readDance(take,{...pair,phrases:pair.phrases.map(row=>({...row,accent:line('','')}))}))
+  const edit=animation(draft.displayPrompt,'只改第一段眼神')
+  assert.equal(edit.compiled.characterStudy,false)
+  assert.match(edit.compiled.userText,/phrase ends in order: 1.667, 4/)
+  assert.ok(!xiaotaoVideoResponseFormat('first_last',true,false).schema.properties.study)
+})
+
+test('the listening track carries actual support without forcing additional gestures',()=>{
+  const shot=animation('两秒听音乐待机','',2)
+  const format=xiaotaoVideoResponseFormat('first_last',true,shot.compiled.characterStudy).schema
+  assert.ok(format.required.includes('support'))
+  assert.ok(!format.required.includes('silhouette'))
+  assert.deepEqual(format.properties.phrases.items.required,['endSeconds','action','acting'])
+  const line=(en='',zh='')=>({en,zh})
+  const pair={
+    study:{portrait:'沉着',mechanics:'静态承重',silhouette:'动作意图'},
+    style:line('3D CG','三维动画'),
+    support:line('Both forepaws stay on the ledge.','两只前爪始终搭在窗沿。'),
+    performance:line('The cat listens quietly.','猫安静地听。'),
+    phrases:[{endSeconds:2,action:line('One ear turns slightly and relaxes.','一只耳朵微转后放松。'),acting:line()}],
+    overall_soundscape:line('Room tone.','室内环境声。'),
+    non_diegetic_music:line('Quiet jazz.','轻柔爵士。')
+  }
+  const draft=readDance(shot,pair)
+  assert.match(draft.displayPrompt,/两只前爪始终搭在窗沿。.*0–2秒：一只耳朵微转后放松[。，]/)
+  assert.match(draft.modelPrompt,/Both forepaws stay on the ledge.*0–2s: One ear turns slightly and relaxes/)
+  assert.doesNotMatch(draft.displayPrompt,/动作意图|静态承重|双脚/)
+  assert.throws(()=>readDance(shot,{...pair,silhouette:pair.support}))
+})

@@ -27,7 +27,7 @@ function fixture({abortAt=Infinity,remote=false,oversize=false,pixels}={}){
       remote?{objectUrl:'https://example.invalid/clip.mp4'}:{blob:new Blob(['source'])})})}
   }
   vm.runInNewContext(media,root)
-  return {video,times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,gesture:root.NovaFlowMediaAgent.gestureReview,run:(id='exact')=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels})}
+  return {video,times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,gesture:root.NovaFlowMediaAgent.gestureReview,run:(id='exact',acting=false)=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels,acting})}
 }
 
 test('review separates key colour drift from changes in foreground at matching times',async()=>{
@@ -340,4 +340,44 @@ test('a video feedback turn uses one identified timeline and keeps generation be
   assert.match(answer.reply,/0.55秒到0.91秒/)
   assert.match(answer.reply,/保留身体律动/)
   assert.equal(p.starts.length,0)
+})
+
+test('single character diagnosis checks enlarged poses without inventing ratings',async()=>{
+  const task={surface:'video',mode:'first_last',baseRequest:'两秒听音乐待机',outputs:[{id:'exact',name:'idle.mp4'}]}
+  let options,submitted
+  const p=await probe({page:'video',task,chatHandler:async payload=>{
+    submitted=payload
+    return {ok:true,data:{reply:JSON.stringify({works:[{seen:[[4,'双手下垂'],[8,'双手举起']],diagnosis:'反复举手过于抢眼。',verdict:'revise',canEdit:true,next:'保留轻晃，收小双手的抬起幅度。',check:'看抬手的最高点。'}]})}}
+  }})
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async(id,valid,opts)=>{
+    options=opts
+    return {count:12,dataUrl:'data:image/jpeg;base64,AAAA',detailSamples:{indices:[4,8],repeatSeconds:.72,similar:[['#3'],[]]},times:Array.from({length:12},(_,i)=>2*i/11)}
+  }
+  const answer=await p.say('请点评这段角色动画的表演是否符合原需求。')
+  assert.ok(options?.acting,answer.reply)
+  assert.match(submitted.message,/第 #4、#8 格的等比例局部放大/)
+  assert.match(submitted.message,/#4 与 #3 轮廓相近/)
+  assert.doesNotMatch(submitted.message,/ratings/)
+  assert.match(answer.reply,/反复举手过于抢眼/)
+  assert.match(answer.reply,/约隔 0\.72 秒重现/)
+  assert.doesNotMatch(answer.reply,/100|打分/)
+})
+
+test('a moving repeated silhouette has a review interval while a hold or a translation does not',async()=>{
+  const sample=shift=>fixture({pixels:t=>{
+    const rgba=new Uint8ClampedArray(48*48*4)
+    const x0=6+shift(Math.round(t*11))
+    for(let y=7;y<38;y++)for(let x=x0;x<x0+12;x++)rgba[4*(48*y+x)]=255
+    return rgba
+  }})
+  const oscillate=i=>[0,3,7,11,15,11,7,3][i%8]
+  const sheet=await sample(oscillate).run('exact',true)
+  assert.equal(sheet.count,12)
+  assert.equal(sheet.times.length,12)
+  assert.equal(sheet.detailSamples.indices.length,2)
+  assert.equal(sheet.detailSamples.repeatSeconds,.73)
+  assert.doesNotMatch(JSON.stringify(sheet.detailSamples),/mask|rgb/)
+  assert.equal((await sample(oscillate).run()).detailSamples,undefined)
+  assert.equal((await sample(()=>0).run('exact',true)).detailSamples,undefined)
+  assert.equal((await sample(i=>i).run('exact',true)).detailSamples.repeatSeconds,null)
 })

@@ -1526,7 +1526,7 @@
       const outputId=target.output?.id,evidence=reviewEvidence.get(task);
       const reviewed=target.output?.deliveryId&&evidence?.images.find(item=>item.id===outputId);
       let proofSize='',proofGrid=false,proofAssumed=false,videoSamples=0,sampleTimes,highlights,comparison,referenceName='';
-      let videoSource,olderSource,previousHighlights,motion,previousMotion,profile,lightMap,priorLightMap,layerStats,canShade=false;
+      let videoSource,olderSource,detailSamples,previousHighlights,motion,previousMotion,profile,lightMap,priorLightMap,layerStats,canShade=false;
       const axisChanges=[];
       const inputKey=task?.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
       let gesture;
@@ -1545,13 +1545,14 @@
       if(compare&&task.surface==='video'&&root.NovaFlowMediaAgent?.captureFeedbackPreview){
         state.status='正在查看上次成片的动作变化…';notify();
         const measureHighlights=rating||/特效|打击感|光效|发光|闪光|亮度|太亮|太暗|爆点|粒子|拖尾|vfx/i.test([task.baseRequest,message].join(' '));
-        const preview=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing,{timeline:true,measureHighlights,dense:true,...(task.editorSource?{editorSource:task.editorSource}:{})}).catch(()=>'');
+        const acting=rating&&!compareVersions&&!task.editorSource&&reader.characterDiagnosis?.(task.baseRequest,message);
+        const preview=await root.NovaFlowMediaAgent.captureFeedbackPreview(outputId,stillReviewing,{timeline:true,measureHighlights,dense:true,...(acting?{acting:true}:{}),...(task.editorSource?{editorSource:task.editorSource}:{})}).catch(()=>'');
         const thumb=typeof preview==='string'?preview:preview?.dataUrl;
         if(task.editorSource?.timing?.dynamics&&preview?.lightMap?.length===12)
           lightMap=preview.lightMap;
         if(/^data:image\/jpeg;base64,/i.test(thumb)&&thumb.length<500000){
           videoSamples=preview?.count===12?12:3;
-          if(videoSamples===12){sampleTimes=preview.times;highlights=preview.highlights;motion=root.NovaFlowMediaAgent.motionText?.(preview.motion);axisChanges[0]=!!preview.motion?.axis;}
+          if(videoSamples===12){detailSamples=preview.detailSamples;sampleTimes=preview.times;highlights=preview.highlights;motion=root.NovaFlowMediaAgent.motionText?.(preview.motion);axisChanges[0]=!!preview.motion?.axis;}
           // Propose only a single bound repair. A normal review, an editor
           // selection or a later revision must not silently arm another take.
           if(!rating&&!previous&&task===owner&&task.outputs?.length===1&&inputKey&&inputKey===videoInputKey()&&
@@ -1663,6 +1664,7 @@
       if(last&&target.image?.accepted?.length)last.constraints=[...(last.constraints||[]),...target.image.accepted];
       if(last&&task.editorSource?.composite)last.composite=true;
       if(last&&motion)last.motion=motion;
+      if(last&&detailSamples)last.detailSamples=detailSamples;
       if(last&&gesture)last.gesture=gesture.instruction;
       if(last&&lightMap)last.lightMap=lightMap;
       if(last&&priorLightMap)last.priorLightMap=priorLightMap;

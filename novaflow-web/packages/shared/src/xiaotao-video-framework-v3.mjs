@@ -93,7 +93,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     const compiled={input:[{role:'system',content:[{type:'input_text',text:systemText}]},
       {role:'user',content:userContent}],imageCount:images?images.length:0,textOnly:!images,systemText,userText,
       // A draft is written twice (English and Chinese); 1200 tokens cut wordier models off and it failed its checks.
-      outputTokens:3000,timedPerformance:!!timing};
+      outputTokens:3000,timedPerformance:!!timing,characterStudy:timing?.autonomous||false};
     const intentHash=digest({schema:images?'nf.xiaotao.operation.video-h3-vision.v1':'nf.xiaotao.operation.video-h3-text.v1',intent});
     return {intent,compiled,intentHash,validation:{context:prepared.context,current}};
   }
@@ -114,6 +114,30 @@ export function createServerOwnedH3Intent({workflow}={}) {
     if (plain(pair) && Object.hasOwn(pair,'phrases')) {
       const timing=performanceTiming(trusted.intent);
       if (!timing) invalid();
+      // The study describes staging for the writer only. Do not turn it
+      // into extra actions for H3 or editable text in either language.
+      if(Object.hasOwn(pair,'study')){
+        const study=pair.study;
+        if(!timing.autonomous||!plain(study)||Object.keys(study).length!==3||
+           !['portrait','mechanics','silhouette'].every(k=>Object.hasOwn(study,k)&&
+             typeof study[k]==='string'&&study[k].trim()&&study[k].length<=400))invalid();
+        if(!Array.isArray(pair.phrases))invalid();
+        pair.phrases=pair.phrases.map(row=>{
+          if(!plain(row)||Object.keys(row).length!==3||!Object.hasOwn(row,'action'))invalid();
+          const {endBeat,action,acting}=row;
+          if(timing.counts&&(!Number.isInteger(endBeat)||endBeat<1||endBeat>timing.counts)){
+            invalidBecause('舞句结束拍须为本次总拍数以内的正整数。');
+          }
+          const endSeconds=timing.counts?Number((timing.seconds*endBeat/timing.counts).toFixed(3)):row.endSeconds;
+          return {endSeconds,movement:action,acting,accent:{en:'',zh:''},response:{en:'',zh:''}};
+        });
+        if(timing.autonomous==='listen'){
+          if(Object.hasOwn(pair,'silhouette')||!Object.hasOwn(pair,'support'))invalid();
+          pair.silhouette=pair.support;
+          delete pair.support;
+        }
+        delete pair.study;
+      }
       actingCues=composePerformance(pair,timing);
     }
     if(!plain(pair)||!Object.hasOwn(pair,'modelPrompt')||!Object.hasOwn(pair,'displayPrompt')||
@@ -515,26 +539,43 @@ function composePerformance(pair,{seconds,ends,pairs,counts,checkSupport,halfTra
   return cues;
 }
 
-function directCharacterTake(timing) {
+// Definitions distinguish neighbouring dance forms. They are never a
+// prescribed sequence, and do not override a user’s chosen interpretation.
+function movementContext(brief){
+  return [
+    breaking.test(brief)?'Breaking: toprock is upright, with rhythmic foot placement and a countering upper body. In Chinese use 站立步 for toprock, never 地板步. A six-step is floor footwork with weight on the hands as the legs thread around; upright stepping cannot be called a six-step. A freeze requires a believable load-bearing shape.':'',
+    hipHop.test(brief)?'Hip-hop: groove is the elastic connection through the weight changes and the rebound between beats. A bounce or rock can keep its pulse while the steps, timing, direction and upper-body attitude play against it.':'',
+    popping.test(brief)?'Popping: a pop is a brief local contraction and release inside an ongoing groove. The tension and its disappearance are visible against the parts that stay loose. A large gesture or a robot pose on its own is not a hit.':''
+  ].filter(Boolean).join(' ');
+}
+
+function directCharacterTake(timing,source) {
   const {seconds,counts,autonomous}=timing;
   const brief=[
     'You are directing the character in the supplied artwork. The user owns the brief. You own the acting choices. Choose freely from what you know about real performances, constrained by the actual proportions, balance, clothing, mood and world in this picture.',
+    'First fill study in Chinese: portrait (specific character and attitude), mechanics (what physically defines the chosen performance), silhouette (a decisive moving shape, not a list of colours or clothes). These are planning notes only. Make the named action and Chinese translation agree on support and height.',
+    'Use the study as a compact director’s sheet. Design from the relaxed line of action, where the mass sits and what the character seems to want. Find the attitude in the actual face and what the costume lets us see. Show the physical cause of a gesture and let the visible consequences lag naturally. Do not cast a stereotype based on clothes alone.',
     'Consider different interpretations privately. Keep the one that best communicates the brief with the sound off. What would this specific individual do differently from another character? Make that difference visible in the timing and motion itself. A viewer should never need the adjectives in the script.',
   ];
   if (autonomous==='dance') {
+    const context=movementContext(actionText(source));
+    brief.push('In study.mechanics name the authentic material you picked and the support that makes it possible. In study.silhouette describe its most recognizable moment AND how this dancer changes that shape later in the phrase. Make the face respond to a particular musical event rather than freezing the same expression throughout. Do not invent a gaze behind lenses.');
+    if(context)brief.push('Check the terminology of your own choice of material. '+context+' Look for a signature movement that would survive in silhouette. The name of a step must correspond to a specific visible action. Bare lateral weight shifts, nodding or undirected waving alone cannot identify a dance genre.');
     brief.push('Design an authentic phrase in the requested genre. Choose its vocabulary and musical phrasing yourself. Could a practitioner identify the style and the dancer’s personality just from the action, without the label? Imagine the entire take in motion. Keep the groove alive as the idea develops. Check that contacts, changes of balance and impulse actually connect and the character can perform them in the available time.',
-      'Fit '+counts+' counts into '+seconds+' seconds. Choose phrase lengths from the movement and music. Set endSeconds at meaningful transitions. A phrase can span multiple counts. Make the pulse clear through physical phrasing, not a succession of disconnected events. Use the real names of the steps you choose in movement and show how they work on this body. No need to fill every field on each beat. Keep the action easy to follow and economical. Before answering, remove the genre name in your mind. If the result could just as easily be a different style, rethink the action.');
+      'Fit '+counts+' counts into '+seconds+' seconds. Choose phrase lengths from the movement and music. Write endBeat as the integer number of the last beat of that phrase, cumulative from 1 to '+counts+'. Finish on beat '+counts+'. The renderer supplies all timestamps. A phrase can span multiple counts. Make the count audible in the physical phrasing: tell which actions extend, rebound or answer across those beats. Give the motif a development that changes what the viewer actually sees. A mere side swap or a bigger repeat will not do for an open dance brief. Respect any repetitions requested by the user. Make the pulse clear through physical phrasing, not a succession of disconnected events. Use a step name only if its defining mechanics are physically present. Make the trajectory, load transfer and quality of timing unmistakable even to someone who cannot read the name. If the anatomy prevents a move, choose another authentic option unless the user specifies it. No need to fill every field on each beat. Keep the action easy to follow and economical. Before answering, remove the genre name in your mind. If the result could just as easily be a different style, rethink the action.');
   } else {
     brief.push('This is an ambient game idle. The character is already at rest, absorbed in listening, unaware of the viewer. Imagine watching it repeat while playing. It should read as the same resting pose at a glance, with the feeling of music discovered in the details. Protect the relaxed support, facing and scale of the reference. Use the smallest effortless change that conveys this listener’s personality.',
-      'Let the rhythm breathe over '+seconds+' seconds. Choose natural phrase boundaries. If the action is continuous a single phrase is sufficient. Leave accent empty when nothing stands out. Quiet intervals belong to the performance.');
+      'Read the individual rather than assigning a standard listening animation. Which quality of the music would this personality quietly respond to? Let the existing line of action and a distinctive feature of the visible design lead. Show the personal habit even when almost nothing else moves. Avoid a generic catalogue of shifting weight and nodding. Protect the relaxed support by naming its visible contact and facing in support. Let the gesture happen within that support. If the reference is planted, keep the contact surfaces in place throughout without instructing a change of supporting limb. Do not describe glasses based on colored skin or dark eye sockets. Only mention eyewear when the rim, bridge and lenses are clearly visible.',
+      'Let the rhythm breathe over '+seconds+' seconds. Choose natural phrase boundaries. If the action is continuous a single phrase is sufficient. Quiet intervals belong to the performance.');
   }
-  brief.push('Write the performance field as a concise, immediately filmable action with its distinctive quality. Use actual visible anatomy and preserve identity. The silhouette field protects only a visible feature. In phrases, act through a change in visible expression or bearing that belongs to the moment. Keep facial changes in acting. Only a real, visible detail affected by the motion belongs in response. Empty fields are better than extra business.',
+  brief.push('The camera track uses only '+(counts?'endBeat':'endSeconds')+', action and acting. In action, direct one flowing phrase like a choreographer demonstrating it in real time. Include the exact gesture, its path, what opposes it and its natural follow-through in a concise sentence. Make the timing reveal the character. Do not make each phrase a self-contained return to neutral. Include only acting and follow-through the viewer could read at this scale. A single expressive change may carry through several phrases.',
+    'Write the performance field as a concise, immediately filmable action with its distinctive quality. Use actual visible anatomy and preserve identity. '+(counts?'The silhouette field protects only a visible feature. ':'')+'In phrases, act through a change in visible expression or bearing that belongs to the moment. Keep facial changes in acting. Secondary motion belongs inside action only when it supports the gesture. Empty fields are better than extra business.',
     'For a loop, the seam is an instant during the action. Match the opening pose and momentum at that instant. Honor differing endpoints and any requested stillness. Use the same clock in both languages, ending at '+seconds+' seconds. Write natural Chinese, translating the motion fully.');
   return '\n\n'+brief.join(' ');
 }
 
 function performanceDirection(source,feedback,seconds,mode,timing) {
-  if (timing?.autonomous) return directCharacterTake(timing);
+  if (timing?.autonomous) return directCharacterTake(timing,source);
   const previous=requestedBeats(source);
   const beats=timing?.pairs ? timing.pairs.length*2 : requestedBeats(feedback)??previous;
   const notes=[];

@@ -1029,6 +1029,9 @@
   function contrastForReview(report){
     if(!report.diagnostic||report.names?.length!==1||report.dual||report.editor||
        /只|仅|第.{1,5}(?:秒|帧|段|拍)|局部|眼神|表情|配饰|服装|背景|循环接缝/.test(report.message))return null;
+    const selected=report.last?.detailSamples?.indices;
+    if(Array.isArray(selected)&&selected.length===2&&selected[0]<selected[1]&&
+       selected.every(i=>Number.isInteger(i)&&i>=1&&i<=12))return selected;
     const contrast=/对照取样 #(1[0-2]|[1-9])（[^。]*? 和 #(1[0-2]|[1-9])（/.exec(report.last?.motion);
     return contrast&&contrast.slice(1).map(Number);
   }
@@ -1044,6 +1047,45 @@
       '先核对支撑和重心。分清反复变化与孤立变化，不凭微小差异编造动作。不能用像素色差评价姿态或循环。',
       '按画面左右说位置。依据轮廓和面部可见特征判断朝向，勿猜人物自身左右。若要修改，必须有单格或多格直接可见的冲突。相隔的格子中间还有动作，不能推断跳帧、僵停、循环速度或缺少衔接。仅怀疑这些问题时说明要连续回看哪段，暂不提改法。'
     ];
+  }
+  function characterDiagnosis(request,message){
+    return wantsDiagnosis(message)&&!wantsRating(message)&&!compareMethods(message)&&
+      performanceReview({request},message).length>0;
+  }
+  function closeReading(report){
+    return report.diagnostic&&!report.versions&&report.surface==='video'&&report.videoSamples===12&&
+      !report.capability&&!report.dual&&!report.editor&&report.names.length===1&&
+      report.last?.detailSamples&&characterDiagnosis(report.last.request,report.message)&&contrastForReview(report);
+  }
+  function outlineNotes(details,picks){
+    const {repeatSeconds,similar}=details;
+    const echoes=picks.map((n,i)=>{
+      const near=similar?.[i];
+      return Array.isArray(near)&&near.length&&near.every(t=>/^#(?:[1-9]|1[0-2])$/.test(t))?
+        '#'+n+' 与 '+near.join('、')+' 轮廓相近。':'';
+    }).join('');
+    const repeated=Number.isFinite(repeatSeconds)&&repeatSeconds>0;
+    return [
+      ...(echoes?[echoes+'请核对相似轮廓中的姿态，不把相似当成静止。']:[]),
+      ...(repeated?['本地检查23个时点发现，部分前景轮廓约隔 '+repeatSeconds+' 秒成组重现，中间有不同姿态。观察主动作是在重复、呼应还是发展。仅凭轮廓不能判断具体舞步和踩拍。']:[]),
+      '看不清的瞳孔、嘴部及脚尖不写。请按画面位置描述，不猜哪只脚承重。'
+    ];
+  }
+  function actingBrief(report,picks,holds){
+    const {last,message}=report;
+    return [
+      '你是桃子，负责动画表演审片。只诊断成片，不执行任何操作。按实际画面评，不迎合用户，不猜未看见的内容。',
+      '上排是同一成片第 #'+picks.join('、#')+' 格的等比例局部放大，下排按时间从左到右排列 12 格。上排为相同位置的裁切，比较身体与脚下的支撑、头脸、衣物轮廓，避开猜测人物自身左右。',
+      ...outlineNotes(last.detailSamples,picks),
+      '先填 seen，分别说清两张大图中同一可见部位相对于另一部位在哪里，具体姿态有何区别，再回到下排找这种反应是否反复出现。按画面说人物的态度和动作到底像什么。不要凭衣着判断舞种，不猜测遮挡后的表情。',
+      '对照原要求写 diagnosis。待机能否一直放在游戏背景中，轻微但有性格的反应也可以很好。区分松弛地随音乐律动和全身重复用力打拍，着重看哪些部位一起用力、哪些保持放松，不能因为幅度小就建议加大。舞蹈要从真实的动作方式判断是否有相应舞种的特征。区分层次和变化，不把动作名称当成已经实现。只评可见部分，无法判断精准踩拍、音画同步或逐帧流畅不影响你评价姿态和表现。',
+      '评舞蹈时说清舞种辨识来自什么动作。不要把某个动作当作全舞种的必要条件，例如 Breaking 的站立步也可以独立成舞。判断的是有没有相应的发力、路径、节奏变化和人物态度，避免为变复杂而强加动作。',
+      '原需求 '+clip(last.request,360),'本次问题 '+clip(message,400),
+      ...(holds.text?['保留 '+holds.text]:[]),
+      ...(last.attempts?.length?['已尝试 '+last.attempts.join(' / ')]:[]),
+      '可见表演适合时 keep。明确有可见冲突时 revise，next 只写一条能直接执行、保留原有优点的动作调整。仅当画面无法判断所问问题时 uncertain。不可测量角度百分比。check 写回放中应看哪处。只有能明确修改时 canEdit 才为 true。',
+      '只返回一个 JSON，各描述 60 字以内。{"works":[{"seen":[['+picks[0]+',"画面事实"],['+picks[1]+',"画面事实"]],"diagnosis":"表演判断及证据","verdict":"keep/revise/uncertain","canEdit":false,"next":"改法或保留原因","check":"回放观察点"}]}'
+    ].join('\n');
   }
   // A delegated correction asks for one implementable action. Do not spend
   // a complete review generating scores or alternatives the user didn't ask for.
@@ -1132,6 +1174,8 @@
     if(directEffect(report))return effectBrief(report,holds);
     const pose=poseOptions(report);
     if(pose)return poseBrief(report,pose);
+    const picks=closeReading(report);
+    if(picks)return actingBrief(report,picks,holds);
     const tool=reviewTools(capability);
     const video=last.surface==='video';
     const acting=video&&videoSamples===12?performanceReview(last,message,true):[];
@@ -1279,11 +1323,18 @@
     const drawing=report.capability?.kind==='drawing'&&surface==='image'&&!!drawingIntent(report.message);
     const direct=directEffect(report)||!!pose||drawing;
     const axes=ratingAxes[surface];
+    const focus=closeReading(report);
+    if(focus&&Array.isArray(works)&&works.length===1){
+      const w=works[0];
+      if(!w||!Array.isArray(w.seen)||!['keep','revise','uncertain'].includes(w.verdict))return '';
+      // This is a qualitative review. Do not manufacture scores.
+      w.ratings=[];
+    }
     if(direct&&Array.isArray(works)&&works.length===1&&works[0]&&typeof works[0]==='object'&&works[0].ratings==null)
       works[0].ratings=[];
     const valid=row=>Array.isArray(row)&&row.length===2&&(row[0]===null||Number.isInteger(row[0])&&row[0]>=1&&row[0]<=5)&&
       typeof row[1]==='string'&&row[1].trim();
-    if(!axes||!Array.isArray(works)||works.length!==names.length||!works.every(w=>Array.isArray(w?.ratings)&&(w.ratings.length===axes.length||direct&&!w.ratings.length)&&w.ratings.every(valid)&&typeof w.next==='string'&&w.next.trim()))return '';
+    if(!axes||!Array.isArray(works)||works.length!==names.length||!works.every(w=>Array.isArray(w?.ratings)&&(w.ratings.length===axes.length||(direct||focus)&&!w.ratings.length)&&w.ratings.every(valid)&&typeof w.next==='string'&&w.next.trim()))return '';
     const measured=versions&&surface==='video'&&layerEvidence(report.last?.layerStats);
     if(measured&&works.some(measured.disagrees))
       return {items:[],reply:measured.text+'\n评审对亮度高低的判断与实测相反，本次撤下评分和改法。请结合回放判断是否有冲击力。'};
@@ -1336,7 +1387,8 @@
         w.next='这条改法会触碰保留项，已暂缓。'+holds.text+'。';
         w.canEdit=false;
       }
-      const observed=drawing&&issue.length>=5&&!!check||direct&&!w.ratings.length&&/#(?:1[0-2]|[1-9])(?!\d)/.test(issue)&&!!check&&
+      const observed=focus&&readings[i]?.verdict==='revise'&&issue.length>=5&&!!check||
+        drawing&&issue.length>=5&&!!check||direct&&!w.ratings.length&&/#(?:1[0-2]|[1-9])(?!\d)/.test(issue)&&!!check&&
         !/#(?:0|1[3-9]|[2-9]\d|\d{3})/.test(issue);
       const canEdit=w.canEdit===true&&w.next.length<=130&&(observed||w.ratings.some(row=>row[0]!==null))&&
         !/^\s*(?:目前|当前|本次|建议)?(?:无需|不用改|不必|不建议|暂不|不需要|维持现状|没有必要|保留原样|先不改|无法判断)/.test(w.next);
@@ -1373,6 +1425,8 @@
       lines.push('「'+clip(names[i],70)+'」'+(diagnostic?'':scores[i]===null?'证据不足，暂不给总分':scores[i]+' / 100'));
       const reading=readings[i];
       if(reading){
+        const period=focus&&report.last.detailSamples.repeatSeconds;
+        if(Number.isFinite(period)&&period>0)lines.push('成组的前景轮廓约隔 '+period+' 秒重现，可回看动作在重复中有哪些变化。');
         lines.push(({keep:'建议保留',revise:'建议调整',uncertain:'暂不能判断'})[reading.verdict]);
         if(reading.seen.length)lines.push(reading.seen.map(([n,text])=>'#'+n+' '+text).join('　'));
       }
@@ -1520,5 +1574,5 @@
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, delegatesCopy, compareMethods, imageProfile, drawingIntent, drawingCapability, editDrawing, shadeRim, shadeCenter, effectObservation, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({characterDiagnosis, buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, delegatesCopy, compareMethods, imageProfile, drawingIntent, drawingCapability, editDrawing, shadeRim, shadeCenter, effectObservation, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
 });
