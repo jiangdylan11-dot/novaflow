@@ -44,6 +44,8 @@ test('reject concrete errors but never require movement keywords for an open bri
   assert.ok(inspect('胸前别着金属徽章，'+brief,badge,'',pin))
   assert.throws(()=>inspect(brief,badge,'别再出现金属徽章',pin),/要去掉/)
   assert.ok(inspect(brief,''))
+  assert.ok(inspect(brief,'','斗舞待机，等待跳舞的状态'))
+  assert.throws(()=>inspect(brief,'','先等待跳舞，再跳舞'),/跳舞/)
   assert.throws(()=>inspect('学生庆祝，眼神有变化','The shoulders snap back.'),/指定的表情/)
   assert.throws(()=>inspect('克制地庆祝','The shoulders rise in a controlled nod.'),/发力部位/)
   assert.ok(inspect('克制地庆祝','The head nods once as the shoulders relax.'))
@@ -364,10 +366,19 @@ test('the whole dance leads the shot and two rounds of variation keep the perfor
     const labels=Array.from({length:6},(_,j)=>start+j+1)
     return {endBeat:start+6,action:line(labels.map(k=>'('+k+') Shift weight.').join(' '),labels.map(k=>'（'+k+'）转移重心。').join('')),acting:line()}
   })}
+  const fresh=animation('做个4秒循环动画。breadking街舞斗舞，要求舞蹈多变，完成12拍动作。')
+  assert.match(readDance(fresh,numbered).modelPrompt,/\(12\) Shift weight/)
+  for(const performance of [
+    line('A battle round with quick steps into a freeze and back up.','一场紧凑的斗舞。'),
+    line('A punchy battle round.','一场斗舞，低位定格，再起身。')
+  ])assert.throws(()=>readDance(fresh,{...numbered,performance}),/开场 performance/)
+  assert.throws(()=>readDance(fresh,{...numbered,phrases:numbered.phrases.slice(0,1)}),/写到第12拍/)
+  assert.doesNotMatch(animation('嘻哈舞蹈12拍，不要求动作多变').compiled.userText,/parenthesized counts/)
   assert.match(readDance(richer,numbered).modelPrompt,/\(12\) Shift weight/)
   for(const [lang,marker,sub] of [['en','(4)','(5)'],['zh','（3）',''],['en','(2) Shift weight.','(2)']]){
     const bad=structuredClone(numbered)
     bad.phrases[0].action[lang]=bad.phrases[0].action[lang].replace(marker,sub)
+    assert.throws(()=>readDance(fresh,bad),/必须逐拍对应/)
     assert.throws(()=>readDance(richer,bad),/必须逐拍对应/)
   }
   assert.match(animation(draft.displayPrompt,'这个不太像跳舞，改成8拍').compiled.userText,/Fit 8 counts into 4 seconds/)
@@ -552,11 +563,62 @@ test('listening idles use visible acting channels and distinguish costume from m
   const {systemText,userText}=animation('听着音乐有点律动，做个2秒待机','',2).compiled
   assert.match(userText,/actual proportions, balance, clothing, mood/)
   assert.match(systemText,/intentional occlusion/)
-  assert.match(userText,/smallest effortless change/)
+  assert.match(userText,/repeating pulse/)
+  assert.doesNotMatch(userText,/smallest effortless change/)
   assert.doesNotMatch(userText,/For actual dance/)
   const fields=xiaotaoVideoResponseFormat('first_last',true).schema.properties
   assert.match(fields.silhouette.properties.en.description,/markings/)
   assert.match(fields.phrases.items.properties.acting.properties.en.description,/pupil is clearly visible/)
+})
+
+test('battle idle is waiting for a turn, with the character still involved in the music',()=>{
+  const draft='【画面与动作】戴帽子的角色听音乐。0–1秒：抬头。1–2秒：回到原位。'
+  const battle='斗舞状态的待机，等待跳舞，嘻哈一点的待机'
+  for(const take of [animation(battle,'',2),animation(draft,battle,2)]){
+    assert.equal(take.compiled.characterStudy,'listen')
+    assert.match(take.compiled.userText,/watching a rival out of frame/)
+    const fields=xiaotaoVideoResponseFormat('first_last',true,take.compiled.characterStudy).schema.properties
+    assert.match(fields.performance.properties.en.description,/Reserve gestures and the ending/)
+    assert.doesNotMatch(take.compiled.userText,/phrase ends in order|Fit 12 counts|ambient game idle/)
+  }
+  const feel='这个听音乐待机就很不对，没有喜欢听音乐享受节奏的感觉。'
+  assert.match(animation(draft,feel,2).compiled.userText,/Rethink how the character physically enjoys/)
+  for(const note of [feel+'只改眼神',battle+'，保持动作不变','听音乐待机没感觉，只改配乐']){
+    const prompt=animation(draft,note,2).compiled.userText
+    assert.match(prompt,/phrase ends in order: 1, 2/)
+    assert.doesNotMatch(prompt,/watching a rival|Rethink how the character/)
+  }
+  for(const prompt of ['嘻哈音乐的待机','不要斗舞，做听音乐待机','斗舞待机，只点头','街舞风格的待机律动']){
+    assert.doesNotMatch(animation(prompt,'',2).compiled.userText,/watching a rival/)
+  }
+})
+
+test('monotony revises the dance phrase in each style without erasing scoped timing',()=>{
+  const complaint='舞蹈的动作略为单调。动作变化太少。'
+  for(const style of ['Hip-hop','Popping','Breaking地板舞']){
+    const source='【画面与动作】4秒12拍'+style+'。0–2秒：屈膝。2–4秒：回弹。'
+    const {compiled}=animation(source,complaint)
+    assert.equal(compiled.characterStudy,style.startsWith('Breaking')?'floor':'dance')
+    assert.match(compiled.userText,/locate the repetition/)
+    assert.match(compiled.userText,/12 counts/)
+    const scoped=animation(source,complaint+'只改第二段').compiled.userText
+    assert.match(scoped,/phrase ends in order: 2, 4/)
+    assert.doesNotMatch(scoped,/locate the repetition/)
+  }
+})
+
+test('the dance brief corrects genre spelling in context and keeps original text and lettering',()=>{
+  const brief='做个4秒循环动画。breadking街舞斗舞，要求舞蹈多变，完成12拍动作。'
+  const {intent,compiled}=animation(brief,brief)
+  assert.equal(intent.prompt,brief)
+  assert.equal(compiled.characterStudy,'dance')
+  assert.match(compiled.userText,/Breaking街舞斗舞/)
+  assert.match(compiled.userText,/Breaking: design/)
+  assert.match(compiled.userText,/Fit 12 counts/)
+  assert.match(compiled.userText,/consecutive parenthesized counts/)
+  assert.doesNotMatch(compiled.userText,/breadking/i)
+  assert.match(animation('跳一段街舞，衣服写着“breadking”').compiled.userText,/breadking/)
+  assert.match(animation('breadking 在厨房待机').compiled.userText,/breadking/)
 })
 
 test('a camera lock allows dance weight transfers while an idle or an explicit support constraint wins',()=>{
@@ -745,7 +807,7 @@ test('dance staging keeps the movement distinct from idle and from a scoped edit
   const directions=prompt=>animation(prompt).compiled.userText
   for(const style of ['breaking','hiphop','poping']) {
     const dance=directions('做一段4秒12拍的'+style+'舞蹈，循环。')
-    assert.ok(dance.includes(style))
+    assert.ok(dance.includes(style==='poping'?'Popping':style))
     assert.match(dance,/Could a practitioner identify the style/)
     assert.match(dance,/A phrase can span multiple counts/)
     assert.doesNotMatch(dance,/low crossing steps|TWO acting entries|one visible ripple|two complementary social dance steps|ambient game idle/)
@@ -921,6 +983,7 @@ test('the listening track carries actual support without forcing additional gest
     non_diegetic_music:line('Quiet jazz.','轻柔爵士。')
   }
   const draft=readDance(shot,pair)
+  assert.match(draft.modelPrompt,/\[Shot 1\] From Picture 1, the cat listens quietly\./)
   assert.match(draft.displayPrompt,/两只前爪始终搭在窗沿。.*0–2秒：一只耳朵微转后放松[。，]/)
   assert.match(draft.modelPrompt,/Both forepaws stay on the ledge.*0–2s: One ear turns slightly and relaxes/)
   assert.doesNotMatch(draft.displayPrompt,/动作意图|静态承重|双脚/)

@@ -53,15 +53,15 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
     properties.style=bilingual('The visible rendering medium only, e.g. 3D CG. No shot markers.');
     if(characterStudy==='floor'){
       properties.silhouette=bilingual('Keep the recognizable costume, anatomy and setting from the picture. Do not lock the torso in the opening pose.');
-      properties.performance=bilingual('Describe the signature floor move and the characteristic groove running through it. Name the requested style, the physical support, where the weight travels and how the accent feels.');
+      properties.performance=bilingual('One short sentence on the dancer, floor dance style, energy and attitude. Reserve the supports, weight shifts, moves and ending for the timed actions.');
       row.action=bilingual('Phrase the motion around the dancer’s pulse. Describe the changing effort, the visible support, the path of the free limbs and the rebound into the next movement. The central dance phrase happens down on the ground.');
     }else if(dance){
       properties.silhouette=bilingual('Name the setting only, leaving the dancer out.');
       row.action=bilingual('Dance the whole phrase in order. Show the footwork, transfer of weight and counteraction of the upper body as one connected rhythm. Carry the last impulse into the next move.');
     }else if(characterStudy==='listen'){
       properties.support=bilingual('Keep the starting contacts and orientation as pictured. Identify the most distinctive outer contour and existing setting. No inferred directions.');
-      properties.performance=bilingual('The characteristic listening habit in one vivid, economical sentence. Express the character through the distinctive quality of a physical gesture. Do not list extra movements or describe the ending here.');
-      row.action=bilingual('Play the habit through a small rhythmic contrast in one flowing line. Include what carries on moving after the impulse softens. Keep the resting support. Avoid listing motionless parts.');
+      properties.performance=bilingual('One short sentence on the character, situation, rhythm and attitude. Reserve gestures and the ending for the timed actions.');
+      row.action=bilingual('Play the feeling through a small rhythmic contrast in one flowing line. Include what carries on moving after the impulse softens. Keep the resting support. Avoid listing motionless parts.');
     }else{
       properties.silhouette=bilingual('Look closely at Picture 1. One short sentence about ONE verified item defining the outer contour in motion. Prefer the outermost headwear or garment. Distinguish skin, eyelids, markings and fur from worn objects. Omit ambiguous details around the eyes. Empty for an uncostumed subject.');
       properties.performance=bilingual('One vivid active sentence naming the performance, the character’s attitude and the recognisable movement that expresses it. Show how it develops across the shot. For dance name the moving motif and its contrast. Identify by role or pronoun. Include the total number of dance counts when supplied. Omit labels, shot markers and time codes.');
