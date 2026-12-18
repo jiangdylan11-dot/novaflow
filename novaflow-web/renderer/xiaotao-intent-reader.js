@@ -1144,11 +1144,15 @@
       run.map((row,i)=>'#'+picks[i]+' '+row.map(v=>v.join('–')).join(' → ')).join('，')+
       '。用它核对画面下缘的位置和宽窄变化，不把它当作脚或承重证明。seen 只描述中间大图确实可见的姿势，不能把前后的姿势安到这一格。'];
   }
+  function danceReview(request){
+    return !/待机|\bidle\b/i.test(request)&&(wantsFloorwork(request)||
+      /街舞|斗舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(request));
+  }
   function actingBrief(report,picks,holds){
     const {last,message}=report;
     const idle=/待机|\bidle\b/i.test(last.request);
     const floor=!idle&&wantsFloorwork(last.request);
-    const dance=floor||!idle&&/街舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(last.request);
+    const dance=danceReview(last.request);
     const breaking=/霹雳舞|\b(?:breaking|toprock)\b/i.test(last.request);
     const checkContacts=floor||(dance&&breaking);
     const upright=/(?:站立步|保持站姿|全程站立|只跳站立)|\btoprock\b/i.test(last.request)||noFloor.test(last.request);
@@ -1475,7 +1479,24 @@
     // A verdict is evidence about these samples only. Older replies do not
     // have these fields. Never turn a keep/uncertain verdict into an edit.
     const contrast=acting&&contrastForReview(report);
+    const sampledDance=acting&&danceReview(report.last?.request||'');
     const readings=works.map(w=>{
+      // An overview labels samples, not source frames. Reject a frame-specific
+      // diagnosis or retiming even on comparisons and legacy replies without seen.
+      if(sampledDance){
+        const fields=[w.diagnosis,w.vocabulary,w.development,w.next,w.backup,w.check,w.backupCheck,
+          ...w.ratings.map(row=>row[1]),...(Array.isArray(w.seen)?w.seen.map(row=>row?.[1]):[])];
+        if(fields.some(s=>typeof s==='string'&&/(?:\bF\s*\d+\b|第\s*\d+\s*帧|(?:提前|延后|延迟|推迟|持续|耗时|停留|停了|占了|用了)\s*约?\s*[一二三四五六七八九十\d]+(?:\s*[-–至到]\s*\d+)?\s*帧)/i.test(s))){
+          w.canEdit=false;
+          delete w.edit;
+          delete w.backup;
+          w.diagnosis='这些画面是间隔取样，无法据此锁定动作帧或计算要提前、延后几帧。';
+          w.next='先保留原动作。';
+          w.check='回看疑点前后的连续画面，分别核对姿态、接地位置和动作过渡。';
+          w.ratings=w.ratings.map(()=>[null,'缺少逐帧依据']);
+          return {verdict:'uncertain',seen:[]};
+        }
+      }
       if (!acting || (!('seen' in w)&&!('verdict' in w))) return null;
       const seen=w.seen;
       const valid=Array.isArray(seen)&&seen.length>=2&&seen.length<=4&&seen.every((row,i)=>

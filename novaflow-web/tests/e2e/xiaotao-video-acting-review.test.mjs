@@ -401,6 +401,30 @@ test('only a complete bare single review can recover a missing works wrapper',()
   assert.equal(read(review,{...report,diagnostic:false}),'')
 })
 
+test('a dance overview cannot establish an exact transition or authorize a frame shift',()=>{
+  const root={}
+  vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
+  const report={surface:'video',diagnostic:true,names:['首稿'],message:'请点评这段角色动画的表演是否符合原需求。',videoSamples:12,
+    last:{request:'4秒12拍的Hip-hop舞蹈，循环',detailSamples:{indices:[3,6]}}}
+  const reader=root.FoartXiaotaoIntent
+  const sample={seen:[[3,'双脚分开站立'],[6,'双臂向前伸出']],diagnosis:'上身反复前倾。',verdict:'revise',canEdit:true,
+    next:'减小前倾幅度。',check:'核对上身朝向。'}
+  const read=(works,options={})=>reader.readRating(JSON.stringify({works}),{...report,...options})
+  assert.equal(read([sample]).items[0].canEdit,true)
+  for(const claim of [{diagnosis:'F47→F48 由直立转入低伏。'},{next:'下沉提前1帧完成。'},
+    {development:'第48帧已进入低位。'},{seen:[[3,'双脚分开站立'],[6,'在这里停留约12帧']]}]){
+    const result=read([{...sample,...claim}])
+    assert.equal(result.items[0].performance.verdict,'uncertain')
+    assert.equal(result.items[0].canEdit,false)
+    assert.doesNotMatch(result.reply,/F47|第48帧|提前1帧|停留约12帧/)
+  }
+  const legacy={ratings:Array.from({length:4},()=>[4,'可见动作变化']),canEdit:true,diagnosis:'F48 转身。',next:'提前1帧。',check:'看转身。'}
+  const pair=read([legacy,{...legacy,diagnosis:'重心有起伏。',next:'保留起伏。'}],{names:['甲','乙'],versions:true,diagnostic:false})
+  assert.equal(pair.items[0].canEdit,false)
+  assert.equal(pair.items[0].score,null)
+  assert.doesNotMatch(pair.reply,/提前1帧|F48/)
+})
+
 test('judge the requested form of dance, distinguish a grid label from a measured change',()=>{
   const root={}
   vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
