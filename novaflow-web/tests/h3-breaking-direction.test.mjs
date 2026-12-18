@@ -13,7 +13,7 @@ const catalog=[
   ['侧风车','Halo','side and crown'],
   ['1990','1990','one planted palm'],
   ['2000','2000','stacked hands'],
-  ['宝贝定格','Baby Freeze','side of the head'],
+  ['宝贝定格','Baby Freeze','side of the head form a low base'],
   ['空中宝贝定格','Airbaby','knee on the loaded upper arm'],
   ['空椅','Airchair','lower back'],
   ['肘定格','Elbow Freeze','grounded forearm'],
@@ -108,11 +108,56 @@ test('a turn-count follow-up changes speed in the same window only for one known
   assert.match(cue,/For Headspin only/);
   assert.match(cue,/preserve the exact spin onset, catch and landing times/);
   assert.match(cue,/more full turns inside that same interval/);
+  const speed=breakingDirection(draft,'时间不变，转速要快，圈数要多。只提速，其他动作和节奏都不改。');
+  assert.match(speed,/fixed crown/);
+  assert.match(speed,/loaded spin interval itself/);
+  assert.match(speed,/preserve the exact spin onset/);
   for (const prior of [source,source+'，风车',draft+'再接背转','汽车转圈']) {
     assert.equal(breakingDirection(prior,note),'');
   }
   assert.equal(breakingDirection(draft,'不要增加圈数，镜头转速提高'),'');
   assert.doesNotMatch(breakingDirection(draft,'头转慢动作'),/more full turns/);
+});
+
+test('the end of a freeze stays planted unless the brief calls for a transition',()=>{
+  for (const [cn] of catalog.slice(8,14)){
+    const note=breakingDirection(source,'最后用'+cn+'收尾');
+    assert.match(note,/holding the same balance through the last frame/,cn);
+    assert.doesNotMatch(note,/then release from that same support/,cn);
+    assert.match(breakingDirection(source,cn+'接摇滚步'),/then release from that same support/);
+  }
+  assert.match(breakingDirection(source,'空椅收尾'),/never a piece of furniture/);
+  assert.match(breakingDirection(source,'空椅收尾'),/behind the hip.*face the ceiling/);
+  assert.match(breakingDirection(source,'宝贝定格收尾'),/three contacts.*tucked knees/);
+  assert.match(breakingDirection(source,'空中宝贝定格收尾'),/knee touching the arm/);
+  assert.match(breakingDirection(source,'耐克定格收尾'),/pelvis is above the shoulders.*angled hook/);
+  assert.match(breakingDirection(source,'CCs'),/right hand and left foot planted, kick the right leg.*Mirror all four/);
+  assert.match(breakingDirection(source,'风车'),/face-up passage.*shoulder blades/);
+  assert.match(breakingDirection(source,'空中托马斯'),/both hands clear.*opposite palm catches FIRST/);
+  assert.match(breakingDirection(source,'六步舞'),/outgoing and returning halves.*do not count as footsteps/);
+  assert.match(breakingDirection(source,'刷步'),/chest turns face down.*chest up again.*back stays clear/);
+  assert.match(breakingDirection(source,'鲤鱼打挺'),/shoulder blades flat on the floor.*landing rebound/);
+});
+
+test('a complaint about joins refers to existing power moves without adding new ones',()=>{
+  const note='我看了几个转，和舞步好像不太衔接啊？';
+  const before=source+'，摇滚步接背转，再接头转';
+  const cue=breakingDirection(before,note);
+  assert.match(cue,/Repair only the transitions.*spin interval and speed/);
+  assert.match(cue,/last weighted step.*first foot taking weight/);
+  assert.doesNotMatch(cue,/Headspin:|Backspin:|lightning-fast/);
+  assert.equal(breakingDirection(before,'背转和舞步衔接得太硬了'),cue);
+  assert.match(cue,/Do not infer a count.*supporting foot down until the outside of the hip/);
+  assert.doesNotMatch(breakingDirection(before,'头转和舞步衔接得太硬了'),/outside of the hip/);
+  assert.match(breakingDirection(before,'加个风车衔接'),/Windmill:/);
+  assert.match(breakingDirection(before,'头转的转速也要提高，和舞步衔接好'),/lightning-fast/);
+  assert.match(breakingDirection(source,'做一个风车'),/choreograph both joins/);
+  for(const old of [source,source+'，交叉步',source+'，不要头转',source+'【环境声音】头转时的音效','镜头转场']) {
+    assert.equal(breakingDirection(old,note),'',old);
+  }
+  for (const change of ['只改音乐衔接','不用改衔接','去掉背转','镜头过渡太硬']) {
+    assert.equal(breakingDirection(before,change),'',change);
+  }
 });
 
 test('first/last image planner includes only the current named move in the model message',()=>{
@@ -121,6 +166,14 @@ test('first/last image planner includes only the current named move in the model
   const compile=(prompt,requirements)=>plan({mode:'video-rewrite',requestId:'breaking-test',h3Mode:'first_last',
     durationSeconds:4,prompt,requirements,references,images:references.map(({key})=>({key,dataUrl}))},{visionEnabled:true}).compiled;
   const brief=source+'，招牌地板动作来个托马斯全旋。';
+  const focus='用白鸡做4秒Breaking斗舞，突出招牌动作风车。';
+  const wave=compile(focus,focus).userText;
+  assert.match(wave,/main readable action/);
+  assert.match(wave,/face-up passage/);
+  assert.doesNotMatch(wave,/develop the groove into different footwork/);
+  for(const open of ['用白鸡做4秒Popping斗舞，突出角色的性格。','白鸡做个待机动画','4秒Breaking斗舞']){
+    assert.doesNotMatch(compile(open,open).userText,/main readable action/);
+  }
   const fresh=compile(brief,brief);
   assert.match(fresh.input.at(-1).content[0].text,/straddle in FRONT.*legs pass BEHIND.*reopen the V in front.*ONE timed movement/);
   assert.doesNotMatch(fresh.systemText,/Thomas Flare/);
@@ -128,5 +181,9 @@ test('first/last image planner includes only the current named move in the model
   assert.match(revised.userText,/fixed crown/);
   assert.doesNotMatch(revised.userText,/straddle in FRONT/);
   assert.doesNotMatch(compile(brief,'只改眼神').userText,/Named Breaking technique/);
+  const draft='【画面与动作】\n【镜头 1】白鸡的四秒Breaking。0–1秒：压低身体。1–3秒：快速背转。3–4秒：落地。';
+  const join=compile(draft,'我看了几个转，和舞步好像不太衔接啊？');
+  assert.match(join.userText,/Repair only the transitions.*supporting foot down/);
+  assert.doesNotMatch(join.userText,/several lightning-fast|main readable action/);
   assert.doesNotMatch(compile(source,source+'\n图1：背景是风车').userText,/Named Breaking technique/);
 });

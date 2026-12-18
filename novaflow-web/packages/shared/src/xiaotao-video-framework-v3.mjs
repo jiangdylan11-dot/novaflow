@@ -87,7 +87,8 @@ export function createServerOwnedH3Intent({workflow}={}) {
       : timing?.autonomous==='dance'?danceBrief(additional):additional;
     const writerSource=(timing?.recompose || timing?.expandDance) ? danceContext(prepared.prompt) : timing?.autonomous==='dance'?danceBrief(prepared.prompt):prepared.prompt;
     const technique=breakingDirection(danceBrief(prompt),timing?.sameBrief?'':requirements);
-    const userText='Source prompt:\n'+writerSource+evidence+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+writerNote+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing)+technique+'\n\n'+LANGUAGE_CONTRACT;
+    const spotlight=!!technique && /突出|招牌|主打|重点|主要|为主|专门|专注|\b(?:feature|showcase|focus on|signature)\b/i.test(additional || writerSource);
+    const userText='Source prompt:\n'+writerSource+evidence+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+writerNote+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing,spotlight)+technique+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
@@ -707,7 +708,7 @@ const REHEARSE_BATTLE=[
   'Give the closing phrase as much physical detail as the opening. Unless the user asks for a hold, keep dancing through the last count. For a loop the final accent itself lands in the opening shape with energy for the next beat. Save the frame match for the renderer. Keep acting for expression, without a second ending. In the music describe the same pulse over the requested duration.'
 ].join(' ');
 
-function directCharacterTake(timing,source) {
+function directCharacterTake(timing,source,spotlight) {
   const {seconds,counts,autonomous}=timing;
   const variation=timing.redesign && !timing.recompose && !timing.expandDance && !timing.interpretDance
     ? 'Read the previous solo to locate the repetition. Identify the groove and the strongest character moment worth keeping. Recompose the rest with contrasting dance phrases from this style. In study compare what the audience sees early, in the middle and late. If the same step or arm pose is just mirrored, sped up or renamed, replace that passage. Change how the dancer takes weight, the path and the timing of the reply. Let the end of one movement launch the next. Keep the original music and duration.' : '';
@@ -727,6 +728,10 @@ function directCharacterTake(timing,source) {
       style,
       counts ? 'Fit '+counts+' counts into '+seconds+' seconds. Include the total in performance. A phrase can span multiple counts. Choose phrase lengths from the movement and music. Use cumulative endBeat ending at '+counts+'. Give each count a visible accent within connected actions.'
         : 'Choose the pulse and natural phrase lengths. Use cumulative endSeconds ending at '+seconds+'.',
+      spotlight && !timing.rehearseBattle && !timing.redesign ? [
+        'Make the requested technique the main readable action. Let it lead the performance summary by name. Write its defining path, contacts and release in the action itself. Budget time for the transfer into and out of the move before adding decoration.',
+        'Develop the rhythm inside that same technique. If an unrequested step, turn or gesture would obscure the key body part, leave it out. When showcasing standing footwork stay upright throughout unless a drop or floor passage was requested. Preserve all user-specified steps, timing and holds.'
+      ].join(' ') :
       timing.rehearseBattle ? REHEARSE_BATTLE :
       timing.recompose && hipHop.test(activity) ? [
         'Let the groove lead. Invent a specific, unmistakable way this dancer puts their whole body into the music. Give that idea the lead in performance and in action. Do not default to a footwork showcase unless requested.',
@@ -766,8 +771,8 @@ function directCharacterTake(timing,source) {
   return '\n\n'+brief.join(' ');
 }
 
-function performanceDirection(source,feedback,seconds,mode,timing) {
-  if (timing?.autonomous) return directCharacterTake(timing,source);
+function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
+  if (timing?.autonomous) return directCharacterTake(timing,source,spotlight);
   const previous=requestedBeats(source);
   const beats=timing?.pairs ? timing.pairs.length*2 : requestedBeats(feedback)??previous;
   const notes=[];

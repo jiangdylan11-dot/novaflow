@@ -1,12 +1,17 @@
 // Technique notes describe contact and silhouette, never a routine.
 // The planner chooses phrasing and adapts the movement to the performer.
 const flare = 'Thomas Flare: describe one uninterrupted, fast, wide circle of both feet around the planted hands. Only the arms support the high hips from takeoff until the full return. The torso faces the audience. Both straight legs fly through a broad straddle in FRONT as the chest leans back, then the near hand lifts out of the sweeping leg’s path. Drive the shoulders forward over both hands as the legs pass BEHIND, still widely split. Lift the opposite hand to let the trailing leg sweep through and immediately reopen the V in front. Land only after that return. Keep the split wide and the orbit moving through every transfer.';
-const headspin = 'Headspin: show a clear inversion with the crown planted in one place, hips above the shoulders and both feet high. The hands steady the entry and give short pushes. The inverted body turns around the fixed crown, showing changes of facing under the hips. Keep head, neck and torso connected through the rotation, catch the exit with the hands before the feet land.';
-const backspin = 'Backspin: a wide scissoring leg sweep rolls the dancer onto the upper back. Pull the knees toward the chest and arms close to the ribs, lifting the pelvis and feet. Spin flat around the same patch of upper back, then open out to brake.';
-const handspin = '1990: kick up into a tall handstand. Stack the hips over one shoulder, lift the other hand clear and spin around one planted palm, legs circling high overhead.';
-const stackedSpin = '2000: rise into a rotating handstand, bring the second hand onto the first, both arms drawing close as the legs rise over one shared pivot. Spin over the stacked hands.';
+const headspin = 'Headspin: show the crown (the top of the cap if worn) meeting the floor and taking the weight. Stack the hips vertically above this fixed crown with both feet high. The hands steady the entry, then lift clear for the spin. Keep the crown pressed into the very same point on the floor as the head, neck and torso turn together. Show the hands catching the exit before the feet land.';
+const backspin = 'Backspin: lower over the bent supporting leg onto the outside of the hip. A scissoring leg sweep rolls the weight from that hip across the back onto the shoulder blades. Pull knees and arms in, lifting the pelvis and feet. Spin flat around the same patch of upper back. Open out to brake and roll through the side before taking weight on a foot.';
+const handspin = '1990: kick up into a tall handstand. The supporting arm stays straight, with shoulder, hips and ankles stacked almost vertically over one planted palm. The head stays off the floor beside that arm. The free arm stays attached at the shoulder and folds close to the ribs. Rotate around the palm with both feet above the hips until the catch.';
+const stackedSpin = '2000: plant one palm, then place the other directly on top of its back. Kick up into a vertical handstand with both feet high above the head. Both forearms converge to one shared pivot under the hips. Spin upside down over the stacked hands. Show that same single contact from takeoff through the final turning beat.';
 const handspinChoice = 'Handstand spin: choose either a 1990 on one palm or a 2000 with both hands stacked over one pivot. Keep the hips and legs high over that support throughout.';
 const spins = [headspin, backspin, handspin, stackedSpin, handspinChoice];
+
+function connectPowerMove(cues) {
+  if (!power.some(([,cue])=>cues.has(cue))) return '';
+  return ' For a power move inside a dance, choreograph both joins as part of the groove. The last weighted step supplies the direction and torque of the entry. Show which joint yields, which contact takes the load next and when the previous contact lifts. Carry the same momentum across the phrase boundary. On exit, let the remaining rotation and the first foot taking weight drive the next dance accent before the body straightens. Avoid an unrelated jump or reset. Respect fixed time windows and a requested freeze ending. Choose the actual steps for this performer.';
+}
 
 function spinDirection(cues, request) {
   const selected = spins.filter(cue=>cues.has(cue));
@@ -16,22 +21,22 @@ function spinDirection(cues, request) {
   const speed = override ? ' Respect the requested speed and turn count.' :
     ' In the timed movement itself describe a fast launch straight into several lightning-fast full revolutions in rapid succession. Show a tight axis and sustained top speed until the final catch. A visible costume detail flashes past the same side of the frame repeatedly, with no pause between turns.';
   const facing = override ? '' : ' During rotation let the face repeatedly disappear and reappear.';
-  const timing = override ? '' : ' For a speed-only edit, preserve the exact spin onset, catch and landing times. Increase speed by fitting more full turns inside that same interval. Leave surrounding movements unchanged.';
+  const timing = override ? '' : ' Put the rapid revolutions in the loaded spin interval itself. Start the catch at its original boundary. For a speed-only edit, preserve the exact spin onset, catch and landing times. Increase speed by fitting more full turns inside that same interval. Leave surrounding movements unchanged.';
   return ' For '+names+' only:'+speed+timing+' Turn the head, shoulders and hips together in one direction. Reserve eye contact and expressive pauses for the entry or exit.'+facing+' Keep the actual support point stationary.';
 }
 
 // Ambiguous names (a year, a camera effect, a verb) require dance context.
 const power = [
   [/\bairfl(?:are|air)s?\b/i,
-    'Airflare: tip into a slanted handstand with the hips above the head. Wide legs whip overhead. Push off one palm into a visible airborne turn, catch the tilted body on the other palm and carry the hips over the new shoulder.'],
+    'Airflare: from a slanted handstand drive a rotating hop sideways. The loaded palm pushes away. For an instant both hands clear the floor in a visible airborne turn. The opposite palm catches FIRST, with the hips still higher than the head and both feet split overhead. Trace one taut leg leading the arc and the other following in the same wide split through the catch. Name which hand launches and which receives. Carry the hips over that new shoulder before descending. Show the launch and catch in the same movement.'],
   [/托马斯(?:全旋|旋转|动作)|(?:来|做|加|接)(?:一?个|一圈)托马斯(?!小火车|先生)|\bthomas fl(?:are|air)\b/i, flare],
   [/\bheadspin(?:s)?\b|头转(?:动作|招式|定格)|(?:(?:来|加|做|接)(?:一?个|一圈)|倒立)头转/i, headspin],
   [/托马斯(?!小火车|先生|扮演)|鞍马|\bflares?\b/i, flare, true],
   [/头转|\bhead[ -]spin\b/i, headspin, true],
   [/\bhalos?\b|光环/i,
-    'Halo: enter low from bent arms. Roll obliquely across the side and crown of the head as open legs sweep overhead. Catch with both palms and return to the low tilted balance.', true],
+    'Halo: start low on bent arms with the side of the head near the floor. Tip forward onto the side and crown. Sweep the open legs in a tilted circle around the head while the torso turns from facing the floor to facing up and back down. The head skims the same small circle. The palms catch the returning chest and push into the next pass. Keep the legs connected and the hips up until the hands take over.', true],
   [/风车|\bwindmills?\b/i,
-    'Windmill: lower onto one shoulder, roll across the upper back to the other shoulder. Keep the hips off the floor while long legs sweep in a wide airborne V, driving the roll back onto the hands.', true],
+    'Windmill: enter low on a bent arm. Fold the supporting arm, land on the side of the shoulder and roll across the upper back to the other shoulder. Show the fleeting face-up passage explicitly: chest to ceiling, weight across the shoulder blades, hips lifted and straight legs scissoring overhead in a wide airborne V. Let the shoulder touch before the hand releases, with the head clear. The same sweep rolls the chest back toward the floor to catch on the hands. Keep both feet clear through that return.', true],
   [/(?:背转|背旋)(?!向|到|过|回|动|往|左|右|身)|\bback[ -]?spins?\b/i, backspin, true],
   [/倒立单手(?:或者?|还是|\/)双手旋?转/, handspinChoice],
   [/(?:单手倒立|倒立单手)旋?转|(?<!\d)1990(?!\d|年|s|ms|帧|像素|px)/i, handspin, true],
@@ -39,33 +44,33 @@ const power = [
 ];
 const freezes = [
   [/\bbaby[ -]?freeze\b|(?<!空中)宝贝定格|基础定格/i,
-    'Baby Freeze: brace one bent elbow against the side of the waist. Both palms and the side of the head form a low base. Lift the tucked knees sideways and suspend both feet.'],
+    'Baby Freeze: brace one bent elbow against the side of the waist. Both palms and the side of the head form a low base. Lower the cheek to floor level between the two visible hand contacts before lifting either foot. Keep those three contacts as the tucked knees lift sideways and both feet hang clear.'],
   [/\bair[ -]?baby\b|空中宝贝定格/i,
-    'Airbaby: perch a bent knee on the loaded upper arm, tilt forward over that palm and float the other leg back and up as the free hand lifts. Keep the head off the floor.'],
+    'Airbaby: plant the palm and perch a bent knee on the loaded upper arm before takeoff. Show the knee resting on the near elbow in profile, heel pulled in under the hips. Tilt forward over the palm and extend only the other leg back and up as the free hand lifts. Keep the knee touching the arm and the head off the floor.'],
   [/\bair[ -]?chair\b|空中椅子|空椅(?!子)/i,
-    'Airchair: plant one palm and wedge that elbow into the lower back. Arch sideways and back over it, knees raised as if seated in midair, head and free hand clear.'],
+    'Airchair: 空椅 is a one-arm balance, never a piece of furniture. Keep the original empty space. Plant one palm behind the hip and wedge that bent elbow into the lower back. Recline across the elbow as the chest and belt line turn up to face the ceiling. Lift both feet in front with knees bent. Keep this face-up shape and the free arm clear of the floor.'],
   [/\belbow[ -]?freeze\b|肘(?:部)?定格/i,
     'Elbow Freeze: take the weight on a grounded forearm from elbow to palm. Lift the pelvis above that shoulder and balance the legs in a clear suspended shape.'],
   [/\bhollow[ -]?back\b|拱背倒立(?:定格)?/i,
     'Hollowback: push into a handstand, shift the shoulders forward and open the chest into a deep arch. Let the hips and feet curve back across the support line.'],
   [/\bnike[ -]?freeze\b|耐克定格/i,
-    'Nike Freeze: balance inverted on one hand. Extend one leg diagonally, bend the other sharply back to form a distinct angled hook and reach the free hand toward the bent foot.'],
+    'Nike Freeze: kick up until the pelvis is above the shoulders and the head is low beside the planted hand. Balance inverted on that hand. From this high hip position extend one leg diagonally, bend the other sharply back to form a distinct angled hook and reach the free hand toward the bent foot. Keep the pelvis high through the hold.'],
 ];
 const steps = [
   [/\btop[ -]?rock\b|摇滚步/i,
-    'Toprock: keep the torso upright and the beat springy. Step out of the base, take weight, rebound to center and change lead. Echo each transfer through shoulders and arms.'],
+    'Toprock: keep the torso upright and the beat springy. Step out of the base, let the pelvis travel over the landing foot as the chest rocks in counterpoint, rebound to center and change lead. Let the shoulders carry the rhythm between footfalls.'],
   [/\bindian[ -]?step\b|印第安步/i,
-    'Indian Step: spring from the base, place a foot diagonally across the front as the arms spread, recoil to center and answer on the other side.'],
+    'Indian Step: spring from the base and place one foot diagonally across the front as the arms spread. The toe taps past the other foot and immediately springs back to the open base in the same phrase. Answer on the other side. Keep the rebound visible between touches.'],
   [/\bcross[ -]?step\b|交叉步/i,
     'Cross Step: cross the moving foot in front of the support, twist into the new weight, then uncross on the rebound. Keep the crossing readable at ankle level.', true],
   [/\b(?:six|6)[ -]?step\b|六步(?:舞|法|脚步)?|6步脚步/i,
-    'Six-Step: show six successive foot placements around the hands in one low orbit. From a squat, plant the right hand beside the hip as the right foot crosses the left. Step the left foot back, then the right, planting the second palm to reach a wide plank. Step the left foot forward as the right palm lifts, thread the right foot beneath the left knee and sweep the left around into the squat. Mirror all sides together if needed.', true],
+    'Six-Step: show six successive foot placements around the hands in one low orbit. From a squat, plant the right hand beside the hip as the right foot crosses the left. Step the left foot back, then the right, planting the second palm to reach a wide plank. Step the left foot forward as the right palm lifts, thread the right foot beneath the left knee and sweep the left around into the squat. Mirror all sides together if needed. Trace the feet through the outgoing and returning halves of the orbit in the movement text. The hands transfer weight between steps and do not count as footsteps.', true],
   [/\bCCs?\b|左右侧踢步/i,
-    'CCs: pivot low over one hand and the opposite planted foot. Shoot the free leg across the front as the torso opens and the free arm counters. Retract beneath the hips, switch support and answer on the other side.', true],
+    'CCs: rock low over one hand and the opposite planted foot. With the right hand and left foot planted, kick the right leg across the front and counterbalance with the left arm. Return the kicking foot under the hip, then switch support. Mirror all four roles together for the other side. Choose either side to lead. A planted limb cannot kick or counterbalance at the same instant.', true],
   [/\bswipes?\b|刷步|腾空扫腿翻转/i,
-    'Swipe: from a low face-up bridge twist shoulders and plant both hands in succession. Drive the hips high, whip both feet airborne over the turning body and catch the weight on the feet again.', true],
+    'Swipe: drop sideways onto one hand with chest facing up and hips clear of the floor. Twist the shoulders across, reach the free hand over to plant beside the first. As the chest turns face down, drive the hips high and whip both feet airborne sideways around the planted hands. Turn chest up again and land feet first with yielding knees. The back stays clear throughout.', true],
   [/\bkip[ -]?up\b|鲤鱼打挺/i,
-    'Kip-up: rock onto the upper back with knees folded toward the chest and palms by the ears. Snap the legs up and forward as the palms push, arch clear of the ground and land on both feet with yielding knees.'],
+    'Kip-up: sink all the way to sitting and roll back. Show the loaded shape before the push: shoulder blades flat on the floor, chest facing up, knees folded toward the chest and palms by the ears. From that same grounded shape snap the legs up and forward as both palms push. Lift the chest into an arch and land on both feet with yielding knees. The landing rebound drives the following step.'],
 ];
 const techniques = [...power, ...freezes, ...steps];
 const dance = /霹雳舞|街舞|斗舞|地板舞|地板动作|(?:[单双]手倒立|倒立[单双]手|双手叠掌)旋?转|\b(?:breaking(?! (?:news|waves?|glass))|break[ -]?danc\w*|b-?(?:boy|girl)|floorwork|toprock|airflare|headspin)\b/i;
@@ -109,17 +114,36 @@ export function breakingDirection(source, feedback = '') {
       if (hit.hold) freeze = true;
     }
   }
+  // A note on how existing moves connect does not request a new trick.
+  if (feedback && dance.test(source) &&
+      /衔接|接不[上回起]|接得.{0,4}(?:硬|突兀)|进招|出招|脱节|过渡.{0,4}(?:硬|突兀|自然)|\b(?:transition|link the steps|connect the spin)\b/i.test(request) &&
+      !/镜头|音效|音乐|配乐|不要改|不用改|取消|删除|去掉|别改|不改动|换成|改成|转速|圈数|多转|加个|加入|\b(?:music|camera|audio|remove|replace|add|speed)\b/i.test(request)) {
+    const action = source.split(/【环境声音】|overall_soundscape/)[0];
+    const existing = action.split(/[，。；！？,;.!?\n]/).filter(part=>!excluded.test(part))
+      .map(part=>normalize(part,true));
+    const prior = new Set(power.filter(([pattern])=>existing.some(part=>pattern.test(part))).map(([,cue])=>cue));
+    if (prior.size && [...cues].every(cue=>prior.has(cue))) {
+      const target = cues.size ? cues : prior;
+      const contact = target.has(backspin)
+        ? ' On entry to the existing backspin keep the supporting foot down until the outside of the hip reaches the floor, then roll onto the shoulder blades. On exit uncoil through the side onto the receiving foot.'
+        : '';
+      return '\n\nRepair only the transitions between the existing steps and power moves. Keep the performer, move order, spin interval and speed unchanged unless explicitly requested. Preserve the character description and unaffected actions verbatim. Keep duration in seconds. Do not infer a count from seconds or phrase boundaries. Replace the broken transfer itself in movement, rather than appending an explanation in accent. Keep all other timing. Do not insert a new trick.'+contact+connectPowerMove(target);
+    }
+  }
   // A speed note can refer to a single spin already present in a dance draft.
   // Do not infer a new move or choose between several possible pivots.
   if (!cues.size && feedback && dance.test(source) &&
-      /圈数.{0,5}(?:变多|增加|加倍|翻倍|多点)|多转几圈|转速.{0,4}(?:提高|加快|快点)|more (?:full )?(?:spins|turns)/i.test(request) &&
+      /圈数.{0,5}(?:变多|增加|加倍|翻倍|多点|要多|更多)|多转几圈|转速.{0,4}(?:提高|加快|快点|要快|更快)|more (?:full )?(?:spins|turns)/i.test(request) &&
       !/不要|取消|不加|不变动|镜头|删掉|去掉|减少|不用|不需要|别/.test(request)) {
     const draft = normalize(source.split(/【环境声音】|overall_soundscape/)[0], true);
     const prior = new Set(power.filter(([pattern, cue])=>spins.includes(cue) && pattern.test(draft)).map(([, cue])=>cue));
-    if (prior.size===1) return '\n\nRevise only the existing spin.'+spinDirection(prior, request);
+    if (prior.size===1) return '\n\nRevise only the existing spin. Preserve the original performer, description and other movements verbatim. Put all added turns before the catch. Do not repeat the spin instruction in the landing phrase. Keep its support and timing. '+[...prior][0]+spinDirection(prior, request);
   }
   if (!cues.size) return '';
-  const orbit = cues.has(flare) ? ' When free to choose phrase boundaries, keep a full flare revolution together in ONE timed movement, from lift through return, with the setup before it and the landing after. Describe the intermediate shapes as fleeting moments of the same sweep. Name which side leads and trace the feet continuously around the hands. Keep each foot visibly above the floor throughout the orbit. Keep the legs separated even behind the torso.' : '';
-  const hold = freeze ? ' For each requested freeze, brake sharply into the balance on the accent, hold the silhouette long enough to read, then release from that same support.' : '';
-  return '\n\nNamed Breaking technique. Apply only within the requested action. Match these contacts to the actual anatomy, using wing-hands for a winged performer. In the final bilingual movement text name the requested skill and SHOW its changing silhouette and support through the action itself, even when condensed. Choose the entry, groove, timing and exit from the character and surrounding motion. Preserve all untouched phrases. ' + [...cues].join(' ') + spinDirection(cues, request) + orbit + hold;
+  const orbit = cues.has(flare) ? ' When free to choose phrase boundaries, keep a full flare revolution together in ONE timed movement, from lift through return, with the setup before it and the landing after. Describe the intermediate shapes as fleeting moments of the same sweep. Name which side leads and trace the feet continuously around the hands. Press the floor away through straight supporting arms so the pelvis stays near elbow height and both taut legs reach outward past the hips. Keep each foot visibly above the floor throughout the orbit. Keep the legs separated even behind the torso. Describe both feet at once: one foot leads past the shoulder while the other reaches out on the far side. Preserve a visible gap between the two straight legs as the hands switch.' : '';
+  const finish = /最后|结尾|收尾|结束|停在|定住不动|保持到|\b(?:finish|end|close)(?:s|ing)? (?:on|in|with)\b|\bfinal (?:pose|freeze)\b/i.test(request);
+  const hold = !freeze ? '' : finish
+    ? ' When the requested ending is this freeze, brake sharply into it and hold the silhouette. The last timed movement must describe holding the same balance through the last frame, with the required contacts and clearance still visible. End the text there. No release, landing or rise after it. Only loose clothing can settle.'
+    : ' For each requested freeze, brake sharply into the balance on the accent, hold the silhouette long enough to read, then release from that same support.';
+  return '\n\nNamed Breaking technique. Apply only within the requested action. Match these contacts to the actual anatomy, using wing-hands for a winged performer. In the final bilingual movement text name the requested skill and SHOW its changing silhouette and support through the action itself, even when condensed. Choose the entry, groove, timing and exit from the character and surrounding motion. Preserve all untouched phrases. ' + [...cues].join(' ') + spinDirection(cues, request) + connectPowerMove(cues) + orbit + hold;
 }
