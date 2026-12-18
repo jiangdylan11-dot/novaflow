@@ -617,3 +617,40 @@ test('a direct generation sends the timed page draft even if the planner paraphr
   assert.match(captured.requirements,/朝右侧斜瞟/)
 })
 }
+
+test('a short listening brief leaves the choice of lead and phrasing to the visible character',()=>{
+  const brief='做一个2秒循环待机动画，听音乐，身体有点律动。'
+  const direction=animation(brief,'',2).compiled.userText
+  assert.match(direction,/dominant motion path/)
+  assert.match(direction,/visible eyes readable/)
+  for (const cue of ['只点一次头','脚尖点地','四拍','慢慢听歌','闭眼']) {
+    assert.doesNotMatch(animation(brief+cue,'',2).compiled.userText,/dominant motion path/)
+  }
+})
+
+test('halving one phrase retains the approved acting, removes a repeated suffix and preserves neighbouring text',()=>{
+  const first=animation(),original=readDance(first,danceReply())
+  workflow.reconcilePerformance(first.intent,original,'idle')
+  const note=animation(original.displayPrompt,'只改第一段，把律动幅度收小一半，节奏、表情和其他部分不变。')
+  assert.match(note.compiled.userText,/half its former distance/)
+  const reply=danceReply(),row=reply.phrases[0]
+  row.acting.en='The eyes squint.'
+  row.movement={en:'The dancer pivots half as far. The right elbow snaps up. The eyes squint.',zh:'舞者转动一半。右肘猛地抬起。眼睛眯起。'}
+  reply.phrases[1].acting={en:'The eyes close.',zh:'双眼闭上。'}
+  const changed=readDance(note,reply)
+  const patch=workflow.reconcilePerformance(note.intent,changed,'idle')
+  assert.deepEqual(patch.actingCues,original.actingCues)
+  assert.equal(patch.modelPrompt,original.modelPrompt.replace(danceReply().phrases[0].movement.en,'The dancer pivots half as far.'))
+  assert.equal(patch.displayPrompt,original.displayPrompt.replace(danceReply().phrases[0].movement.zh,'舞者转动一半。'))
+  const vague=readDance(note,danceReply())
+  assert.match(vague.modelPrompt,/0–1.5s: Use half the original range of motion\./)
+  assert.match(vague.displayPrompt,/0–1.5秒：动作幅度减半。/)
+  assert.doesNotMatch(vague.modelPrompt,/1.5–4s: Use half/)
+  for (const specific of ['只改第一段，手臂幅度减半。','只改第一段，幅度不要减半。']) {
+    const other=animation(original.displayPrompt,specific)
+    assert.doesNotMatch(readDance(other,danceReply()).modelPrompt,/Use half the original range/)
+  }
+  row.acting={zh:'',en:''}
+  const missing=readDance(note,reply)
+  assert.ok(workflow.reconcilePerformance(note.intent,missing,'idle').scopeError)
+})

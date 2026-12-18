@@ -1245,7 +1245,7 @@
     if (!hit || /第.{1,4}(?:拍|段)|音乐|配乐|音效|音频|运镜|时长|时间码|变速|加速|减速/.test(text.slice(hit[0].length))) return -1
     return (Number(hit[1]) || '〇一二三四五六七八'.indexOf(hit[1]))-1
   }
-  function replacePhrase(previous, next, cues, index, unit, binding) {
+  function replacePhrase(previous, next, cues, index, unit, binding, keepActing) {
     const marker=cues[index].range+unit
     const stop=cues[index+1]?.range
     const bounds=text=>{
@@ -1266,6 +1266,16 @@
     let replacement=next.slice(...b).trim()
     const original=previous.slice(...a)
     if (!replacement || /[\r\n]|<Picture|@(?:首帧|尾帧)/i.test(replacement+original)) return null
+    if (keepActing) {
+      const lang=unit==='秒：'?'zh':'en'
+      const before=keepActing[lang], after=cues[index][lang]
+      if (before!==after) {
+        if (!after || !replacement.includes(after) || replacement.indexOf(after)!==replacement.lastIndexOf(after) ||
+            (before && !original.includes(before))) return null
+        replacement=replacement.replace(after,()=>before).replace(/  +/g,' ').trim()
+        if (!replacement) return null
+      }
+    }
     // Keep the approved coordinate in the movement sentence itself. The
     // worker can omit unchanged sentences when extracting the local action.
     // Never infer a side here or silently replace a contradicting direction.
@@ -1303,11 +1313,15 @@
     if (matches && target>=0 && target<cues.length) {
       const binding=intent.h3Mode==='first_last'&&target>0&&target<cues.length-1&&
         /以首帧[^，。\n]{1,48}为界，角色(([左右])侧?(翅膀?|手臂|臂|手|腿|脚))在画面([左右])侧。只用这一侧主动发力/.exec(intent.requirements)
-      const displayPrompt=replacePhrase(previous.displayPrompt,draft.displayPrompt,cues,target,'秒：',binding)
-      const modelPrompt=replacePhrase(previous.modelPrompt,draft.modelPrompt,cues,target,'s:',binding)
+      const keepActing=/(?:眼神|表情)(?:[、和与及](?:表情|眼神|镜头|音乐|配乐|节奏|其他段落|其他部分))*(?:都|全部)?(?:原样保留|保持原样|保持不变|不变)/.test(intent.requirements)
+        ? previous.actingCues[target] : null
+      const displayPrompt=replacePhrase(previous.displayPrompt,draft.displayPrompt,cues,target,'秒：',binding,keepActing)
+      const modelPrompt=replacePhrase(previous.modelPrompt,draft.modelPrompt,cues,target,'s:',binding,keepActing)
+      if (keepActing && (!displayPrompt || !modelPrompt || displayPrompt.length>12000 || modelPrompt.length>12000))
+        return {scopeError:'无法保留指定段落的原表情，本次未改动。'}
       if (displayPrompt && modelPrompt && displayPrompt.length<=12000 && modelPrompt.length<=12000) {
         const actingCues=previous.actingCues.slice()
-        actingCues[target]=cues[target]
+        actingCues[target]=keepActing || cues[target]
         accepted={...previous,displayPrompt,modelPrompt,actingCues}
         if (intent.h3Mode==='first_last' && target>0 && target<cues.length-1 &&
             previous.displayPrompt!==displayPrompt && previous.modelPrompt!==modelPrompt) {

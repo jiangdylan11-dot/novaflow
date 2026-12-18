@@ -312,7 +312,7 @@ function performanceSystem(instructions,timing) {
 // A list of preserved elements in feedback does not request a camera move
 // or an expression edit. The original requirements still go to the writer.
 function editScope(feedback='') {
-  return feedback.replace(/(?:表情|眼神|镜头|音乐|配乐|其他段落)(?:[、和与及](?:表情|眼神|镜头|音乐|配乐|其他段落))*(?:都|全部)?(?:原样保留|保持原样|保持不变|不变)/g,'');
+  return feedback.replace(/(?:表情|眼神|镜头|音乐|配乐|节奏|其他段落|其他部分)(?:[、和与及](?:表情|眼神|镜头|音乐|配乐|节奏|其他段落|其他部分))*(?:都|全部)?(?:原样保留|保持原样|保持不变|不变)/g,'');
 }
 
 // On a full dance rejection, replaying the timed list to the writer can
@@ -358,6 +358,13 @@ function dancePairs(source,feedback,seconds,draft) {
   return Array.from({length:count/2},(_,i)=>Number((seconds*(i+1)*2/count).toFixed(3)));
 }
 
+// Only an explicit, numbered change to overall movement range can be
+// restored deterministically. Leave limb-specific amounts to the writer.
+function halfTravelPhrase(text) {
+  const match=/^(?:请|麻烦)?(?:只|仅)(?:改|修改|调整|优化)(?:一下)?第\s*([1-8一二三四五六七八])\s*段[，,。！：:\s]+(?:把|将)?(?:动作|律动)?(?:的)?幅度(?:减半|缩小一半|收小一半|减少一半|缩小到一半)(?=[，,。！\s]|$)/.exec(text.trim());
+  return match ? (Number(match[1]) || '〇一二三四五六七八'.indexOf(match[1]))-1 : -1;
+}
+
 function performanceTiming(intent) {
   const {images,durationSeconds:seconds,prompt,requirements}=intent;
   // Validation feedback can itself mention dialogue or shot labels. It is
@@ -380,7 +387,7 @@ function performanceTiming(intent) {
   // On a validation retry, do not reject again over a stylistic choice.
   const openDance=pairs?.length>=5 && !draft && source===prompt && !restrictedSupport.test(brief) &&
     !/重复|反复|只用|只跳|练习|基础步|交叉|抬膝|踢|摆腿|蹲|踏步|定格|原地|\b(?:repeat\w*|drill|basic|only|toprock|cross\w*|kick\w*|squats?|march\w*)\b/i.test(brief);
-  return {seconds,ends:keep?ends:null,pairs,recompose,openDance};
+  return {seconds,ends:keep?ends:null,pairs,recompose,openDance,halfTravel:keep?halfTravelPhrase(requirements):-1};
 }
 
 function validateLine(part,required) {
@@ -389,7 +396,7 @@ function validateLine(part,required) {
       !!part.en.trim()!==!!part.zh.trim() || (required && !part.en.trim())) invalid();
 }
 
-function composePerformance(pair,{seconds,ends,pairs,openDance}) {
+function composePerformance(pair,{seconds,ends,pairs,openDance,halfTravel}) {
   const rows=pair.phrases;
   if (!Array.isArray(rows) || !rows.length || rows.length>8 || (ends && ends.length!==rows.length)) invalidBecause('动作分段数量无效，局部修改请保持原来的分段。');
   if (pairs && rows.length!==pairs.length) invalidBecause('这段舞需要'+pairs.length+'组连续双拍，每组写两个前后相接的动作。');
@@ -434,12 +441,24 @@ function composePerformance(pair,{seconds,ends,pairs,openDance}) {
     if (end<=start || end>seconds || (i===rows.length-1 && end!==seconds)) invalidBecause('各动作的结束秒数必须递增，最后一段结束在所选时长。');
     const range=start+'–'+end;
     cues.push({range,en:row.acting.en.trim(),zh:row.acting.zh.trim()});
-    // A revision may copy the accepted movement and its accent together,
-    // then translate the same accent again. Keep the pair once in that row.
-    const accent=row.accent.zh.trim();
-    const repeated=ends && accent && row.movement.zh.trim().endsWith(accent);
-    const included=repeated ? parts.filter(key=>key!=='accent') : parts;
-    const line=lang=>included.map(k=>row[k][lang].trim()).filter(Boolean).join(lang==='en'?' ':'');
+    // During revision the writer can copy the original sentence(s) into
+    // movement, then translate them again in the structured fields.
+    // Match only a contiguous suffix, from the last field backwards.
+    let movement=row.movement.zh.trim();
+    const included=parts.slice();
+    if (ends) for (const key of ['response','acting','accent']) {
+      const text=row[key].zh.trim();
+      if (!text || !movement.endsWith(text)) continue;
+      if (key==='acting' && !row.movement.en.trim().includes(row.acting.en.trim())) continue;
+      movement=movement.slice(0,-text.length).trim();
+      included.splice(included.indexOf(key),1);
+    }
+    const line=lang=>{
+      const text=included.map(k=>row[k][lang].trim()).filter(Boolean).join(lang==='en'?' ':'');
+      if (i!==halfTravel) return text;
+      if (lang==='en') return /\b(?:half|halved)\b|50\s*%/i.test(text) ? text : 'Use half the original range of motion. '+text;
+      return /一半|减半|50\s*%/.test(text) ? text : '动作幅度减半。'+text;
+    };
     pair.modelPrompt[field]+=' '+range+'s: '+line('en');
     pair.displayPrompt[field]+=' '+range+'秒：'+line('zh');
     start=end;
@@ -510,6 +529,9 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
     if (facialEdit) {
       notes.push('Show the requested attitude through a specific change of gaze direction, eyelid tension or gaze timing. For an eyes-only edit leave the head, body, contacts, amplitude, soundtrack and beat times unchanged. Do not invent eyewear.');
     }
+    if (timing?.halfTravel>=0) {
+      notes.push('Reduce travel in the requested scope to half its former distance. Keep the same leading joint, direction, number of accents, contacts and release. Describe the shorter path in the movement itself, using an observable endpoint. Carry over the original acting lines verbatim unless separately targeted.');
+    }
     const revisionTiming=recoverGroove
       ? 'The last take lost its dance groove. Restore a continuous rhythmic weight transfer from the first frame. Keep the style, character, count and user-specified moves. Replace the failed choreography, including incidental holds. Make each landing already drive the next move. Repeat a recognizable rhythm with a change of direction and a playful offbeat answer. Show the delayed shoulders, then let the head and expression answer a strong beat. No pauses for posing or returning to neutral unless explicitly requested.'
       : timing?.pairs ? 'Rebuild the phrasing for the new count. Preserve the original groove and dance style through the changes of support. Replace long balances and early resets with additional dance actions that connect those skills, including the last pair. Preserve the original style, setting, character and loop endpoints.' : restage && reviseAction ? 'Recompose the movement, preserving only explicit timing, the overall duration, identity, scene and endpoints.' : beats && previous && beats!==previous
@@ -553,7 +575,10 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
       if (listening && !footwork) {
         notes.push('Lead with an upper-body response to the sound. Show this listener quietly enjoying a rhythmic groove. Where standing, describe a stable lower body with both feet flat in the same places. Keep any slow, small side-to-side weight shift within the shoulders. The pelvis remains centered above the same contacts. Keep hip and leg cues out of the timeline. Give the groove a character-specific attitude and keep explicit user choreography.');
         if (seconds>=2 && seconds<=3 && !/只(?:做|要|动|点|摆|听)|一次|一回|慢|睡|困|闭眼|单次|[0-9一二三四五六七八]拍|once|single|slow|sleep|closed eyes|beats?|bpm/i.test(brief)) {
-          notes.push('Keep a continuous, visible groove with two distinct small pulses. Put both pulses in the opening sentence. Each pulse completes a dip AND a rebound within its own phrase. Write the dip in movement and its rebound in accent, once each. Let one shoulder catch the first rebound a little late. Anticipate the second beat with a smaller, quicker answer that flows back to the opening. Respect the original eye line and keep the face readable through the dip. Let a visible free expression briefly soften with enjoyment and recover its original attitude, unless the brief sets another mood. One loose detail may trail the stronger reversal. Keep it small enough for an idle.');
+          notes.push('Keep a continuous, visible groove with two distinct small pulses. Write two timed phrases, each with a complete impulse and release. Choose their lengths by how this listener catches the beat. Put the characteristic motion first. Keep any requested gesture, count and timing. Use the resting expression as the emotional baseline and let one visible loose detail trail the stronger reversal.');
+          if (!revision) {
+            notes.push('Silently compare plausible ways this particular listener takes in music. Read the distribution of mass, posture, angle of the face, attitude and what the outfit lets move. Pick ONE dominant motion path, its leading joint and its timing. A compact alert stance can anticipate a beat with a quick check and a delayed answer. A broad load-bearing stance can roll the weight slowly through a shoulder with a late recoil. A guarded face can underplay the beat with an isolated angular accent and a long smooth release. These are possibilities. Choose from the image and request. If the clothes were hidden, the path and timing alone should still identify the performer. Avoid giving every listener two matching nods. Keep the original facing. Keep visible eyes readable under headwear, use posture with covered eyes. Name the subject by role and clothing alone in both languages. Keep movement and accent complementary and concise.');
+          }
         }
       }
     }
