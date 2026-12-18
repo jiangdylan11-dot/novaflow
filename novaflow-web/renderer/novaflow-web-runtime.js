@@ -2318,6 +2318,30 @@
       throw new Error('请在原版多参 24 FPS 中按首帧、尾帧、各中间姿态的顺序上传图片，并逐张给出帧号。');
     intent.options={...o,poseFrames:frames,prompt};
   }
+  async function stageMotionFeedback(intent){
+    const o=intent.options;
+    if(!retakeDevelopment||typeof o?.prompt!=='string'||!/\[motion-feedback\b/i.test(o.prompt))return;
+    const cue=/\[motion-feedback\s+([^\[\]\n]{1,180})\]\s*$/i.exec(o.prompt);
+    const prompt=cue&&o.prompt.slice(0,cue.index).trim();
+    if(!prompt||/\[motion-feedback\b/i.test(prompt)||o.poseFrames||o.motionWindows||o.profile!=='h3_original'||
+       o.mode!=='r2v'||o.fps!==24||o.referenceAudios?.length||o.referenceImages?.length!==2||
+       ![2,3].includes(o.referenceVideos?.length))throw new Error('动作反馈需要原版多参、24 FPS、首尾两图和按动作顺序排列的两至三条参考视频。');
+    const epoch=foartSessionEpoch,node=computeNodeEpoch;
+    const files=new Map([...o.referenceImages,...o.referenceVideos].map(name=>[name,uploads.get(name)]));
+    const current=()=>epoch===foartSessionEpoch&&node===computeNodeEpoch&&
+      [...files].every(([key,value])=>value&&uploads.get(key)===value);
+    const blobs=(list,kind)=>list.map(name=>{
+      const f=files.get(name);
+      if(f?.kind!==kind||!(f.bytes?.byteLength||f.bytes?.size))throw new Error('找不到本次动作参考或类型不符：'+kind);
+      return new Blob([f.bytes],{type:f.mimeType});
+    });
+    const motionWindows=await root.NovaFlowMediaAgent.motionReferenceWindows({
+      images:blobs(o.referenceImages,'image'),videos:blobs(o.referenceVideos,'video'),
+      frames:root.NovaFlowAiSequenceMiniMaxH3Workflow.normalizeDuration(o).frames,feedback:cue[1],current
+    });
+    if(!current())throw new Error('动作参考已变化，未提交。');
+    intent.options={...o,prompt,motionWindows};
+  }
   const retakeDrafts=new Map(),takeSettings=new Map();
   let armedRetake=null;
   foartSessionObservers.add(()=>{armedRetake=null;retakeDrafts.clear();takeSettings.clear();});
@@ -3030,7 +3054,10 @@
     }
 
     const h3=intent.module==='NovaFlowAiSequenceMiniMaxH3Workflow'&&intent.method==='buildWorkflow';
-    if(h3&&retakeDevelopment&&!armedRetake)stagePoseFrames(intent);
+    if(h3&&retakeDevelopment&&!armedRetake){
+      stagePoseFrames(intent);
+      if(/\[motion-feedback\b/i.test(intent.options?.prompt))await stageMotionFeedback(intent);
+    }
     const captureTake=retakeDevelopment&&h3&&intent.options?.mode==='fl2v'?intent.options:null;
     if (h3&&armedRetake) await stageRetake(intent,armedRetake);
     if (H3_IDEMPOTENT_TASK_RELEASE_ENABLED && intent.module === 'NovaFlowAiSequenceMiniMaxH3Workflow' &&
@@ -3905,7 +3932,12 @@
             { status: 400, headers: { 'content-type': 'application/json' } });
         }
         const bytes = await file.arrayBuffer();
-        const res = await electronAPI.runtimeUploadImage(filename, bytes);
+        // The H3 multi-reference panel uses the same form endpoint for
+        // videos as images. Keep its upload kind for motion analysis.
+        const video=retakeDevelopment&&path!=='/upload/mask'&&/\.(mp4|mov|webm|m4v)$/i.test(filename);
+        const res = video
+          ? await electronAPI.runtimeUploadFile({fileName:filename,bytes,kind:'video',mimeType:file.type||mimeFor(filename)})
+          : await electronAPI.runtimeUploadImage(filename, bytes);
         if (!res || !res.ok) {
           return new Response(JSON.stringify({ error: String((res && res.error) || '上传失败') }),
             { status: 502, headers: { 'content-type': 'application/json' } });

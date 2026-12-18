@@ -278,6 +278,7 @@
     'TrimAudioDuration',
     'NovaFlowH3PrepareReferenceImage',
     'NovaFlowH3ReferenceVideoFrames',
+    'ImageFromBatch',
     'NovaFlowH3OutputVideoFrames',
     'NovaFlowH3RestoreReferenceBackground',
     'NovaFlowH3PrepareMotionReference',
@@ -1076,7 +1077,14 @@
         images: [componentsId, 0], source_fps: [componentsId, 2],
       }, 'Reference video at source timestamps')
       tag(videoId, 'Video', index, referenceVideo)
-      conditioning.inputs['ref_videos.ref_video_' + index] = [framesId, 0]
+      let refId=framesId
+      if (options.motionWindows != null) {
+        refId=nextNodeId(workflow)
+        workflow[refId]=node('ImageFromBatch',{
+          image:[framesId,0], batch_index:options.motionWindows[index]?.start, length:5,
+        }, 'Five consecutive frames at 24 fps')
+      }
+      conditioning.inputs['ref_videos.ref_video_' + index] = [refId, 0]
     })
 
     for (let index = 0; index < referenceImages.length; index += 1) {
@@ -1254,7 +1262,30 @@
   // Development retakes can pin a reference to a native frame. Images 1
   // and 2 retain their start/end roles. Further images are in time order.
   // Bind to the actual reference inputs, not the order of nodes in the graph.
-  function poseBindings(workflow, mode, frames) {
+  function poseBindings(workflow, mode, frames, windows) {
+    const slices=entriesByClass(workflow,'ImageFromBatch')
+    if(windows!=null){
+      const inputs=workflow['5']?.inputs
+      if(!referenceTurbo||mode!=='r2v'||frames!=null||!Array.isArray(windows)||windows.length<2||windows.length>3||
+        slices.length!==windows.length||entriesByClass(workflow,'LoadVideo').length!==windows.length||
+        entriesByClass(workflow,'LoadImage').length!==2||entriesByClass(workflow,'LoadAudio').length||
+        workflow['5']?._meta?.h3_unused_uploads?.length)
+        throw new TypeError('动作参考需要原版多参、首尾两图和两至三段视频')
+      const result=[0,-1].map((frame,i)=>({frame,image:inputs['ref_images.ref_image_'+i]}))
+      let end=0
+      for(const [i,w] of windows.entries()){
+        const image=inputs['ref_videos.ref_video_'+i]
+        const slice=workflow[image?.[0]]
+        if(!Number.isSafeInteger(w?.start)||w.start<0||w.start>355||!Number.isSafeInteger(w.at)||
+          w.at<=end||w.at+4>=inputs.length-1||slice?.class_type!=='ImageFromBatch'||image[1]!==0||
+          slice.inputs.batch_index!==w.start||slice.inputs.length!==5)
+          throw new TypeError('动作参考必须按时间顺序绑定互不重叠的连续五帧')
+        end=w.at+4
+        result.push({frame:w.at,image})
+      }
+      return result
+    }
+    if(slices.length)throw new TypeError('缺少动作片段的帧范围')
     if (frames == null) return []
     const inputs=workflow['5']?.inputs
     const count=Object.keys(inputs||{}).filter(key=>key.startsWith('ref_images.')).length
@@ -1317,7 +1348,7 @@
       patchFrameWorkflow(workflow, mode, conditioning, normalized, plan)
     }
 
-    const poses=poseBindings(workflow,mode,normalized.poseFrames)
+    const poses=poseBindings(workflow,mode,normalized.poseFrames,normalized.motionWindows)
     if (poses.length || (profile.referenceOnly && Array.isArray(normalized.frameGuides))) {
       let positive = ['5',0]
       const images = entriesByClass(workflow,'LoadImage')
@@ -1335,9 +1366,10 @@
     // A supplied template may not smuggle pre-existing LoRA nodes into the
     // controlled chain. Validate the clean topology first, then build the
     // exact user chain declared by options.loras.
-    validateWorkflow(workflow, { mode, steps: requestedSteps, loras: [], poseFrames:normalized.poseFrames })
+    const controls={mode,steps:requestedSteps,poseFrames:normalized.poseFrames,motionWindows:normalized.motionWindows}
+    validateWorkflow(workflow, { ...controls, loras: [] })
     applyUserLoras(workflow, loras, requestedSteps)
-    validateWorkflow(workflow, { mode, steps: requestedSteps, loras, poseFrames:normalized.poseFrames })
+    validateWorkflow(workflow, { ...controls, loras })
     return workflow
   }
 
@@ -1410,6 +1442,7 @@
     const usedVideos = new Set()
     for(let i=0;i<videoNodes.length;i++) {
       let link = inputs['ref_videos.ref_video_'+i]
+      if(workflow[link?.[0]]?.class_type==='ImageFromBatch')link=workflow[link[0]].inputs.image
       if(workflow[link?.[0]]?.class_type === 'NovaFlowH3PrepareMotionReference') link=workflow[link[0]].inputs.images
       const frames = workflow[link?.[0]]
       if(frames?.class_type !== 'NovaFlowH3ReferenceVideoFrames' || link[1]!==0) throw new Error('H3 视频帧绑定无效')
@@ -1628,7 +1661,7 @@
     }
     requireLink(guider.inputs.model, guiderModelId, 0, 'MiniMax H3 guider model')
     const guides = entriesByClass(workflow,'MiniMaxH3AddGuide')
-    const poses=poseBindings(workflow,mode,options.poseFrames)
+    const poses=poseBindings(workflow,mode,options.poseFrames,options.motionWindows)
     if (poses.length!==guides.length && !profile.referenceOnly) throw new Error('关键姿态节点与请求不符')
     let positive = ['5',0]
     if(profile.referenceOnly && guides.length > 2) throw new Error('beta6 端点数量无效')

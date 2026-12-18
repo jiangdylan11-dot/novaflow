@@ -834,6 +834,184 @@
       }
       return '';
   }
+  // Local H3 retakes: the caller supplies candidate takes in action order.
+  // Measure silhouette travel, not a guessed skeleton, expression or beat.
+  function motionSample(rgba){
+    const size=96,rows=new Uint16Array(size),mask=new Uint8Array(size*size);
+    const bg=[0,1,2].map(c=>rgba[c]);
+    let area=0,border=0;
+    for(let i=0;i<mask.length;i++){
+      const x=i%size,y=Math.floor(i/size);
+      if(Math.max(Math.abs(rgba[i*4]-bg[0]),Math.abs(rgba[i*4+1]-bg[1]),Math.abs(rgba[i*4+2]-bg[2]))<55)continue;
+      if(!x||!y||x===95||y===95)border++;
+      mask[i]=1;rows[y]++;area++;
+    }
+    if(area<100||area>6100||border>8)return null;
+    const top=rows.findIndex(n=>n>2),bottom=rows.findLastIndex(n=>n>2),height=bottom-top;
+    if(height<18)return null;
+    const band=(a,b)=>{
+      const xs=[];
+      for(let y=top+Math.round(height*a);y<=top+Math.round(height*b);y++)
+        for(let x=0;x<size;x++)if(mask[y*size+x])xs.push(x);
+      xs.sort((a,b)=>a-b);
+      return [.02,.5,.98].map(q=>xs[Math.floor(xs.length*q)]);
+    };
+    const [left,,right]=band(.33,.74),[,body]=band(.68,.83),[,head]=band(.04,.2);
+    if(![left,right,body,head].every(Number.isFinite))return null;
+    return {top,bottom,body,head,left:body-left,right:right-body,bg,mask,area,pixel:rgba};
+  }
+  // For a gaze hold, prefer an upper face like the opening view of the first reference.
+  // Match a translated patch relative to the silhouette (not a gaze detector).
+  function headPatchDistance(p,end){
+    if(!p?.pixel||!end?.pixel)return 0;
+    const h=end.bottom-end.top,r=Math.round(.13*h);
+    let best=255;
+    for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
+      let sum=0,n=0;
+      for(let y=Math.round(.16*h);y<=Math.round(.28*h);y++)for(let x=-r;x<=r;x++){
+        const i=(end.top+y)*96+end.head+x;
+        if(end.head+x<0||end.head+x>=96||!end.mask[i])continue;
+        const j=(p.top+y+dy)*96+p.head+x+dx;
+        n++;
+        sum+=p.head+x+dx>=0&&p.head+x+dx<96&&p.mask[j]?Math.max(...[0,1,2].map(c=>Math.abs(end.pixel[4*i+c]-p.pixel[4*j+c]))):128;
+      }
+      if(n)best=Math.min(best,sum/n);
+    }
+    return best;
+  }
+  function motionOverlap(a,b){
+    if(!a.mask||!b.mask)return 1;
+    let overlap=0;
+    for(let k=0;k<a.mask.length;k++)overlap+=a.mask[k]&b.mask[k];
+    return overlap/(a.area+b.area-overlap);
+  }
+  function selectMotionWindows(takes,anchors,feedback,frames){
+    const sides=[...new Set(Array.from(feedback.matchAll(/画面([左右])/g),m=>m[1]))];
+    if(sides.length!==1||![2,3].includes(takes.length)||anchors.length!==2||anchors.some(v=>!v)||
+       !Number.isSafeInteger(frames)||frames<22)fail('请提供首尾帧、两至三段同角色平底视频并明确画面侧。');
+    const active=sides[0]==='左'?'left':'right',passive=active==='left'?'right':'left';
+    const lift=/压|下沉|回弹|起身/.test(feedback),gaze=/眼|视线|朝向/.test(feedback);
+    const outstroke=/单翅|单臂|一侧/.test(feedback)&&/发力|伸出|击出/.test(feedback);
+    const close=/反跳|二次|再甩|重复/.test(feedback);
+    const distance=(a,b)=>Math.abs(a.body-b.body)+Math.abs(a.top-b.top)+
+      .6*Math.abs(a.head-b.head)+.5*Math.abs(a[active]-b[active])+Math.abs(a.bottom-b.bottom);
+    const ref=anchors[0],end=anchors[1];
+    const eligible=p=>p&&p.bg.every((v,i)=>Math.abs(v-ref.bg[i])<25)&&
+      Math.abs(p.bottom-ref.bottom)<8&&p.area>ref.area*.48&&p.area<ref.area*1.8;
+    if(!eligible(end))fail('首尾帧背景或支撑位置不一致。');
+    const view=new Map();
+    if(gaze)for(const take of takes)for(const p of take)if(p)view.set(p,headPatchDistance(p,takes[0][0]||end));
+    const adjacent=close||/连续|连贯|紧接/.test(feedback);
+    let paths=[{score:0,prev:ref,list:[]}];
+    for(const [index,take] of takes.entries()){
+      const release=index===takes.length-1,load=index===0&&takes.length===3;
+      // Keep a single continuous gesture together. Gaps otherwise invite
+      // another strike between the windup, contact and recovery.
+      const at=adjacent
+        ? Math.floor((frames-5*takes.length)/2)+5*index
+        : Math.round((frames-1)*(load ? .19 : release ? (lift ? .84 : .77) : .48))-2;
+      const next=[];
+      for(let start=0;start+5<=take.length;start++){
+        const seq=take.slice(start,start+5);
+        if(!seq.every(eligible))continue;
+        const a=seq[0],b=seq[4],steps=seq.slice(1).map((p,j)=>distance(p,seq[j]));
+        if(steps.filter(s=>s>=1).length<2||Math.max(...steps)>26)continue;
+        if(a.mask){
+          if((index===0&&motionOverlap(ref,a)<.65)||(release&&motionOverlap(b,end)<.65))continue;
+          let moving=0;
+          for(let j=1;j<5;j++){
+            let diff=0;
+            for(let k=0;k<a.mask.length;k++)diff+=seq[j].mask[k]^seq[j-1].mask[k];
+            if(diff/seq[j].area>.04)moving++;
+          }
+          if(moving<2)continue;
+        }
+        const delta=b[active]-a[active],rise=a.top-b.top;
+        // When the two anchors already define a low-to-high recovery,
+        // finish the inward gesture low. A late outstroke must not masquerade
+        // as recovery just because it ends with the limb tucked in.
+        if(lift&&ref.top-end.top>=4){
+          if(!release&&b.top<ref.top-2)continue;
+          if(release&&(rise<2||a.top<end.top+3))continue;
+        }
+        const travel=seq.slice(1).map((p,j)=>p[active]-seq[j][active]);
+        const spread=k=>Math.max(...seq.map(v=>v[k]))-Math.min(...seq.map(v=>v[k]));
+        const effort=load?(b.top-a.top)+delta*.4:release?
+          (lift?1.6*rise:.3*rise)-delta-.8*distance(b,end):
+          Math.max(...seq.map(p=>p[active]))-ref[active]+(lift?-delta:delta);
+        const reverse=release&&close?travel.reduce((v,n)=>v+Math.max(0,n),0):0;
+        const facePenalty=gaze?seq.reduce((sum,p)=>sum+view.get(p),0)*.13:0;
+        if(outstroke&&load&&Math.max(...seq.map(p=>p[passive]))>ref[passive]+2)continue;
+        if(outstroke&&!load&&!release&&delta<Math.ceil(.06*(end.bottom-end.top)))continue;
+        const score=effort-facePenalty-1.2*spread(passive)-1.8*reverse-.3*Math.max(...steps)-
+          (gaze ? .9 : .25)*spread('head')-.9*spread('bottom')+Math.min(4,steps.filter(s=>s>=1).length);
+        // Adjacent windows have no free frames to interpolate a gap.
+        // A pair of individually good excerpts may cut between unrelated poses.
+        let best=null;
+        for(const p of paths){
+          if(close&&release&&a[active]>p.prev[active]+3)continue;
+          const gap=index&&adjacent?1-motionOverlap(p.prev,a):0;
+          // Reject large cuts. Reserve one or two generated frames for
+          // moderate differences instead of forcing an instantaneous cut.
+          if(gap>.40)continue;
+          const bridgeFrames=gap>.25?Math.ceil(gap/.15)-1:0;
+          const combined=p.score+score-.55*distance(p.prev,a)-80*gap-8*bridgeFrames-
+            (close&&release?3*Math.max(0,a[active]-p.prev[active]-1):0)-
+            (load?2*Math.max(0,b[passive]-ref[passive]):0);
+          if(!best||best.score<combined)best={score:combined,list:p.list,bridgeFrames};
+        }
+        if(!best)continue;
+        const position=index&&adjacent?best.list[index-1].at+5+best.bridgeFrames:at;
+        next.push({score:best.score,prev:b,list:[...best.list,{start,at:position}]});
+      }
+      if(!next.length)fail('候选视频缺少连续、可辨认的五帧动作，未提交。');
+      paths=next;
+    }
+    const selected=paths.sort((x,y)=>y.score-x.score)[0].list;
+    if(adjacent){
+      const offset=Math.floor((selected.at(-1).at-selected[0].at-5*(takes.length-1))/2);
+      for(const w of selected)w.at-=offset;
+      if(selected[0].at<1||selected.at(-1).at+5>=frames)fail('动作空间不足，无法保留首尾帧。');
+    }
+    return selected;
+  }
+  async function motionReferenceWindows({videos,images,feedback,frames,current}){
+    const canvas=root.document.createElement('canvas');
+    canvas.width=canvas.height=96;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    const sample=source=>{
+      if(!current())fail('任务或动作参考已变化。');
+      ctx.drawImage(source,0,0,96,96);
+      return motionSample(ctx.getImageData(0,0,96,96).data);
+    };
+    const anchors=[],takes=[];
+    for(const blob of images){
+      const bitmap=await root.createImageBitmap(blob);
+      try{anchors.push(sample(bitmap));}finally{bitmap.close();}
+    }
+    for(const blob of videos){
+      const video=root.document.createElement('video'),url=root.URL.createObjectURL(blob);
+      video.muted=true;video.preload='auto';
+      const wait=(event,action)=>new Promise((resolve,reject)=>{
+        const done=ok=>{root.clearTimeout(timer);video.onerror=video['on'+event]=null;
+          if(ok)resolve();else reject(new Error('动作参考无法解码。'));};
+        const timer=root.setTimeout(()=>done(false),5000);
+        video.onerror=()=>done(false);video['on'+event]=()=>done(true);action();
+      });
+      try{
+        await wait('loadeddata',()=>{video.src=url;});
+        const n=Math.floor(video.duration*24+.001);
+        if(!Number.isFinite(n)||n<5||n>360)fail('动作参考时长不符。');
+        const take=[];
+        for(let i=0;i<n;i++){
+          await wait('seeked',()=>{video.currentTime=(i+.25)/24;});
+          take.push(sample(video));
+        }
+        takes.push(take);
+      }finally{video.removeAttribute('src');video.load();root.URL.revokeObjectURL(url);}
+    }
+    return selectMotionWindows(takes,anchors,feedback,frames);
+  }
   async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false,editorSource,dense=false}={}){
     if(editorSource&&current()){
       const scene=editorSource.open();
@@ -1049,5 +1227,5 @@
       '仅按本地采样作等权风险估计。未试听，旋律、编配、情绪与实际听感不计分。'].join('\n');
   }
 
-  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,gestureReview,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
+  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,gestureReview,selectMotionWindows,motionReferenceWindows,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
 })(typeof window!=='undefined'?window:globalThis);

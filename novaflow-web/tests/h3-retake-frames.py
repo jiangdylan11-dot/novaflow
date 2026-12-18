@@ -67,6 +67,37 @@ class TestRetake(unittest.TestCase):
         self.assertEqual(len(result['seams']),2)
         self.assertTrue((self.directory/'review.mp4').is_file())
 
+    def test_motion_sampling(self):
+        steps = np.ones(39)
+        steps[10:13] = 20
+        samples = api['select_motion_frames'](steps,30)
+        self.assertTrue(np.all(np.diff(samples)>0))
+        self.assertTrue({10,11,12}.issubset(set(samples)))
+        self.assertEqual(samples[[0,1,-2,-1]].tolist(),[0,1,37,38])
+        self.assertLessEqual(np.max(np.abs(samples-np.linspace(0,38,30))),2)
+        clip(self.render,self.frames)
+        metrics = api['join'](self.source,self.directory,self.render,True,True)
+        self.assertEqual(metrics['retained'],90)
+        self.assertEqual(len(metrics['sampled']),19)
+        self.assertEqual(metrics['anchors'],[35,53])
+
+    def test_single_accent_keeps_native_cadence_and_refuses_a_bad_cut(self):
+        self.frames[2:20] = self.frames[0].copy()
+        self.frames[4:7,38:52,60:80] = [32,10,180]
+        self.frames[11:15,38:52,60:80] = [32,10,180]
+        clip(self.render,self.frames)
+        with self.assertRaisesRegex(ValueError,'无安全'):
+            api['join'](self.source,self.directory,self.render,True,single_accent='left')
+        self.assertFalse((self.directory/'review.mp4').exists())
+        result = api['join'](self.source,self.directory,self.render,True,single_accent='right')
+        self.assertEqual(result['retained'],90)
+        self.assertEqual(result['sampled'],[*range(4),*range(7,22)])
+        self.render.unlink()
+        self.frames[7,24:72,34:62] = [180,30,30]
+        clip(self.render,self.frames)
+        with self.assertRaisesRegex(ValueError,'无安全'):
+            api['single_accent_frames'](self.render,22,19,'right')
+
     def test_rejection(self):
         digest = api['digest'](self.source)
         for i in [1,-2,8]:

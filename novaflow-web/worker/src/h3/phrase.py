@@ -4,7 +4,7 @@ Requires numpy, av, opencv-python and imageio-ffmpeg.
 prepare SOURCE.mp4 ORIGINAL.json REVISED.json PHRASE DIRECTORY
     Use paired first_last drafts, numbered from 1. Render shot.json through
     the H3 workflow with the two exported PNGs, the same seed and profile.
-join SOURCE.mp4 DIRECTORY RENDER.mp4 [--match-flat]
+join SOURCE.mp4 DIRECTORY RENDER.mp4 [--match-flat] [--preserve-motion | --single-accent {left,right}]
     Write a lossless review copy, verify all untouched decoded frames and
     retain the original audio stream. This checks isolation, not acting.
 """
@@ -218,18 +218,105 @@ def seam(a, b, before, after):
     return {'colorDelta':gap,'silhouetteChange':round(jump, 4),'originalChange':round(reference, 4)}
 
 
-def join(source, directory, render, flat):
+def select_motion_frames(steps, count):
+    """Subsample monotonically, preserving both seams and bounded timing."""
+    n = len(steps)
+    uniform = np.linspace(0, n-1, count)
+    if count < 5 or n <= count:
+        return np.rint(uniform).astype(int)
+    # Combining two substantial frame changes creates a jump, even if they
+    # cancel in the final pose. Penalize that more than skipping quiet frames.
+    scale = max(.5, float(np.percentile(steps, 75)))
+    states = {0: (0., [0])}
+    stride = max(2, math.ceil(uniform[1]))
+    for j, desired in enumerate(uniform[1:], 1):
+        choices = {}
+        indices = range(max(j, math.ceil(desired-2)), min(n-count+j, math.floor(desired+2))+1)
+        if j in (1, count-2, count-1):
+            indices = [round(desired)]
+        for k in indices:
+            for i, (cost, path) in states.items():
+                if not i < k <= i+stride:
+                    continue
+                travel = steps[i+1:k+1]
+                jump = (travel.sum()**2 - (travel**2).sum()) / scale**2
+                score = cost + jump + .1*(k-desired)**2
+                if k not in choices or choices[k][0] > score:
+                    choices[k] = (score, path+[k])
+        states = choices
+    return np.asarray(states[n-1][1], dtype=int)
+
+
+def motion_frames(render, length, count):
+    steps = np.zeros(length)
+    with video(render) as reader:
+        for i in range(length):
+            frame = cv2.resize(read_frame(reader), (128,128), interpolation=cv2.INTER_AREA)
+            if i:
+                delta = cv2.absdiff(frame, previous).max(axis=2).astype('int16')
+                steps[i] = np.clip(delta-10, 0, 70).mean()
+            previous = frame
+    return select_motion_frames(steps, count)
+
+
+def single_accent_frames(render, length, count, side):
+    """Use excess native frames to remove one complete, unwanted lead-in.
+    Keep both ends at source speed. Never drop part of the requested accent.
+    """
+    extra = length-count
+    require(side in ('left', 'right') and extra >= 3, '没有足够的冗余帧可去除重复动作')
+    frames, masks, reach = [], [], []
+    with video(render) as reader:
+        for _ in range(length):
+            frame = cv2.resize(read_frame(reader), (160,160), interpolation=cv2.INTER_AREA)
+            mask = np.max(np.abs(frame.astype('float32')-border(frame)), axis=2) > 60
+            require(.01 < mask.mean() < .75, '无法辨认主体轮廓')
+            x = np.nonzero(mask)[1]
+            edge = x if side == 'right' else 159-x
+            reach.append(np.percentile(edge,99.5))
+            frames.append(frame)
+            masks.append(mask)
+    reach = np.asarray(reach)
+    neutral = max(reach[0],reach[-1])
+    threshold = neutral + max(8., .55*(reach.max()-neutral))
+    # A valid deletion has one excursion on each side of the cut, a
+    # matching return pose, and an intact main hit near the new midpoint.
+    above = reach > threshold
+    peaks = np.flatnonzero(np.diff(np.r_[False,above].astype(int)) == 1)
+    candidates = []
+    for i in range(1, length//2-extra):
+        j = i+extra+1
+        if max(reach[i],reach[j]) > neutral+3:
+            continue
+        if len(peaks)!=2 or not (i < peaks[0] < j < peaks[1]):
+            continue
+        if above[i+1:j].sum()<2 or above[j:].sum()<2:
+            continue
+        center = j + np.argmax(reach[j:]) - extra
+        if not .3 <= center/(count-1) <= .7:
+            continue
+        union = masks[i]|masks[j]
+        jump = np.count_nonzero(masks[i]^masks[j])/np.count_nonzero(union)
+        change = cv2.absdiff(frames[i],frames[j])[union].mean()
+        if jump <= .10 and change <= 16:
+            candidates.append((jump+change/255,i))
+    require(candidates, '无安全的单次动作切点，保留原片')
+    _,i = min(candidates)
+    return np.r_[0:i+1, i+extra+1:length]
+
+
+def join(source, directory, render, flat, preserve_motion=False, single_accent=None):
     target = directory/'review.mp4'
     require(not target.exists(), 'Review already exists')
     # A late anchor mismatch must never leave a plausible review behind.
     with tempfile.TemporaryDirectory(dir=directory) as temp:
         result = Path(temp)/target.name
-        metrics = encode(source, directory, render, flat, result)
+        metrics = encode(source, directory, render, flat, result, preserve_motion, single_accent)
         result.rename(target)
         return metrics
 
 
-def encode(source, directory, render, flat, result):
+def encode(source, directory, render, flat, result, preserve_motion=False, single_accent=None):
     meta = read_json(directory/'source.json')
     require(meta['source'] == digest(source), 'Source file changed')
     lo, hi, count = meta['lo'], meta['hi'], meta['frames']
@@ -243,6 +330,11 @@ def encode(source, directory, render, flat, result):
     changed = 0
     with av.open(str(source)) as a, av.open(str(render)) as b:
         require(a.streams.video[0].frames == count and b.streams.video[0].frames == length, 'Wrong frame count')
+        if single_accent:
+            require(flat and not preserve_motion, '单次发力仅用于纯色背景，不能与其他抽帧策略混用')
+            outputs = single_accent_frames(render, length, hi-lo+1, single_accent)
+        elif preserve_motion:
+            outputs = motion_frames(render, length, hi-lo+1)
         colors = native_format(a.streams.video[0])
         require(colors==native_format(b.streams.video[0]), '原片与重拍片段的色彩空间不一致')
         meta_args = [item for k,v in zip(['-color_range','-colorspace','-color_primaries','-color_trc'],colors)
@@ -291,7 +383,7 @@ def encode(source, directory, render, flat, result):
         require(next(decoded,None) is None and expected.digest() == actual.digest(), 'Lossless check failed')
     require(changed > 0, '指定段落没有改变')
     return {'anchors':[lo, hi], 'retained':count-(hi-lo-1), 'total':count,
-            'changed':changed, 'seams':seams}
+            'changed':changed, 'seams':seams, **({'sampled':outputs.tolist()} if preserve_motion or single_accent else {})}
 
 
 def main():
@@ -304,6 +396,9 @@ def main():
     for name in ('source', 'directory', 'render'):
         splice.add_argument(name, type=Path)
     splice.add_argument('--match-flat', dest='flat', action='store_true')
+    timing = splice.add_mutually_exclusive_group()
+    timing.add_argument('--preserve-motion', action='store_true')
+    timing.add_argument('--single-accent', choices=['left','right'])
     args = vars(parser.parse_args())
     run = prepare if args.pop('command') == 'prepare' else join
     result = run(**args)
