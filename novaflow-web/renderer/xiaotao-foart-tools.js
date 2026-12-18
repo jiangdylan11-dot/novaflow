@@ -685,6 +685,34 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
   async function waitNativeIdle(signal,onStatus){const start=Date.now();for(let busy=activity();busy;busy=activity()){if(signal?.aborted)fail('已停止等待，请以当前原生工具状态确认任务结果');if(Date.now()-start>30*60*1000)fail('原生工具等待超时，请检查该工具当前状态');onStatus('正在等待'+busy+'完成…');await sleep(300);}}
   const downloads=new Map();let downloadSequence=0;
   function downloadFile(id){return downloads.get(id)||null;}
+  // The browser schedules each Blob read separately. Read a bounded
+  // contiguous group at a time, then keep zero-copy views in archive order.
+  // A single large entry still uses its original one-file read.
+  async function readZipGroup(entries,start){
+    let end=start+1,size=entries[start].blob.size;
+    while(end<entries.length&&end-start<128&&size+entries[end].blob.size<=8*1024*1024){
+      size+=entries[end++].blob.size;
+    }
+    const block=end===start+1?entries[start].blob:new root.Blob(entries.slice(start,end).map(item=>item.blob));
+    const buffer=await block.arrayBuffer();
+    if(buffer.byteLength!==size)fail('读取导出文件不完整');
+    let offset=0;
+    for(let i=start;i<end;i++){
+      const item=entries[i];
+      item.bytes=new Uint8Array(buffer,offset,item.blob.size);
+      offset+=item.blob.size;
+    }
+    return end;
+  }
+  const crcTable=Uint32Array.from({length:256},(_,i)=>{
+    for(let bit=0;bit<8;bit++)i=(i>>>1)^((i&1)?0xedb88320:0);
+    return i;
+  });
+  function crc32(bytes){
+    let crc=0xffffffff;
+    for(let i=0;i<bytes.length;i++)crc=(crc>>>8)^crcTable[(crc^bytes[i])&255];
+    return (crc^0xffffffff)>>>0;
+  }
   async function downloadFiles(files,baseName){
     if(!files?.length||files.length>65535)fail('没有可下载的实际文件，或文件数超出 ZIP 范围');
     const usedNames=new Set(),entries=[];
@@ -692,7 +720,10 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     let name=entries[0].name,blob=entries[0].blob;
     if(entries.length>1){
       const locals=[],central=[];let offset=0;
-      for(const item of entries){const bytes=new Uint8Array(await item.blob.arrayBuffer()),label=new TextEncoder().encode(item.name);let crc=0xffffffff;for(const byte of bytes){crc^=byte;for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}crc=(crc^0xffffffff)>>>0;
+      const encoder=new TextEncoder();
+      for(let i=0,end=0;i<entries.length;i++){
+        if(i===end)end=await readZipGroup(entries,i);
+        const item=entries[i],bytes=item.bytes,label=encoder.encode(item.name),crc=crc32(bytes);
         const header=new Uint8Array(30+label.length),view=new DataView(header.buffer);view.setUint32(0,0x04034b50,true);view.setUint16(4,20,true);view.setUint16(6,0x800,true);view.setUint32(14,crc,true);view.setUint32(18,bytes.length,true);view.setUint32(22,bytes.length,true);view.setUint16(26,label.length,true);header.set(label,30);locals.push(header,bytes);
         const entry=new Uint8Array(46+label.length),ev=new DataView(entry.buffer);ev.setUint32(0,0x02014b50,true);ev.setUint16(4,20,true);ev.setUint16(6,20,true);ev.setUint16(8,0x800,true);ev.setUint32(16,crc,true);ev.setUint32(20,bytes.length,true);ev.setUint32(24,bytes.length,true);ev.setUint16(28,label.length,true);ev.setUint32(42,offset,true);entry.set(label,46);central.push(entry);offset+=header.length+bytes.length;
       }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {crc32} from 'node:zlib';
 import {readFile} from 'node:fs/promises';
 import {FOART_TOOL_SCHEMA,validateFoartPlan,readFoartPlan} from '../../packages/shared/src/foart-tool-plan.mjs';
 const source=await readFile(new URL('../../renderer/xiaotao-foart-tools.js',import.meta.url),'utf8');
@@ -276,6 +277,31 @@ test('multi-file export contains real UTF-8 names and bytes in a standard ZIP',a
  const root=load();let archive;root.URL={createObjectURL:b=>{archive=b;return 'blob:proof';},revokeObjectURL(){}};root.setTimeout=()=>0;
  const result=await root.NovaFlowFoartTools.downloadFiles([{name:'角色.atlas',blob:new Blob(['page.webp'])},{name:'page.webp',blob:new Blob([new Uint8Array([1,2,3])])}],'atlas-output');
  assert.equal(result.name,'atlas-output.zip');assert.equal(result.count,2);const bytes=new Uint8Array(await archive.arrayBuffer());assert.equal(new DataView(bytes.buffer).getUint32(0,true),0x04034b50);assert.ok(new TextDecoder().decode(bytes).includes('角色.atlas'));assert.equal(result.bytes,bytes.length);
+});
+test('batching ZIP reads preserves boundaries, names, offsets and checksums across both limits',async()=>{
+ const root=load();let archive;
+ root.URL={createObjectURL:b=>{archive=b;return 'blob:archive';},revokeObjectURL(){}};
+ const data=Array.from({length:132},(_,i)=>Buffer.alloc(i===129?8*1024*1024+1:i+1,i));
+ const files=data.map((buffer,i)=>({name:'帧/'+(i===130?131:i)+'.png',blob:new Blob([buffer])}));
+ const {downloadFiles}=root.NovaFlowFoartTools;
+ await downloadFiles(files,'frames');
+ const raw=Buffer.from(await archive.arrayBuffer());
+ let local=0,central=raw.readUInt32LE(raw.length-6);
+ for(const [i,body] of data.entries()){
+   const label=Buffer.from(i===131?'帧/131 (2).png':files[i].name);
+   const offset=local+30+label.length;
+   assert.equal(raw.readUInt32LE(local),0x04034b50);
+   assert.equal(raw.readUInt32LE(local+14),crc32(body));
+   assert.ok(raw.subarray(local+30,offset).equals(label));
+   assert.ok(raw.subarray(offset,offset+body.length).equals(body));
+   assert.equal(raw.readUInt32LE(central),0x02014b50);
+   assert.equal(raw.readUInt32LE(central+42),local);
+   assert.equal(raw.readUInt32LE(central+16),crc32(body));
+   assert.ok(raw.subarray(central+46,central+46+label.length).equals(label));
+   local=offset+body.length;central+=46+label.length;
+ }
+ assert.equal(central,raw.length-22);
+ await assert.rejects(downloadFiles([...files,{name:'empty',blob:new Blob()}],'frames'),/为空/);
 });
 test('actual download links survive asynchronous completion and evict older native bytes',async()=>{
  const root=load(),revoked=[];let index=0;root.URL={createObjectURL:()=>`blob:actual-${++index}`,revokeObjectURL:url=>revoked.push(url)};
