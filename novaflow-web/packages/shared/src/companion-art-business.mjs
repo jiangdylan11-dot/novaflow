@@ -436,7 +436,7 @@ export async function createCompanionArtBusiness({enabled=false,accountingReady=
   if(!models.length)fail('model-unavailable');
   const phases=createTrustedArtPhases({secret,models,visionModels:models.filter(id=>operationV3?.enabled===true
       ?snapshot.config?.xiaotao_online?.operation_art_v3===true&&snapshot.config?.xiaotao_online?.operation_vision_chat_v3===true&&hasXiaotaoDecimalV1(snapshot.config)&&XIAOTAO_ONLINE_MODEL_IDS.includes(id)
-      :['xai/grok-4.7','openai/gpt-6.1-sol-saver'].includes(id)),compiler,policyFor,isCurrent,operationV3,pricingConfig:snapshot.config,
+      :['xai/grok-4.7','openai/gpt-6.2-sol-saver'].includes(id)),compiler,policyFor,isCurrent,operationV3,pricingConfig:snapshot.config,
     quote:async({model,body,imageCount})=>{
       const text=body.input.filter(row=>row.role==='user').flatMap(row=>row.content||[]).map(part=>part.text||'').join('\n');
       const system=body.input.filter(row=>row.role==='system').flatMap(row=>row.content||[]).map(part=>part.text||'').join('\n')

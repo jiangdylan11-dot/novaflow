@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source=await readFile(new URL('../../renderer/novaflow-smart-ai.js',import.meta.url),'utf8');
 const a=source.indexOf('  function verifiedAgentPromptHandoff('),b=source.indexOf('  // H3 prompts kept in the prompt history',a);assert.ok(a>0&&b>a);
 const onlineModels=source.match(/\/\/ BEGIN GENERATED xiaotao-online-models[\s\S]*?\/\/ END GENERATED xiaotao-online-models/)[0];
-function fixture({enabled=true,changed=false,gpt=false,failure=null,model='openai/gpt-6.1-sol-saver',useImages=true}={}){
+function fixture({enabled=true,changed=false,gpt=false,failure=null,model='openai/gpt-6.2-sol-saver',useImages=true}={}){
   let calls=0,captured;const selected={provider:'api',modelId:model,epoch:1};
   const controller={businessModelSnapshot:()=>({...selected})};
   const response={ok:true,analysisBackend:'runninghub',modelIdentity:{id:selected.modelId},releaseEligible:true,reviewRequired:true,displayPrompt:'red ball',modelPrompt:'a red ball on grass',modelPromptLanguage:'en',modelPromptPolicy:'qwen21-native-rewrite-v3',promptContract:'qwen21-native-rewrite-v3',translationValidation:'native-edit-and-literals',promptSchema:'nf.art.prompt.v1',quota:{pricing_source:'token_rate_estimate',cache_known:false}};
@@ -18,13 +18,13 @@ function fixture({enabled=true,changed=false,gpt=false,failure=null,model='opena
   return {run:()=>ctx.invoke({assistantSelectionScope:'xiaotao',surface:'art',prompt:'red ball',negativePrompt:'keep existing',generationMode:'img2img',engine:gpt?'gpt-image-2.5':'qwen-2.1',supportsNegativePrompt:false,onPricingQuote:quote,confirmPricingQuote:confirm,onBillingNotice:billing,...(useImages?{images}:{})}),get calls(){return calls;},get captured(){return captured;},quote,confirm,billing,images};
 }
 test('all three online selections retain their exact model identity and a closed gate makes no call',async()=>{
-  for(const model of ['xai/grok-4.7','openai/gpt-6.1-sol-saver','deepseek/deepseek-v4.1-flash','deepseek/deepseek-v4.1-flash','bytedance/doubao-seed-2.1-lite']){
+  for(const model of ['xai/grok-4.7','openai/gpt-6.2-sol-saver','deepseek/deepseek-v4.1-flash-1214','deepseek/deepseek-v4.1-flash-1214','bytedance/doubao-seed-2.1-lite']){
     const f=fixture({model,useImages:false}),result=await f.run();assert.equal(f.calls,1);assert.equal(f.captured.assistantModelId,model);assert.equal(result.optimization.modelIdentity.id,model);
     const closed=fixture({model,enabled:false,useImages:false});await assert.rejects(closed.run());assert.equal(closed.calls,0);
   }
 });
 test('selected online optimizer passes exact model, phases and references to the guarded business route',async()=>{
-  for(const gpt of [false,true]){const f=fixture({gpt}),r=await f.run();assert.equal(f.calls,1);assert.equal(f.captured.assistantModelId,'openai/gpt-6.1-sol-saver');assert.equal(f.captured.onPricingQuote,f.quote);assert.equal(f.captured.confirmPricingQuote,f.confirm);assert.equal(f.captured.onBillingNotice,f.billing);assert.deepEqual(JSON.parse(JSON.stringify(f.captured.images)),f.images);assert.equal(r.optimization.reviewRequired,true);assert.equal(r.optimization.quota.cache_known,false);assert.equal(r.negativePrompt,'keep existing');if(gpt)assert.equal(f.captured.negativePrompt,'');}
+  for(const gpt of [false,true]){const f=fixture({gpt}),r=await f.run();assert.equal(f.calls,1);assert.equal(f.captured.assistantModelId,'openai/gpt-6.2-sol-saver');assert.equal(f.captured.onPricingQuote,f.quote);assert.equal(f.captured.confirmPricingQuote,f.confirm);assert.equal(f.captured.onBillingNotice,f.billing);assert.deepEqual(JSON.parse(JSON.stringify(f.captured.images)),f.images);assert.equal(r.optimization.reviewRequired,true);assert.equal(r.optimization.quota.cache_known,false);assert.equal(r.negativePrompt,'keep existing');if(gpt)assert.equal(f.captured.negativePrompt,'');}
 });
 test('closed gate and changed selection fail without fallback or application',async()=>{
   const closed=fixture({enabled:false});await assert.rejects(closed.run(),/尚未开放/);assert.equal(closed.calls,0);

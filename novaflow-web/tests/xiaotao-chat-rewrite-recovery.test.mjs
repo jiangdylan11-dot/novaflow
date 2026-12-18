@@ -16,21 +16,21 @@ for(const message of ['优化提示词','帮我优化当前美工提示词','优
 }
 for(const effort of [undefined,'low','none']) {
   test('DeepSeek ordinary chat/rewrite returns a final answer within its budget: '+effort,()=>{
-    const wire=responsesToChatCompletions({input:[{role:'user',content:'fixture'}],max_output_tokens:400,...(effort?{reasoning:{effort}}:{})},'deepseek/deepseek-v4.1-flash');
+    const wire=responsesToChatCompletions({input:[{role:'user',content:'fixture'}],max_output_tokens:400,...(effort?{reasoning:{effort}}:{})},'deepseek/deepseek-v4.1-flash-1214');
     assert.deepEqual(wire.thinking,{type:'disabled'});
     assert.equal(wire.reasoning_effort,undefined);
     assert.equal(wire.max_tokens,400);
   });
 }
 test('explicit higher DeepSeek effort and other providers retain their settings',()=>{
-  for(const model of ['deepseek/deepseek-v4.1-flash','xai/grok-4.7','openai/gpt-6.1-sol-saver']) {
+  for(const model of ['deepseek/deepseek-v4.1-flash-1214','xai/grok-4.7','openai/gpt-6.2-sol-saver']) {
     const wire=responsesToChatCompletions({input:[{role:'user',content:'fixture'}],reasoning:{effort:'high'}},model);
     assert.equal(wire.thinking,undefined);assert.equal(wire.reasoning_effort,'high');
   }
 });
 test('video JSON contains both language halves and the mode-specific fields',()=>{
   for(const mode of ['text_video','image_video','first_last','multi_reference']) {
-    const format=xiaotaoVideoResponseFormat(mode),wire=responsesToChatCompletions({input:[{role:'user',content:'fixture'}],text:{format}},'deepseek/deepseek-v4.1-flash');
+    const format=xiaotaoVideoResponseFormat(mode),wire=responsesToChatCompletions({input:[{role:'user',content:'fixture'}],text:{format}},'deepseek/deepseek-v4.1-flash-1214');
     assert.deepEqual(wire.response_format.json_schema.schema,format.schema);
     assert.equal(format.schema.properties.modelPrompt.required.length,mode==='multi_reference'?6:3);
     assert.ok(format.schema.required.includes('displayPrompt'));

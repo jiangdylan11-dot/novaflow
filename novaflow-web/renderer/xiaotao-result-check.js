@@ -4,13 +4,12 @@
 (function (root) {
   'use strict'
 
-  // 2026-11-30 同一张游戏界面截图实测看图：GPT-6.1 Sol Saver 3/3（12–16 s，约 0.5 分），Grok 4.7 2/3，豆包 1/3，DeepSeek 0/3。
-  const BEST_EYES = { id: 'openai/gpt-6.1-sol-saver', label: 'GPT-6.1 Sol Saver' }
-  const WEAK_EYES = new Set(['bytedance/doubao-seed-2.1-lite', 'deepseek/deepseek-v4.1-flash'])
-  /** 用户选的模型看图弱时给一句建议（只建议，不换）。看图准的模型返回空。 */
+  // 旧版的识图准确率、延迟和积分不能用来描述新型号。
+  const BEST_EYES = { id: 'openai/gpt-6.2-sol-saver', label: 'GPT-6.2 Sol Saver' }
+  const SUGGEST_ALTERNATIVE = new Set(['bytedance/doubao-seed-2.1-lite', 'deepseek/deepseek-v4.1-flash-1214'])
   function advice(modelId) {
-    if (!WEAK_EYES.has(String(modelId || ''))) return ''
-    return '建议：做美术类任务时换成 ' + BEST_EYES.label + '。实测它看图最准，每次约 15 秒、0.5 分；现在选的模型看图容易看错，检查结果可能不准。'
+    if (!SUGGEST_ALTERNATIVE.has(String(modelId || ''))) return ''
+    return '建议：如果画面细节识别不准，可以试试 ' + BEST_EYES.label + '。'
   }
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))

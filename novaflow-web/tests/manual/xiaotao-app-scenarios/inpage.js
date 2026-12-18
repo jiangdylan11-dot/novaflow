@@ -2,7 +2,7 @@
 window.__xt=(function(){
   const calls=[];const real=window.electronAPI;
   const FOART_TOOL_SCHEMA='nf.foart.tool-plan.v1';
-  const MODEL='deepseek/deepseek-v4.1-flash';
+  const MODEL='deepseek/deepseek-v4.1-flash-1214';
   const config={xiaotao_online:{billing_scope:'operation',minimum_positive_credits:1,operation_text_chat_v3:true,operation_vision_chat_v3:true,operation_foart_open_v3:true,operation_audio_rewrite_v3:true,operation_video_rewrite_v3:true}};
   let session=0;
   const overrides={

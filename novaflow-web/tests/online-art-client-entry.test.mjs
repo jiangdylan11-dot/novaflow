@@ -83,7 +83,7 @@ test('GPT Image optimization uses one separately confirmed 1536-token stage with
  assert.equal(h.events[0].body.input.targetEngine,'gpt-image-2.5');
 });
 test('actual renderer branch confirms and records each mock phase separately',async()=>{
- for(const model of ['xai/grok-4.7','openai/gpt-6.1-sol-saver']){
+ for(const model of ['xai/grok-4.7','openai/gpt-6.2-sol-saver']){
   const h=harness();h.selection.modelId=model;h.payload.assistantModelId=model;
   const result=await h.invoke();assert.equal(result.errorCode,'semantic-verification-pending');assert.equal(result.quota.settled_credits,0.000001);
   assert.deepEqual(h.events.map(e=>e.kind),['quote','show','confirm','execute','quote','show','confirm','execute','settled']);
@@ -182,14 +182,14 @@ test('a style redraw keeps the picked model on its single zero-charge retry even
  const silent=()=>({ok:false,errorCode:'provider-failed',settlement:{requestId:'a'.repeat(64),status:'settled',settledCredits:0}});
  const run=async(listed,failing,picked)=>{
   const h=harness({decimal:true,failStructure:failing?silent:null,mutateQuote:quote=>{quote.maxOutputTokens=2048;return quote;}}),pricing=h.scope.companionPricing;h.scope.XIAOTAO_ONLINE_VISION_ART_RELEASE_ENABLED=true;if(picked){h.selection.modelId=picked;h.payload.assistantModelId=picked;h.payload.currentDrawingVisionOnly=true;}
-  h.scope.companionPricing=async()=>{const result=await pricing();if(picked)result.policy.config.xiaotao_online.operation_vision_chat_v3=true;if(listed)result.policy.models=[...result.policy.models,{id:'deepseek/deepseek-v4.1-flash',available:true},{id:'bytedance/doubao-seed-2.1-lite',available:true}];return result;};
+  h.scope.companionPricing=async()=>{const result=await pricing();if(picked)result.policy.config.xiaotao_online.operation_vision_chat_v3=true;if(listed)result.policy.models=[...result.policy.models,{id:'deepseek/deepseek-v4.1-flash-1214',available:true},{id:'bytedance/doubao-seed-2.1-lite',available:true}];return result;};
   Object.assign(h.payload,{qwenPromptMode:'img2img',promptContract:'qwen21-native-rewrite-v3',promptSchema:undefined,agentModelLanguage:'en',images:syntheticRefs.slice(0,2).map((image,index)=>({...image,role:index?'style':'subject'})),confirmImageUpload:async()=>true});
   await h.invoke();return h.events.filter(event=>event.kind==='quote').map(event=>event.body.modelId);
  };
  assert.deepEqual(await run(true,false),['xai/grok-4.7'],'the picked model writes it');
  assert.deepEqual(await run(true,true),['xai/grok-4.7','xai/grok-4.7'],'a silent line retries the selection');
  assert.deepEqual(await run(false,true),['xai/grok-4.7','xai/grok-4.7'],'no backup listed keeps the picked model');
- assert.deepEqual(await run(true,true,'deepseek/deepseek-v4.1-flash'),['deepseek/deepseek-v4.1-flash','deepseek/deepseek-v4.1-flash'],'no hardcoded substitution for DeepSeek');
+ assert.deepEqual(await run(true,true,'deepseek/deepseek-v4.1-flash-1214'),['deepseek/deepseek-v4.1-flash-1214','deepseek/deepseek-v4.1-flash-1214'],'no hardcoded substitution for DeepSeek');
 });
 test('selected images require consent before quote; structure submits exact roles and order twice only',async()=>{
  const h=harness(),events=h.events;h.payload.images=syntheticRefs;

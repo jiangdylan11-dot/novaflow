@@ -9,7 +9,7 @@ import {FOART_TOOL_SCHEMA,validateFoartPlan} from '../packages/shared/src/foart-
 // What 小桃 says about money must match what the turn settled (live 2.0.338: "本次未扣费" over a settled
 // 0.425809 planner fee, and "账单状态待核对" over a planner the edge worker lost). Synthetic data only.
 const read=name=>readFileSync(new URL('../renderer/'+name,import.meta.url),'utf8');
-const MODEL='bytedance/doubao-seed-2.1-lite',BACKUP='deepseek/deepseek-v4.1-flash',OP='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const MODEL='bytedance/doubao-seed-2.1-lite',BACKUP='deepseek/deepseek-v4.1-flash-1214',OP='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const NOT_ALLOWED=/待核|核对账单|请勿重复|勿重复/;
 const NO_ANSWER='在线模型这次没有返回结果，本次未扣费，可以再试一次。';
 const png=name=>'data:image/png;base64,'+Buffer.from(name).toString('base64');

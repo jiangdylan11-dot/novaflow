@@ -5,7 +5,7 @@ import {webcrypto} from 'node:crypto';
 import vm from 'node:vm';
 
 const source=await readFile(new URL('../../renderer/xiaotao-foart-tools.js',import.meta.url),'utf8');
-function fixture(modelId='openai/gpt-6.1-sol-saver'){
+function fixture(modelId='openai/gpt-6.2-sol-saver'){
   let selection=true,session=true,prepared=null,revision=0,runCount=0;const calls=[];
   const references=[{role:'subject',dataUrl:'data:image/png;base64,iVBORw0KGgo='},{role:'style',dataUrl:'data:image/png;base64,iVBORw0KGgo='}];
   const rt={state:{provider:'local',mode:'img2img',prompt:'original',negativePrompt:'old-negative',width:512,height:512,count:1,running:false},references:()=>references,selectedResult:()=>null,

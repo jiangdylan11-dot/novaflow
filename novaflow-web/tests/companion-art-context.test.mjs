@@ -97,7 +97,7 @@ test('synthetic opt-in uses one versioned quote, reserve, dispatch and settlemen
 
 test('context retains the existing explicit allowlist; art injection cannot authorize an unlisted paid model',async()=>{
   const f=await fixture({enabled:true,envOnline:{enabled_models:[]}});
-  await assert.rejects(f.ctx.artQuote({...f.request,payload:{...payload,modelId:'openai/gpt-6.1-sol-saver'}}));
+  await assert.rejects(f.ctx.artQuote({...f.request,payload:{...payload,modelId:'openai/gpt-6.2-sol-saver'}}));
   assert.deepEqual(f.events,[]);
 });
 

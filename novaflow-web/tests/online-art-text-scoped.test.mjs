@@ -87,6 +87,6 @@ test('scoped page vision requires both gates, explicit upload consent and decima
   }
   const denied=fixture({visionRelease:true,visionPolicy:true});delete denied.payload.currentDrawingTextOnly;Object.assign(denied.payload,{currentDrawingVisionOnly:true,qwenPromptMode:'img2img',images:[image],confirmImageUpload:async()=>false});
   assert.equal((await denied.invoke()).ok,false);assert.equal(denied.events.includes('quote'),false);
-  const ok=fixture({visionRelease:true,visionPolicy:true,model:'deepseek/deepseek-v4.1-flash'});delete ok.payload.currentDrawingTextOnly;Object.assign(ok.payload,{currentDrawingVisionOnly:true,qwenPromptMode:'img2img',images:[image],confirmImageUpload:async()=>{ok.events.push('upload-confirm');return true;}});
+  const ok=fixture({visionRelease:true,visionPolicy:true,model:'deepseek/deepseek-v4.1-flash-1214'});delete ok.payload.currentDrawingTextOnly;Object.assign(ok.payload,{currentDrawingVisionOnly:true,qwenPromptMode:'img2img',images:[image],confirmImageUpload:async()=>{ok.events.push('upload-confirm');return true;}});
   const result=await ok.invoke();assert.equal(result.ok,true,JSON.stringify(result));assert.deepEqual(ok.events,['upload-confirm','quote','show','confirm','execute']);
 });

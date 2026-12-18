@@ -3,7 +3,7 @@ import {RELEASE_VERSION} from './release.mjs';
 import {XIAOTAO_FLAT_RATE_MODEL_IDS} from './xiaotao-online-models.mjs';
 
 const GROK = 'xai/grok-4.7';
-const GPT = 'openai/gpt-6.1-sol-saver';
+const GPT = 'openai/gpt-6.2-sol-saver';
 export const COMPANION_OUTPUT_TOKENS = 2048;
 export function companionProviderRevision(provider) {
   const rev=provider?.configRevision;

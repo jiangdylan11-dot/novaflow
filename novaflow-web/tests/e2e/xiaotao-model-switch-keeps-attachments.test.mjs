@@ -27,7 +27,7 @@ const image = name => ({ name, size: 4, type: 'image/png', arrayBuffer: async ()
 test('placed reference images survive a model switch and are not duplicated or released', async () => {
   const { controller, revoked } = load();
   const { state } = controller;
-  const [doubao, deepseek] = ['bytedance/doubao-seed-2.1-lite', 'deepseek/deepseek-v4.1-flash'];
+  const [doubao, deepseek] = ['bytedance/doubao-seed-2.1-lite', 'deepseek/deepseek-v4.1-flash-1214'];
   assert.equal(state.modelId, deepseek);
   assert.equal(controller.setModel(doubao), true);
   assert.equal(await controller.stageUploads([image('subject.png'), image('style.png')]), true);
@@ -56,7 +56,7 @@ test('switching the brain keeps the conversation, its history and the current ta
   assert.equal(state.messages.length, 2, 'chat stays on screen');
   assert.equal(state.history.length, 2, 'the new brain reads the same history');
   assert.equal(state.activeTask?.mode, 'multi_reference', 'the task carries over');
-  assert.equal(controller.setModel('deepseek/deepseek-v4.1-flash'), true);
+  assert.equal(controller.setModel('deepseek/deepseek-v4.1-flash-1214'), true);
   assert.equal(state.messages.length, 2);
   assert.equal(controller.reset(), true);
   assert.equal(state.messages.length, 0, '新对话 still clears it');

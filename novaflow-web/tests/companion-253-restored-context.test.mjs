@@ -5,7 +5,7 @@ import {createCompanionOperationV3Assembly} from '../packages/shared/src/compani
 
 const provider={apiKey:'synthetic-only',baseUrl:'https://llm.runninghub.ai/v1',model:'xai/grok-4.7',configRevision:'1'};
 const dbSnapshot={protocol:'xiaotao-pricing-v2',config:{xiaotao_online:{message_cap_credits:80}},message_cap_credits:80};
-const secret=Buffer.alloc(32,7),ds='deepseek/deepseek-v4.1-flash',gpt='openai/gpt-6.1-sol-saver';
+const secret=Buffer.alloc(32,7),ds='deepseek/deepseek-v4.1-flash-1214',gpt='openai/gpt-6.2-sol-saver';
 
 async function context({operation=true,envOnline,config=dbSnapshot.config}={}) {
   let providerCalls=0;
@@ -27,6 +27,22 @@ test('253 model defaults are retained only for absent server overlay',async()=>{
   assert.equal(restrictedPolicy.models.find(row=>row.id===gpt).available,false);
   assert.equal(restrictedPolicy.models.find(row=>row.id===ds).available,false);
   assert.equal(active.providerCalls+v2.providerCalls+restricted.providerCalls,0);
+});
+
+test('upgrade stored model grants and prices without offering old IDs or mutating the ledger snapshot',async()=>{
+  const oldDs='deepseek/deepseek-v4.1-flash',oldGpt='openai/gpt-6.1-sol-saver';
+  const config={xiaotao_online:{model_rates:{[oldDs]:{input:0.24},[oldGpt]:{output:4},[gpt]:{output:3.75}}}};
+  const saved=structuredClone(config);
+  const active=await context({config,envOnline:{enabled_models:[oldDs,oldGpt]}});
+  const policy=await active.result.pricing();
+  for(const id of [ds,gpt])assert.equal(policy.models.find(m=>m.id===id).available,true);
+  for(const id of [oldDs,oldGpt])assert.equal(policy.models.some(m=>m.id===id),false);
+  assert.equal(policy.config.xiaotao_online.model_rates[ds].input,0.24);
+  assert.equal(policy.config.xiaotao_online.model_rates[gpt].output,3.75);
+  assert.deepEqual(config,saved);
+  const restricted=await context({envOnline:{enabled_models:[oldGpt]}});
+  assert.equal((await restricted.result.pricing()).models.find(m=>m.id===ds).available,false);
+  await assert.rejects(context({envOnline:{model_rates:{[oldGpt]:{highAbove:-1}}}}),e=>e.code==='operation-billing-unavailable');
 });
 
 test('malformed overlay and invalid configured rates remain fail-closed',async()=>{

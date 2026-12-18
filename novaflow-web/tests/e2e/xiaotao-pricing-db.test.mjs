@@ -74,7 +74,7 @@ test('settlement uses reserved cap after settings change and is idempotent', asy
     assert.equal(again.result.idempotent,true);
     const { rows: [row] }=await db.query('select balance, xiaotao_policy_cap, xiaotao_policy_version from public.credits join public.credit_ledger using(user_id) where usage_key=$1',['snapshot']);
     assert.equal(Number(row.balance),940); assert.equal(Number(row.xiaotao_policy_cap),80); assert.equal(row.xiaotao_policy_version,version);
-    await assert.rejects(db.query(settle,[user,'snapshot','openai/gpt-6.1-sol-saver']), /payload mismatch/);
+    await assert.rejects(db.query(settle,[user,'snapshot','openai/gpt-6.2-sol-saver']), /payload mismatch/);
   } finally { await db.close(); }
 });
 

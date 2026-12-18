@@ -5,7 +5,7 @@ import {createCompanionArtBusiness} from '../packages/shared/src/companion-art-b
 import {createOnlineAiCharge} from '../packages/shared/src/online-ai-charge.mjs';
 import {settleXiaotaoOnlineCredits} from '../packages/shared/src/feature-credits.mjs';
 
-const grok='xai/grok-4.7', gpt='openai/gpt-6.1-sol-saver';
+const grok='xai/grok-4.7', gpt='openai/gpt-6.2-sol-saver';
 const complete={prompt_tokens:10000,completion_tokens:1000,total_tokens:11000,prompt_tokens_details:{cached_tokens:4000}};
 const response=(model,usage)=>({model,choices:[{finish_reason:'stop',message:{content:'A red cat sits on grass.'}}],usage});
 

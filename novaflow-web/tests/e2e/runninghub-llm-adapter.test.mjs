@@ -76,7 +76,7 @@ test('Responses multimodal input becomes one chat completion without tools or th
 });
 
 test('billing integrity preserves top-level cache hits and rejects contradictory provider counters', () => {
-  const make=usage=>chatCompletionToResponses({model:'deepseek/deepseek-v4.1-flash',
+  const make=usage=>chatCompletionToResponses({model:'deepseek/deepseek-v4.1-flash-1214',
     choices:[{finish_reason:'stop',message:{content:'fixture'}}],usage},{includeBillingIntegrity:true}).usage;
   const base={prompt_tokens:10000,completion_tokens:1000,total_tokens:11000,prompt_cache_hit_tokens:4000,prompt_cache_miss_tokens:6000};
   const top=make(base);assert.equal(top.billing_token_usage_invalid,false);assert.equal(top.prompt_tokens_details.cached_tokens,4000);

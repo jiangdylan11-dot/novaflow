@@ -5,7 +5,7 @@ import {createCompanionPricingContext} from '../packages/shared/src/companion-pr
 import {ceilXiaotaoLedgerCredit} from '../packages/shared/src/xiaotao-decimal-usage.mjs';
 
 const amount={credit_amount_policy:'decimal-v1',credit_precision:6,credit_rounding:'ceil',minimum_positive_credits:0};
-const ds='deepseek/deepseek-v4.1-flash';
+const ds='deepseek/deepseek-v4.1-flash-1214';
 const user={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},sessionId='fixture-session';
 const nonce='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const intent={mode:'chat',requestId:'decimal-assembly-1',message:'hello',history:[],promptLanguage:'en'};

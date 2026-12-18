@@ -10,7 +10,7 @@ const version='sha256:'+'a'.repeat(64);
 function setup({ui=false,drawing=false,vision=false,omitHistory=false}={}) {
   const config=normalizeCreditConfig({credits_per_usd:211,xiaotao_online:{markup:1.5}});
   Object.assign(config.xiaotao_online,{minimum_positive_credits:1,billing_scope:'operation',operation_text_chat_v3:true,operation_vision_chat_v3:vision});
-  const policy={version,expiresAt:Date.now()+60000,config,defaultModel:'deepseek/deepseek-v4.1-flash',models:[{id:'deepseek/deepseek-v4.1-flash',available:true},{id:'xai/grok-4.7',available:true},{id:'openai/gpt-6.1-sol-saver',available:true}]};
+  const policy={version,expiresAt:Date.now()+60000,config,defaultModel:'deepseek/deepseek-v4.1-flash-1214',models:[{id:'deepseek/deepseek-v4.1-flash-1214',available:true},{id:'xai/grok-4.7',available:true},{id:'openai/gpt-6.2-sol-saver',available:true}]};
   const storage={getItem:()=>null,setItem(){}},calls={captures:0,images:0,requests:[],toolCaptures:0,executed:0};
   const root={console,crypto:webcrypto,AbortController,TextEncoder,setTimeout,clearTimeout,setInterval,clearInterval,localStorage:storage};root.window=root;
   const vm=createContext(root);
@@ -42,12 +42,12 @@ function mountPanel(e, pricing) {
 }
 
 test('capability questions in active UI use pure chat without capturing project',async()=>{
-  const e=setup({ui:true});e.controller.setModel('deepseek/deepseek-v4.1-flash');await e.controller.refreshPricingPolicy();
+  const e=setup({ui:true});e.controller.setModel('deepseek/deepseek-v4.1-flash-1214');await e.controller.refreshPricingPolicy();
   e.controller.state.activeTask={surface:'image',mode:'old',executor:'foart'};
   e.controller.state.history=[{role:'user',content:'旧作品信息'}];
   assert.equal(await e.controller.send('你可以控制软件了吗'),true,e.controller.state.error);
   assert.equal(e.calls.requests.length,1);assert.equal(e.calls.requests[0].mode,'chat');
-  assert.equal(e.calls.requests[0].modelId,'deepseek/deepseek-v4.1-flash');assert.equal(e.calls.requests[0].operationBillingV3,true);
+  assert.equal(e.calls.requests[0].modelId,'deepseek/deepseek-v4.1-flash-1214');assert.equal(e.calls.requests[0].operationBillingV3,true);
   assert.deepEqual(JSON.parse(JSON.stringify(e.calls.requests[0].artContext)),{});
   assert.deepEqual(JSON.parse(JSON.stringify(e.calls.requests[0].history)),[]);
   assert.deepEqual(JSON.parse(JSON.stringify(e.calls.requests[0].images)),[]);
@@ -64,21 +64,21 @@ test('local capability question does not silently switch models or execute tools
 });
 
 test('an explicitly attached image remains on the vision route',async()=>{
-  const e=setup({vision:true});e.controller.setModel('deepseek/deepseek-v4.1-flash');await e.controller.refreshPricingPolicy();
+  const e=setup({vision:true});e.controller.setModel('deepseek/deepseek-v4.1-flash-1214');await e.controller.refreshPricingPolicy();
   e.controller.state.staged=[{id:'fixture',kind:'image',name:'test.png',status:'ready',previewUrl:'data:image/png;base64,aGVsbG8='}];
   assert.equal(await e.controller.send('请描述这张图'),true,e.controller.state.error);
-  assert.equal(e.calls.requests.length,1);assert.equal(e.calls.requests[0].modelId,'deepseek/deepseek-v4.1-flash');
+  assert.equal(e.calls.requests.length,1);assert.equal(e.calls.requests[0].modelId,'deepseek/deepseek-v4.1-flash-1214');
   assert.equal(e.calls.requests[0].mode,'chat');assert.equal(e.calls.requests[0].images.length,1);
 });
 
 test('capability questions in drawing do not collect current canvas',async()=>{
-  const e=setup({drawing:true});e.controller.setModel('deepseek/deepseek-v4.1-flash');await e.controller.refreshPricingPolicy();
+  const e=setup({drawing:true});e.controller.setModel('deepseek/deepseek-v4.1-flash-1214');await e.controller.refreshPricingPolicy();
   assert.equal(await e.controller.send('你现在能控制这个软件吗？'),true,e.controller.state.error);
   assert.equal(e.calls.requests[0].mode,'chat');assert.equal(e.calls.captures,0);assert.equal(e.calls.images,0);
 });
 
 test('preview estimates use text only for capability questions but retain explicit images',async()=>{
-  const e=setup({drawing:true,vision:true});e.controller.setModel('deepseek/deepseek-v4.1-flash');await e.controller.refreshPricingPolicy();
+  const e=setup({drawing:true,vision:true});e.controller.setModel('deepseek/deepseek-v4.1-flash-1214');await e.controller.refreshPricingPolicy();
   const pure=e.controller.onlineEstimateInput('你可以控制软件了吗');
   assert.equal(e.calls.captures,0);assert.equal(e.calls.toolCaptures,0);assert.equal(pure.contextText,'');
   assert.deepEqual(JSON.parse(JSON.stringify(pure.files)),[]);assert.equal(pure.history,'');
@@ -90,24 +90,24 @@ test('preview estimates use text only for capability questions but retain explic
 
 test('several general capability questions do not invoke tools or read the canvas',async()=>{
   for(const message of ['你可以调用工具吗？','小桃现在能做什么？','你现在能操作哪些功能？']) {
-    const e=setup({ui:true,drawing:true});e.controller.setModel('deepseek/deepseek-v4.1-flash');await e.controller.refreshPricingPolicy();
+    const e=setup({ui:true,drawing:true});e.controller.setModel('deepseek/deepseek-v4.1-flash-1214');await e.controller.refreshPricingPolicy();
     assert.equal(await e.controller.send(message),true,message);assert.equal(e.calls.requests[0].mode,'chat');
-    assert.equal(e.calls.requests[0].modelId,'deepseek/deepseek-v4.1-flash');assert.equal(e.calls.captures,0);assert.equal(e.calls.toolCaptures,0);
+    assert.equal(e.calls.requests[0].modelId,'deepseek/deepseek-v4.1-flash-1214');assert.equal(e.calls.captures,0);assert.equal(e.calls.toolCaptures,0);
   }
 });
 
 test('late pricing refresh uses the current model rather than previously selected GPT',async()=>{
   const e=setup();let resolve;const gate=new Promise(r=>{resolve=r;});
   const panel=mountPanel(e,()=>gate);const c=panel.controller;
-  c.setModel('openai/gpt-6.1-sol-saver');c.setModel('deepseek/deepseek-v4.1-flash');
+  c.setModel('openai/gpt-6.2-sol-saver');c.setModel('deepseek/deepseek-v4.1-flash-1214');
   resolve({ok:true,policy:e.policy});await c.refreshPricingPolicy();
-  assert.equal(c.state.modelId,'deepseek/deepseek-v4.1-flash');assert.equal(c.modelAvailable(c.state.modelId),true);
+  assert.equal(c.state.modelId,'deepseek/deepseek-v4.1-flash-1214');assert.equal(c.modelAvailable(c.state.modelId),true);
   assert.doesNotMatch(panel.status().textContent,/尚未开通验证/);
 });
 
 test('goal reminders and questions are conversation even in a production workspace',async()=>{
   const e=setup({drawing:true,omitHistory:true});
-  e.controller.setModel('deepseek/deepseek-v4.1-flash');await e.controller.refreshPricingPolicy();
+  e.controller.setModel('deepseek/deepseek-v4.1-flash-1214');await e.controller.refreshPricingPolicy();
   const task=e.controller.state.activeTask={surface:'image',request:'做一套登录宣传素材',executor:'foart'};
   e.root.FoartSceneDelivery={intent(){throw Error('A comment reached a production shortcut')}};
   for(const text of ['这只是个例子，不要处理参考图','现在你在做的是哪一步？','这是用什么做的','当前对话是提升整套素材的统一性','我没有让你优化这个图标']){
@@ -126,7 +126,7 @@ test('goal reminders and questions are conversation even in a production workspa
 });
 
 test('production instructions use the planner even when they follow a scope correction',async()=>{
-  const e=setup();e.controller.setModel('deepseek/deepseek-v4.1-flash');await e.controller.refreshPricingPolicy();
+  const e=setup();e.controller.setModel('deepseek/deepseek-v4.1-flash-1214');await e.controller.refreshPricingPolicy();
   const upload=e.root.NovaFlowXiaotaoUpload;
   for(const brief of ['给这张参考图做一个透明特效，给我可编辑的 Spine 工程','这张图只需要原位叠加的透明动效和工程，直接交付','这是个例子，请给选中物体添加粒子特效']){
     const intent=upload.inferTask(brief,[],{surface:'animation'});

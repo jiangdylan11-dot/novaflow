@@ -93,7 +93,7 @@ function page({ withState = false, stored = {} } = {}) {
       panel: { controller: {
         estimates: [],
         pricingPolicyKey: () => 'sha256:policy',
-        styleReadAvailable: (id) => id !== 'openai/gpt-6.1-sol-saver',
+        styleReadAvailable: (id) => id !== 'openai/gpt-6.2-sol-saver',
         operationEstimate(input) { this.estimates.push(input); return { credits: 0.4213 }; },
         refreshPricingPolicy: async () => null,
         prefetchPricingPolicy() {},
@@ -117,7 +117,7 @@ function page({ withState = false, stored = {} } = {}) {
 }
 
 const image = { naturalWidth: 320, naturalHeight: 180 };
-const ONLINE = 'deepseek/deepseek-v4.1-flash';
+const ONLINE = 'deepseek/deepseek-v4.1-flash-1214';
 const onlineMaterial = { name: 'CLOUD PETAL', material: 'soft petals', elements: 'petals', colours: 'red', breakup: 'sheds' };
 
 test('the picker starts on the local model, reads for free and never goes online', async () => {
@@ -171,10 +171,10 @@ test('an online model shows the real estimate and reads through the online opera
 
 test('a model without image reading says so instead of a price', () => {
   const p = page();
-  p.api.setMaterialModel('openai/gpt-6.1-sol-saver');
+  p.api.setMaterialModel('openai/gpt-6.2-sol-saver');
   assert.equal(p.api.materialCreditText(), '该模型暂未开通图片材质识别，请换一个模型');
   assert.equal(p.api.setMaterialModel('other/model'), false);
-  assert.equal(p.api.materialModel(), 'openai/gpt-6.1-sol-saver');
+  assert.equal(p.api.materialModel(), 'openai/gpt-6.2-sol-saver');
 });
 
 test('an online failure keeps its message and does not call the local describer', async () => {

@@ -8,7 +8,7 @@ import {FOART_TOOL_SCHEMA,validateFoartPlan} from '../packages/shared/src/foart-
 
 // Controller test with synthetic data; no account, model or network is used.
 const read=name=>readFileSync(new URL('../renderer/'+name,import.meta.url),'utf8');
-const MODEL='deepseek/deepseek-v4.1-flash';
+const MODEL='deepseek/deepseek-v4.1-flash-1214';
 const png=name=>'data:image/png;base64,'+Buffer.from(name).toString('base64');
 const clarify=reply=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'clarify',reply,operations:[]}}});
 const done=reply=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'reply',reply,operations:[]}}});

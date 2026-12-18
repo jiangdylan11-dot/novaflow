@@ -116,7 +116,7 @@ test('operation planner remains closed without trusted server assembly',async()=
   await assert.rejects(create().prepare({}),e=>e.code==='operation-billing-disabled');
 });
 test('first planner stage reserves using its frozen decimal policy, while legacy remains integer',async()=>{
-  const deepseek='deepseek/deepseek-v4.1-flash';
+  const deepseek='deepseek/deepseek-v4.1-flash-1214';
   // Use a small synthetic multiplier: the Foart system prompt is deliberately
   // long, so the real-rate estimate may legitimately exceed one credit.
   const config={credits_per_usd:1,xiaotao_online:{markup:1.5,enabled_models:[deepseek],credit_amount_policy:'decimal-v1',credit_precision:6,credit_rounding:'ceil',minimum_positive_credits:0}};

@@ -21,7 +21,7 @@ test('real compiler is available but server-owned dependencies do not enable art
   assert.throws(()=>service.quote({}),e=>e.code==='art-business-unavailable');assert.throws(()=>service.execute({}),e=>e.code==='art-business-unavailable');
 });
 test('DeepSeek text art uses its exact policy while an unverified image is rejected before billing',async()=>{
-  const ds='deepseek/deepseek-v4.1-flash',ports=artBusinessDependencies(Buffer.alloc(32,1));let calls=0;
+  const ds='deepseek/deepseek-v4.1-flash-1214',ports=artBusinessDependencies(Buffer.alloc(32,1));let calls=0;
   const provider={apiKey:'synthetic',baseUrl:'https://llm.runninghub.ai/v1',model:'xai/grok-4.7',configRevision:'1',pricingSnapshotReady:true,operationTextChatV3:true,
     creditConfig:{xiaotao_online:{enabled_models:[ds]}}};
   const business=await createCompanionArtBusiness({...ports,enabled:true,accountingReady:true,provider,charge:async()=>{calls++;},isCurrent:async()=>true});

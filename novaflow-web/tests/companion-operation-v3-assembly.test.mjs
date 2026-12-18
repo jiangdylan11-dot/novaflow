@@ -79,7 +79,7 @@ test('streamed chat delivers only public text before settlement and records the 
 });
 
 test('DeepSeek v3 requires the explicit server allowlist and settles one exact-model request',async()=>{
-  const ds='deepseek/deepseek-v4.1-flash';let calls=0;
+  const ds='deepseek/deepseek-v4.1-flash-1214';let calls=0;
   const fetchImpl=async(_url,options)=>{calls++;assert.equal(JSON.parse(options.body).model,ds);
     return new Response(JSON.stringify({model:ds,choices:[{finish_reason:'stop',message:{role:'assistant',content:'fixture'}}],
       usage:{prompt_tokens:80,completion_tokens:20,total_tokens:100,prompt_cache_hit_tokens:60,prompt_cache_miss_tokens:20}}),{status:200,headers:{'content-type':'application/json'}});};
@@ -104,7 +104,7 @@ test('DeepSeek v3 requires the explicit server allowlist and settles one exact-m
   assert.equal(calls,1);
 });
 test('DeepSeek conflicting cache usage stays pending and cannot call the provider twice',async()=>{
-  const ds='deepseek/deepseek-v4.1-flash';let calls=0;
+  const ds='deepseek/deepseek-v4.1-flash-1214';let calls=0;
   const fetchImpl=async()=>{calls++;return new Response(JSON.stringify({model:ds,
     choices:[{finish_reason:'stop',message:{role:'assistant',content:'fixture'}}],
     usage:{prompt_tokens:80,completion_tokens:20,total_tokens:100,prompt_tokens_details:{cached_tokens:59},prompt_cache_hit_tokens:60,prompt_cache_miss_tokens:20}}),

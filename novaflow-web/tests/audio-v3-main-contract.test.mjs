@@ -4,7 +4,7 @@ import {createXiaotaoOperationV3Prepare} from '../packages/shared/src/xiaotao-op
 import {createXiaotaoOperationV3Chat} from '../packages/shared/src/xiaotao-operation-v3-chat.mjs';
 import {canonicalizeXiaotaoV3AudioIntent} from '../packages/shared/src/xiaotao-audio-framework-v3.mjs';
 import {companionPricingPolicy} from '../packages/shared/src/companion-pricing.mjs';
-const models=['xai/grok-4.7','openai/gpt-6.1-sol-saver','deepseek/deepseek-v4.1-flash'];
+const models=['xai/grok-4.7','openai/gpt-6.2-sol-saver','deepseek/deepseek-v4.1-flash-1214'];
 const user={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},sessionId='synthetic-session',nonce='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',secret=Buffer.alloc(32,7);
 const videoIntent=()=>({mode:'audio-rewrite',requestId:'audio_test_01',kind:'music',input:'A soft instrumental loop',seconds:30,bpm:88,requirements:'no vocals'});
 const videoAnswer=()=> 'Soft instrumental music with a steady groove. BPM: 88';
@@ -20,7 +20,7 @@ for(const model of models)test('Audio V3 binds selected model, preserves text-on
 test('audio mode default closed before ledger claim',async()=>{const db=ledger(),options={enabled:true,secret,loadProvider:async()=>({apiKey:'synthetic',model:models[0],configRevision:'1',creditConfig:{}}),rpc:db.rpc};await assert.rejects(createXiaotaoOperationV3Prepare(options)({user,sessionId,payload:{nonce,model:models[0],intent:videoIntent()},isCurrent:async()=>true}),{code:'operation-intent-unsupported'});assert.deepEqual(db.events,[]);});
 test('audio pricing is opt-in and hash-bound',async()=>{const p={apiKey:'synthetic',model:models[0],configRevision:'1',operationTextChatV3:true,creditConfig:{xiaotao_online:{enabled_models:models}}},a=await companionPricingPolicy(p),b=await companionPricingPolicy({...p,operationAudioRewriteV3:true});assert.equal(a.config.xiaotao_online.operation_audio_rewrite_v3,undefined);assert.equal(b.config.xiaotao_online.operation_audio_rewrite_v3,true);assert.notEqual(a.version,b.version);});
 test('audio preparation quotes sub-credit amounts only under a fully opted-in decimal snapshot',async()=>{
- const db=ledger(),model='deepseek/deepseek-v4.1-flash';
+ const db=ledger(),model='deepseek/deepseek-v4.1-flash-1214';
  const base={apiKey:'synthetic',model:models[0],configRevision:'1',pricingSnapshotReady:true,operationTextChatV3:true,operationAudioRewriteV3:true,
   creditConfig:{credits_per_usd:211,xiaotao_online:{markup:1.5,enabled_models:models}}};
  const options={enabled:true,audioRewriteEnabled:true,secret,rpc:db.rpc,loadProvider:async()=>base};

@@ -5,7 +5,7 @@ import {webcrypto} from 'node:crypto';
 import vm from 'node:vm';
 
 const source=await readFile(new URL('../renderer/xiaotao-foart-tools.js',import.meta.url),'utf8');
-function fixture(modelId='openai/gpt-6.1-sol-saver'){
+function fixture(modelId='openai/gpt-6.2-sol-saver'){
   let selection=true,session=true,prepared=null,revision=0,runCount=0;const calls=[];
   const references=[{role:'subject',dataUrl:'data:image/png;base64,iVBORw0KGgo='},{role:'style',dataUrl:'data:image/png;base64,iVBORw0KGgo='}];
   const rt={state:{active:true,provider:'local',mode:'img2img',prompt:'original',negativePrompt:'old-negative',width:512,height:512,count:1,running:false},references:()=>references,selectedResult:()=>null,captureContext:()=>({generationSurface:root.testSurface||'drawing',routeRevision:root.testRouteRevision||1}),
@@ -35,7 +35,7 @@ test('cancel, changed reference, selection or account session rejects stale draf
 });
 
 test('scoped page image optimization preserves role/source, selected model, and requires user review',async()=>{
-  for(const model of ['deepseek/deepseek-v4.1-flash','xai/grok-4.7','openai/gpt-6.1-sol-saver']){
+  for(const model of ['deepseek/deepseek-v4.1-flash-1214','xai/grok-4.7','openai/gpt-6.2-sol-saver']){
     const f=fixture(model),options={...f.options,currentDrawingVisionOnly:true,referenceSource:'page',projectStillCurrent:()=>true};
     const result=await f.tools.execute({action:'image_optimize',prompt:'user text',generationMode:'img2img'},options);
     assert.equal(result.phase,'review');assert.equal(f.calls.length,1);assert.equal(f.calls[0].currentDrawingVisionOnly,true);

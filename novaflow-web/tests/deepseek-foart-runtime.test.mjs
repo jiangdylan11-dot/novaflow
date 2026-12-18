@@ -5,7 +5,7 @@ import {createContext,runInContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
 import {createDomSandbox} from '../worker/src/comfy/dom-shim.mjs';
 const source=await readFile(new URL('../renderer/novaflow-web-runtime.js',import.meta.url),'utf8');
-const model='deepseek/deepseek-v4.1-flash',version='sha256:'+'a'.repeat(64),fingerprint='sha256:'+'b'.repeat(64),operationId='7f4664c1-4e01-41cc-8b5e-c74dc61232a4';
+const model='deepseek/deepseek-v4.1-flash-1214',version='sha256:'+'a'.repeat(64),fingerprint='sha256:'+'b'.repeat(64),operationId='7f4664c1-4e01-41cc-8b5e-c74dc61232a4';
 const token='nfs_'+Buffer.from(JSON.stringify({sub:'synthetic-user',exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.fixture';
 function fixture({available=true,open=true}={}) {
  const calls=[],events=new Map(),policy={version,expiresAt:Date.now()+120000,models:[{id:model,available}],config:{xiaotao_online:{billing_scope:'operation',minimum_positive_credits:1,operation_text_chat_v3:true,operation_foart_open_v3:open,operation_foart_general_v3:open}}};

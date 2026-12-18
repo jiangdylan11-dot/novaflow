@@ -18,7 +18,7 @@ test('decimal snapshot binds fractional hold and records exact token-derived cos
   const amount={credit_amount_policy:'decimal-v1',credit_precision:6,credit_rounding:'ceil',minimum_positive_credits:0};
   const snapshot=JSON.parse(snapshotText);Object.assign(snapshot.config.xiaotao_online,amount);
   const text=JSON.stringify(snapshot),version='sha256:'+createHash('sha256').update(text).digest('hex');
-  const selected={...actor,model:'deepseek/deepseek-v4.1-flash',policyVersion:version};
+  const selected={...actor,model:'deepseek/deepseek-v4.1-flash-1214',policyVersion:version};
   const opts={...config(),policyVersion:version,expectedConfig:{xiaotao_online:amount},policySnapshotText:text};
   const calls=[],p=create(async(name,args)=>{calls.push({name,args});return {status:'recorded'};},opts);
   await p.reserveStage({actor:selected,operationId,phaseId:'x',sequence:1,phaseKind:'planner',feature:'online_chat_turn',hash,estimatedCredits:0.000002});
@@ -106,7 +106,7 @@ test('assessed usage prices each request using the frozen snapshot and ignores u
 });
 test('direct assessed usage preserves top-level cache counts and rejects contradictions',async()=>{
   const calls=[],p=create(async(name,args)=>{calls.push({name,args});return {status:'recorded'};},config());
-  const ds={...actor,model:'deepseek/deepseek-v4.1-flash'};
+  const ds={...actor,model:'deepseek/deepseek-v4.1-flash-1214'};
   const usage={billing_token_usage_invalid:false,input_tokens:100,output_tokens:10,
     prompt_cache_hit_tokens:80,prompt_cache_miss_tokens:20};
   await p.recordAssessedUsage({actor:ds,operationId,phaseId:'x',hash,usageRecords:[usage]});
@@ -121,10 +121,10 @@ test('direct assessed usage preserves top-level cache counts and rejects contrad
 });
 test('GPT and DeepSeek missing cache counters cannot record or settle a dispatched stage',async()=>{
   const calls=[],p=create(async(name,args)=>{calls.push({name,args});return {status:'recorded'};},config());
-  for(const model of ['openai/gpt-6.1-sol-saver','deepseek/deepseek-v4.1-flash']){
+  for(const model of ['openai/gpt-6.2-sol-saver','deepseek/deepseek-v4.1-flash-1214']){
     const selected={...actor,model},base={billing_token_usage_invalid:false,input_tokens:100,output_tokens:10};
     await assert.rejects(p.recordAssessedUsage({actor:selected,operationId,phaseId:'x',hash,usageRecords:[base]}),e=>e.code==='invalid-assessed-usage');
-    assert.equal(calls.length,model==='openai/gpt-6.1-sol-saver'?0:1);
+    assert.equal(calls.length,model==='openai/gpt-6.2-sol-saver'?0:1);
     await p.recordAssessedUsage({actor:selected,operationId,phaseId:'x',hash,usageRecords:[{...base,input_tokens_details:{cached_tokens:0}}]});
     assert.equal(calls.at(-1).name,'record_xiaotao_operation_stage_usage_v3');
   }

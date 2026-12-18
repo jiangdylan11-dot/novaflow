@@ -67,7 +67,7 @@ test('cannot change the original intent, model, session, previous plan, or recei
     {originalIntent:{...originalIntent(),message:'另一个任务'}},
     {initialContext:{...context(),projectId:'another-project'}},
     {previousContext:{...context(),projectId:'another-project'}},
-    {model:'openai/gpt-6.1-sol-saver'},
+    {model:'openai/gpt-6.2-sol-saver'},
     {actor:{...actor,sessionId:'other'}},
     {continuationToken:continuationToken.slice(0,-1)+'x'}
   ]) await assert.rejects(f.service.continue({...f.base,continuationToken,context:context(),receipt,...changes}));

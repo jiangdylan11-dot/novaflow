@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createTrustedArtPhases} from '../packages/shared/src/companion-art-business.mjs';
 
-const model='deepseek/deepseek-v4.1-flash',actor={userId:'fixture',sessionId:'fixture',epoch:1},pricingVersion='fixture';
+const model='deepseek/deepseek-v4.1-flash-1214',actor={userId:'fixture',sessionId:'fixture',epoch:1},pricingVersion='fixture';
 const source='[风格设定]\n水彩纸本\n[主体物品]\n一座木屋\n[环境背景]\n森林\n[光线与色彩]\n暖色灯光\n[拍摄参数]\n中景\n[用户附加要求]\n无人物';
 const english='[Style]\nwatercolor on paper\n[Subjects]\none wooden cabin\n[Environment]\na forest\n[Lighting]\nwarm light\n[Camera]\nmedium shot\n[Requirements]\nno people';
 async function translate(output){

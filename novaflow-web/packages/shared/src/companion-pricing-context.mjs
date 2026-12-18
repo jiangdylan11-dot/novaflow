@@ -3,7 +3,7 @@ import {companionPricingPolicy,companionProviderRevision} from './companion-pric
 import {createOnlineAiCharge} from './online-ai-charge.mjs';
 import {createXiaotaoV2CreditPorts} from './xiaotao-v2-credit-ports.mjs';
 import {createCompanionArtBusiness} from './companion-art-business.mjs';
-import {XIAOTAO_FLAT_RATE_MODEL_IDS,isXiaotaoFlatRateModel} from './xiaotao-online-models.mjs';
+import {XIAOTAO_ONLINE_MODELS,XIAOTAO_FLAT_RATE_MODEL_IDS,isXiaotaoFlatRateModel} from './xiaotao-online-models.mjs';
 import {withLiveRates} from './runninghub-live-rates.mjs';
 
 // A malformed server overlay must not silently become a chargeable default.
@@ -58,14 +58,29 @@ function validateEffectiveOnlinePrices(raw, online) {
     const rates=online.model_rates;if(!object(rates))fail();
     const models={
       ...Object.fromEntries(XIAOTAO_FLAT_RATE_MODEL_IDS.map(model=>[model,['input','output','cached']])),
-      'openai/gpt-6.1-sol-saver':['input','output','cached','highInput','highOutput']
+      'openai/gpt-6.2-sol-saver':['input','output','cached','highInput','highOutput']
     };
     for(const [model,keys] of Object.entries(models)){
       if(!own(rates,model))continue;const entry=rates[model];if(!object(entry))fail();
       for(const key of keys)if(own(entry,key)&&!finite(entry[key],0,1000))fail();
-      if(model==='openai/gpt-6.1-sol-saver'&&own(entry,'highAbove')&&(!Number.isSafeInteger(entry.highAbove)||entry.highAbove<0))fail();
+      if(model==='openai/gpt-6.2-sol-saver'&&own(entry,'highAbove')&&(!Number.isSafeInteger(entry.highAbove)||entry.highAbove<0))fail();
     }
   }
+}
+
+// Upgrade trusted settings only. Never reinterpret a client selection or a
+// signed quote, and keep the original DB snapshot intact for the ledger.
+const upgrades=new Map(XIAOTAO_ONLINE_MODELS.filter(m=>m.previousId).map(m=>[m.previousId,m.id]));
+const configuredModel=id=>upgrades.get(id) ?? id;
+function upgradeModelRates(online) {
+  const rates=online.model_rates;
+  if(!rates || typeof rates!=='object' || Array.isArray(rates))return online;
+  const next={...rates};
+  for(const [oldId,id] of upgrades)if(Object.hasOwn(next,oldId)){
+    if(!Object.hasOwn(next,id))next[id]=next[oldId];
+    delete next[oldId];
+  }
+  return {...online,model_rates:next};
 }
 
 // The DB snapshot is service-only. It is checked again atomically by the v2
@@ -98,8 +113,10 @@ export async function createCompanionPricingContext({liveRates=null,provider,dbS
   const dbOnline=raw.xiaotao_online && typeof raw.xiaotao_online==='object' && !Array.isArray(raw.xiaotao_online) ? raw.xiaotao_online : {};
   // Existing authorization for extra routes remains explicit in companion env;
   // public/account DB settings alone do not grant a model route.
-  const enabledModels=envOnline === undefined ? ['openai/gpt-6.1-sol-saver', ...(operationRequired ? XIAOTAO_FLAT_RATE_MODEL_IDS : [])] : Array.isArray(overlay.enabled_models) ? overlay.enabled_models.some(isXiaotaoFlatRateModel) ? [...new Set([...overlay.enabled_models,...XIAOTAO_FLAT_RATE_MODEL_IDS])] : overlay.enabled_models : [];
-  const online=withLiveRates({...dbOnline,...overlay,message_cap_credits:cap,enabled_models:enabledModels},liveRates);
+  const grants=Array.isArray(overlay.enabled_models) ? overlay.enabled_models.map(configuredModel) : [];
+  const enabledModels=envOnline === undefined ? ['openai/gpt-6.2-sol-saver', ...(operationRequired ? XIAOTAO_FLAT_RATE_MODEL_IDS : [])]
+    : [...new Set([...grants,...(grants.some(isXiaotaoFlatRateModel) ? XIAOTAO_FLAT_RATE_MODEL_IDS : [])])];
+  const online=withLiveRates(upgradeModelRates({...dbOnline,...overlay,message_cap_credits:cap,enabled_models:enabledModels}),liveRates);
   const creditConfig={...raw,xiaotao_online:online};
   validateEffectiveOnlinePrices(raw,online);
   const buildOperationHandlers=operationV3?.enabled===true && typeof operationV3.createHandlers==='function';
@@ -127,7 +144,7 @@ export async function createCompanionPricingContext({liveRates=null,provider,dbS
   const buildFoartHandlers=buildFoartOpenHandlers;
   const buildGeneralHandlers=buildFoartOpenHandlers && operationV3.foartGeneralEnabled===true;
   const buildArtOperationHandlers=artBusiness?.enabled===true && artBusiness?.accountingReady===true && typeof artBusiness?.operationV3ForRequest==='function';
-  const snapshotProvider={...provider,creditConfig,pricingSnapshotReady:true,operationTextChatV3:buildOperationHandlers,
+  const snapshotProvider={...provider,model:configuredModel(provider.model),creditConfig,pricingSnapshotReady:true,operationTextChatV3:buildOperationHandlers,
     operationDecimalCreditsV1:buildDecimalHandlers,operationDecimalLedgerReady:decimalLedgerReady,
     operationVisionChatV3:buildVisionHandlers,operationStyleV3:buildStyleHandlers,operationStyleVisionModels:buildStyleHandlers&&buildVisionHandlers?operationV3.styleVisionModels:[],operationVideoRewriteV3:buildVideoHandlers,operationAudioRewriteV3:buildAudioHandlers,operationUiDraftV3:buildUiDraftHandlers,operationFoartOpenV3:buildFoartOpenHandlers,operationFoartGeneralV3:buildGeneralHandlers,
     operationArtV3:buildArtOperationHandlers};

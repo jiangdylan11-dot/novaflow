@@ -100,10 +100,11 @@ test('a video is only looked at when one was really produced; nothing on screen 
   assert.equal(runs, 1); assert.equal(r.checked, undefined)
 })
 
-test('advice only for the models measured weak at reading pictures', () => {
-  assert.match(C.advice('bytedance/doubao-seed-2.1-lite'), /建议.*GPT-6.1 Sol Saver/)
-  assert.match(C.advice('deepseek/deepseek-v4.1-flash'), /建议/)
-  assert.equal(C.advice('openai/gpt-6.1-sol-saver'), '')
+test('advice names the current GPT option without quoting older model benchmarks', () => {
+  assert.match(C.advice('bytedance/doubao-seed-2.1-lite'), /建议.*GPT-6.2 Sol Saver/)
+  assert.match(C.advice('deepseek/deepseek-v4.1-flash-1214'), /建议/)
+  assert.doesNotMatch(C.advice('deepseek/deepseek-v4.1-flash-1214'), /实测|15 秒|0\.5 分/)
+  assert.equal(C.advice('openai/gpt-6.2-sol-saver'), '')
   assert.equal(C.advice('xai/grok-4.7'), '')
 })
 
@@ -117,7 +118,8 @@ test('the agent hands pictures, effects and videos straight to the user: no look
   assert.doesNotMatch(drawing,/resultLooker|checkResult|generateAgain/)
   assert.ok(agent.includes("generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await dispatchTool(framed,"))
   const dispatch=agent.slice(agent.indexOf('async function dispatchTool('),agent.indexOf('// Ephemeral progress'))
-  assert.match(dispatch,/result=await tools\.execute\(op,options\)/)
+  assert.match(dispatch,/if\(kind!=='generate_video'\|\|!retakeRequest\)return tools\.execute\(op,options\)/)
+  assert.match(dispatch,/result=await executeMedia\(\)/)
   assert.doesNotMatch(dispatch,/resultLooker|checkResult|generateAgain/)
   // The look itself stays for reading the old effect before a restyle.
   assert.match(agent, /function resultLooker\(\)[\s\S]{0,1200}selectedModelPayload\(state\.modelId\)/)

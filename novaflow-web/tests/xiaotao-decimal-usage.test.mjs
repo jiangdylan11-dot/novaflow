@@ -43,7 +43,7 @@ test('invalid usage and malformed policy fail closed', () => {
 test('new reservation is explicit, six-place and leaves legacy quote unchanged', () => {
   const config={credits_per_usd:211,xiaotao_online:{markup:1.5,chars_per_token:2,
     credit_amount_policy:'decimal-v1',credit_precision:6,credit_rounding:'ceil',minimum_positive_credits:0}};
-  const args={text:'hi',system:'',outputTokens:0,config,model:'deepseek/deepseek-v4.1-flash'};
+  const args={text:'hi',system:'',outputTokens:0,config,model:'deepseek/deepseek-v4.1-flash-1214'};
   const old=estimateXiaotaoOnlineCredits(args);
   assert.equal(old.credits,1);
   const quote=estimateXiaotaoOnlineCredits({...args,amountPolicy:'decimal-v1'});

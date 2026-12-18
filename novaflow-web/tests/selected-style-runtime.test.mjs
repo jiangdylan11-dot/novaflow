@@ -7,7 +7,7 @@ import {createDomSandbox} from '../worker/src/comfy/dom-shim.mjs';
 import {canonicalizeXiaotaoV3StyleIntent,inspectXiaotaoV3StyleReply} from '../packages/shared/src/xiaotao-style-framework-v3.mjs';
 
 const source=await readFile(process.env.FOART_STYLE_RUNTIME||new URL('../renderer/novaflow-web-runtime.js',import.meta.url),'utf8');
-const models=['deepseek/deepseek-v4.1-flash','xai/grok-4.7','openai/gpt-6.1-sol-saver'];
+const models=['deepseek/deepseek-v4.1-flash-1214','xai/grok-4.7','openai/gpt-6.2-sol-saver'];
 const version='sha256:'+'a'.repeat(64),id='7f4664c1-4e01-41cc-8b5e-c74dc61232a4';
 const token='nfs_'+Buffer.from(JSON.stringify({sub:'synthetic-user',exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.fixture';
 const png='data:image/png;base64,'+(await readFile(new URL('./style-canvas-synthetic.png',import.meta.url))).toString('base64');

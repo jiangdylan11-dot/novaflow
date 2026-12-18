@@ -7,9 +7,9 @@ const tier=(unit,discount)=>({unitPrice:unit,discountUnitPrice:discount});
 const row=(publicName,input,output,cached)=>({publicName,pricing:{input:{tiers:input},output:{tiers:output},dimensions:{cache_read:{tiers:cached}}}});
 const list=(scale=1)=>({data:[
   row('bytedance/doubao-seed-2.1-lite',[tier(.000118,.0000826*scale)],[tier(.000398,.0002786*scale)],[tier(.000024,.0000168*scale)]),
-  row('openai/gpt-6.1-sol-saver',[tier(.002,.0007),tier(.004,.0014)],[tier(.01,.0035),tier(.015,.00525)],[tier(.0001,.000035),tier(.0002,.00007)]),
+  row('openai/gpt-6.2-sol-saver',[tier(.002,.0007),tier(.004,.0014)],[tier(.01,.0035),tier(.015,.00525)],[tier(.0001,.000035),tier(.0002,.00007)]),
   row('xai/grok-4.7',[tier(.002,.0017),tier(.004,.0034)],[tier(.006,.0051),tier(.012,.0102)],[tier(.0005,.000425),tier(.001,.00085)]),
-  row('deepseek/deepseek-v4.1-flash',[tier(.000295,.0000885)],[tier(.001177,.0003531)],[tier(.000006,.0000018)])
+  row('deepseek/deepseek-v4.1-flash-1214',[tier(.000295,.0000885)],[tier(.001177,.0003531)],[tier(.000006,.0000018)])
 ]});
 const base=xiaotaoModelRatePolicy();
 
@@ -17,9 +17,9 @@ test('list prices become USD per million, the discount wins and DeepSeek stays f
   const r=parseRunningHubRates(list(),base);
   assert.deepEqual(r.rejected,[]);
   assert.equal(r.model_rates['bytedance/doubao-seed-2.1-lite'].input,.0826);
-  assert.equal(r.model_rates['openai/gpt-6.1-sol-saver'].highOutput,5.25);
+  assert.equal(r.model_rates['openai/gpt-6.2-sol-saver'].highOutput,5.25);
   assert.equal(r.grok_4_7_rates.high_cached_input,.85);
-  assert.equal(Object.hasOwn(r.model_rates,'deepseek/deepseek-v4.1-flash'),false);
+  assert.equal(Object.hasOwn(r.model_rates,'deepseek/deepseek-v4.1-flash-1214'),false);
 });
 test('a discount ending is followed, a broken reading keeps the built-in price',()=>{
   assert.equal(parseRunningHubRates(list(1/.7),base).model_rates['bytedance/doubao-seed-2.1-lite'].input,.118);

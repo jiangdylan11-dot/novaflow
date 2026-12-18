@@ -5,7 +5,7 @@ import {createContext,runInContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
 import {createDomSandbox} from '../worker/src/comfy/dom-shim.mjs';
 const source=await readFile(new URL('../renderer/novaflow-web-runtime.js',import.meta.url),'utf8');
-const model='openai/gpt-6.1-sol-saver',version='sha256:'+'a'.repeat(64),id='7f4664c1-4e01-41cc-8b5e-c74dc61232a4';
+const model='openai/gpt-6.2-sol-saver',version='sha256:'+'a'.repeat(64),id='7f4664c1-4e01-41cc-8b5e-c74dc61232a4';
 const token='nfs_'+Buffer.from(JSON.stringify({sub:'synthetic-user',exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.fixture';
 function fixture({uncollected=0,record=true,decimal=false,estimatedCredits=1,charged=1}={}) {
  const calls=[],notices=[],policy={version,expiresAt:Date.now()+120000,models:[{id:model,available:true}],config:{xiaotao_online:{billing_scope:'operation',minimum_positive_credits:decimal?0:1,...(decimal?{credit_amount_policy:'decimal-v1',credit_precision:6,credit_rounding:'ceil'}:{}),operation_audio_rewrite_v3:true,model_rates:{[model]:{input:.7,output:3.5,cached:.035}}}}};

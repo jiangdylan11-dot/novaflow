@@ -8,7 +8,7 @@ const plan={version:1,layoutMode:'reflow',layoutReference:0,visualMode:'create',
 const reply={prompt:'Dark music player with an accessible play button',negativePrompt:'No advertising',uiPlan:plan};
 
 test('text-only UI uses selected model, actual professional text rules and zero images',async()=>{
-  for(const model of ['deepseek/deepseek-v4.1-flash','xai/grok-4.7','openai/gpt-6.1-sol-saver','qwen3.5-9b-heretic']){
+  for(const model of ['deepseek/deepseek-v4.1-flash-1214','xai/grok-4.7','openai/gpt-6.2-sol-saver','qwen3.5-9b-heretic']){
     const result=await canonicalizeXiaotaoV3UiIntent({mode:'ui-draft',epoch:1,request},{actor,model,isCurrent:async()=>true});
     assert.equal(result.uiPrepared.model,model);assert.equal(result.compiled.textOnly,true);assert.equal(result.compiled.imageCount,0);
     assert.match(result.compiled.systemText,/UI 视觉设计助手/);assert.match(result.compiled.systemText,/没有输入图片|没有图片|没有参考图|No image was supplied/);
@@ -18,7 +18,7 @@ test('text-only UI uses selected model, actual professional text rules and zero 
   }
 });
 test('text-only UI rejects invented image references and incomplete outputs',async()=>{
-  const model='deepseek/deepseek-v4.1-flash';
+  const model='deepseek/deepseek-v4.1-flash-1214';
   const compile=async r=>canonicalizeXiaotaoV3UiIntent({mode:'ui-draft',epoch:1,request:r},{actor,model,isCurrent:async()=>true});
   await assert.rejects(()=>compile({...request,prompt:'follow 参考图1'}),{code:'ui-reference-out-of-range'});
   const result=await compile(request),inspect=r=>inspectXiaotaoV3UiReply({uiPrepared:result.uiPrepared,uiAdapter:result.uiAdapter,reply:JSON.stringify(r)});
@@ -30,7 +30,7 @@ test('text-only UI rejects invented image references and incomplete outputs',asy
 
 test('UI operation assembly permits text without vision but rejects images without vision before billing',async()=>{
  const {canonicalizeXiaotaoV3OperationIntent}=await import('../packages/shared/src/xiaotao-operation-v3-prepare.mjs');
- const model='deepseek/deepseek-v4.1-flash',intent={mode:'ui-draft',epoch:1,request};
+ const model='deepseek/deepseek-v4.1-flash-1214',intent={mode:'ui-draft',epoch:1,request};
  const compiled=await canonicalizeXiaotaoV3OperationIntent(intent,{actor,model,isCurrent:async()=>true,uiDraftEnabled:true,visionEnabled:false});
  assert.equal(compiled.compiled.textOnly,true);assert.equal(compiled.compiled.imageCount,0);
  await assert.rejects(()=>canonicalizeXiaotaoV3OperationIntent({...intent,request:{...request,references:[{id:'synthetic'}]}},{actor,model,isCurrent:async()=>true,uiDraftEnabled:true,visionEnabled:false}),{code:'model-vision-unavailable'});

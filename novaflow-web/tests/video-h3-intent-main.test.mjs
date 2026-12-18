@@ -73,7 +73,7 @@ test('one provider result must pass original H3 bilingual validation',()=>{
   assert.match(result.text,/红球/);assert.match(result.modelText,/red ball/i);
   assert.throws(()=>adapter.validateResult(JSON.stringify(pair.modelPrompt),input,a.intentHash),{code:'video-intent-unsupported'});
 });
-const models=['xai/grok-4.7','openai/gpt-6.1-sol-saver','deepseek/deepseek-v4.1-flash'];
+const models=['xai/grok-4.7','openai/gpt-6.2-sol-saver','deepseek/deepseek-v4.1-flash-1214'];
 const user={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},sessionId='synthetic-session',nonce='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',secret=Buffer.alloc(32,7);
 const videoIntent=()=>request({prompt:'A red ball rolls right, with a static camera and no music.',requirements:''});
 const videoAnswer=()=>JSON.stringify({modelPrompt:{integrated_multimodal_description:'[Shot 1] A red ball rests on a flat floor. The camera holds a static shot. The ball rolls steadily to the right and comes to a gentle stop.',overall_soundscape:'The ball makes a soft rolling sound against the floor.',non_diegetic_music:'N/A'},displayPrompt:{integrated_multimodal_description:'[Shot 1] 红球停在平坦地面，镜头固定。球平稳向右滚动，最后缓缓停下。',overall_soundscape:'球与地面摩擦发出轻柔的滚动声。',non_diegetic_music:'N/A'}});

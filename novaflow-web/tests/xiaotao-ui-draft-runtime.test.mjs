@@ -10,7 +10,7 @@ const helpers=source.slice(source.indexOf('  // Operation-v3 can use'),source.in
 const start=source.indexOf('  async function selectedOnlineUiDraft('),end=source.indexOf('  async function prepareOnlineStyleImage(',start);
 assert.ok(start>0&&end>start);
 const id='11111111-1111-4111-8111-111111111111',operationId='22222222-2222-4222-8222-222222222222';
-const model='deepseek/deepseek-v4.1-flash',policyVersion='sha256:'+'c'.repeat(64);
+const model='deepseek/deepseek-v4.1-flash-1214',policyVersion='sha256:'+'c'.repeat(64);
 const png='data:image/png;base64,iVBORw0KGgo=';
 
 function fixture({refs=[],vision=false,uiDraft=true,allowed=true,upload=true,quote=true,mutate=false,stale=false}={}) {

@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
   // BEGIN GENERATED xiaotao-online-models (run tools/sync-xiaotao-online-models.mjs)
-  const XIAOTAO_ONLINE_MODELS = Object.freeze([{"id":"deepseek/deepseek-v4.1-flash","label":"DeepSeek V4.1 Flash","flatRate":true,"vision":true},{"id":"bytedance/doubao-seed-2.1-lite","label":"豆包 Seed 2.1 Lite","flatRate":true,"vision":true},{"id":"xai/grok-4.7","label":"Grok 4.7","flatRate":false,"vision":true},{"id":"openai/gpt-6.1-sol-saver","label":"GPT-6.1 Sol Saver","flatRate":false,"vision":true}].map(model => Object.freeze(model)));
+  const XIAOTAO_ONLINE_MODELS = Object.freeze([{"id":"deepseek/deepseek-v4.1-flash-1214","label":"DeepSeek V4.1 Flash 1214","flatRate":true,"vision":true},{"id":"bytedance/doubao-seed-2.1-lite","label":"豆包 Seed 2.1 Lite","flatRate":true,"vision":true},{"id":"xai/grok-4.7","label":"Grok 4.7","flatRate":false,"vision":true},{"id":"openai/gpt-6.2-sol-saver","label":"GPT-6.2 Sol Saver","flatRate":false,"vision":true}].map(model => Object.freeze(model)));
   const XIAOTAO_ONLINE_MODEL_IDS = Object.freeze(XIAOTAO_ONLINE_MODELS.map(model => model.id));
   const isXiaotaoOnlineModel = id => XIAOTAO_ONLINE_MODEL_IDS.includes(id);
   const isXiaotaoFlatRateModel = id => XIAOTAO_ONLINE_MODELS.some(model => model.id === id && model.flatRate);
@@ -21,7 +21,7 @@
   }
   // 小桃 opens on 豆包; a user without credits is told to switch to the free
   // local model or ask the admin to top up.
-  const DEFAULT_XIAOTAO_MODEL_ID = 'deepseek/deepseek-v4.1-flash';
+  const DEFAULT_XIAOTAO_MODEL_ID = 'deepseek/deepseek-v4.1-flash-1214';
   const CREDIT_SHORTAGE_REPLY = '你的积分不足，这次没有完成。可以在上方模型选择里切换到免费的本地模型（Qwen3.5 9B）继续对话和优化提示词，或联系管理员充值后再使用在线模型。';
   const isCreditShortage = text => /积分不足|insufficient_credits/i.test(String(text || '')) && !/计费池/.test(String(text || ''));
   const LOCAL_CHAT_ONLY_NOTICE = '本地模型只支持对话和提示词优化，不能操作软件。需要操作时请切换到在线模型。';
@@ -1135,7 +1135,7 @@
       if(selected==='xai/grok-4.7' && (!valid(rates.cached_input) || !valid(rates.high_input) || !valid(rates.high_output) || !valid(rates.high_cached_input) || !Number.isSafeInteger(rates.high_input_threshold)))return false;
       if(selected!=='xai/grok-4.7' && !valid(rates.cached))return false;
       if(isXiaotaoFlatRateModel(selected)&&(rates.input<=0||rates.output<=0))return false;
-      if(selected==='openai/gpt-6.1-sol-saver' && (!valid(rates.highInput) || !valid(rates.highOutput) || !Number.isSafeInteger(rates.highAbove)))return false;
+      if(selected==='openai/gpt-6.2-sol-saver' && (!valid(rates.highInput) || !valid(rates.highOutput) || !Number.isSafeInteger(rates.highAbove)))return false;
       return policy.models.some(item=>item?.id===id && (!requireAvailable || item.available===true));
     }
     function modelAvailable(id) {
@@ -1161,7 +1161,7 @@
       const points=n=>decimalCreditsPolicy(online) ? displayCredits(n*factor) : Number((n*factor).toFixed(4)).toString();
       let text=`缺少接口金额时的参考单价（每百万 token）：输入约 ${points(rates.input)} 积分，输出约 ${points(rates.output)} 积分，缓存命中约 ${points(model==='xai/grok-4.7'?rates.cached_input:rates.cached)} 积分。`;
       if(model==='xai/grok-4.7')text+=`\n单次请求输入达到 ${rates.high_input_threshold} token：输入约 ${points(rates.high_input)}、输出约 ${points(rates.high_output)}、缓存约 ${points(rates.high_cached_input)} 积分/百万 token。`;
-      if(model==='openai/gpt-6.1-sol-saver')text+=`\n单次请求输入超过 ${rates.highAbove} token：输入约 ${points(rates.highInput)}、输出约 ${points(rates.highOutput)}、缓存约 ${points(rates.cached)} 积分/百万 token。`;
+      if(model==='openai/gpt-6.2-sol-saver')text+=`\n单次请求输入超过 ${rates.highAbove} token：输入约 ${points(rates.highInput)}、输出约 ${points(rates.highOutput)}、缓存约 ${points(rates.cached)} 积分/百万 token。`;
       const rounding={ceil:'向上取整',floor:'向下取整',round:'四舍五入'}[policy.config.token_billing.round];
       const settlement=onlineOperationDecimalConfirmed()
         ? `各阶段按各自上限 ${online.message_cap_credits} 积分封顶后汇总，按实际用量结算至小数点后6位；操作合计可超过单阶段上限。`
@@ -6771,7 +6771,7 @@
       if(state.provider==='local'&&imageReverseRequest(message)){
         const hasPicture=state.staged.some(item=>item.kind==='image')||Array.from(root.__NovaFlowArtGenerate?.references?.()||[]).some(Boolean);
         if(activePromptSource()?.surface==='drawing'&&hasPicture)return runLocalPromptOffer({message:'根据参考图反推提示词：写清主体、外观、服装、动作、场景、光线和画风，要能重新生成这张图。'},message,{recordMessage});
-        const reply='本地模型看不到图片，没法反推。请在上方切换到在线模型（例如 DeepSeek V4.1 Flash），再发一次“反推一下图片”，在线模型会读取图片写出提示词。';
+        const reply='本地模型看不到图片，没法反推。请在上方切换到在线模型（例如 DeepSeek V4.1 Flash 1214），再发一次“反推一下图片”，在线模型会读取图片写出提示词。';
         if(recordMessage)pushUser(message);state.messages.push({role:'assistant',content:reply});state.error='';state.status='本地模型不读取图片，未执行。';notify();return true;
       }
       if(reverseImage)pendingPromptSource=null;
@@ -7526,7 +7526,7 @@
     // and the prompt then goes out as written.
     async function translateH3Online(text){
       const policy=currentPricingPolicy()||await refreshPricingPolicy();
-      const modelId=[...XIAOTAO_ONLINE_MODELS.filter(model=>model.flatRate).map(model=>model.id),'openai/gpt-6.1-sol-saver'].find(id=>policyAllowsOnline(id));
+      const modelId=[...XIAOTAO_ONLINE_MODELS.filter(model=>model.flatRate).map(model=>model.id),'openai/gpt-6.2-sol-saver'].find(id=>policyAllowsOnline(id));
       if(!policy||!modelId)return '';
       const terms=policy.config.xiaotao_online,operation=operationCreditsPolicy(terms)&&terms.operation_text_chat_v3===true;
       const reply=await api()?.artAgentChat?.({requestId:root.crypto.randomUUID(),provider:'api',modelId,expectedModelId:modelId,pricingVersion:policy.version,pricingExpiresAt:policy.expiresAt,

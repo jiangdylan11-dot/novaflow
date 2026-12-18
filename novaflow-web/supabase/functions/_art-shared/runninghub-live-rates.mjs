@@ -9,7 +9,7 @@ const perMillion=tier=>{const value=Number(tier?.discountUnitPrice??tier?.unitPr
 const tiers=(row,key)=>(key==='cached'?row?.pricing?.dimensions?.cache_read:row?.pricing?.[key])?.tiers||[];
 const READERS=Object.freeze({
   'bytedance/doubao-seed-2.1-lite':row=>({input:perMillion(tiers(row,'input')[0]),output:perMillion(tiers(row,'output')[0]),cached:perMillion(tiers(row,'cached')[0])}),
-  'openai/gpt-6.1-sol-saver':row=>({input:perMillion(tiers(row,'input')[0]),output:perMillion(tiers(row,'output')[0]),cached:perMillion(tiers(row,'cached')[0]),
+  'openai/gpt-6.2-sol-saver':row=>({input:perMillion(tiers(row,'input')[0]),output:perMillion(tiers(row,'output')[0]),cached:perMillion(tiers(row,'cached')[0]),
     highInput:perMillion(tiers(row,'input')[1]),highOutput:perMillion(tiers(row,'output')[1])})
 });
 const GROK='xai/grok-4.7';

@@ -3,7 +3,7 @@
 // tests/e2e/feature-credits.test.mjs fails if these quotes diverge.
 (function (root) {
   // BEGIN GENERATED xiaotao-online-models (run tools/sync-xiaotao-online-models.mjs)
-  const XIAOTAO_ONLINE_MODELS = Object.freeze([{"id":"deepseek/deepseek-v4.1-flash","label":"DeepSeek V4.1 Flash","flatRate":true,"vision":true},{"id":"bytedance/doubao-seed-2.1-lite","label":"豆包 Seed 2.1 Lite","flatRate":true,"vision":true},{"id":"xai/grok-4.7","label":"Grok 4.7","flatRate":false,"vision":true},{"id":"openai/gpt-6.1-sol-saver","label":"GPT-6.1 Sol Saver","flatRate":false,"vision":true}].map(model => Object.freeze(model)));
+  const XIAOTAO_ONLINE_MODELS = Object.freeze([{"id":"deepseek/deepseek-v4.1-flash-1214","label":"DeepSeek V4.1 Flash 1214","flatRate":true,"vision":true},{"id":"bytedance/doubao-seed-2.1-lite","label":"豆包 Seed 2.1 Lite","flatRate":true,"vision":true},{"id":"xai/grok-4.7","label":"Grok 4.7","flatRate":false,"vision":true},{"id":"openai/gpt-6.2-sol-saver","label":"GPT-6.2 Sol Saver","flatRate":false,"vision":true}].map(model => Object.freeze(model)));
   const XIAOTAO_ONLINE_MODEL_IDS = Object.freeze(XIAOTAO_ONLINE_MODELS.map(model => model.id));
   const isXiaotaoOnlineModel = id => XIAOTAO_ONLINE_MODEL_IDS.includes(id);
   const isXiaotaoFlatRateModel = id => XIAOTAO_ONLINE_MODELS.some(model => model.id === id && model.flatRate);
@@ -385,7 +385,7 @@
     if (!isFinite(outputBudget) || outputBudget < 0) outputBudget = policy.output_tokens;
     var inputTokens = Math.ceil(chars / policy.chars_per_token) + fileTokens;
     var tokens = inputTokens + outputBudget;
-    var pricedModel = spec.model === 'openai/gpt-6.1-sol-saver' || isXiaotaoFlatRateModel(spec.model);
+    var pricedModel = spec.model === 'openai/gpt-6.2-sol-saver' || isXiaotaoFlatRateModel(spec.model);
     var modelUsd = pricedModel ? modelBudgetUsd(spec.model, inputTokens, outputBudget, stored) : null;
     if (pricedModel && modelUsd == null) return null;
     var usd = isGrok47(spec.model) ? grok47Usd(inputTokens, outputBudget, stored) : pricedModel ? modelUsd : tokens / 1000000 * policy.usd_per_million_tokens;

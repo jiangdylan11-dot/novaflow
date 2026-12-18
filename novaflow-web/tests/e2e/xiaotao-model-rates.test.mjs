@@ -14,7 +14,7 @@ test('GLM uses input, output and cache rates separately', () => {
   assert.equal(row.cacheKnown,true);
 });
 test('GPT input threshold is strictly greater than 272000, per request', () => {
-  const model='openai/gpt-6.1-sol-saver';
+  const model='openai/gpt-6.2-sol-saver';
   const normal=estimateXiaotaoModelUsage(model,{input_tokens:272000,output_tokens:1000});
   const high=estimateXiaotaoModelUsage(model,{input_tokens:272001,output_tokens:1000});
   near(normal.usd,(272000*.7+1000*3.5)/1e6);
@@ -28,15 +28,15 @@ test('invalid or incomplete usage cannot be priced', () => {
     {input_tokens:20.5,output_tokens:5}]) assert.equal(estimateXiaotaoModelUsage(m,u),null);
 });
 test('DeepSeek uses approved fixed peak input, output and cached prices', () => {
-  const model='deepseek/deepseek-v4.1-flash';
+  const model='deepseek/deepseek-v4.1-flash-1214';
   const usage={prompt_tokens:10000,completion_tokens:1000,total_tokens:11000,prompt_tokens_details:{cached_tokens:4000}};
   assert.equal(hasXiaotaoModelRate(model),true);
   const result=estimateXiaotaoModelUsage(model,usage);
   near(result.usd,(6000*.177+4000*.0036+1000*.7062)/1e6);
-  assert.equal(result.rateSnapshot,'runninghub-fixed-peak-2026-11-01');
+  assert.equal(result.rateSnapshot,'runninghub-fixed-peak-2026-12-18');
 });
 test('DeepSeek preserves known top-level cache hits and rejects conflicting counters', () => {
-  const model='deepseek/deepseek-v4.1-flash';
+  const model='deepseek/deepseek-v4.1-flash-1214';
   const base={prompt_tokens:10000,completion_tokens:1000,prompt_cache_hit_tokens:4000,prompt_cache_miss_tokens:6000};
   const top=estimateXiaotaoModelUsage(model,base);
   near(top.usd,(6000*.177+4000*.0036+1000*.7062)/1e6);
@@ -49,17 +49,17 @@ test('DeepSeek preserves known top-level cache hits and rejects conflicting coun
 });
 test('direct settlement retains provider top-level cache and fails closed on conflicts', () => {
   const usage={prompt_tokens:10000,completion_tokens:1000,prompt_cache_hit_tokens:4000,prompt_cache_miss_tokens:6000};
-  const ds=settleXiaotaoOnlineCredits({model:'deepseek/deepseek-v4.1-flash',usage});
+  const ds=settleXiaotaoOnlineCredits({model:'deepseek/deepseek-v4.1-flash-1214',usage});
   near(ds.usdCost,(6000*.177+4000*.0036+1000*.7062)/1e6);
-  const withUnverifiedMoney=settleXiaotaoOnlineCredits({model:'deepseek/deepseek-v4.1-flash',usage:{...usage,consumeMoney:'999'}});
+  const withUnverifiedMoney=settleXiaotaoOnlineCredits({model:'deepseek/deepseek-v4.1-flash-1214',usage:{...usage,consumeMoney:'999'}});
   near(withUnverifiedMoney.usdCost,ds.usdCost);assert.equal(withUnverifiedMoney.moneySource,null);
   const grok=settleXiaotaoOnlineCredits({model:'xai/grok-4.7',usage});
   near(grok.usdCost,(6000*1.7+4000*.425+1000*5.1)/1e6);
-  for (const model of ['deepseek/deepseek-v4.1-flash','xai/grok-4.7']) {
+  for (const model of ['deepseek/deepseek-v4.1-flash-1214','xai/grok-4.7']) {
     const bad=settleXiaotaoOnlineCredits({model,usage:{...usage,prompt_tokens_details:{cached_tokens:3999}}});
     assert.equal(bad.usageMissing,true);assert.equal(bad.credits,0);
   }
-  assert.equal(settleXiaotaoOnlineCredits({model:'deepseek/deepseek-v4.1-flash',usage:{prompt_tokens:10000,completion_tokens:1000}}).usageMissing,true);
+  assert.equal(settleXiaotaoOnlineCredits({model:'deepseek/deepseek-v4.1-flash-1214',usage:{prompt_tokens:10000,completion_tokens:1000}}).usageMissing,true);
 });
 test('reservation and settlement use the same existing credit rule and cap', () => {
   const model='glm/glm-5.3-flash';
@@ -76,7 +76,7 @@ test('reservation and settlement use the same existing credit rule and cap', () 
   near(oneRecord.usdCost,decision.usdCost);assert.equal(oneRecord.tokenRateEstimate.inputTokens,10000);
 });
 test('GPT settlement ignores unverified money and refuses missing or conflicting cache usage', () => {
-  const model='openai/gpt-6.1-sol-saver';
+  const model='openai/gpt-6.2-sol-saver';
   const usage={prompt_tokens:10000,completion_tokens:1000,prompt_tokens_details:{cached_tokens:0},consumeMoney:'999'};
   const priced=settleXiaotaoOnlineCredits({model,usage});
   near(priced.usdCost,.0105);assert.equal(priced.credits,4);assert.equal(priced.moneySource,null);
@@ -91,7 +91,7 @@ test('GPT settlement ignores unverified money and refuses missing or conflicting
   }
 });
 test('GPT legacy reply refuses incomplete or contradictory usage without a settlement', async () => {
-  const model='openai/gpt-6.1-sol-saver';
+  const model='openai/gpt-6.2-sol-saver';
   const provider={apiKey:'fixture',baseUrl:'https://llm.runninghub.ai/v1',model:'xai/grok-4.7',pricingSnapshotReady:true,configRevision:'1',creditConfig:{xiaotao_online:{enabled_models:[model]}}};
   for(const usage of [
     {prompt_tokens:10000,completion_tokens:1000},
@@ -106,7 +106,7 @@ test('GPT legacy reply refuses incomplete or contradictory usage without a settl
   }
 });
 test('GPT plan correction rejects missing usage on the second provider request', async () => {
-  const model='openai/gpt-6.1-sol-saver',ctx={schema:FOART_TOOL_SCHEMA,controls:[]};
+  const model='openai/gpt-6.2-sol-saver',ctx={schema:FOART_TOOL_SCHEMA,controls:[]};
   const provider={apiKey:'fixture',baseUrl:'https://llm.runninghub.ai/v1',model:'xai/grok-4.7',pricingSnapshotReady:true,configRevision:'1',creditConfig:{xiaotao_online:{enabled_models:[model]}}};
   let calls=0,settled=0;
   const service=createCompanionChat({provider,charge:async args=>{const result=await args.run();settled++;return result;},fetchImpl:async()=>{
@@ -121,7 +121,7 @@ test('GPT plan correction rejects missing usage on the second provider request',
   assert.equal(calls,2);assert.equal(settled,0);
 });
 test('multiple provider requests each use their own GPT tier before one message cap', () => {
-  const model='openai/gpt-6.1-sol-saver';
+  const model='openai/gpt-6.2-sol-saver';
   const one={input_tokens:200000,output_tokens:1000,prompt_tokens_details:{cached_tokens:0}};
   const two={input_tokens:100000,output_tokens:1000,prompt_tokens_details:{cached_tokens:0}};
   const decision=settleXiaotaoOnlineCredits({model,usageRecords:[one,two],reservedCredits:10});
@@ -165,7 +165,7 @@ test('repaired Grok plan prices each upstream request without combining context 
   assert.equal(outcome.metadata.request_usage.length,2);
 });
 test('new model route stays closed by default; explicit server allowlist uses exact model and rate', async () => {
-  for(const model of ['openai/gpt-6.1-sol-saver']) {
+  for(const model of ['openai/gpt-6.2-sol-saver']) {
     let count=0, outcome;
     const provider={apiKey:'fixture',baseUrl:'https://llm.runninghub.ai/v1',model:'xai/grok-4.7'};
     const charge=async args=>{outcome=await args.run();return outcome;};
@@ -183,7 +183,7 @@ test('new model route stays closed by default; explicit server allowlist uses ex
   }
 });
 test('a truncated new-model response releases the reservation and does not settle or retry', async () => {
-  const model='openai/gpt-6.1-sol-saver';let calls=0,settled=0,released=0;
+  const model='openai/gpt-6.2-sol-saver';let calls=0,settled=0,released=0;
   const provider={apiKey:'fixture',baseUrl:'https://llm.runninghub.ai/v1',model:'xai/grok-4.7',
     creditConfig:{xiaotao_online:{enabled_models:[model]}},pricingSnapshotReady:true,configRevision:'1'};
   const charge=createOnlineAiCharge({reserve:async()=>({status:'reserved',idempotent:false,amount:1}),
@@ -196,7 +196,7 @@ test('a truncated new-model response releases the reservation and does not settl
 });
 test('a new-model response with missing or different identity releases before charging', async () => {
   for (const returned of ['', 'xai/grok-4.7']) {
-    const model='openai/gpt-6.1-sol-saver';let calls=0,settled=0,released=0;
+    const model='openai/gpt-6.2-sol-saver';let calls=0,settled=0,released=0;
     const provider={apiKey:'fixture',baseUrl:'https://llm.runninghub.ai/v1',model:'xai/grok-4.7',
       creditConfig:{xiaotao_online:{enabled_models:[model]}},pricingSnapshotReady:true,configRevision:'1'};
     const charge=createOnlineAiCharge({reserve:async()=>({status:'reserved',idempotent:false,amount:1}),
@@ -208,7 +208,7 @@ test('a new-model response with missing or different identity releases before ch
   }
 });
 test('an idempotent new-model reservation never calls the provider or settles again', async () => {
-  const model='openai/gpt-6.1-sol-saver';let calls=0,settled=0,released=0;
+  const model='openai/gpt-6.2-sol-saver';let calls=0,settled=0,released=0;
   const provider={apiKey:'fixture',baseUrl:'https://llm.runninghub.ai/v1',model:'xai/grok-4.7',
     creditConfig:{xiaotao_online:{enabled_models:[model]}},pricingSnapshotReady:true,configRevision:'1'};
   const charge=createOnlineAiCharge({reserve:async()=>({status:'reserved',idempotent:true,amount:1}),
@@ -219,7 +219,7 @@ test('an idempotent new-model reservation never calls the provider or settles ag
   assert.equal(calls,0);assert.equal(settled,0);assert.equal(released,0);
 });
 test('legacy provider set to a flat-rate model cannot silently use generic token pricing', async () => {
-  for(const model of ['deepseek/deepseek-v4.1-flash','deepseek/deepseek-v4.1-flash','bytedance/doubao-seed-2.1-lite']){
+  for(const model of ['deepseek/deepseek-v4.1-flash-1214','deepseek/deepseek-v4.1-flash-1214','bytedance/doubao-seed-2.1-lite']){
     let charged=0,calls=0;
     const provider={apiKey:'fixture',baseUrl:'https://llm.runninghub.ai/v1',model};
     const service=createCompanionChat({provider,charge:async()=>charged++,fetchImpl:async()=>calls++});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {buildGrokPromptOptimizeRequest,grokResponsesPublicResult} from '../../supabase/functions/novaflow-backend/smart-ai-grok.workflow.mjs';
 const fixture=JSON.parse(await readFile(new URL('./fixtures/xiaotao-watercolor-structure.json',import.meta.url),'utf8'));
-const model='deepseek/deepseek-v4.1-flash';
+const model='deepseek/deepseek-v4.1-flash-1214';
 function validate(value){
  const prepared=buildGrokPromptOptimizeRequest({surface:'art',purpose:'optimize',targetEngine:'qwen-2.1',agentModelLanguage:'en',promptSchema:'nf.art.prompt.v1',currentPrompt:'森林中的小木屋，暖色灯光，水彩风格',requirements:'',negativePrompt:'',supportsNegativePrompt:true,nsfw:false,qwenPromptMode:'txt2img'},model);
  const text=JSON.stringify(value);

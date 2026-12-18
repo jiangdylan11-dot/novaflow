@@ -12,10 +12,10 @@ import {hasXiaotaoModelRate,xiaotaoModelRatePolicy} from '../packages/shared/src
 import {companionPricingPolicy} from '../packages/shared/src/companion-pricing.mjs';
 
 const root=new URL('../',import.meta.url);
-const QWEN='qwen/qwen3.8-flash-next',GLM='glm/glm-5.3-flash',DEEPSEEK='deepseek/deepseek-v4.1-flash',DOUBAO='bytedance/doubao-seed-2.1-lite';
+const QWEN='qwen/qwen3.8-flash-next',GLM='glm/glm-5.3-flash',DEEPSEEK='deepseek/deepseek-v4.1-flash-1214',DOUBAO='bytedance/doubao-seed-2.1-lite';
 
 test('online brains are DeepSeek, Doubao, Grok and GPT; Qwen3.8 Flash and GLM are not offered (Dylan, 2026-12-08)', () => {
-  assert.deepEqual([...XIAOTAO_ONLINE_MODEL_IDS].sort(),[DEEPSEEK,DOUBAO,'openai/gpt-6.1-sol-saver','xai/grok-4.7'].sort());
+  assert.deepEqual([...XIAOTAO_ONLINE_MODEL_IDS].sort(),[DEEPSEEK,DOUBAO,'openai/gpt-6.2-sol-saver','xai/grok-4.7'].sort());
   assert.deepEqual([...XIAOTAO_FLAT_RATE_MODEL_IDS].sort(),[DEEPSEEK,DOUBAO].sort());
   for(const id of XIAOTAO_FLAT_RATE_MODEL_IDS)assert.equal(hasXiaotaoModelRate(id),true,id);
   const policy=xiaotaoModelRatePolicy();
@@ -29,7 +29,7 @@ test('no source keeps its own hand-written online model list', () => {
     .filter(name=>/\.(mjs|js|ts)$/.test(name)&&!name.includes('backend-legacy-')&&name!=='packages/shared/src/xiaotao-online-models.mjs');
   for(const name of files){
     const source=readFileSync(new URL(name,root),'utf8').replace(/\/\/ BEGIN GENERATED xiaotao-online-models[\s\S]*?\/\/ END GENERATED xiaotao-online-models/g,'');
-    assert.doesNotMatch(source,/\[\s*'xai\/grok-4\.7'\s*,\s*'openai\/gpt-6\.1-sol-saver'\s*,\s*'deepseek/,name);
+    assert.doesNotMatch(source,/\[\s*'xai\/grok-4\.7'\s*,\s*'openai\/gpt-6\.2-sol-saver'\s*,\s*'deepseek/,name);
     assert.doesNotMatch(source,/GLM 已移除|RETIRED_GLM/,name);
   }
 });

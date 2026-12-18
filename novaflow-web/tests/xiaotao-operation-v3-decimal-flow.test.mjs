@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 
 const user={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},sessionId='decimal-test';
 const nonce='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',secret=Buffer.alloc(32,7);
-const model='deepseek/deepseek-v4.1-flash';
+const model='deepseek/deepseek-v4.1-flash-1214';
 const intent={mode:'chat',requestId:'decimal_request_1',message:'Hello',history:[],promptLanguage:'en'};
 const config={credits_per_usd:211,xiaotao_online:{markup:1.5,enabled_models:[model],
   credit_amount_policy:'decimal-v1',credit_precision:6,credit_rounding:'ceil',minimum_positive_credits:0}};

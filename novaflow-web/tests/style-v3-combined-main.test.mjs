@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import {createXiaotaoOperationV3Prepare} from '../packages/shared/src/xiaotao-operation-v3-prepare.mjs';
 import {createXiaotaoOperationV3Chat} from '../packages/shared/src/xiaotao-operation-v3-chat.mjs';
-const models=['xai/grok-4.7','openai/gpt-6.1-sol-saver','deepseek/deepseek-v4.1-flash'];
+const models=['xai/grok-4.7','openai/gpt-6.2-sol-saver','deepseek/deepseek-v4.1-flash-1214'];
 const image='data:image/png;base64,'+readFileSync(new URL('./style-canvas-synthetic.png',import.meta.url)).toString('base64');
 const intent=()=>({mode:'style-analysis',requestId:'request_1234',kind:'aifx-material-supplement',images:[{role:'material',dataUrl:image}],supplement:'more stars'});
 const secret=Buffer.alloc(32,7),user={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},sessionId='session',nonce='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {buildQwen21NativeRewrite,compileQwen21NativeRewrite,QWEN21_NATIVE_REWRITE} from '../packages/shared/src/qwen21-native-rewrite.mjs';
 import {createTrustedArtPhases} from '../packages/shared/src/companion-art-business.mjs';
 import * as compiler from '../../supabase/functions/novaflow-backend/smart-ai-grok.workflow.mjs';
-const model='deepseek/deepseek-v4.1-flash',actor={userId:'fixture',sessionId:'fixture',epoch:1};
+const model='deepseek/deepseek-v4.1-flash-1214',actor={userId:'fixture',sessionId:'fixture',epoch:1};
 const input={targetEngine:'qwen-2.1',promptContract:QWEN21_NATIVE_REWRITE,currentPrompt:'森林中的小木屋，暖色灯光，水彩风格',requirements:'',qwenPromptMode:'txt2img',negativePrompt:'文字水印',supportsNegativePrompt:true};
 const pair={display_prompt:'森林中的小木屋采用水彩风格，木质墙面与窗框保持自然纹理，暖色灯光从窗内透出，照亮林间地面；周围树木形成前后层次，整体宁静温暖。',model_prompt:'A watercolor illustration of a small wooden cabin in a forest. Warm light shines through the windows onto the forest floor, contrasting with the cool green trees. Natural wood grain and soft watercolor edges define the cabin, with layered trees creating depth and a quiet, welcoming atmosphere.'};
 function compile(value=pair,source=input){return compileQwen21NativeRewrite({output_text:JSON.stringify(value)},buildQwen21NativeRewrite(source,model),compiler.validateQwen21NativePreservation);}

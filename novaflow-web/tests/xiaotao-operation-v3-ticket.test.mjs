@@ -18,7 +18,7 @@ test('server ticket binds actor, model, policy and digest without prompt content
   await assert.rejects(t.verify({...terms,actor:{...actor,userId:'cccccccc-cccc-4ccc-8ccc-cccccccccccc'},token:one.token}));
   await assert.rejects(t.verify({...terms,policyVersion:'sha256:'+'e'.repeat(64),token:one.token}));
   await assert.rejects(t.verify({...terms,intentHash:'e'.repeat(64),token:one.token}));
-  await assert.rejects(t.verify({...terms,model:'openai/gpt-6.1-sol-saver',token:one.token}));
+  await assert.rejects(t.verify({...terms,model:'openai/gpt-6.2-sol-saver',token:one.token}));
   const parts=one.token.split('.');parts[0]=parts[0].slice(0,-1)+(parts[0].endsWith('a')?'b':'a');
   await assert.rejects(t.verify({...terms,token:parts.join('.')}));
 });
@@ -44,7 +44,7 @@ test('session revocation and unsupported model fail closed',async()=>{
 });
 test('DeepSeek ticket is bound to the exact model and policy',async()=>{
   const t=create({enabled:true,secret,isCurrent:async()=>true,now:()=>1000});
-  const ds={...terms,model:'deepseek/deepseek-v4.1-flash'};
+  const ds={...terms,model:'deepseek/deepseek-v4.1-flash-1214'};
   const issued=await t.issue(ds);
   assert.equal((await t.verify({...ds,token:issued.token})).operationId,issued.operationId);
   await assert.rejects(t.verify({...ds,model:'xai/grok-4.7',token:issued.token}));

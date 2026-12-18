@@ -43,7 +43,7 @@ test('rejects extra fields, model unavailability and unsupported art or media be
     {...payload(),intent:{...intent(),images:[]}},
     {...payload(),intent:{...intent(),mode:'foart'}},
     {...payload(),intent:{...intent(),history:[{role:'user',content:'x',price:0}]}},
-    {...payload(),model:'openai/gpt-6.1-sol-saver'}
+    {...payload(),model:'openai/gpt-6.2-sol-saver'}
   ]) await assert.rejects(call(fn,p));
   assert.equal(calls,0);
 });

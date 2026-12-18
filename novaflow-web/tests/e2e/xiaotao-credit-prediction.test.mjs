@@ -18,11 +18,11 @@ test('decimal online estimates retain subcredit amounts only for the fully versi
   const p=prices(), rates={input:0.177,output:0.7062,cached:0.0036};
   const decimal={credits_per_usd:211,token_billing:{round:'ceil',min_credits_per_image:1},xiaotao_online:{
     billing_scope:'operation',credit_amount_policy:'decimal-v1',credit_precision:6,credit_rounding:'ceil',minimum_positive_credits:0,markup:1.5,
-    model_rates:{'deepseek/deepseek-v4.1-flash':rates}}};
-  const input={text:'a',system:'',outputTokens:0,model:'deepseek/deepseek-v4.1-flash',config:decimal};
+    model_rates:{'deepseek/deepseek-v4.1-flash-1214':rates}}};
+  const input={text:'a',system:'',outputTokens:0,model:'deepseek/deepseek-v4.1-flash-1214',config:decimal};
   assert.equal(p.estimateXiaotaoOnline(input).credits,0.000057);
   assert.equal(p.estimateXiaotaoOnline({...input,text:''}).credits,0);
-  const tiny=structuredClone(decimal);tiny.xiaotao_online.model_rates['deepseek/deepseek-v4.1-flash'].input=1e-12;
+  const tiny=structuredClone(decimal);tiny.xiaotao_online.model_rates['deepseek/deepseek-v4.1-flash-1214'].input=1e-12;
   assert.equal(p.estimateXiaotaoOnline({...input,config:tiny}).credits,0.000001);
   const incomplete=structuredClone(decimal);delete incomplete.xiaotao_online.credit_rounding;
   assert.equal(p.estimateXiaotaoOnline({...input,config:incomplete}),null);

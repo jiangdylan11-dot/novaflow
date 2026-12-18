@@ -11,9 +11,9 @@ function fixture({decimal=true,settled=0.000001}={}) {
     ? {billing_scope:'operation',minimum_positive_credits:0,credit_amount_policy:'decimal-v1',credit_precision:6,credit_rounding:'ceil',operation_text_chat_v3:true}
     : {billing_scope:'operation',minimum_positive_credits:1});
   const policy={version:'sha256:'+'a'.repeat(64),expiresAt:Date.now()+60000,config,defaultModel:'xai/grok-4.7',models:[
-    {id:'deepseek/deepseek-v4.1-flash',available:true},
+    {id:'deepseek/deepseek-v4.1-flash-1214',available:true},
     {id:'xai/grok-4.7',available:true},
-    {id:'openai/gpt-6.1-sol-saver',available:true}
+    {id:'openai/gpt-6.2-sol-saver',available:true}
   ]};
   const values=new Map(),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
   const sandbox={console,crypto:webcrypto,AbortController,setTimeout,clearTimeout,localStorage:storage};sandbox.window=sandbox;
@@ -29,7 +29,7 @@ function fixture({decimal=true,settled=0.000001}={}) {
 test('model picker rounds policy rates under decimal and legacy operation policies',async()=>{
   for(const decimal of [true,false]) {
     const {controller,config}=fixture({decimal});await controller.refreshPricingPolicy();
-    for(const [id,input,output] of [['deepseek/deepseek-v4.1-flash',56,224],['xai/grok-4.7',538,1614],['openai/gpt-6.1-sol-saver',222,1108]]) {
+    for(const [id,input,output] of [['deepseek/deepseek-v4.1-flash-1214',56,224],['xai/grok-4.7',538,1614],['openai/gpt-6.2-sol-saver',222,1108]]) {
       const label=controller.modelRateSummary(id,true);
       assert.match(label,new RegExp('^1M .*\\u7ea6 '+input+' / .*\\u7ea6 '+output+' '));
       assert.doesNotMatch(label,/\d+\.\d+/);
@@ -37,16 +37,16 @@ test('model picker rounds policy rates under decimal and legacy operation polici
     // The label comes from the current policy, not hard-coded example prices.
     config.credits_per_usd=100;config.xiaotao_online.markup=2;
     await controller.refreshPricingPolicy();
-    assert.match(controller.modelRateSummary('deepseek/deepseek-v4.1-flash',true),/35 \/ .* 141 /);
+    assert.match(controller.modelRateSummary('deepseek/deepseek-v4.1-flash-1214',true),/35 \/ .* 141 /);
   }
 });
 
 test('detailed rate and successful receipts retain decimal precision',async()=>{
   for(const settled of [0.000001,0.066829]) {
-    const {controller,requests}=fixture({settled});controller.setModel('deepseek/deepseek-v4.1-flash');await controller.refreshPricingPolicy();
-    assert.match(controller.modelRateSummary('deepseek/deepseek-v4.1-flash'),/56\.0205 \/ .* 223\.5123 /);
+    const {controller,requests}=fixture({settled});controller.setModel('deepseek/deepseek-v4.1-flash-1214');await controller.refreshPricingPolicy();
+    assert.match(controller.modelRateSummary('deepseek/deepseek-v4.1-flash-1214'),/56\.0205 \/ .* 223\.5123 /);
     assert.equal(await controller.send('hello'),true);
-    assert.equal(requests.length,1);assert.equal(requests[0].modelId,'deepseek/deepseek-v4.1-flash');
+    assert.equal(requests.length,1);assert.equal(requests[0].modelId,'deepseek/deepseek-v4.1-flash-1214');
     const receipt=controller.state.messages.at(-1).receipt;
     assert.ok(receipt.includes(String(settled)),receipt);
     assert.ok(receipt.includes('0.501338'),receipt);
