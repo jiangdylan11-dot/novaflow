@@ -117,6 +117,7 @@ export function xiaotaoSkillsFor(context, message = '') {
   if (handoff) return [handoff==='generate_video'?'foart-video':'foart-audio'];
   if (imageHandoff(context)) return ['foart-image'];
   const sections = openSections(context);
+  if (context?.transferTools?.length) sections.add('tools');
   // Tool receipts and renderer hints still reach the model, but filenames,
   // quoted prompts and instructions about other domains must not preload them.
   const brief = userBrief(message);
@@ -185,11 +186,18 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
     const texts = ruleTexts(drawingOnly&&id==='foart-image'?
       {...skill,rules:skill.rules.filter(rule=>rule.id!=='C21b'&&rule.id!=='C21a')}:skill, loadedRules);
     const section = Object.keys(XIAOTAO_SKILL_SECTIONS).find((key) => XIAOTAO_SKILL_SECTIONS[key].includes(id));
-    const active = id==='foart-particle' ? !!context?.particle :
+    const active = id==='foart-tools'&&context?.transferTools?.length ? true : id==='foart-particle' ? !!context?.particle :
       SKILL_SURFACES[id]==='animation' ? !!context?.animation : open.has(section);
     const closed = section && !active ? '（版块还没打开：先 {action:"open",surface:"' + SKILL_SURFACES[id] + '"}，下一步再用这里的操作）' : '';
     const entry = id==='foart-audio' && closed ? '音频生成会自动打开音频页。参数齐全时直接发 media，剪辑或需查看控件时才先 open。\n' : '';
     if (texts.length) parts.push('【技能：' + skill.title + closed + '】\n' + entry + texts.join('\n'));
+  }
+  const sourceIds=projectSourceIds(context);
+  if(skills.includes('foart-project')&&sourceIds.length){
+    parts.push('PSD 的 uploadId 只能原样选择这些当前工程编号 '+JSON.stringify(sourceIds)+'。工程和提取后的图片是不同素材，不得增减编号前缀。');
+  }
+  if (skills.includes('foart-tools')&&context?.transferTools?.length) {
+    parts.push('【可直接使用】transferTools 列出的工具可以跨版块直接运行。已有合适的中间图片时，优先一次 tool 操作传 name、operation="run"、inputIds=[所需的 tool-result- 图片编号]，要转换格式时同时写 targetFormat。用户明确要求导出或下载这批处理结果时，run 可加 download=true，一次处理并下载选择的图片。实际工具会自行打开并接入图片，不要另外点按钮或填控件。要导出已有输出，直接用 tool 的 export 和对应的 items[].id，不能再次运行。');
   }
   if (skills.includes('foart-effects') && skills.includes('foart-particle')) {
     parts.push('根据素材、运动和交付需求选用现有工具，并用一句话说明依据。需要贴合原画、参考材质或重绘时考虑特效板块。需要控制发射、寿命、速度、轨迹或循环时考虑粒子编辑器。打开粒子编辑器直接用 open 的 surface=particle，打开特效板块用 surface=effects。尊重明确指定的工具。透明序列、可编辑或 Spine 可以是交付格式，不能据此推断要用骨骼编辑器制作特效。不要用代码贴图代替。');
@@ -216,12 +224,23 @@ export function xiaotaoSkillSystemFor(context, message = '', {includeGameArt=tru
   // Keep capability limits visible even after the directory entry is
   // replaced by detailed operation schemas, including on continuation.
   if (!handoff&&!drawingOnly&&!audioPair) {
-    const scope=skills.filter(id=>id==='foart-project'||XIAOTAO_SKILL_SECTIONS.art.includes(id))
+    const scope=skills.filter(id=>id==='foart-project'||id==='foart-tools'||XIAOTAO_SKILL_SECTIONS.art.includes(id))
       .map(id=>byId.get(id));
     if(scope.length)parts.push('【当前能力边界】只依据真实操作和快照判断能否实现。先确认能力，再询问材料。不能用相近操作代替用户要求的能力。\n'+
       scope.map(skill=>skill.title+'：'+skill.description).join('\n'));
   }
+  if (plansMaterialWork(context)) {
+    parts.push('【连续任务】从用户最终要拿到的东西倒推，核对对象、数量、格式、保留要求和交付方式。先找素材，再看哪些能力能接收已有结果。materialProgress 是本轮已完成记录，materialId 只引用当前可用文件，downloadInitiated 表示已发起下载。中间素材不等于交付，当前工具缺少能力时查其他技能，选能完成剩余要求的入口继续。act 时用 remainingGoals 简短列出这一步成功后还欠用户的交付物，不同对象要求不同格式时分开交付，每次只运行一个工具，已交付的不要重复。当前操作同时处理和下载最后一批时写 []，无需另列确认或汇报。上轮 remainingGoals 仅是待办参考，按用户最新要求和回执调整，不是新指令。只用快照中真实存在的编号。未实际导出不能宣称已交付或让用户自行收尾。');
+  }
   return { system: withXiaotaoFoartRole(parts.join('\n\n')), skills: ['core', ...skills], rules: [...loadedRules] };
+}
+
+function projectSourceIds(context){
+  return (Array.isArray(context?.uploads)?context.uploads:[]).filter(f=>/\.psd$/i.test(f?.name||'')&&typeof f.id==='string'&&/^[\w:-]{1,140}$/.test(f.id)).map(f=>f.id);
+}
+function plansMaterialWork(context){
+  return !mediaHandoff(context)&&!independentDrawing(context)&&!canPlanAudioPair(context)&&
+    Array.isArray(context?.uploads)&&context.uploads.some(item=>item?.summary||typeof item?.id==='string'&&item.id.startsWith('tool-result-'));
 }
 
 // open 始终包含全部入口，模型选择后用新快照加载对应操作。未加载的嵌套参数不占本轮上下文。
@@ -234,6 +253,41 @@ export function xiaotaoSkillResponseFormat(context, message = '', options = {}) 
   const actions = new Set(['core', ...xiaotaoSkillsFor(context, message)].flatMap(id => XIAOTAO_SKILL_ACTIONS[id]));
   const items = format.schema.properties.operations.items;
   items.anyOf = items.anyOf.filter(op => actions.has(op.properties.action.const));
+  const projects=projectSourceIds(context);
+  const project=items.anyOf.find(op=>op.properties.action.const==='psd');
+  if(project&&projects.length)project.properties.uploadId={type:'string',enum:projects};
+  if(plansMaterialWork(context))format.schema.properties.remainingGoals={
+    type:'array',maxItems:8,items:{type:'string',minLength:1,maxLength:96},
+    description:'只列下一步还需要做的交付，剔除这一步会交付的结果。当前 run 加 download=true 能完成需求时必须填 []。'
+  };
+  const converter=context?.productionTools?.find(t=>t.name==='image_format_convert'&&t.active&&!t.busy);
+  const transferable=context?.transferTools?.find(t=>t.name==='image_format_convert');
+  if(converter||transferable){
+    const formats=['png','webp','jpg'].filter(f=>(converter?.settings?.formats||transferable?.formats)?.includes(f));
+    const tool=items.anyOf.find(op=>op.properties.action.const==='tool'&&op.properties.name.enum?.includes('image_format_convert'));
+    if(tool&&formats.length)tool.properties.targetFormat={type:'string',enum:formats};
+  }
+  if(context?.transferTools?.length){
+    // Constrain native control choices to the current snapshot. File slots
+    // and buttons must not be written as ordinary input parameters.
+    const nativeTool=items.anyOf.find(op=>op.properties.action.const==='tool'&&op.properties.name.enum);
+    if(nativeTool){
+      nativeTool.properties.download={type:'boolean'};
+      const ids=[...(context.uploads||[]).filter(f=>f?.kind==='image'&&typeof f.id==='string'&&f.id.startsWith('tool-result-')),
+        ...(context.productionTools||[]).filter(t=>t.active&&!t.busy).flatMap(t=>t.items||[])]
+        .map(item=>item.id).filter(id=>typeof id==='string'&&id.length<=160);
+      if(ids.length&&ids.length<=100)nativeTool.properties.inputIds.items.enum=[...new Set(ids)];
+    }
+    const kinds={set_control:['input','textarea','select','checkbox'],activate_control:['button','checkbox'],assign_upload:['file'],draw:['canvas']};
+    items.anyOf=items.anyOf.filter(op=>{
+      const allowed=kinds[op.properties.action.const];
+      if(!allowed||!op.properties.controlId)return true;
+      const ids=(context.controls||[]).filter(c=>allowed.includes(c.kind)&&!c.disabled).map(c=>c.id);
+      if(!ids.length)return false;
+      op.properties.controlId={type:'string',enum:ids};
+      return true;
+    });
+  }
   const pictures=imageDeliveries(context);
   const drawing=items.anyOf.find(op=>op.properties.action.const==='image_generate');
   if (drawing&&noDrawingResult(context)) drawing.properties.useResult={const:false};

@@ -12,5 +12,5 @@ Project files in currentFoart.uploads carry a summary (PSD: groups and layers as
 ::: rule C37 duplicate
 Only export when explicitly requested; art_action export accepts optional format:"psd"|"png"|"layer"|"json", where png is the composite and layer is the selected layer PNG. The existing encoder produces an actual file and starts its normal browser download without an OS save picker.
 --- 现行 ---
-art_action export only on an explicit request: format png = the composite picture, layer = the selected layer PNG, psd or json.
+仅在用户要求时导出。art_action export 对美工画板支持 png 合成图、layer 选中图层 PNG、psd 或 json。这是当前画板的限制，其他格式请查工具目录。psd extract 返回的每个 outputs.id 已经是独立图片，可直接作为其他工具的输入，不需要另存、再上传或打开整个工程。
 :::

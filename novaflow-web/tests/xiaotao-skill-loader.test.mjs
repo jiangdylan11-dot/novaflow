@@ -183,3 +183,32 @@ test('the capability directory preserves limits after opening a section or repor
     assert.ok(!skills.includes('foart-video'));
   }
 });
+
+test('the planner discovers live handoffs across sections while control IDs remain type-specific',()=>{
+  const context={art:{surface:'drawing'},uploads:[{id:'tool-result-x',kind:'image'}],
+    transferTools:[{name:'image_format_convert',formats:['png','webp']}],
+    controls:[{id:'go',kind:'button'},{id:'size',kind:'input'},{id:'dead',kind:'input',disabled:true}]};
+  const input='给渠道一份能直接用的透明素材';
+  const {system,skills}=xiaotaoSkillSystemFor(context,input);
+  assert.ok(skills.includes('foart-tools'));
+  assert.match(system,/materialProgress/);
+  assert.match(system,/跨版块直接运行/);
+  const variants=xiaotaoSkillResponseFormat(context,input).schema.properties.operations.items.anyOf;
+  const props=name=>variants.find(op=>op.properties.action.const===name)?.properties;
+  assert.deepEqual(props('tool').targetFormat.enum,['png','webp']);
+  assert.deepEqual(props('set_control').controlId.enum,['size']);
+  assert.deepEqual(props('activate_control').controlId.enum,['go']);
+  assert.equal(props('assign_upload'),undefined);
+  assert.ok(!xiaotaoSkillsFor({},input).includes('foart-tools'));
+});
+
+test('a project used in a prior turn remains distinct from its derivative files',()=>{
+  const ctx={uploads:[{id:'conversation-0',name:'brief.psd',summary:'PSD 2 layers',kind:'tool'},
+    {id:'tool-result-psd-1',name:'layer.png',kind:'image'}],transferTools:[{name:'png_compress'}],controls:[]};
+  const task='刚才那份保留，另一个也要一份。';
+  const ops=xiaotaoSkillResponseFormat(ctx,task).schema.properties.operations.items.anyOf;
+  const props=kind=>ops.find(row=>row.properties.action.const===kind).properties;
+  assert.deepEqual(props('psd').uploadId.enum,['conversation-0']);
+  assert.deepEqual(props('tool').inputIds.items.enum,['tool-result-psd-1']);
+  assert.match(xiaotaoSkillSystemFor(ctx,task).system,/conversation-0/);
+});

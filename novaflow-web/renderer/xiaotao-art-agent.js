@@ -864,6 +864,35 @@
   function compactFoartHistory(history) {
     return (history||[]).map(row=>row.role==='assistant'?{...row,content:String(row.content||'').split('\n实际工具回执：')[0].split('\n实际执行事实：')[0]}:{...row});
   }
+  function allProjectOutputsDelivered(receipts){
+    // Independent branches may download separately. A count alone cannot
+    // show that the other source wasn't skipped or the first sent twice.
+    const delivered=new Set();
+    for(const r of receipts){
+      if(r.action!=='tool'||r.phase!=='completed'||!r.inputs?.length||
+        !r.outputs?.some(o=>o.downloadInitiated&&o.downloadId&&o.count===r.inputs.length))continue;
+      for(const input of r.inputs)if(input.sourceMaterialId)delivered.add(input.sourceMaterialId);
+    }
+    return receipts.every(r=>r.action!=='psd'||r.operation!=='extract'||r.outputs?.every(o=>delivered.has(o.id)));
+  }
+  // The continuation protocol transmits only the latest receipt. Preserve
+  // earlier material lineage, including sibling results, across section changes.
+  function materialProgress(receipts,context){
+    const steps=receipts.filter(r=>r.phase==='completed'&&(r.action==='psd'||r.action==='tool')&&r.outputs?.length);
+    if(!steps.length)return;
+    const present=new Set(context.uploads?.map(item=>item.id));
+    const progress=steps.slice(-6).map(r=>({
+      action:r.action,operation:r.operation,tool:r.name,
+      inputs:r.inputs?.slice(0,12).map(item=>item.sourceMaterialId||item.id),
+      count:r.outputs.length,outputs:r.outputs.slice(0,12).map(o=>{
+        const id=o.uploadId||o.id;
+        return {name:String(o.name||'').slice(0,96),...(present.has(id)?{materialId:id}:{}),
+          ...(o.downloadInitiated?{downloadInitiated:true,files:o.count}:{})};
+      })
+    }));
+    const json=JSON.stringify({...context,materialProgress:progress});
+    if(json.length<=19000||typeof TextEncoder!=='undefined'&&new TextEncoder().encode(json).byteLength<=60000)context.materialProgress=progress;
+  }
   function compactFoartReceipt(row) {
     const fields=['action','phase','surface','provider','modelLabel','name','id','fileName','taskId','target','mode','modeLabel','operation','control','value','message','blockId','pointCount','keyCount','width','height','seconds','bytes','format','sourceResultId','nativePromptApplied','optimizationReused','downloadInitiated','saved','placedInSource','selectedLayerIds','selectedLayerNames','editRegions','changed','constraintKind','constraint','previousConstraint','bone','previousBone','attachment','nativeResult','resourceId','publishedId','clipId','trackId','placement','previousPlacement','strokeBounds','weightChanges','vertexChanges','slot','previousSlot','skin'];
     const value=Object.fromEntries(fields.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));
@@ -3399,7 +3428,11 @@
       return wire;
     }
     const exactNavigation=message=>/^(?:请|帮我|给我|麻烦|先|只|直接|一下|\s)*(?:打开|进入|切换到?|切到|跳到|去)(?:一下|到|那个|这个|\s)*(视频生成|视频编辑|视频|音频|动画|骨骼动画|美工|绘图|生图|特效|粒子特效|粒子|工具|UI设计)(?:的|版块|板块|页面|面板|界面|窗口|编辑器|工作区|一下|看看|吧|[。！!\s])*$/i.exec(message);
-    async function sendFoart(message,{recordMessage=true,requestMessage=message,intent,animationIntent=false,slot=null}={}) {
+    // Never store a download grant in chat history or a saved task. It
+    // belongs only to a live clarification on the same project and session.
+    const projectDownloadQuestions=new WeakMap();
+    const openedProjectFiles=new WeakMap();
+    async function sendFoart(message,{recordMessage=true,requestMessage=message,intent,animationIntent=false,slot=null,answering=null}={}) {
       const tools=root.NovaFlowFoartTools,contract=root.NovaFlowFoartToolContract,operation=++serial;
       let foartOperationSession=null,foartPreviousContext=null;
       const closeFoartOperation=async()=>{
@@ -3447,10 +3480,31 @@
       tools.setUploads?.(lastUploads);
       // 这段对话最近带来的素材：后面没带附件的「再压狠一点 / 再转成 WebP」，工具处理的还是它，不是工具里上一段对话留下的图
       if(lastUploads.length)conversationInputs=lastUploads.slice();
-      tools.setConversationInputs?.(conversationInputs);
+      // Make only projects actually read in this conversation discoverable for follow-up
+      // work. This capability does not carry over permission to export anything.
+      const projectAtStart=jobProject();
+      tools.setConversationInputs?.(conversationInputs,!lastUploads.length&&state.history.length?
+        item=>openedProjectFiles.get(item.file)?.()===true:null);
       stopped=false;activeMode='foart';foartAbort=new root.AbortController();const signal=foartAbort.signal,receipts=[],attemptedPlans=new Map();
       const billing=state.provider==='api'?{id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()}:null;
       const initialSelection=businessModelSnapshot(),imageSessionGuard=state.provider==='api'?api()?.captureFoartSessionGuard?.():null,imageGrants=[];
+      const previousGrant=answering&&projectDownloadQuestions.get(answering);
+      // Re-staging the original files rebuilds the upload records. Compare File identities, never names or upload indexes.
+      const continuingDownload=()=>!!previousGrant&&previousGrant.inputs.length===lastUploads.length&&
+        lastUploads.every((item,i)=>item.file&&item.file===previousGrant.inputs[i].file)&&
+        previousGrant.project===projectAtStart&&projectAtStart===jobProject()&&
+        previousGrant.model===initialSelection.modelId&&previousGrant.epoch===initialSelection.epoch&&
+        previousGrant.current()===true&&!intent?.discussion&&!prepareOnly&&
+        !/取消|暂停|停止|先别|先不|不用|不要再|不需要|别再|另一个任务|换个任务|只看|只想|只问|先聊|只说|只需说明|[?？]/.test(message);
+      const exportRequested=()=>/导出|下载|保存/.test(positiveRequest)||continuingDownload();
+      const projectDownloadInputs=(op,ctx)=>{
+        if(op.action!=='tool'||!(op.download||op.operation==='export')||!continuingDownload())return false;
+        const ids=new Set(receipts.filter(r=>r.action==='psd'&&r.operation==='extract'&&r.phase==='completed')
+          .flatMap(r=>r.outputs.map(o=>o.id)));
+        const active=ctx.productionTools?.find(t=>t.name===op.name&&t.active);
+        const selected=op.inputIds||active?.items?.map(item=>item.id);
+        return !!selected?.length&&selected.every(id=>ids.has(id)||ids.has(active?.items?.find(item=>item.id===id)?.sourceMaterialId));
+      };
       const selectionStillCurrent=()=>{const current=businessModelSnapshot();return !signal.aborted&&operation===serial&&current.provider===initialSelection.provider&&current.modelId===initialSelection.modelId&&current.epoch===initialSelection.epoch;};
       const imageGuard=()=>{const current=businessModelSnapshot();return !signal.aborted&&operation===serial&&state.provider==='api'&&
         current.provider===initialSelection.provider&&current.modelId===initialSelection.modelId&&current.epoch===initialSelection.epoch&&
@@ -3565,7 +3619,8 @@
         :row.action==='image_optimize'?row.phase==='applied'?'已按当前模型优化并写入提示词':row.message||'已打开原有优化入口，尚未应用结果'
         :row.action==='use_result'?'已将上次真实成图设为修改输入：'+row.name
         :row.action==='media'?row.results.map(r=>r.action?.startsWith('generate_')?mediaGenerationReceipt(r):r.action==='save_mix'?'已将实际混音保存到资源列表：'+r.name+'（'+Number(r.seconds||0).toFixed(2)+' 秒）':r.fileName?'导出完成：'+r.fileName:r.action==='optimize_video_prompt'?'已优化并写入'+r.modeLabel+'提示词'+((r.executedPrompt||r.displayPrompt)?'：\n'+String(r.executedPrompt||r.displayPrompt).slice(0,2000):''):'已执行视频/音频操作：'+({trim:'裁切',split:'分割',move:'移动',rate:'变速',volume:'音量调整',fade:'淡入淡出',duplicate:'复制片段',remove:'移除片段',import_resource:'导入时间轴',save_mix:'保存实际混音资源',select_clip:'选择片段',loops:'片段循环',track_gain:'音轨音量',track_mute:'静音',track_solo:'独奏',clip_transform:'画面变换',clip_visibility:'画面显示',play:'播放',pause:'暂停',seek:'调整播放位置'}[r.action]||r.action)).join('\n')
-        :row.action==='tool'?row.operation==='run'?'工具处理结果：'+row.outputs.map(o=>o.name+'（'+o.bytes+' 字节'+(o.keptOriginal?'，原文件更小，已保留原文件':'')+'）').join('、'):row.message
+        :row.action==='psd'&&row.operation==='extract'?'已取出 '+row.outputs.map(o=>o.name+'（'+o.width+'×'+o.height+'）').join('、')
+        :row.action==='tool'?row.operation==='run'?'工具处理结果：'+row.outputs.map(o=>o.downloadInitiated?'已发起下载 '+o.name:o.name+'（'+o.bytes+' 字节'+(o.keptOriginal?row.name==='image_format_convert'?'，格式相同，保留原文件':'，原文件更小，已保留原文件':'')+'）').join('、'):row.message
         :row.action==='particle'?row.message
         :row.action==='effect_generate'?row.message||'特效生成完成：'+row.outputs.map(o=>o.id+'，'+o.frames+' 帧').join('；')
         :row.action==='effect_export'?row.message
@@ -4295,7 +4350,7 @@
         // Only confirmed pre-dispatch failures are eligible. Remember earlier
         // dead ends across intervening opens, not just the last failed step.
         const blocked=new Set();
-        let canContinuePlan=false;
+        let canContinuePlan=false,remainingGoals=[];
         const recordBlocker=key=>{
           if(!canContinuePlan||!selectionStillCurrent()||blocked.has(key)||blocked.size>=2)
             fail('没有找到可替代的入口，这一步未执行。已完成的操作已保留。');
@@ -4337,7 +4392,7 @@
                 fail('补充要求未能保存，已停止后续制作。');
               if(hold||taskGoal!==snapshot.goal)continue planning;
             }
-            redirect=false;foartPreviousContext=null;recovery=null;blocked.clear();canContinuePlan=false;stuck=false;spoken='';liveStep='';
+            redirect=false;foartPreviousContext=null;recovery=null;blocked.clear();canContinuePlan=false;remainingGoals=[];stuck=false;spoken='';liveStep='';
             attemptedPlans.clear();
             if(++revisions>4){awaitingPlan=true;fail('已收到多次调整，当前进度已保留。请确认剩余要求后继续。');}
             planningLimit++;
@@ -4529,6 +4584,10 @@
               if(fits())wireContext.workProgress=progress;
             }
           }
+          if(wireContext&&!wireContext.workProgress&&!wireContext.resumeAfter){
+            materialProgress(receipts,wireContext);
+            if(remainingGoals.length&&JSON.stringify(wireContext).length<18000)wireContext.remainingGoals=remainingGoals;
+          }
           // Make the last returned files recoverable before the next network wait.
           if(!finishNow&&!await persistReceipts())return false;
           if(redirect){if(billing)billing.inFlight=false;continue planning;}
@@ -4561,7 +4620,10 @@
           // A standalone tool receipt can close the job. A generation that still needs
           // planning (no plannerPrompt) only proves that particular step finished.
           const lastStep=receipts.at(-1);
-          const needsFollowUp=lastStep&&!lastStep.plannerPrompt&&(['image_generate','effect_generate'].includes(lastStep.action)||
+          const awaitingExport=exportRequested()&&
+            receipts.some(r=>r.phase==='completed'&&(r.action==='psd'||r.action==='tool')&&r.outputs?.length)&&
+            !receipts.some(r=>r.outputs?.some(o=>o.downloadInitiated||o.saved)||r.fileName||r.downloadInitiated);
+          const needsFollowUp=awaitingExport||remainingGoals.length>0||lastStep&&!lastStep.plannerPrompt&&(['image_generate','effect_generate'].includes(lastStep.action)||
             lastStep.results?.some(r=>r.action?.startsWith('generate_')));
           if(response&&response.ok!==true&&response.errorCode!=='operation-planner-incomplete'&&lastStep?.phase==='completed'&&!needsFollowUp&&!remaining.length){if(response.errorCode==='invalid-operation-ticket')foartOperationSession=null;response={ok:true,data:{toolPlan:{schema:contract.FOART_TOOL_SCHEMA,status:'done',reply:summarize(receipts.slice(-1)),operations:[]},...(response.data?.quota?{quota:response.data.quota}:{})}};billing.inFlight=false;billing.unknown=false;}
           if(response?.data?.foartOperationSession||response?.session){foartOperationSession=response.data?.foartOperationSession||response.session;foartPreviousContext=wireContext;billing.inFlight=false;billing.unknown=true;publishBilling(billing);}
@@ -4816,6 +4878,15 @@
               const brief=intent?.revision&&priorTask?.baseRequest?priorTask.baseRequest+'；'+positiveRequest:positiveRequest;
               plan={...plan,status:'act',reply:spoken||'',operations:[{action:'media',operation:{action:'generate_video',target:'video',prompt:brief.slice(0,1500),...(Number.isFinite(intent?.seconds)?{seconds:intent.seconds}:{})}}]};}
           }
+          if(awaitingExport&&plan.status==='done'){
+            if(canContinuePlan&&!blocked.has('export')&&blocked.size<2&&!snapshot.pending&&!endsWithQuestion(plan.reply)){
+              recordBlocker('export');
+              recovery={action:lastStep.action,phase:'not_executed',message:'已有中间结果，但尚无本次要求的导出回执。只继续未完成的交付，不要重做已完成步骤。无法交付就说明具体阻碍。'};
+              showProgress('素材已经准备好，正在核对还没交付的文件。');
+              continue planning;
+            }
+            fail('已有中间结果，但没有收到下载回执，尚未完成导出。');
+          }
           const incomplete=missing&&plan.status!=='act'&&(!deliveries||generatedKinds.size>0);
           const needsAnswer=incomplete&&(plan.status==='clarify'||endsWithQuestion(plan.reply));
           // Some planners say "done" immediately after the first receipt.
@@ -4856,9 +4927,18 @@
             const hasOutput=receipts.some(r=>r.phase==='completed'&&(['image_generate','art_action','tool','effect_generate','effect_export'].includes(r.action)||r.resources?.length||(r.results||[]).some(v=>v.action?.startsWith('generate_')||v.fileName||v.resources?.length)));
             const claimsOutput=/生成(?:好了|完成|成功)|(?:已经|已)(?:生成|制作完成|完成制作|导出)|制作(?:好了|完成|成功)|导出(?:好了|完成|成功)/.test(said);
             const contextNames=new Set([...knownNames,...(snapshot.uploads||[]).map(v=>v.name),...(snapshot.media?.videoResources||[]).map(v=>v.name),...(snapshot.media?.audioResources||[]).map(v=>v.name),...(snapshot.media?.generation?.h3References||[]).map(v=>v.name||v.fileName),...(snapshot.media?.generation?.referenceSlots||[]).map(v=>v.name)]);
-            const replyMatches=!mentioned.some(name=>!(claimsOutput?knownNames:contextNames).has(name))&&(!claimsOutput||hasOutput)&&(!/首尾帧/.test(said)||!mediaModes.length||mediaModes.every(mode=>mode==='first_last'))&&!(receipts.some(r=>r.outputs?.some(o=>o.downloadInitiated))&&/已保存|导出完成|已导出/.test(said));
+            const replyMatches=!(awaitingExport&&/(已|完成|成功).{0,8}(导出|下载|保存|交付)/.test(said))&&!mentioned.some(name=>!(claimsOutput?knownNames:contextNames).has(name))&&(!claimsOutput||hasOutput)&&(!/首尾帧/.test(said)||!mediaModes.length||mediaModes.every(mode=>mode==='first_last'))&&!(receipts.some(r=>r.outputs?.some(o=>o.downloadInitiated))&&/已保存|导出完成|已导出/.test(said));
             const recap=allDelivered&&intent?.checkpoint&&intent.facts?'此前完成的步骤\n'+intent.facts+'\n\n':'';
-            const content=recap+((receipts.length?(replyMatches&&said&&said!==receiptText?said+'\n\n':'')+receiptText:plan.reply).trim()||actual)+(incomplete?'\n\n'+(remaining.length?remaining.map(row=>row.label).join('、'):missing.label)+'还没有生成结果。进度已保留，'+(needsAnswer?'可以补充要求后继续。':'说“继续”就能接着做。'):stuck?'\n\n后面的步骤这次没做完。工具连续返回相同的操作，我停下了，避免重复执行。说“继续”就能从当前进度接着做。':'');
+            // Keep intermediate filenames and byte counts in tool history. In chat show
+            // just the actual deliveries, without repeating the same list below the reply.
+            const batches=artifactRows.filter(r=>r.action==='tool'&&r.operation==='run'&&r.outputs?.some(o=>o.downloadInitiated&&o.downloadId));
+            const compactDelivery=done&&batches.length&&artifactRows.every(r=>batches.includes(r)||r.action==='psd'&&r.operation==='extract');
+            const fileSummary=compactDelivery?batches.map(r=>'已发起下载 · '+r.outputs.filter(o=>!o.downloadInitiated).map(o=>
+              o.name+(o.width&&o.height?'（'+o.width+'×'+o.height+'）':'')+(o.keptOriginal&&r.name!=='image_format_convert'?'，原文件更小，已保留':'')).join('、')).join('\n'):'';
+            const explanation=replyMatches&&said&&said!==receiptText?said:'';
+            const detail=compactDelivery&&explanation&&/已发起下载|下载已发起/.test(explanation)&&
+              batches.every(r=>r.outputs.every(o=>o.downloadInitiated||!o.keptOriginal&&explanation.includes(o.name)))?'':fileSummary||receiptText;
+            const content=recap+((receipts.length?[explanation,detail].filter(Boolean).join('\n\n'):plan.reply).trim()||actual)+(incomplete?'\n\n'+(remaining.length?remaining.map(row=>row.label).join('、'):missing.label)+'还没有生成结果。进度已保留，'+(needsAnswer?'可以补充要求后继续。':'说“继续”就能接着做。'):stuck?'\n\n后面的步骤这次没做完。工具连续返回相同的操作，我停下了，避免重复执行。说“继续”就能从当前进度接着做。':'');
             if(done&&slot&&!consumeProgress(slot))fail('进度已变化，请查看任务列表。');
             const quota=billingReceipt(billing);
             const downloads=receipts.flatMap(r=>(r.outputs||[]).map(output=>output.downloadId).filter(Boolean));
@@ -4905,6 +4985,10 @@
               adoptionEvidence.set(state.activeTask,{work,turn:state.history.slice(-2)});
             }catch{/* A missing memory source cannot undo a confirmed result. */}
             pendingIntent=stuck?checkpoint(receiptText):!done&&(plan.status==='clarify'||endsWithQuestion(plan.reply))?{...(intent&&intent.surface!=='chat'?intent:{surface:'foart',mode:''}),foart:true,message:requestMessage}:null;
+            if(pendingIntent&&!stuck&&!prepareOnly&&!intent?.discussion&&!downloads.length&&exportRequested()&&typeof imageSessionGuard==='function'&&
+              lastUploads.some(item=>item.summary&&item.file)&&selectionStillCurrent()){
+              projectDownloadQuestions.set(pendingIntent,{inputs:lastUploads,current:imageSessionGuard,epoch:initialSelection.epoch,model:initialSelection.modelId,project:projectAtStart});
+            }
             if(needsAnswer)pendingIntent.question={kind:chooseFrame?'generate_video':missing.kind,text:plan.reply.slice(0,300)};
             if(stuck&&saveWanted){
               await updateSavedProgress(pendingIntent);
@@ -5108,7 +5192,7 @@
             else if(op.action==='media'&&op.operation?.action==='generate_video'){const framed=state.provider==='api'?await frameworkPrompt(op):op;receipt=await dispatchTool(framed,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});}
             else {
               try{
-                receipt=await dispatchTool(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
+                receipt=await dispatchTool(state.provider==='api'&&op.action==='media'?await frameworkPrompt(op):op,{snapshot:current,fingerprint,signal,requirements:requestMessage,optimizerRequirements:message,projectDownload:projectDownloadInputs(op,current),onStatus,provider:state.provider,modelId:initialSelection.modelId,selectionStillCurrent,...(state.provider==='api'?{onlineBusiness:onlineBusinessUi(state.modelId,authorizeImages)}:{})});
               }catch(error){
                 if(signal.aborted||operation!==serial||error?.dispatched!==false)throw error;
                 if(error.code==='foart-control-stale')refreshControl(op);
@@ -5143,6 +5227,11 @@
             }
             rememberStage(receipt,op,linkedWork);
             receipts.push(receipt);
+            if(op.action==='psd'&&receipt.phase==='completed'&&/^upload-\d+$/.test(op.uploadId)&&typeof imageSessionGuard==='function'){
+              const item=lastUploads[Number(op.uploadId.slice(7))];
+              if(item?.file&&item.summary)openedProjectFiles.set(item.file,()=>!retired&&imageSessionGuard()===true&&
+                jobProject()===projectAtStart&&businessModelSnapshot().epoch===initialSelection.epoch);
+            }
             if(saveWanted&&(!slot||slot.dirty)&&!await persistReceipts())return false;
             releaseDrawingLock?.();releaseDrawingLock=null;
             if(activeSteer===steer&&!pendingFilesNow().length){activeSteer=null;notify();}
@@ -5166,12 +5255,23 @@
               planningLimit+=4;mixHandoffBudget=true;
             }
             expectedSnapshot=tools.capture();
+            if(Array.isArray(plan.remainingGoals)&&op===plan.operations.at(-1)){
+              // These are the model's task notes, never new authorization.
+              remainingGoals=plan.remainingGoals;
+              const downloaded=receipt.outputs?.find(o=>o.downloadInitiated&&o.downloadId&&o.count>0);
+              if(!remainingGoals.length&&!deliveries&&receipt.action==='tool'&&receipt.phase==='completed'&&
+                downloaded&&downloaded.count===receipt.inputs?.length&&exportRequested()&&allProjectOutputsDelivered(receipts)){
+                receipt.plannerPrompt=true;
+                spoken='';
+              }
+            }
             if(destination?.navigation==='tool'&&expectedSnapshot.controls.some(c=>c.id===destination.id&&c.navigation==='tool'&&c.pressed===true)){
               receipt.message='已打开「'+destination.label+'」，没有处理文件。';
               receipt.plannerPrompt=true;
             }
             state.toolTrace.push({name:'foart_'+op.action,result:copy(receipt)});state.status=summarize([receipt]);notify();
-            liveStep='';showProgress(state.status.slice(0,220));
+            liveStep='';
+            showProgress(state.status.slice(0,220)+(remainingGoals.length&&!receipt.outputs?.some(o=>o.downloadInitiated)?'\n待交付 · '+remainingGoals.join('、').slice(0,140):''));
             if(destination&&receipt.plannerPrompt)break;
             if(op.action==='art_action'||op.action==='ui_layout'||op.action==='assign_upload'||op.action==='frame_open'||op.action==='media'&&['import_resource','save_mix'].includes(op.operation.action))break;
           }
@@ -6143,7 +6243,7 @@
         if(retired)return false;
         if (stagedReady) return true;stagedReady=true;
         if(!state.staged.length && lastUploads.length && task && task.surface!=='chat' && !(task.revision&&state.activeTask?.executor==='foart'&&state.activeTask?.surface===task.surface) && lastPreparedTask!==task.surface+':'+task.mode)
-          state.staged=lastUploads.map(item=>({...item,id:'up-'+(++stagedSeq),previewUrl:item.dataUrl||'',status:'ready'}));
+          state.staged=lastUploads.map(item=>({...item,described:item.summary,id:'up-'+(++stagedSeq),previewUrl:item.dataUrl||'',status:'ready'}));
         return (await consumeStaged(requestMessage,{place:!reverseImage,deferDrawing})) && !retired;
       }
       let deferDrawing=false;
@@ -6195,7 +6295,7 @@
       deferDrawing=operationGeneral;
       if (!(await ensureStaged())) return false;
       if(operationGeneral){if(!root.NovaFlowFoartTools){state.error='工具尚未就绪，本次未提交。';notify();return false;}
-        return sendFoart(message,{recordMessage,requestMessage,intent:task,animationIntent:task?.surface==='animation'});}
+        return sendFoart(message,{recordMessage,requestMessage,intent:task,answering:freshInvocationUploads.length?null:continuation,animationIntent:task?.surface==='animation'});}
       if(recordMessage)pushUser(message);
       return sendConversation(message,{requestMessage,includeResult,explicitResultRequested,reverseImage,communityChatOnly,
         explicitNewQwenImage,capabilityOnly,capabilityHistory,promptConversation,operationTextOnly,operationVision,

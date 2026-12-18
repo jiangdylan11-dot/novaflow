@@ -458,7 +458,9 @@ export function completeAudioPair(plan,context){
 
 export function validateFoartPlan(plan,context){
   validateFoartContext(context);
-  need(plain(plan)&&Object.keys(plan).every(k=>['schema','status','reply','operations'].includes(k))&&plan.schema===FOART_TOOL_SCHEMA,'Foart 工具方案格式无效');
+  need(plain(plan)&&Object.keys(plan).every(k=>['schema','status','reply','operations','remainingGoals'].includes(k))&&plan.schema===FOART_TOOL_SCHEMA,'Foart 工具方案格式无效');
+  if(plan.remainingGoals!==undefined)need(Array.isArray(plan.remainingGoals)&&plan.remainingGoals.length<=8&&
+    plan.remainingGoals.every(s=>typeof s==='string'&&s.trim()&&s.length<=96&&!/[\r\n]|data:|https?:\/\//i.test(s)),'剩余目标格式无效');
   need(['act','reply','clarify','done'].includes(plan.status)&&typeof plan.reply==='string'&&plan.reply.trim()&&plan.reply.length<=4000,'Foart 工具回复无效');
   // A brain that lists operations means to act, whatever status word it wrote beside them: "打开音频" came back as a
   // reply carrying the open operation, was refused as "操作数量无效", and the page never opened (live 2.0.395, 豆包).
@@ -469,7 +471,7 @@ export function validateFoartPlan(plan,context){
   const controls=new Map(context.controls.map(c=>[c.id,c]));
   for(const op of plan.operations){
     need(plain(op)&&FOART_ACTIONS.includes(op.action),'Foart 工具类型无效');
-    const fields={open:['surface'],set_control:['controlId','value'],activate_control:['controlId'],assign_upload:['controlId','uploadId','uploadIds'],draw:['controlId','points'],frame_open:['resourceId'],frame_select:['startFrame','endFrame'],pose_select:['boneName'],image_generate:['prompt','generationMode','useResult','count','deliveryId',...IMAGE_INTENT_FIELDS],image_optimize:['prompt','generationMode','useResult',...IMAGE_INTENT_FIELDS],art_action:['name','uploadId','format','width','height','anchor','prompt'],art_transfer_place:['x','y','scale'],art_layer:['operation','layerId','layerIds','name','visible'],animation:['operation','effect','tone','time','scale','x','y','under','flip','rotation','motion','targets','duration','intensity','loop','delay','merge','facing','constraintKind','boneNames','targetName','kind','format','packed','version','mode','transparent','skinName','slotName','attachmentName','boneName','parentBoneName','name','values','keys','frame','percent','attachments','lock'],ui_select:['blockId'],ui_layout:['width','height','blocks'],ui_theme:['theme','layout','inventory','keepText','note','uploadIds'],media:['operation'],tool:['name','operation','inputIds'],particle:['operation','all','fps','seconds','width','height','scale','transparent','format','fileName'],effect_generate:['mode'],effect_export:['format'],use_result:[],psd:['uploadId','operation','layers'],spine_open:['uploadIds']}[op.action];
+    const fields={open:['surface'],set_control:['controlId','value'],activate_control:['controlId'],assign_upload:['controlId','uploadId','uploadIds'],draw:['controlId','points'],frame_open:['resourceId'],frame_select:['startFrame','endFrame'],pose_select:['boneName'],image_generate:['prompt','generationMode','useResult','count','deliveryId',...IMAGE_INTENT_FIELDS],image_optimize:['prompt','generationMode','useResult',...IMAGE_INTENT_FIELDS],art_action:['name','uploadId','format','width','height','anchor','prompt'],art_transfer_place:['x','y','scale'],art_layer:['operation','layerId','layerIds','name','visible'],animation:['operation','effect','tone','time','scale','x','y','under','flip','rotation','motion','targets','duration','intensity','loop','delay','merge','facing','constraintKind','boneNames','targetName','kind','format','packed','version','mode','transparent','skinName','slotName','attachmentName','boneName','parentBoneName','name','values','keys','frame','percent','attachments','lock'],ui_select:['blockId'],ui_layout:['width','height','blocks'],ui_theme:['theme','layout','inventory','keepText','note','uploadIds'],media:['operation'],tool:['name','operation','inputIds','targetFormat','download'],particle:['operation','all','fps','seconds','width','height','scale','transparent','format','fileName'],effect_generate:['mode'],effect_export:['format'],use_result:[],psd:['uploadId','operation','layers'],spine_open:['uploadIds']}[op.action];
     // A stray field on a picture request is not worth stopping for; what it cannot do is reach the tool.
     if(op.action.startsWith('image_'))cleanImageOperation(op,fields);
     need(Object.keys(op).every(k=>k==='action'||fields.includes(k)),'Foart 工具含未知参数（'+op.action+'）：'+Object.keys(op).filter(k=>k!=='action'&&!fields.includes(k)).join(',')+'；允许参数：'+fields.join(','));
@@ -603,8 +605,34 @@ export function validateFoartPlan(plan,context){
       if(op.fileName!==undefined)need(exporting&&typeof op.fileName==='string'&&op.fileName.trim()===op.fileName&&op.fileName.length>0&&op.fileName.length<=100&&!/[\\/:*?"<>|\x00-\x1f]/.test(op.fileName)&&!/^\.+$/.test(op.fileName),'粒子导出名称无效');
       need(!(op.transparent===true&&op.format==='mp4'),'透明视频应使用WebM，MP4不支持透明');
     }
-    if(op.action==='tool')need(FOART_NATIVE_TOOLS.includes(op.name)&&op.name!=='spine_viewer'&&['run','export'].includes(op.operation)&&context.productionTools?.some(t=>t.name===op.name&&t.active&&!t.busy),'请先打开对应原生工具');
-    if(op.inputIds!==undefined)need(op.action==='tool'&&op.name!=='spine_atlas'&&Array.isArray(op.inputIds)&&op.inputIds.length>0&&op.inputIds.length<=100&&new Set(op.inputIds).size===op.inputIds.length&&op.inputIds.every(id=>context.productionTools?.find(t=>t.name===op.name)?.items?.some(item=>item.id===id)),'工具输入选择无效');
+    if(op.action==='tool'){
+      const active=context.productionTools?.find(t=>t.active&&t.name===op.name);
+      const direct=op.operation==='run'&&['image_format_convert','png_compress','jpg_compress','png_remove_black'].includes(op.name)&&
+        Array.isArray(op.inputIds)&&op.inputIds.length&&op.inputIds.every(id=>typeof id==='string'&&id.startsWith('tool-result-')&&
+          context.uploads?.some(row=>row.kind==='image'&&row.id===id))&&context.transferTools?.find(t=>t.name===op.name);
+      need(FOART_NATIVE_TOOLS.includes(op.name)&&op.name!=='spine_viewer'&&['run','export'].includes(op.operation)&&
+        (active?!active.busy:direct),'请先打开对应原生工具');
+      if(op.download!==undefined)need(typeof op.download==='boolean'&&(!op.download||
+        op.operation==='run'&&op.inputIds?.length&&['image_format_convert','png_compress','jpg_compress','png_remove_black'].includes(op.name)),'仅指定的图片处理结果可直接下载');
+      if(op.targetFormat!==undefined)need(op.operation==='run'&&op.name==='image_format_convert'&&['jpg','png','webp'].includes(op.targetFormat)&&
+        (active?.settings?.formats||direct?.formats)?.includes(op.targetFormat),'当前工具不支持该目标格式');
+    }
+    if(op.inputIds!==undefined){
+      need(op.action==='tool'&&op.name!=='spine_atlas'&&Array.isArray(op.inputIds)&&op.inputIds.length>0&&op.inputIds.length<=100,'工具输入选择无效');
+      const items=context.productionTools?.find(t=>t.name===op.name)?.items||[],used=new Set();
+      for(const id of op.inputIds){
+        // Only immutable, live outputs are transferable. A stale upload slot,
+        // a filename or an ambiguous match can never authorize a different file.
+        const transfer=typeof id==='string'&&id.startsWith('tool-result-')&&
+          ['image_format_convert','png_compress','jpg_compress','png_remove_black'].includes(op.name)&&
+          context.uploads?.some(row=>row.id===id&&row.kind==='image');
+        const matches=items.filter(item=>item.id===id||transfer&&item.sourceMaterialId===id);
+        need(typeof id==='string'&&id.length>0&&(matches.length===1||!matches.length&&transfer&&op.operation==='run'),'工具输入选择无效');
+        const resolved=matches[0]?.id??id;
+        need(!used.has(resolved),'工具输入选择重复');
+        used.add(resolved);
+      }
+    }
     if(op.action==='effect_generate')need(context.effects?.active&&!context.effects.busy&&context.effects.source,'特效素材尚未就绪');
     if(op.action==='effect_generate'&&op.mode!==undefined)need(['picture','video','restyle'].includes(op.mode),'特效模式无效');
     if(op.action==='psd')need(typeof op.uploadId==='string'&&context.uploads?.some(item=>item.id===op.uploadId&&/\.psd$/i.test(item.name||''))&&['extract','open'].includes(op.operation)&&(op.layers===undefined||Array.isArray(op.layers)&&op.layers.length<=40&&op.layers.every(name=>typeof name==='string'&&name.trim()&&name.length<=200)),'PSD 操作无效：uploadId 必须是 currentFoart.uploads 里的 PSD');
@@ -662,6 +690,8 @@ export function validateFoartPlan(plan,context){
 }
 export function readFoartPlan(text,context){
   let value;try{value=JSON.parse(String(text).trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}catch{throw new Error('小桃未返回完整的 Foart 工具方案，未执行');}
+  // A singleton wrapper around the exact protocol constant changes no action.
+  if(Array.isArray(value?.schema)&&value.schema.length===1&&value.schema[0]===FOART_TOOL_SCHEMA)value.schema=FOART_TOOL_SCHEMA;
   if(Array.isArray(value?.operations))value={...value,operations:value.operations.map(operation=>{
     // RunningHub sometimes flattens a generation operation into the media
     // envelope. Restore only the nesting. Never infer a target, drop a field
@@ -683,10 +713,23 @@ export function readFoartPlan(text,context){
   // A brain that answers without acting sometimes leaves operations out; a long list is cut to the six this plan may run
   // (only the first runs before the next look anyway). "写视频提示词，先不要生成" failed three times as 操作数量无效 (live 2.0.587, DeepSeek).
   if(plain(value)&&value.operations===undefined&&['reply','clarify','done'].includes(value.status))value={...value,operations:[]};
-  if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length>6)value={...value,operations:value.operations.slice(0,6)};
+  if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length>6){
+    delete value.remainingGoals;
+    value={...value,operations:value.operations.slice(0,6)};
+  }
   if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length<=6){
-    const boundary=value.operations.findIndex(op=>['open','art_action','assign_upload','ui_layout','ui_theme','frame_open'].includes(op?.action)||op?.action==='activate_control'&&context.controls.some(c=>c.id===op.controlId&&c.kind==='button'));
-    if(boundary>=0)value={...value,operations:value.operations.slice(0,boundary+1)};
+    // A transferable run opens its own tool. Keep the model's exact choice
+    // and arguments if they already bind to live inputs, never predict IDs
+    // or controls that might appear after a navigation.
+    const [nav,run]=value.operations;
+    if(nav?.action==='open'&&nav.surface==='tools'&&Object.keys(nav).length===2&&
+      run?.action==='tool'&&run.operation==='run'&&context.transferTools?.some(t=>t.name===run.name)&&
+      Array.isArray(run.inputIds)&&run.inputIds.length&&run.inputIds.every(id=>typeof id==='string'&&
+        id.startsWith('tool-result-')&&context.uploads?.some(item=>item.kind==='image'&&item.id===id))){
+      value={...value,operations:value.operations.slice(1)};
+    }
+    const boundary=value.operations.findIndex(op=>['open','art_action','assign_upload','ui_layout','ui_theme','frame_open','tool'].includes(op?.action)||op?.action==='activate_control'&&context.controls.some(c=>c.id===op.controlId&&c.kind==='button'));
+    if(boundary>=0){if(value.operations.length>boundary+1)delete value.remainingGoals;value={...value,operations:value.operations.slice(0,boundary+1)};}
   }
   return validateFoartPlan(value,context);
 }

@@ -150,3 +150,56 @@ test('explicit navigation stops on verified tool selection and refuses non-navig
     if(first==='run')assert.equal(p.resumes[0].receipt.phase,'not_executed');
   }
 });
+
+async function projectAnswer(change=''){
+  const clarify=()=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'clarify',reply:'另一块要哪档？',operations:[]}}});
+  const extract={action:'psd',operation:'extract',uploadId:'upload-0',layers:['L1']};
+  const convert={action:'tool',name:'image_format_convert',operation:'run',inputIds:[change==='unrelated'?'upload-0':'tool-result-psd-1'],targetFormat:'webp',download:true};
+  const p=await probe({page:'other',plans:[clarify,extract,convert]});
+  const tools=p.root.NovaFlowFoartTools,grants=[];
+  let uploads=[],extracted=false,valid=true;
+  p.api().captureFoartSessionGuard=()=>()=>valid;
+  tools.setUploads=files=>{uploads=files.map((f,i)=>({id:'upload-'+i,kind:'tool',name:f.name,summary:f.summary}));};
+  tools.capture=()=>({schema:FOART_TOOL_SCHEMA,controls:[],uploads:[...uploads,...(extracted?[{id:'tool-result-psd-1',kind:'image',name:'tile.png'}]:[])],transferTools:[{name:'image_format_convert',formats:['webp']}]});
+  tools.execute=async(op,opts)=>{
+    if(op.action==='psd'){extracted=true;return {action:'psd',operation:'extract',phase:'completed',outputs:[{id:'tool-result-psd-1',name:'tile.png',width:50,height:30}]};}
+    grants.push(opts.projectDownload);throw Error('stop before download');
+  };
+  const stage=()=>p.c.state.staged.push({status:'ready',kind:'tool',mimeType:'image/vnd.adobe.photoshop',file:{name:'panel.psd'},name:'panel.psd',described:'PSD 1层 L1 底板',projectKind:'psd',ext:'psd'});
+  stage();
+  const first=await p.say('活动页需要两块奖池底板，MINI 已定，另一块我还没说是哪一档，你先问我。定好之后两张一起交，原尺寸，透明 WebP，只要底板，直接下载。');
+  assert.match(first.reply,/另一块要哪档/);
+  assert.equal(extracted,false);
+  if(change==='replacement')stage();
+  if(change==='session')valid=false;
+  const last=await p.say(change==='cancel'?'取消下载，先不用了。':'另一块要最高一档的 GRAND，按刚才的要求继续。');
+  return {grants,last};
+}
+
+test('project download consent survives the requested clarification only for new outputs of the same upload',async()=>{
+  const {grants,last}=await projectAnswer();
+  assert.deepEqual(grants,[true],JSON.stringify(last));
+  for(const change of ['replacement','session','unrelated','cancel']){
+    const other=await projectAnswer(change);
+    assert.ok(!other.grants.includes(true),change);
+  }
+});
+
+test('a split delivery closes only after distinct file receipts cover both sources',async()=>{
+  const ids=['tool-result-psd-1','tool-result-psd-2'];
+  const extract={action:'psd',operation:'extract',uploadId:'upload-0',layers:['L1','L2']};
+  const branch=(id,name,remainingGoals)=>()=>({ok:true,data:{toolPlan:{schema:FOART_TOOL_SCHEMA,status:'act',reply:'处理选中的文件',remainingGoals,
+    operations:[{action:'tool',name,operation:'run',inputIds:[id],download:true}]},foartOperationSession:{opaque:1}}});
+  for(const second of ids){
+    const p=await probe({page:'other',plans:[extract,branch(ids[0],'image_format_convert',['另一份']),branch(second,'png_compress',[]),null]});
+    const tools=p.root.NovaFlowFoartTools;
+    const outputs=ids.map((id,i)=>({id,name:'tile'+i+'.png',kind:'image',width:2,height:2}));
+    tools.capture=()=>({schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:'upload-0',kind:'tool',name:'shop.psd'},...outputs],
+      transferTools:[{name:'image_format_convert'},{name:'png_compress'}]});
+    tools.execute=async op=>op.action==='psd'?{...op,phase:'completed',outputs}:
+      {action:'tool',name:op.name,operation:'run',phase:'completed',inputs:[{id:'native',sourceMaterialId:op.inputIds[0]}],
+        outputs:[{name:op.name+'.png',id:'native',bytes:7},{name:'batch.zip',downloadInitiated:true,downloadId:op.name,count:1}]};
+    const result=await p.say('从原工程里分别下载两份独立的素材，保持原尺寸。');
+    assert.equal(p.resumes.length,second===ids[0]?3:2,JSON.stringify(result));
+  }
+});

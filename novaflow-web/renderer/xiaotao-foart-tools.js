@@ -30,14 +30,33 @@
   }
   let psdSequence=0;
   function setUploads(files=[]){for(const key of materials.keys())if(key.startsWith('upload-'))materials.delete(key);for(const [i,item] of files.entries())materials.set('upload-'+i,{...item,id:'upload-'+i});}
-  // 这段对话里最近带来的素材（附件只跟发送它的那句话走，后面的「再压狠一点」「再转成 WebP」说的还是它）。只给工具找输入用，不列给规划。
-  function setConversationInputs(files=[]){for(const key of materials.keys())if(key.startsWith('conversation-'))materials.delete(key);for(const [i,item] of files.entries())materials.set('conversation-'+i,{...item,id:'conversation-'+i});}
+  // Ordinary previous attachments remain private to the input resolver. A project
+  // we have actually read can be selected again within the same live session.
+  function setConversationInputs(files=[],canReadProject){
+    for(const key of materials.keys())if(key.startsWith('conversation-'))materials.delete(key);
+    for(const [i,item] of files.entries())materials.set('conversation-'+i,{...item,id:'conversation-'+i,
+      projectCurrent:canReadProject&&/\.psd$/i.test(item.name)?()=>canReadProject(item):null});
+  }
   async function referenceDataUrl(item){
     const data=item?.dataUrl||item?.imageUrl;if(/^data:image\/(png|jpeg|webp);base64,/.test(data||''))return data;
     if(typeof root.resolveReferenceDataUrl==='function')return root.resolveReferenceDataUrl(item);
     let file=item?.file;if(!file&&String(data||'').startsWith('blob:'))file=await(await root.fetch(data)).blob();
     if(file&&typeof root.FileReader==='function')return new Promise((resolve,reject)=>{const reader=new root.FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(new Error('图片原始字节读取失败'));reader.readAsDataURL(file);});
     fail('图片没有可读取的完整内容');
+  }
+  const imageTools=['image_format_convert','png_compress','jpg_compress','png_remove_black'];
+  // Some mounted editors take a native FileList instead of addFiles.
+  // Only expose the capability, never a closed editor's existing batch.
+  function transferTools(uploads){
+    if(!uploads.some(item=>item.kind==='image'&&item.id.startsWith('tool-result-')))return [];
+    return imageTools.flatMap(name=>{
+      const api=root.NovaFlowProductionTools?.[name];
+      if(!api?.run||!api.snapshot||!api.addFiles&&!api.files)return [];
+      const state=api.snapshot();
+      if(!state||state.busy||state.name!==name)return [];
+      const formats=api.setFormat?state.settings?.formats?.filter(f=>['png','jpg','webp'].includes(f)):null;
+      return [{name,...(formats?.length?{formats}:{})}];
+    });
   }
   function materialList(){
     for(const key of materials.keys())if(!key.startsWith('upload-')&&!key.startsWith('conversation-')&&!key.startsWith('tool-result-'))materials.delete(key);
@@ -50,7 +69,7 @@
     const effect=effects(),candidate=effect?.candidates?.[effect.selected];
     if(candidate?.frames&&root.NovaFlowAifxMvp.getState().result)materials.set('effect-result-'+candidate.id,{id:'effect-result-'+candidate.id,kind:'video',name:candidate.id+'.mp4',effectResultId:candidate.id});
     for(const [name,tool] of Object.entries(root.NovaFlowProductionTools||{}))for(const item of tool.files?.()||[])materials.set('tool-'+name+'-'+item.id,{...item,id:'tool-'+name+'-'+item.id,kind:/\.(atlas|json|skel)$/i.test(item.name)?'tool':/\.(png|jpe?g|webp)$/i.test(item.name)?'image':/\.(wav|mp3|flac|ogg)$/i.test(item.name)?'audio':'video'});
-    return [...materials.values()].filter(item=>!item.id.startsWith('conversation-')).sort((a,b)=>Number(b.id===lastToolOutput?.id)-Number(a.id===lastToolOutput?.id)).slice(0,100).map(({id,name,kind,resourceId,summary})=>({id,name,kind,...(resourceId?{resourceId}:{}),...(summary?{summary:String(summary).slice(0,2400)}:{})}));
+    return [...materials.values()].filter(item=>!item.id.startsWith('conversation-')||item.projectCurrent?.()).sort((a,b)=>Number(b.id===lastToolOutput?.id)-Number(a.id===lastToolOutput?.id)).slice(0,100).map(({id,name,kind,resourceId,summary})=>({id,name,kind,...(resourceId?{resourceId}:{}),...(summary?{summary:String(summary).slice(0,2400)}:{})}));
   }
   function isGallerySource(id,resultIds){
     if(!id?.startsWith('source-'))return false;
@@ -297,7 +316,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     // which line to use and then act on the answer.
     const modelLines=rt&&artActive?root.NovaFlowArtGenerateModels?.modelLines?.(rt.state,root.NovaFlowFeatureCreditPrices?.quoteGptImage)||null:null;
     const modelControlId=rt&&artActive?controls.find(row=>row.kind==='select'&&row.label==='模型方式')?.id||null:null;
-    return {schema:contract().FOART_TOOL_SCHEMA,controls,uploads:materialList(),
+    const uploads=materialList(),available=transferTools(uploads);
+    return {schema:contract().FOART_TOOL_SCHEMA,controls,uploads,...(available.length?{transferTools:available}:{}),
       art:rt&&artActive?{surface:generationSurface,provider:rt.state.provider,mode:rt.state.mode,count:rt.state.count||1,prompt:rt.state.prompt||'',running:!!rt.state.running,error:rt.state.error||'',...(modelLines?{modelLines,modelControlId}:{}),result:result?{id:result.id,name:result.name,width:result.width,height:result.height,requestedWidth:result.requestedWidth,requestedHeight:result.requestedHeight,placedInSource:result.placedInSource}:null,references:(rt.references?.()||[]).filter(Boolean).map((r,i)=>({index:i+1,identity:imageIdentity(r),name:r.name||r.file?.name||'',drawingRole:r.drawingRole??null,role:r.role??null,hasImage:!!r.dataUrl})),referenceLimit:rt.referenceLimit?.()}:rt?{surface:'inactive',provider:rt.state.provider,result:result?{id:result.id,name:result.name}:null}:null,
       artEditor:s&&artActive?{busy:!!s.busy,action:s.busyAction||'',editingTool:s.maskEditor?.active?'mask':s.selectionTool?.active?'selection':s.penTool?.active?'pen':s.objectTransfer?.active?'objectTransfer':null,editingAction:s.maskEditor?.active?'mask':s.selectionTool?.active?(s.selectionTool.mode==='inpaint'?{edit:'inpaintEdit',repair:'inpaintRepair',completion:'inpaintCompletion'}[s.selectionTool.inpaintMode]||'inpaintCompletion':s.selectionTool.generativeSplit?'generativeSplit':'cutout'):s.penTool?.active?(s.penTool.mode==='fill'?'penFill':'penCutout'):s.objectTransfer?.active?'objectTransfer':null,objectTransfer:root.NovaFlowSpineSplitBridge?.agentTransferContext?.()||null,message:s.message||'',error:!!s.messageError,source:s.source?{identity:imageIdentity(s.source),name:s.source.fileName||'',hasImage:!!s.source.dataUrl}:null,size:s.sourceSize,selected:s.selectedPartIds||[],layers:(s.parts||[]).slice(0,60).map(p=>({id:p.id,identity:imageIdentity(p),name:p.name||p.label||p.id,label:p.name||p.label||p.id,visible:p.visible!==false,locked:!!p.locked})),tools:contract().FOART_ART_ACTIONS}:null,
       media,animation:!media&&root.NovaFlowSkeletonEditor?.active?.()?root.NovaFlowSkeletonEditor.api()?.agentContext?.()||null:null,uiLayout:uiLayout(),particle:particle(),effects:effects(),productionTools:productionTools(),pose:root.NovaFlowPoseReferenceTool?.agentContext?.()||null,frameEditor:root.NovaFlowVideoFrameEditTool?.agentContext?.()||null,mediaActions:['generate_video','optimize_video_prompt','generate_music','generate_sfx','import_resource','select_clip','split','trim','move','rate','volume','fade','duplicate','remove','export','save_mix','loops','play','pause','seek','track_gain','track_mute','track_solo','clip_transform','clip_visibility'],
@@ -755,7 +775,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
   function missingSurface(surface,message){
     throw Object.assign(new Error(message),{code:'foart-surface-closed',surface,dispatched:false});
   }
-  async function execute(op,{snapshot,fingerprint,signal,reviewed,requirements='',optimizerRequirements=requirements,onStatus=()=>{},provider='local',modelId,selectionStillCurrent,onlineBusiness,currentDrawingTextOnly,currentDrawingVisionOnly,referenceSource,projectStillCurrent,referenceRoles,uploadReferences,attachmentStillCurrent,replacePageReferencesConfirmed}={}){
+  async function execute(op,{snapshot,fingerprint,signal,reviewed,requirements='',optimizerRequirements=requirements,projectDownload=false,onStatus=()=>{},provider='local',modelId,selectionStillCurrent,onlineBusiness,currentDrawingTextOnly,currentDrawingVisionOnly,referenceSource,projectStillCurrent,referenceRoles,uploadReferences,attachmentStillCurrent,replacePageReferencesConfirmed}={}){
     if(currentDrawingTextOnly===true&&op?.action!=='image_optimize')
       fail('该入口只支持当前绘图的纯文字提示词优化，未提交或扣费。');
     if(signal?.aborted)fail('Foart 操作已停止');
@@ -836,6 +856,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     // A Photoshop file handed to 桃子: its layers become pictures any tool can take, or layers on the 美工 board.
     if(op.action==='psd'){
       const psd=root.FoartPsd,item=materials.get(op.uploadId);if(!psd)fail('PSD 读取模块未加载');
+      if(op.uploadId.startsWith('conversation-')&&!item?.projectCurrent?.())fail('原工程或会话已变化，未读取旧工程。');
       if(!item?.file||!/\.psd$/i.test(item.name||''))fail('这不是一个 PSD 文件，请确认素材编号');
       onStatus('正在读取 '+item.name+'…');
       const doc=item.psd||(item.psd=await psd.read(item.file));
@@ -892,7 +913,32 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       return {action:'spine_open',phase:'completed',files:files.map(file=>file.name),context,message:'已把 Spine 工程导入动画：'+files.find(file=>/\.(?:json|skel)$/i.test(file.name)).name+(said?'（'+said+'）':'')};
     }
     if(op.action==='tool'){
-      let tool=root.NovaFlowProductionTools?.[op.name],before=tool?.snapshot();if(before&&!before.active&&!before.busy)missingSurface('tools','请先打开对应工具并等待就绪');
+      const exportGoal=optimizerRequirements.split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
+      if((op.operation==='export'||op.download===true)&&(!projectDownload&&!/导出|下载|保存/.test(exportGoal)||
+        /(?:不要|不必|不用|无需|不需要|先不|(?<!分)别|不允许|拒绝|禁止|暂不|不想|无法|取消|停止|暂停|不)(?:再|直接|自动|单独|分别|逐一|帮我|给我|实际|先|马上|立即|进行|去|做|执行|点|点击|任何|开始|一键|批量|\s)*(?:导出|下载|保存)/.test(exportGoal)))fail('本次未授权下载，未导出文件');
+      if(op.download===true&&(!imageTools.includes(op.name)||op.operation!=='run'||!op.inputIds?.length))fail('没有确认本次要下载的文件');
+      let tool=root.NovaFlowProductionTools?.[op.name],before=tool?.snapshot();
+      if(before&&!before.active&&!before.busy&&imageTools.includes(op.name)&&tool?.run&&(tool.addFiles||tool.files)&&op.operation==='run'&&
+        op.inputIds?.length&&op.inputIds.every(id=>id.startsWith('tool-result-')&&materials.get(id)?.kind==='image')){
+        if(signal?.aborted)fail('已停止操作');
+        onStatus('正在连接所选图片工具…');
+        await open('tools',{signal});
+        for(let i=0;i<20&&!signal?.aborted;i++){
+          tool=root.NovaFlowProductionTools?.[op.name];before=tool?.snapshot();
+          if(before?.active||before?.busy)break;
+          const entry=Array.from(root.document.querySelectorAll('[data-novaflow-tools-entry]')).find(el=>
+            el.getAttribute('data-novaflow-tools-entry')===op.name&&!el.disabled&&visible(el));
+          if(entry){
+            click(entry);
+            for(let j=0;j<20&&!signal?.aborted&&!tool.snapshot().active;j++)await sleep(50);
+            before=tool.snapshot();
+            break;
+          }
+          await sleep(50);
+        }
+        if(signal?.aborted)fail('已停止操作');
+      }
+      if(before&&!before.active&&!before.busy)missingSurface('tools','请先打开对应工具并等待就绪');
       if(!before?.active||before.busy)fail('请先打开对应工具并等待就绪');
       let inputIds=op.inputIds||(op.name!=='spine_atlas'&&before.selectedId&&/同一张|这张|刚才|上一步|上次|实际结果|这一个|这个结果/.test(requirements)&&!/全部|批量|所有/.test(requirements)?[before.selectedId]:undefined);
       const latestRequirements=requirements.split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
@@ -903,7 +949,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         if(!bound){
           const file=await materialFile(expected);file.__nfFoartMaterialId=expected;
           const previousIds=new Set(before.items.map(item=>item.id));
-          onStatus('正在把素材交给'+op.name+'原生输入…');
+          onStatus('正在接入「'+file.name+'」…');
           if(typeof tool.addFiles==='function')await tool.addFiles([file]);
           else{
             const accepts=control=>!control.accept||control.accept.split(',').some(token=>{token=token.trim().toLowerCase();return token==='*/*'||token===file.type.toLowerCase()||token.endsWith('/*')&&file.type.toLowerCase().startsWith(token.slice(0,-1))||token.startsWith('.')&&file.name.toLowerCase().endsWith(token);});
@@ -920,7 +966,24 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         if(!bound)fail(missing);
         return bound;
       };
-      if(continueOutput){
+      if(op.targetFormat!==undefined&&(op.operation!=='run'||op.name!=='image_format_convert'||
+        !['jpg','png','webp'].includes(op.targetFormat)||!before.settings?.formats?.includes(op.targetFormat)||typeof tool.setFormat!=='function'))
+        fail('该工具不支持指定的目标格式。');
+      if(op.inputIds?.some(id=>id.startsWith('tool-result-'))){
+        const ids=[];
+        for(const id of op.inputIds){
+          if(signal?.aborted)fail('已停止传递素材');
+          const source=materials.get(id);
+          const transferable=id.startsWith('tool-result-')&&source?.kind==='image'&&
+            imageTools.includes(op.name);
+          const matches=before.items.filter(item=>item.id===id||transferable&&item.sourceMaterialId===id);
+          if(matches.length>1||!matches.length&&(!transferable||op.operation!=='run'))fail('没有唯一对应的素材，未处理其他文件');
+          const bound=matches[0]||await bindMaterial(id,item=>item.sourceMaterialId===id,'未能绑定上一步的素材');
+          if(!matches.length&&bound.sourceMaterialId!==id||ids.includes(bound.id))fail('素材来源无法核实或重复，未处理其他文件');
+          ids.push(bound.id);
+        }
+        inputIds=ids;
+      }else if(continueOutput){
         const expected=lastToolOutput.id;
         inputIds=[(await bindMaterial(expected,item=>item.sourceMaterialId===expected,'上一份实际输出尚未进入当前工具，未处理旧素材')).id];
       }
@@ -943,18 +1006,55 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         }
       }
       if(inputIds?.some(id=>!before.items.some(item=>item.id===id)))fail('要处理的工具素材已不存在');
-      if(op.operation==='export'&&!/导出|下载|保存/.test(requirements))fail('本次未要求导出文件');
       if(op.operation==='run'&&!before.items?.length)fail('请先提供该工具需要的素材');
-      if(op.operation==='export'){const files=(await tool.files()).filter(file=>!inputIds||inputIds.includes(file.id)),result=await downloadFiles(files,op.name);return {action:'tool',name:op.name,operation:'export',phase:'completed',outputs:[result],message:'已发起下载：'+result.name+'（'+result.bytes+' 字节）'};}
+      if(signal?.aborted||!before.active||before.busy)fail('当前工具状态已变化，未开始处理。');
+      if(op.operation==='export'){
+        const files=(await tool.files()).filter(file=>!inputIds||inputIds.includes(file.id));
+        if(inputIds?.some(id=>files.filter(f=>f.id===id).length!==1))fail('部分指定文件没有可导出的结果，未发起不完整下载');
+        if(signal?.aborted)fail('已取消导出');
+        const result=await downloadFiles(files,op.name);
+        return {action:'tool',name:op.name,operation:'export',phase:'completed',inputs:files.map(f=>({id:f.id,name:f.name})),outputs:[result],message:'已发起下载：'+result.name+'（'+result.bytes+' 字节）'};
+      }
+      if(op.targetFormat){
+        if(before.settings?.format!==op.targetFormat)await tool.setFormat(op.targetFormat);
+        const active=tool.snapshot();
+        if(signal?.aborted||!active.active||active.busy||active.settings?.format!==op.targetFormat||
+          inputIds?.some(id=>!active.items.some(item=>item.id===id)))fail('格式或输入已变化，未运行工具。');
+      }
       onStatus('正在使用原生工具处理…');await tool.run(inputIds);await sleep(60);await waitNativeIdle(signal,onStatus);
       const after=root.NovaFlowProductionTools[op.name].snapshot(),targetItems=after.items?.filter(i=>!inputIds||inputIds.includes(i.id))||[],outputs=targetItems.filter(i=>i.output&&i.status!=='error').map(i=>i.output);
       const failed=targetItems.filter(i=>!i.output||i.status==='error');
       if(op.operation==='run'&&(!outputs.length||failed.length))fail(failed.map(i=>i.name+'：'+(i.message||i.status)).join('；')||'原生工具未返回实际输出');
-      if(outputs.length===1){
-        const actual=(await root.NovaFlowProductionTools[op.name].files?.()||[]).find(file=>file.id===outputs[0].id);
-        if(actual&&(actual.blob||actual.url)){
+      if(inputIds?.some(id=>!targetItems.some(item=>item.id===id))||op.targetFormat&&outputs.some(o=>o.format!==op.targetFormat))
+        fail('实际输出与选择的素材或格式不一致，未进行后续导出。');
+      if(outputs.length===1||outputs.length>1&&imageTools.includes(op.name)){
+        const files=await root.NovaFlowProductionTools[op.name].files?.()||[];
+        lastToolOutput=null;
+        for(const [i,output] of outputs.entries()){
+          const actual=files.find(file=>file.id===output.id);
+          if(!actual||!actual.blob&&!actual.url)continue;
           const id='tool-result-'+root.crypto.randomUUID(),kind=/\.(png|jpe?g|webp)$/i.test(actual.name)?'image':/\.(mp4|webm|mov)$/i.test(actual.name)?'video':'tool';
-          materials.set(id,{...actual,id,kind});for(const key of [...materials.keys()].filter(key=>key.startsWith('tool-result-')).slice(0,-8))materials.delete(key);lastToolOutput={id,tool:op.name,name:actual.name,bytes:outputs[0].bytes};outputs[0]={...outputs[0],uploadId:id};
+          materials.set(id,{...actual,id,kind});
+          outputs[i]={...output,uploadId:id};
+          if(outputs.length===1)lastToolOutput={id,tool:op.name,name:actual.name,bytes:output.bytes};
+        }
+        if(op.download===true){
+          const requested=outputs.map(o=>files.find(file=>file.id===o.id&&file.name===o.name));
+          if(signal?.aborted||selectionStillCurrent&&!selectionStillCurrent())fail('任务已变化，未下载处理结果。');
+          if(requested.length!==inputIds.length||requested.some((file,i)=>!file||
+            file.blob&&file.blob.size!==outputs[i].bytes)||new Set(requested).size!==requested.length)
+            fail('没有取齐本批处理结果，未下载部分文件。');
+          const packet=await downloadFiles(requested,op.name);
+          outputs.push(packet);
+        }
+        // Preserve batch siblings and source handles for later tools, within
+        // a bounded cache. A batch never selects an arbitrary "last" image.
+        const cached=[...materials.keys()].filter(key=>key.startsWith('tool-result-'));
+        let bytes=0;
+        for(const [index,key] of cached.reverse().entries()){
+          const source=materials.get(key);
+          bytes+=source.blob?.size||source.file?.size||0;
+          if(index>0&&(bytes>128*1024*1024||index>=48))materials.delete(key);
         }
       }
       const inputs=before.items.filter(item=>!inputIds||inputIds.includes(item.id)).map(item=>({id:item.id,name:item.name,bytes:item.inputBytes,sourceMaterialId:item.sourceMaterialId}));

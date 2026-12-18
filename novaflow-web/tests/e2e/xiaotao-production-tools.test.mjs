@@ -468,3 +468,113 @@ test('only identical gallery files count as automatic source copies when confirm
   root.__NovaFlowArtGenerate.state.results[0].imageUrl='blob:new';
   assert.equal(tools.isGallerySource('source-copy'),false);
 });
+
+test('intermediate image handles are scoped to live, unambiguous materials and a compatible native operation',()=>{
+ const tool={name:'image_format_convert',active:true,busy:false,settings:{formats:['png','webp']},items:[{id:'native1',sourceMaterialId:'tool-result-1'}]};
+ const context={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[1,2].map(i=>({id:'tool-result-'+i,kind:'image'})),productionTools:[tool]};
+ const operation={action:'tool',operation:'run',name:tool.name,inputIds:['tool-result-1','tool-result-2'],targetFormat:'webp'};
+ const parse=change=>readFoartPlan(JSON.stringify(plan({...operation,...change})),context);
+ assert.deepEqual(parse({}).operations[0],operation);
+ for(const change of [{targetFormat:'psd'},{operation:'export'},{inputIds:['upload-0']},{inputIds:['native1','tool-result-1']},{inputIds:['tool-result-3']},{inputIds:['a.png']},
+   {operation:'export',targetFormat:undefined,inputIds:['tool-result-2']}])assert.throws(()=>parse(change));
+ tool.items.push({id:'duplicate',sourceMaterialId:'tool-result-1'});
+ assert.throws(()=>parse({}));
+ assert.equal(parse({inputIds:['native1']}).operations[0].inputIds[0],'native1');
+});
+
+test('cross-tool batch keeps encoded siblings distinct, ignores a selected old file, and rejects an incomplete export',async()=>{
+ const root=load();root.File=File;root.NovaFlowFoartToolContract={FOART_TOOL_SCHEMA};
+ let seq=0;root.crypto={randomUUID:()=>String(++seq)};
+ const input=['a','b'].map(id=>({id,name:id+'.png',status:'idle'}));
+ const transferred=[],clicked=[],second=[{id:'old',name:'a.png',status:'idle',inputBytes:1}];
+ let format='png';
+ root.NovaFlowProductionTools={
+  png_compress:{snapshot:()=>({name:'png_compress',active:true,items:input}),run:async()=>input.forEach(i=>Object.assign(i,{status:'done',output:{id:i.id,name:i.name,bytes:1}})),
+   files:()=>input.map(i=>({id:i.id,name:i.name,blob:new Blob([i.id],{type:'image/png'})}))},
+  image_format_convert:{snapshot:()=>({name:'image_format_convert',active:true,selectedId:'old',settings:{format,formats:['png','webp']},items:second}),
+   setFormat:f=>{format=f;},addFiles:async([file])=>{transferred.push(await file.text());second.push({id:file.name,name:file.name,sourceMaterialId:file.__nfFoartMaterialId,inputBytes:1})},
+   run:async ids=>{clicked.push(...ids);for(const item of second.filter(i=>ids.includes(i.id)))Object.assign(item,{status:'done',output:{id:item.id,name:item.id+'.webp',format,bytes:9}});},files:()=>[]}
+ };
+ const api=root.NovaFlowFoartTools;
+ const first=await api.execute({action:'tool',name:'png_compress',operation:'run'});
+ const [a,b]=first.outputs.map(o=>o.uploadId);
+ assert.ok(a&&b&&a!==b);
+ assert.equal(api.capture().lastToolOutput,null);
+ const command={action:'tool',name:'image_format_convert',operation:'run',inputIds:[b,a],targetFormat:'webp'};
+ const result=await api.execute(command);
+ assert.deepEqual(transferred,['b','a']);
+ assert.deepEqual(clicked,['b.png','a.png']);
+ assert.equal(format,'webp');
+ assert.equal(second[0].status,'idle');
+ assert.equal(result.outputs.length,2);
+ await assert.rejects(api.execute({...command,operation:'export',targetFormat:undefined},{requirements:'请导出文件'}),/不完整下载/);
+ await assert.rejects(api.execute({...command,inputIds:['tool-result-missing']}),/没有唯一/);
+ assert.equal(clicked.length,2);
+});
+
+test('calling a closed tool needs live intermediate inputs and a matching transfer capability',()=>{
+ const id='tool-result-9';
+ const context={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id,kind:'image'}],
+   transferTools:[{name:'image_format_convert',formats:['png','webp']}],productionTools:[]};
+ const run={action:'tool',name:'image_format_convert',operation:'run',inputIds:[id],targetFormat:'webp'};
+ const valid=(change,ctx={})=>validateFoartPlan(plan({...run,...change}),{...context,...ctx});
+ const nav={action:'open',surface:'tools'};
+ const read=(ops,ctx=context)=>readFoartPlan(JSON.stringify({...plan(run),remainingGoals:[],operations:ops}),ctx);
+ assert.deepEqual(read([nav,run]).operations,[run]);
+ assert.deepEqual(read([nav,run],{...context,transferTools:[]}).operations,[nav]);
+ assert.deepEqual(read([nav,{...run,inputIds:['future']}]).operations,[nav]);
+ assert.throws(()=>read([nav,{...run,targetFormat:'jpg'}]));
+ const partial=read([run,{...run,targetFormat:'png'}]);
+ assert.deepEqual(partial.operations,[run]);
+ assert.equal(partial.remainingGoals,undefined);
+ valid({});
+ for(const change of [{operation:'export'},{inputIds:undefined},{inputIds:['upload-0']},{inputIds:['unrelated']},
+   {targetFormat:'jpg'},{name:'png_remove_black'}])assert.throws(()=>valid(change));
+ for(const ctx of [{transferTools:[]},{uploads:[]},{productionTools:[{name:run.name,active:true,busy:true}]}])
+   assert.throws(()=>valid({},ctx));
+});
+
+test('a model can choose a download with real outputs only when the current user requested it',async()=>{
+ const root=load();root.File=File;root.NovaFlowFoartToolContract={FOART_TOOL_SCHEMA};
+ root.crypto={randomUUID:()=>crypto.randomUUID()};let runs=0,clicks=0;
+ root.document.createElement=()=>({click(){clicks++}});
+ const items=[{id:'a',name:'one.png',status:'idle'},{id:'b',name:'two.png',status:'idle'}];
+ root.NovaFlowProductionTools={image_format_convert:{
+   snapshot:()=>({active:true,name:'image_format_convert',items,settings:{format:'png',formats:['png','webp']}}),
+   run:async ids=>{runs++;for(const row of items.filter(i=>ids.includes(i.id)))Object.assign(row,{status:'done',output:{id:row.id,name:row.name,bytes:1,format:'png'}})},
+   files:()=>items.map(i=>({id:i.id,name:i.name,blob:new Blob([i.id],{type:'image/png'})}))
+ }};
+ const op={action:'tool',name:'image_format_convert',operation:'run',inputIds:['a'],download:true};
+ for(const requirements of ['先别导出','不要分别下载','取消下载','别单独保存','输出 PNG 就好','先导出。\n本次最新要求优先，替换与它冲突的旧描述：不要下载。'])
+   await assert.rejects(root.NovaFlowFoartTools.execute(op,{requirements}),/未授权下载/);
+ assert.equal(runs,0);assert.equal(clicks,0);
+ const receipt=await root.NovaFlowFoartTools.execute(op,{requirements:'请按要求分别下载'});
+ assert.equal(runs,1);assert.equal(clicks,1);
+ const result=receipt.outputs.at(-1);
+ assert.equal(result.name,'one.png');
+ assert.equal(result.count,1);assert.equal(result.downloadInitiated,true);
+ assert.equal(items[1].status,'idle');
+});
+
+test('only a singleton of the exact tool protocol constant can be unwrapped',()=>{
+ const ctx={schema:FOART_TOOL_SCHEMA,controls:[]};
+ const parse=schema=>readFoartPlan(JSON.stringify({schema,status:'done',reply:'已处理',operations:[]}),ctx);
+ assert.equal(parse([FOART_TOOL_SCHEMA]).schema,FOART_TOOL_SCHEMA);
+ assert.throws(()=>parse(['unknown']));assert.throws(()=>parse([FOART_TOOL_SCHEMA,FOART_TOOL_SCHEMA]));
+});
+
+test('only an authorized previously opened project is discoverable, and the guard is rechecked at execution',async()=>{
+ const root=load(),tools=root.NovaFlowFoartTools;
+ root.NovaFlowFoartToolContract={FOART_TOOL_SCHEMA};
+ root.document.getElementById=()=>null;
+ const source={name:'shop.psd',file:{},summary:'PSD 2 layers',kind:'tool'};
+ let current=true;
+ tools.setConversationInputs([source,{...source,name:'other.psd'},{kind:'image',name:'raw.png'}],item=>current&&item===source);
+ assert.deepEqual(Array.from(tools.capture().uploads,u=>u.name),['shop.psd']);
+ current=false;
+ assert.equal(tools.capture().uploads.length,0);
+ root.FoartPsd={read(){throw Error('old source was read')}};
+ await assert.rejects(tools.execute({action:'psd',operation:'extract',uploadId:'conversation-0',layers:['L1']}),/会话已变化/);
+ tools.setConversationInputs([source]);
+ assert.equal(tools.capture().uploads.length,0);
+});
