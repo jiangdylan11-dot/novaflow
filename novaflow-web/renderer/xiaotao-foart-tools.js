@@ -45,6 +45,13 @@
       /优化|改版|重做|重排|改善|调整|打磨|提升|润色|设计|改好|做成|做好|精修/.test(brief);
   }
   // A requested file is different from a request to inspect a preview.
+  // Asking to receive an archive allows a local file link, not a browser
+  // download, publication, or sending anything to a named recipient.
+  function requestedArchive(text){
+    const brief=String(text||'').split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
+    if(/[?？]|(?:只|先)(?:讨论|看看|分析|建议|说|问)|建议|怎么做|如何|能否|可不可以|(?:取消|停止|暂停)|(?:不要|不用|不必|不需要|无需|禁止|先不|暂不|(?<!分)别|不许|不)(?:再|帮我|直接|自动|生成|交付|给我|给|做|要|提供|建|创建|\s)*(?:打包|出包|压缩包|归档|导出|保存|下载|zip)/i.test(brief))return false;
+    return /(?:给我|交付|提供|需要|我要|做成|整理成|分成|输出|做|出|各给).{0,24}(?:压缩包|素材包|资源包|文件包|\bzip\b|[一二两三四五\d]个包)|(?:请|帮我|分别|单独|各自|一起|分开|都|给我)打包|打包(?:给我|交付|成|下载)/i.test(brief);
+  }
   function requestedProjectPreview(text){
     const brief=String(text||'').split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
     if(/(?:先不|暂不|不需要|不要|不用|无需|别|不)(?:再|额外|给我|帮我|自动)?(?:生成|给|发|下载|保存|导出|出图|做|执行|提供|修改|预览|PNG)|只(?:看|说|聊|问|讨论|给建议)|先(?:讨论|说说)|给我看|建议|[?？]/i.test(brief))return false;
@@ -870,12 +877,12 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     for(let i=0;i<bytes.length;i++)crc=(crc>>>8)^crcTable[(crc^bytes[i])&255];
     return (crc^0xffffffff)>>>0;
   }
-  async function downloadFiles(files,baseName){
+  async function downloadFiles(files,baseName,{offerOnly=false,archive=false}={}){
     if(!files?.length||files.length>65535)fail('没有可下载的实际文件，或文件数超出 ZIP 范围');
     const usedNames=new Set(),entries=[];
     for(const item of files){const blob=item.blob||await(await root.fetch(item.url)).blob();if(!blob?.size)fail('导出结果为空');const original=String(item.name).replace(/\\/g,'/').split('/').filter(part=>part&&part!=='.'&&part!=='..'&&!/^[a-z]:$/i.test(part)).join('/');if(!original)fail('导出文件名为空');let name=original,index=2;while(usedNames.has(name)){const dot=original.lastIndexOf('.'),hasExt=dot>original.lastIndexOf('/')+1;name=(hasExt?original.slice(0,dot):original)+' ('+(index++)+')'+(hasExt?original.slice(dot):'');}usedNames.add(name);entries.push({name,blob});}
     let name=entries[0].name,blob=entries[0].blob;
-    if(entries.length>1){
+    if(archive||entries.length>1){
       const locals=[],central=[];let offset=0;
       const encoder=new TextEncoder();
       for(let i=0,end=0;i<entries.length;i++){
@@ -886,7 +893,9 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
       }
       const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,central.reduce((n,e)=>n+e.length,0),true);v.setUint32(16,offset,true);blob=new root.Blob([...locals,...central,end],{type:'application/zip'});name=baseName+'.zip';
     }
-    const downloadId=retainFile(name,blob),a=root.document.createElement('a');
+    const downloadId=retainFile(name,blob);
+    if(offerOnly)return {name,bytes:blob.size,count:entries.length,downloadId,linkReady:true,downloadInitiated:false};
+    const a=root.document.createElement('a');
     a.href=downloads.get(downloadId).url;a.download=name;a.click();
     return {name,bytes:blob.size,count:entries.length,downloadId,downloadInitiated:true};
   }
@@ -901,11 +910,14 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
   }
   // A layered draft and its preview belong to the same edit. Provide a local
   // link on request, without triggering a second automatic browser download.
-  function artDelivery(bridge,format,doc,brief){
-    const binding=doc&&boardSources.get(doc);
+  function includeDraft(brief,previous=false){
     const wantsSource=/(?:可(?:继续|再)?编辑|可修改|分层)(?:的)?(?:稿|版本|文件|工程|源图|副本)|可编辑源文件/.test(brief);
     const previewAlone=/(?:只|仅)(?:需要|给|要|下载|导出)?(?:一张|一个)?\s*(?:整图|预览|PNG)|(?:别|不用|不要|不需要|无需|禁止|不必)[^，。；\n]{0,12}(?:稿|分层|源|工程|文件|JSON|可编辑)/i.test(brief);
-    const attach=format==='png'&&binding&&!previewAlone&&(wantsSource||binding.editableDraft)&&
+    return !previewAlone&&(wantsSource||previous);
+  }
+  function artDelivery(bridge,format,doc,brief){
+    const binding=doc&&boardSources.get(doc);
+    const attach=format==='png'&&binding&&includeDraft(brief,binding.editableDraft)&&
       typeof bridge.exportUiLayerProject==='function';
     const parts=attach&&bridge.getState()?.parts;
     return async file=>{
@@ -939,7 +951,7 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
   function missingSurface(surface,message){
     throw Object.assign(new Error(message),{code:'foart-surface-closed',surface,dispatched:false});
   }
-  async function execute(op,{snapshot,toneBatch,projectDoc,fingerprint,signal,reviewed,requirements='',optimizerRequirements=requirements,projectDownload=false,onStatus=()=>{},provider='local',modelId,selectionStillCurrent,onlineBusiness,currentDrawingTextOnly,currentDrawingVisionOnly,referenceSource,projectStillCurrent,referenceRoles,uploadReferences,attachmentStillCurrent,replacePageReferencesConfirmed}={}){
+  async function execute(op,{snapshot,toneBatch,placeBatch,projectDoc,fingerprint,signal,reviewed,requirements='',optimizerRequirements=requirements,projectDownload=false,onStatus=()=>{},provider='local',modelId,selectionStillCurrent,onlineBusiness,currentDrawingTextOnly,currentDrawingVisionOnly,referenceSource,projectStillCurrent,referenceRoles,uploadReferences,attachmentStillCurrent,replacePageReferencesConfirmed}={}){
     if(currentDrawingTextOnly===true&&op?.action!=='image_optimize')
       fail('该入口只支持当前绘图的纯文字提示词优化，未提交或扣费。');
     if(signal?.aborted)fail('Foart 操作已停止');
@@ -1074,12 +1086,15 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         const active=bridge.getState?.(),parts=active?.parts;
         const receipt={action:'psd',operation:'open',phase:'completed',layers:layers.map(layer=>layer.name),message:'已把 '+item.name+' 的 '+layers.length+' 个图层放进美工画板（'+doc.width+'×'+doc.height+'），图层名和位置与 PSD 一致'};
         // Retain the exact chosen subset for subsequent observations and downloads.
-        // Only complete imports can bind a plan written before opening the board.
+        // Bind only an exact set of visible leaf IDs. A name, group or expanded
+        // selection needs a fresh observation before planning any edits.
+        const exact=!roots||op.layers.length===leaves.length&&new Set(op.layers).size===leaves.length&&
+          leaves.every(layer=>layer.shown&&op.layers.includes(layer.id));
         if(result.setId&&active?.activeSplitSetId===result.setId&&parts?.length===layers.length&&
            parts.every((p,i)=>p.id&&p.name===layers[i].name&&['x','y','width','height'].every(k=>p[k]===layers[i][k])&&p.visible!==false)&&
            new Set(parts.map(p=>p.id)).size===parts.length){
           const source={setId:result.setId,ids:new Map(leaves.map((l,i)=>[l.id,parts[i].id]))};
-          if(!roots)importTargets.set(receipt,source);
+          if(exact)importTargets.set(receipt,source);
           boardSources.set(doc,source);
         }
         return receipt;
@@ -1101,7 +1116,8 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     }
     if(op.action==='tool'){
       const exportGoal=optimizerRequirements.split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
-      if((op.operation==='export'||op.download===true)&&(!projectDownload&&!/导出|下载|保存/.test(exportGoal)||
+      const archive=op.download===true&&op.operation==='run'&&op.inputIds?.every(id=>id.startsWith('tool-result-'))&&requestedArchive(exportGoal);
+      if((op.operation==='export'||op.download===true)&&(!projectDownload&&!archive&&!/导出|下载|保存/.test(exportGoal)||
         /(?:不要|不必|不用|无需|不需要|先不|(?<!分)别|不允许|拒绝|禁止|暂不|不想|无法|取消|停止|暂停|不)(?:再|直接|自动|单独|分别|逐一|帮我|给我|实际|先|马上|立即|进行|去|做|执行|点|点击|任何|开始|一键|批量|\s)*(?:导出|下载|保存)/.test(exportGoal)))fail('本次未授权下载，未导出文件');
       if(op.download===true&&(!imageTools.includes(op.name)||op.operation!=='run'||!op.inputIds?.length))fail('没有确认本次要下载的文件');
       let tool=root.NovaFlowProductionTools?.[op.name],before=tool?.snapshot();
@@ -1251,7 +1267,9 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
           if(requested.length!==inputIds.length||requested.some((file,i)=>!file||
             file.blob&&file.blob.size!==outputs[i].bytes)||new Set(requested).size!==requested.length)
             fail('没有取齐本批处理结果，未下载部分文件。');
-          const packet=await downloadFiles(requested,op.name);
+          const label=op.targetFormat?.toUpperCase()||op.name;
+          const packet=await downloadFiles(requested,archive?label+'-'+outputs.length+'份':op.name,
+            {archive,offerOnly:archive&&!/下载|保存到本地/.test(exportGoal)});
           outputs.push(packet);
         }
         // Preserve batch siblings and source handles for later tools, within
@@ -1375,23 +1393,41 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
         const latest=String(optimizerRequirements||requirements).split('本次最新要求优先，替换与它冲突的旧描述：').at(-1);
         if(!projectDesignBrief(latest)&&!/布局|重排|排版|移动|挪|移到|移近|靠近|靠拢|靠左|靠右|居中|对齐|位置|贴边|间距|间隔|太远|太偏|往[上下左右]|向[上下左右]/.test(latest)||
            /(?:保持|保留|维持)(?:现在的|当前的|原来的|原有的)?(?:原位|位置)|位置(?:保持|别动|不动|不变|别改|不要改|不要动)|不移动|不挪|(?:不要|别|禁止|不许|不)(?:再)?(?:移动|挪|(?:调整|改变|动|改)[^，。；]{0,8}位置)/.test(latest))fail('本轮没有确认调整图层位置，未移动。');
-        const board=bridge.getState?.(),set=board?.activeSplitSetId;
-        const expected=snapshot?.artEditor?.layers?.find(p=>p.id===op.layerId);
-        const layer=board?.parts?.find(p=>p.id===op.layerId);
-        if(!set||typeof bridge.patchUiLayer!=='function'||board.busy||!layer||layer.locked||layer.visible===false||
-           board.parts.filter(p=>p.id===op.layerId).length!==1||!expected?.visible||expected.locked||
-           !expected?.movable||layer.metadata?.kind!=='legacy-ui-project'||expected.identity!==imageIdentity(layer)||
-           ['x','y','width','height'].some(key=>expected[key]!==layer[key])||
-           ![op.x,op.y,board.sourceSize?.width,board.sourceSize?.height].every(Number.isSafeInteger)||
-           op.x<0||op.y<0||op.x+layer.width>board.sourceSize.width||op.y+layer.height>board.sourceSize.height||
-           signal?.aborted)fail('图层位置、画板或可编辑状态不匹配，没有移动。');
-        if(layer.x===op.x&&layer.y===op.y)fail('该图层已经位于目标位置，未重复移动。');
-        await bridge.patchUiLayer(layer.id,{x:op.x,y:op.y});
-        const current=bridge.getState(),actual=current.parts?.find(p=>p.id===layer.id);
-        if(current.activeSplitSetId!==set||!actual||actual.x!==op.x||actual.y!==op.y||
-           actual.width!==expected.width||actual.height!==expected.height||actual.visible===false)
-          fail('无法核对移动后的图层，已停止后续操作。');
-        const dx=actual.x-expected.x,dy=actual.y-expected.y;
+        const steps=placeBatch||[op],set=bridge.getState?.()?.activeSplitSetId;
+        const valid=()=>{
+          const board=bridge.getState?.();
+          return set&&board?.activeSplitSetId===set&&!board.busy&&!signal?.aborted&&
+            (!selectionStillCurrent||selectionStillCurrent())&&steps.every(step=>{
+              const expected=snapshot?.artEditor?.layers?.find(p=>p.id===step.layerId);
+              const layer=board.parts?.find(p=>p.id===step.layerId);
+              return step.action==='art_layer'&&step.operation==='place'&&layer&&!layer.locked&&layer.visible!==false&&
+                board.parts.filter(p=>p.id===step.layerId).length===1&&expected?.visible&&!expected.locked&&
+                expected.movable&&layer.metadata?.kind==='legacy-ui-project'&&expected.identity===imageIdentity(layer)&&
+                ['x','y','width','height'].every(key=>expected[key]===layer[key])&&
+                [step.x,step.y,board.sourceSize?.width,board.sourceSize?.height].every(Number.isSafeInteger)&&
+                step.x>=0&&step.y>=0&&step.x+layer.width<=board.sourceSize.width&&step.y+layer.height<=board.sourceSize.height;
+            });
+        };
+        if(steps[0]!==op||!valid()||typeof bridge.patchUiLayer!=='function')fail('图层位置、画板或可编辑状态不匹配，没有移动。');
+        const expected=snapshot.artEditor.layers.find(p=>p.id===op.layerId);
+        let changed;
+        if(placeBatch){
+          const moves=steps.map(step=>({id:step.layerId,x:step.x,y:step.y}));
+          changed=await bridge.placeUiLayers(moves,valid);
+        }else{
+          if(expected.x===op.x&&expected.y===op.y)fail('该图层已经位于目标位置，未重复移动。');
+          await bridge.patchUiLayer(op.layerId,{x:op.x,y:op.y});
+        }
+        const current=bridge.getState();
+        if(current.activeSplitSetId!==set||!steps.every(step=>{
+          const before=snapshot.artEditor.layers.find(p=>p.id===step.layerId);
+          const after=current.parts?.find(p=>p.id===step.layerId);
+          return after&&after.x===step.x&&after.y===step.y&&after.width===before.width&&after.height===before.height&&after.visible!==false;
+        }))fail('无法核对移动后的图层，已停止后续操作。');
+        if(placeBatch)return {action:op.action,phase:'applied',operation:'place',layerIds:steps.map(step=>step.layerId),changed,
+          message:'已一次移动 '+changed+' 个图层，原尺寸不变，可整组撤销。'};
+        const layer=current.parts.find(p=>p.id===op.layerId);
+        const dx=layer.x-expected.x,dy=layer.y-expected.y;
         const delta=[dx&&(dx>0?'向右':'向左')+Math.abs(dx)+' 像素',dy&&(dy>0?'向下':'向上')+Math.abs(dy)+' 像素'].filter(Boolean).join('、');
         return {action:op.action,phase:'applied',operation:'place',layerId:layer.id,x:op.x,y:op.y,
           message:'已将“'+layer.name+'”移动到新位置（'+delta+'），尺寸不变。'};
@@ -1758,5 +1794,5 @@ async function prepareUploadReferenceTransaction({runtime:rt,uploads,isProjectCu
     if(!pendingImageReview||pendingImageReview.reviewId!==reviewId)return false;
     pendingImageReview.uploadTransaction?.cancel();pendingImageReview=null;return true;
   }
-  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,projectDesignBrief,requestedProjectPreview,stalledLayout,checkedLayout,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
+  root.NovaFlowFoartTools=Object.freeze({setConversationInputs,capture,projectDesignBrief,requestedArchive,requestedProjectPreview,includeDraft,stalledLayout,checkedLayout,projectControls,bindImportedLayers,currentProjectLayers,isGallerySource,navigationSnapshot,captureDrawingReferenceRoles,prepareUploadReferenceTransaction,execute,images,settlePending,catalog,open,useResult,setUploads,downloadFiles,downloadFile,confirmImageReview,confirmImageReviewAndGenerate,undoImageReview,cancelImageReview});
 })(typeof window!=='undefined'?window:globalThis);

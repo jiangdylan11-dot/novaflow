@@ -3,7 +3,7 @@
 // Browser-supplied plans, prices and provider usage must never call this API.
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
-import {completeAudioPair,readFoartPlan,validateFoartContext} from './foart-tool-plan.mjs';
+import {completeAudioPair,independentImageJobs,readFoartPlan,validateFoartContext} from './foart-tool-plan.mjs';
 import {xiaotaoCreditAmountPolicy,isXiaotaoCreditAmount} from './xiaotao-decimal-usage.mjs';
 import {XIAOTAO_ONLINE_MODEL_IDS} from './xiaotao-online-models.mjs';
 
@@ -21,6 +21,8 @@ export function completeDrawingSet(plan,context){
 // receipt and live target checks at the editor. No second provider job.
 export function completeProjectEdit(plan,context){
   const steps=plan.operations,last=steps.at(-1);
+  if(plan.status==='act'&&!context.pending&&!context.workProgress&&Array.isArray(plan.remainingGoals)&&
+     !plan.remainingGoals.length&&steps.every(step=>step.download===true)&&independentImageJobs(steps,context))return true;
   if(plan.status!=='act'||!Array.isArray(plan.remainingGoals)||plan.remainingGoals.length||
      context.pending||context.workProgress||context.artEditor?.busy||context.artEditor?.editingTool||
      last?.action!=='art_action'||last.name!=='export'||!['png','psd','json'].includes(last.format))return false;

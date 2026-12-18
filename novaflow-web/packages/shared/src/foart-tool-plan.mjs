@@ -288,14 +288,19 @@ export function foartPlanResponseFormat(context,{communityAnimationInspection=fa
     const amount={type:'integer',minimum:-60,maximum:60};
     artLayerSchemas.push(op('art_layer',{operation:{const:'tone'},layerIds:{type:'array',items:str,minItems:1,maxItems:60},lightness:amount,contrast:amount}));
   }
-  if(context?.artEditor?.canPlace||context?.projectImport?.rects)artLayerSchemas.push(op('art_layer',{operation:{const:'place'},layerId:str,x:int,y:int}));
+  if(context?.artEditor?.canPlace||context?.projectImport?.rects){
+    const center=context?.artEditor?.canPlace?{anyOf:[str,{type:'array',items:str,minItems:1,maxItems:60}],
+      description:'画布居中填组名，相对其他图层对齐填不动的参照图层 ID 数组'}:str;
+    artLayerSchemas.push(op('art_layer',{operation:{const:'place'},layerId:str,x:int,y:int,centerX:center,centerY:center},
+      ['operation','layerId','x','y']));
+  }
   const operations=[...artLayerSchemas,...animationSchemas,op('open',{surface:enumOf(['drawing','ui','video','audio','effects','particle','tools','animation'])}),op('set_control',{controlId:str,value:{type:['string','number','boolean']}}),op('activate_control',{controlId:str}),op('assign_upload',{controlId:str,uploadId:str,uploadIds:{type:'array',items:str}},['controlId']),op('draw',{controlId:str,points:{type:'array',items:{type:'array',items:num,minItems:2,maxItems:2}}}),op('frame_open',{resourceId:str}),op('frame_select',{startFrame:int,endFrame:int}),op('pose_select',{boneName:str}),op('art_transfer_place',{x:num,y:num,scale:num}),op('image_generate',{...image,...imageIntent,count:int},Object.keys(image)),op('image_optimize',{...image,...imageIntent},Object.keys(image)),outpaintSchema,op('art_action',{name:{...enumOf(FOART_ART_ACTIONS.filter(name=>name!=='imageOutpaint')),description:'Original art tools; imageUpscale only increases resolution. For 无限扩图 use the separate art_outpaint action. canvasResize requires width and height.'},uploadId:str,format:enumOf(['psd','png','layer','json']),width:{type:'integer',minimum:1,maximum:8192},height:{type:'integer',minimum:1,maximum:8192},anchor:enumOf(['top-left','top','top-right','left','center','right','bottom-left','bottom','bottom-right'])},['name']),op('ui_select',{blockId:str}),op('ui_layout',{width:int,height:int,blocks:{type:'array',items:uiBlock,minItems:1,maxItems:40}}),op('ui_theme',{theme:str,layout:enumOf(['reskin','follow','free']),inventory:str,keepText:bool,note:str,uploadIds:{type:'array',items:str,maxItems:8}},['theme']),op('media',{operation:mediaSchema}),op('tool',{name:enumOf(FOART_NATIVE_TOOLS.filter(n=>!['spine_viewer','spine_atlas'].includes(n))),operation:enumOf(['run','export']),inputIds:{type:'array',items:str}},['name','operation']),op('tool',{name:{const:'spine_atlas'},operation:enumOf(['run','export'])}),op('particle',{operation:enumOf(['export_config','open_export','export_sequence','export_video']),all:bool,fps:int,seconds:num,width:int,height:int,scale:int,transparent:bool,format:enumOf(['mp4','webm']),fileName:str},['operation']),op('effect_generate',{mode:enumOf(['picture','video','restyle'])},[]),op('effect_export',{format:enumOf(['video','seq','spine'])}),op('use_result'),op('psd',{uploadId:str,operation:enumOf(['extract','open']),layers:{type:'array',items:str,maxItems:40}},['uploadId','operation']),op('spine_open',{uploadIds:{type:'array',items:str,minItems:1,maxItems:80}})];
   // A transition remains available from every surface. After opening it, the
   // next current snapshot supplies that surface's execution tools. Do not send
   // every video/audio argument schema while editing a loaded skeleton.
   const scopedCommunity=communityAnimationInspection&&context?.animation?.active&&!context?.media?.active&&['inspect','plan'].includes(communityAnimationStage);
   const available=scopedCommunity?animationSchemas.filter(s=>s.properties.operation.const==='inspect_bones'||communityAnimationStage==='plan'&&s.properties.operation.const==='key_bones'):context?.animation?.active&&!context?.media?.active?operations.filter(s=>['open','set_control','activate_control','assign_upload','draw','animation'].includes(s.properties.action.const)):operations;
-  return {type:'json_schema',name:'foart_native_plan',strict:false,schema:object({schema:{const:FOART_TOOL_SCHEMA},status:enumOf(scopedCommunity?['act','reply','clarify']:['act','reply','clarify','done']),reply:str,operations:{type:'array',items:{anyOf:available},maxItems:scopedCommunity?1:6}})};
+  return {type:'json_schema',name:'foart_native_plan',strict:false,schema:object({schema:{const:FOART_TOOL_SCHEMA},status:enumOf(scopedCommunity?['act','reply','clarify']:['act','reply','clarify','done']),reply:str,operations:{type:'array',items:{anyOf:available},maxItems:scopedCommunity?1:localEditBudget(context)}})};
 }
 
 // Prompt serialization only: this does not register a capability, authorize an
@@ -461,6 +466,45 @@ export function completeAudioPair(plan,context){
   return true;
 }
 
+// Independent local jobs may share one plan. Only accept inputs that exist
+// before the first step. A mutable selection or a result not yet produced
+// still needs a new observation. Never let an identical conversion run twice.
+export function independentImageJobs(steps,context){
+  if(!Array.isArray(steps)||steps.length<2||steps.length>5)return false;
+  const seen=new Set();
+  for(const step of steps){
+    const psd=step?.action==='psd'&&step.operation==='extract';
+    if(!psd&&!(step?.action==='tool'&&step.operation==='run'))return false;
+    const tool=psd?step.nextTool:step.name,ids=psd?step.layers:step.inputIds;
+    if(!['image_format_convert','png_compress','jpg_compress','png_remove_black'].includes(tool)||
+       !Array.isArray(ids)||!ids.length||!Array.isArray(psd?context.projectTools:context.transferTools)||
+       !(psd?context.projectTools:context.transferTools).some(item=>item.name===tool)||
+       tool==='image_format_convert'&&!step.targetFormat)return false;
+    for(const id of ids){
+      if(typeof id!=='string')return false;
+      if(psd){
+        const src=context.projectImport;
+        if(!src||src.sourceId!==step.uploadId||!Array.isArray(src.layerIds)||!src.layerIds.includes(id))return false;
+      }else if(!id.startsWith('tool-result-')||!context.uploads?.some(p=>p.kind==='image'&&p.id===id))return false;
+      const key=JSON.stringify([step.uploadId,id,tool,step.targetFormat]);
+      if(seen.has(key))return false;
+      seen.add(key);
+    }
+  }
+  return seen.size<=40;
+}
+
+// The size of a bound local edit is driven by its live layers. Other kinds
+// of work, especially paid or asynchronous calls, keep their existing limit.
+function localEditBudget(context){
+  const layers=context.artEditor?.layers?.length||context.projectImport?.layerIds?.length||0;
+  return Math.max(6,Math.min(60,layers)+2);
+}
+function isLayerSequence(ops){
+  return ops.some(op=>op?.action==='art_layer')&&ops.every((op,i)=>
+    op?.action==='art_layer'||i===0&&op?.action==='psd'&&op.operation==='open'||
+    i===ops.length-1&&op?.action==='art_action'&&op.name==='export');
+}
 export function validateFoartPlan(plan,context){
   validateFoartContext(context);
   need(plain(plan)&&Object.keys(plan).every(k=>['schema','status','reply','operations','remainingGoals'].includes(k))&&plan.schema===FOART_TOOL_SCHEMA,'Foart 工具方案格式无效');
@@ -471,18 +515,29 @@ export function validateFoartPlan(plan,context){
   // reply carrying the open operation, was refused as "操作数量无效", and the page never opened (live 2.0.395, 豆包).
   if(Array.isArray(plan.operations)&&plan.operations.length>0&&plan.status!=='act')plan.status='act';
   // The words go back to the brain on its retry, so they say what to write instead.
-  need(Array.isArray(plan.operations)&&plan.operations.length<=6,'Foart 工具操作数量无效：operations 必须是 0～6 个操作的数组');
+  const budget=Array.isArray(plan.operations)&&isLayerSequence(plan.operations)?localEditBudget(context):6;
+  need(Array.isArray(plan.operations)&&plan.operations.length<=budget,'Foart 工具操作数量无效：operations 必须是 0～'+budget+' 个操作的数组');
+  const localJobs=independentImageJobs(plan.operations,context);
   need(plan.status!=='act'||plan.operations.length>0,'Foart 工具操作数量无效：status 为 act 却没有列出操作；要做事就在 operations 里写出这一步的操作，只回答（例如直接给出提示词文字）就用 status reply、operations 留空');
   const controls=new Map(context.controls.map(c=>[c.id,c]));
   const first=plan.operations[0];
   const imported=plan.operations.some(op=>op?.action==='psd'&&op.operation==='open')&&plan.operations.some(op=>op?.action==='art_layer');
   if(imported){
     const source=context.projectImport;
-    need(source&&first?.action==='psd'&&first.operation==='open'&&first.uploadId===source.sourceId&&!first.layers?.length&&
+    need(source&&first?.action==='psd'&&first.operation==='open'&&first.uploadId===source.sourceId&&
       !context.artEditor?.layers?.length&&!context.artEditor?.busy&&Array.isArray(source.layerIds)&&source.layerIds.length<=60&&
       source.layerIds.every(id=>typeof id==='string'&&/^L\d+$/.test(id))&&new Set(source.layerIds).size===source.layerIds.length&&
       plan.operations.slice(1).every(op=>op?.action==='art_layer'||op===plan.operations.at(-1)&&op?.action==='art_action'&&op.name==='export'),
-      '只能用本次完整导入的原稿编号衔接图层操作');
+      '只能用本次导入的原稿编号衔接图层操作');
+    if(first.layers?.length){
+      const ids=first.layers;
+      need(Array.isArray(ids)&&new Set(ids).size===ids.length&&ids.every(id=>{
+        const rect=source.rects?.[id];
+        return source.layerIds.includes(id)&&Array.isArray(rect)&&rect.length===4&&rect.every(Number.isSafeInteger)&&rect[2]>0&&rect[3]>0;
+      })&&plan.operations.slice(1).every(op=>op.action!=='art_layer'||
+        (Array.isArray(op.layerIds)?op.layerIds:[op.layerId]).every(id=>ids.includes(id))),
+        '仅能操作本次选取并核实尺寸的可见图层，不能引用选区外的图层');
+    }
   }
   for(const op of plan.operations){
     need(plain(op)&&FOART_ACTIONS.includes(op.action),'Foart 工具类型无效');
@@ -692,7 +747,7 @@ export function validateFoartPlan(plan,context){
     if(op.action==='psd'&&(op.nextTool!==undefined||op.targetFormat!==undefined||op.download!==undefined)){
       const tool=context.projectTools?.find(t=>t.name===op.nextTool);
       need(tool&&['image_format_convert','png_compress','jpg_compress','png_remove_black'].includes(op.nextTool)&&
-        plan.operations.length===1&&op.operation==='extract'&&op.layers?.length&&
+        (plan.operations.length===1||localJobs)&&op.operation==='extract'&&op.layers?.length&&
         op.layers.every(id=>/^L\d+$/.test(id))&&new Set(op.layers).size===op.layers.length,
         '仅能将明确且不重复的图层编号直接交给当前可用的图片工具');
       need(op.nextTool==='image_format_convert'?
@@ -748,7 +803,7 @@ export function validateFoartPlan(plan,context){
     plan.operations.length===pending.length&&new Set(plan.operations.map(op=>op.deliveryId)).size===pending.length&&
     plan.operations.every(op=>op.action==='image_generate'&&op.generationMode==='txt2img'&&!op.useResult&&!op.runs&&
       (op.count??1)===1&&pending.some(row=>row.deliveryId===op.deliveryId&&op.prompt.includes(row.label)));
-  need(independent||completeAudioPair(plan,context)||plan.operations.filter(op=>['image_generate','art_action','tool','effect_generate','effect_export'].includes(op.action)||op.action==='media'&&op.operation.action.startsWith('generate_')||op.action==='particle'&&['export_config','export_sequence','export_video'].includes(op.operation)||op.action==='animation'&&['export_project','export_media'].includes(op.operation)).length<=1,'一次只提交一个制作任务，完成后再继续');
+  need(localJobs||independent||completeAudioPair(plan,context)||plan.operations.filter(op=>['image_generate','art_action','tool','effect_generate','effect_export'].includes(op.action)||op.action==='media'&&op.operation.action.startsWith('generate_')||op.action==='particle'&&['export_config','export_sequence','export_video'].includes(op.operation)||op.action==='animation'&&['export_project','export_media'].includes(op.operation)).length<=1,'一次只提交一个制作任务，完成后再继续');
   // An export already starts its download. Only collapse a duplicate goal
   // for that exact format, never an additional edit, variant or another output.
   const last=plan.operations.at(-1);
@@ -820,11 +875,119 @@ export function readFoartPlan(text,context){
     const {action,...fields}=operation;return {...fields,action:'art_action',name:'imageOutpaint'};
   })};
   if(Array.isArray(value?.operations)&&value.operations.length>0&&['reply','clarify','done'].includes(value.status))value={...value,status:'act'};
+  // Resolve only the groups the planner explicitly named. Keep its spacing,
+  // order and membership, using measured bounds rather than guessed widths.
+  // The native executor and saved journal see plain, checked coordinates.
+  if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.some(op=>
+      op?.action==='art_layer'&&op.operation==='place'&&(op.centerX!==undefined||op.centerY!==undefined))){
+    const groups={centerX:new Map(),centerY:new Map()},seen=new Set(),anchors=new Map();
+    const referenceKey=ids=>{
+      need(!value.operations.some(s=>s?.action==='psd')&&ids.length>0&&ids.length<=60&&ids.every(id=>typeof id==='string'&&id),
+        '对齐参照必须来自当前画板');
+      const refs=ids.map(id=>{
+        const matches=context.artEditor?.layers?.filter(p=>p.id===id||p.sourceLayerId===id);
+        const p=matches?.[0];
+        need(matches?.length===1&&p.visible&&[p.x,p.y,p.width,p.height].every(Number.isSafeInteger)&&p.width>0&&p.height>0,
+          '对齐参照不唯一、不可见或尺寸不明');
+        return p;
+      });
+      const keys=refs.map(p=>p.id);
+      need(new Set(keys).size===keys.length,'对齐参照重复');
+      const key=JSON.stringify(keys.sort());
+      anchors.set(key,refs);
+      return key;
+    };
+    const ops=value.operations.map(step=>{
+      if(step?.action!=='art_layer'||step.operation!=='place')return step;
+      const {centerX,centerY,...move}=step;
+      need(!seen.has(move.layerId),'同一图层不能重复参与本轮居中');
+      seen.add(move.layerId);
+      for(const [field,item] of Object.entries({centerX,centerY})){
+        if(item===undefined)continue;
+        need(Array.isArray(item)||typeof item==='string'&&item.trim()&&item.length<=48,'居中组名无效');
+        const key=Array.isArray(item)?referenceKey(item):'group:'+item;
+        const group=groups[field];
+        if(!group.has(key))group.set(key,[]);
+        group.get(key).push(move);
+      }
+      return move;
+    });
+    need(isLayerSequence(ops),'居中只能用于同一画板内的图层方案');
+    const plan=validateFoartPlan({...value,operations:ops},context);
+    const imported=ops[0].action==='psd',board=imported?context.projectImport:context.artEditor;
+    const moves=ops.filter(op=>op.action==='art_layer'&&op.operation==='place');
+    const boxes=new Map(moves.map(op=>{
+      const r=imported?board.rects[op.layerId]:board.layers.find(p=>p.id===op.layerId);
+      return [op,{x:op.x,y:op.y,width:imported?r[2]:r.width,height:imported?r[3]:r.height}];
+    }));
+    const axes=[['centerX','x','width'],['centerY','y','height']];
+    if(anchors.size)for(const refs of anchors.values())for(const ref of refs)
+      need(!ops.some(s=>s.action==='art_layer'&&(s.layerId===ref.id||s.layerIds?.includes(ref.id))),
+        '参照图层不能同时被修改');
+    function align(group,axis,extent,refs){
+      const start=Math.min(...group.map(op=>boxes.get(op)[axis]));
+      const end=Math.max(...group.map(op=>boxes.get(op)[axis]+boxes.get(op)[extent]));
+      const span=refs?Math.min(...refs.map(p=>p[axis]))+Math.max(...refs.map(p=>p[axis]+p[extent])):board.size[extent];
+      const delta=Math.round((span-end-start)/2);
+      for(const op of group)op[axis]=boxes.get(op)[axis]+delta;
+    }
+    // A reference is stationary. A center line must not collapse the gap
+    // between previously disjoint objects. Preserve the proposed gap only
+    // when the reference and moving group have a single separation axis.
+    const intervals=(items,axis,k)=>[Math.min(...items.map(p=>p[axis])),Math.max(...items.map(p=>p[axis]+p[k]))];
+    const apart=(items,refs,[,axis,k])=>{
+      const [a,b]=intervals(items,axis,k),[c,d]=intervals(refs,axis,k);
+      return b<=c||d<=a;
+    };
+    const referencePairs=[];
+    for(const spec of axes){
+      const [field,axis,extent]=spec;
+      for(const [key,group] of groups[field]){
+        const refs=anchors.get(key);
+        if(!refs){align(group,axis,extent);continue;}
+        const original=group.map(op=>boxes.get(op));
+        const split=axes.filter(a=>apart(original,refs,a));
+        const other=axes.find(a=>a!==spec);
+        if(split.length===1&&split[0]===spec){
+          need(![...groups[other[0]].values()].some(set=>set.some(op=>group.includes(op))),
+            '对齐方向冲突，会遮挡参照图层');
+          align(group,other[1],other[2],refs);
+        }else align(group,axis,extent,refs);
+        referencePairs.push({group,refs});
+      }
+    }
+    // Independent centers may collapse disjoint groups onto one another.
+    // On the separating axis translate them together, retaining the gap the
+    // planner chose. Never move a layer it left outside that alignment.
+    const separate=(a,b,axis,extent)=>a[axis]+boxes.get(a)[extent]<=b[axis]||b[axis]+boxes.get(b)[extent]<=a[axis];
+    const conflict=()=>moves.some((a,i)=>moves.slice(i+1).some(b=>{
+      const p=boxes.get(a),q=boxes.get(b);
+      return axes.some(([,axis,k])=>p[axis]+p[k]<=q[axis]||q[axis]+q[k]<=p[axis])&&
+        !axes.some(([,axis,k])=>separate(a,b,axis,k));
+    }));
+    if(conflict()){
+      for(const [field,axis,extent] of axes){
+        if([...groups[field].keys()].some(key=>anchors.has(key)))continue;
+        const sets=[...groups[field].values()];
+        const bounds=sets.map(set=>({
+          start:Math.min(...set.map(op=>boxes.get(op)[axis])),
+          end:Math.max(...set.map(op=>boxes.get(op)[axis]+boxes.get(op)[extent]))
+        }));
+        if(bounds.some(a=>bounds.some(b=>a.end<=b.start)))align(sets.flat(),axis,extent);
+      }
+      need(!conflict(),'分组居中会使原本分离的图层重叠，请按原间距重新安排');
+    }
+    for(const {group,refs} of referencePairs){
+      const actual=group.map(op=>({...boxes.get(op),x:op.x,y:op.y}));
+      need(axes.some(axis=>apart(actual,refs,axis)),'无法在保留间隔的情况下对齐，未移动参照或目标');
+    }
+    return validateFoartPlan(plan,context);
+  }
   // When an aligned group is moved, copying a narrower sibling's leading
   // coordinate can crop a wider member. Preserve the existing trailing
   // alignment only where the prior board and stationary sibling agree.
   const board=context.artEditor;
-  if(board?.fitGroupEdges&&value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length<=6&&
+  if(board?.fitGroupEdges&&value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length<=localEditBudget(context)&&
      value.operations.every((op,i)=>(op?.action==='art_layer'&&op.operation==='place')||
        (i===value.operations.length-1&&op?.action==='art_action'&&op.name==='export'))){
     const moves=value.operations.filter(op=>op.action==='art_layer');
@@ -860,18 +1023,21 @@ export function readFoartPlan(text,context){
         }else grouped.push({action:step.action,operation:step.operation,layerIds:[step.layerId],visible:step.visible});
       }else grouped.push(step);
     }
-    if(grouped.length<=6)value={...value,operations:grouped};
+    if(grouped.length<=6||isLayerSequence(grouped))value={...value,operations:grouped};
   }
   // Native buttons can replace controls or enable a previously disabled tool.
   // Execute only the independently valid prefix, then inspect its real result.
   // A brain that answers without acting sometimes leaves operations out; a long list is cut to the six this plan may run
   // (only the first runs before the next look anyway). "写视频提示词，先不要生成" failed three times as 操作数量无效 (live 2.0.587, DeepSeek).
   if(plain(value)&&value.operations===undefined&&['reply','clarify','done'].includes(value.status))value={...value,operations:[]};
-  if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length>6){
+  const localLayers=value?.status==='act'&&Array.isArray(value.operations)&&isLayerSequence(value.operations);
+  if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length>6&&!localLayers){
+    need(!value.operations.every(op=>op?.action==='psd'&&op.nextTool||op?.action==='tool'&&op.operation==='run'),
+      '本次批处理过长，请分组交付，不能省略末尾文件');
     delete value.remainingGoals;
     value={...value,operations:value.operations.slice(0,6)};
   }
-  if(value?.status==='act'&&Array.isArray(value.operations)&&value.operations.length<=6){
+  if(value?.status==='act'&&Array.isArray(value.operations)&&(localLayers||value.operations.length<=6)){
     // A transferable run opens its own tool. Keep the model's exact choice
     // and arguments if they already bind to live inputs, never predict IDs
     // or controls that might appear after a navigation.
@@ -895,7 +1061,11 @@ export function readFoartPlan(text,context){
          exports.every(step=>step?.action==='art_action'&&step.name==='export'&&Object.keys(step).length===3&&
            ['png','psd','json'].includes(step.format)))value={...value,operations:[...edits,requested]};
     }
-    const boundary=value.operations.findIndex(op=>['open','art_action','assign_upload','ui_layout','ui_theme','frame_open','tool'].includes(op?.action)||op?.action==='activate_control'&&context.controls.some(c=>c.id===op.controlId&&c.kind==='button'));
+    // A declared batch is checked in full before any job executes. Invalid
+    // independent runs must not silently become a successful first file.
+    if(value.operations.length>1&&value.operations.every(op=>op?.action==='tool'&&op.operation==='run'&&Array.isArray(op.inputIds)&&op.inputIds.every(id=>typeof id==='string'&&id.startsWith('tool-result-'))))
+      need(independentImageJobs(value.operations,context),'批量任务需要独立、可核对且不重复的输入');
+    const boundary=independentImageJobs(value.operations,context)?-1:value.operations.findIndex(op=>['open','art_action','assign_upload','ui_layout','ui_theme','frame_open','tool'].includes(op?.action)||op?.action==='activate_control'&&context.controls.some(c=>c.id===op.controlId&&c.kind==='button'));
     if(boundary>=0){
       const last=value.operations[boundary];
       if(value.operations.length>boundary+1)delete value.remainingGoals;

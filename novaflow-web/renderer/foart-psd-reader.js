@@ -375,9 +375,9 @@
 
   async function visualIndex(doc, current, {overviewOnly=false}={}) {
     const layers = visibleLayers(doc).sort((a,b)=>a.top-b.top||a.left-b.left)
-    // Bound local decoding, before allocating the full composite. Large
-    // files keep their structural inventory until the user narrows scope.
-    if (!layers.length || (!overviewOnly&&layers.length>48) || doc.width*doc.height>12000000 ||
+    // Cover the full 60-layer editable inventory (at most ten rows of
+    // six previews). Keep the independent composite and decode budgets.
+    if (!layers.length || (!overviewOnly&&layers.length>60) || doc.width*doc.height>12000000 ||
       doc.layers.reduce((n,l)=>n+l.width*l.height,0)>32000000 || !current()) return null
     const width=1152, columns=6, step=width/columns, row=114
     const scale=Math.min(width/doc.width,620/doc.height,1)

@@ -527,7 +527,11 @@ test('calling a closed tool needs live intermediate inputs and a matching transf
  assert.deepEqual(read([nav,run],{...context,transferTools:[]}).operations,[nav]);
  assert.deepEqual(read([nav,{...run,inputIds:['future']}]).operations,[nav]);
  assert.throws(()=>read([nav,{...run,targetFormat:'jpg'}]));
- const partial=read([run,{...run,targetFormat:'png'}]);
+ const second={...run,targetFormat:'png'};
+ const independent=read([run,second]);
+ assert.deepEqual(independent.operations,[run,second],'both formats bind to a verified input');
+ assert.throws(()=>read([run,{...second,inputIds:['tool-result-missing']}]));
+ const partial=read([run,{action:'open',surface:'drawing'}]);
  assert.deepEqual(partial.operations,[run]);
  assert.equal(partial.remainingGoals,undefined);
  valid({});
@@ -591,24 +595,26 @@ test('an exact project handoff cannot fall back to similarly named artwork',asyn
 });
 
 test('a project layer reference belongs to exactly one verified import and cannot address a later board',async()=>{
- for(const change of ['none','moved','switched','reused']){
+ for(const change of ['none','moved','switched','reused','selected','different','hidden']){
    const root=load(),t=root.NovaFlowFoartTools;
    const source={id:'L3',name:'label',path:'label',kind:'layer',shown:true,width:6,height:8,left:7,top:10};
    const state={activeSplitSetId:'fresh',parts:[]};
    root.__NovaFlowArtGenerate={captureContext:()=>({generationSurface:'drawing'}),state:{active:true}};
    root.NovaFlowUiSplitV2={projectFrom:(_,layers)=>layers};
-   root.FoartPsd={render:async()=>({canvas:{toDataURL:()=>''}})};
+   root.FoartPsd={find:()=>[source],render:async()=>({canvas:{toDataURL:()=>''}})};
    root.NovaFlowSpineSplitBridge={getState:()=>state,importUiLayerProject:async layers=>{
      state.parts=layers.map(l=>({...l,id:'native-layer',x:change==='moved'?8:l.x,visible:true}));
      return {setId:'fresh'};
    }};
    t.setUploads([{name:'input.psd',file:{},psd:{layers:[source],width:20,height:20}}]);
-   const receipt=await t.execute({action:'psd',operation:'open',uploadId:'upload-0'},{onStatus:()=>{}});
+   if(change==='hidden')source.shown=false;
+   const chosen=['selected','different','hidden'].includes(change)?{layers:[change==='different'?'label':'L3']}:{};
+   const receipt=await t.execute({action:'psd',operation:'open',uploadId:'upload-0',...chosen},{onStatus:()=>{}});
    if(change==='switched')state.activeSplitSetId='other';
    const bind=()=>t.bindImportedLayers(receipt,[{action:'art_layer',operation:'visibility',layerId:'L3',visible:false},
      {action:'art_layer',operation:'visibility',layerIds:['L3'],visible:false}]);
    if(change==='reused')bind();
-   if(change==='none'){
+   if(change==='none'||change==='selected'){
      const [single,batch]=bind();
      assert.equal(single.layerId,'native-layer');
      assert.deepEqual([...batch.layerIds],['native-layer']);
@@ -789,4 +795,21 @@ test('only a requested visual check on a verified, stalled layout may refine app
  assert.throws(()=>read(good,{action:'open'}),/未导出/);
  assert.equal(read([],{decision:'ask',reason:'需要保留哪组信息？'}).question,'需要保留哪组信息？');
  board.layers[1].locked=true;assert.throws(()=>read(),/未导出/);assert.equal(stage(),undefined);
+});
+
+test('a package request gives a local ZIP link even for one file and never auto-downloads it',async()=>{
+ const root=load(),tools=root.NovaFlowFoartTools;
+ let clicks=0,archive;
+ root.document.createElement=()=>({click(){clicks++}});
+ root.URL={createObjectURL:b=>{archive=b;return 'blob:proof';},revokeObjectURL(){}};
+ for(const s of ['两组分别给我一个压缩包','需要两个包','请打包','分开打包给我'])
+   assert.equal(tools.requestedArchive(s),true,s);
+ for(const s of ['请先分析怎么做压缩包','给我压缩包可以吗？','不用打包','先不打包给我','给我两张图，不要压缩包','请打包。本次最新要求优先，替换与它冲突的旧描述：不必生成压缩包'])
+   assert.equal(tools.requestedArchive(s),false,s);
+ const result=await tools.downloadFiles([{name:'one.png',blob:new Blob(['png'])}],'local',{archive:true,offerOnly:true});
+ assert.equal(clicks,0);assert.equal(result.linkReady,true);assert.equal(result.downloadInitiated,false);
+ assert.equal(result.name,'local.zip');assert.equal(result.count,1);
+ assert.equal(Buffer.from(await archive.arrayBuffer()).readUInt32LE(0),0x04034b50);
+ assert.equal(tools.includeDraft('只要 PNG，不要分层稿',true),false);
+ assert.equal(tools.includeDraft('给我分层稿和透明 PNG 预览'),true);
 });

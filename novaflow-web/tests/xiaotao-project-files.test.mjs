@@ -271,3 +271,89 @@ test('a delegated group move can preserve a verified common edge but never conce
   layers[1].x=152;assert.throws(apply,/画板/);layers[1].x=168;
   layers[0].locked=true;assert.throws(apply,/画板/);
 });
+
+test('independent local handoffs keep the model’s chosen batches and verify every source before allowing a grouped job',async()=>{
+  const {completeProjectEdit}=await import('../packages/shared/src/xiaotao-operation-v3-foart-journal.mjs');
+  const sourceId='upload-0',context={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:sourceId,name:'test.psd'}],
+    projectImport:{sourceId,layerIds:['L1','L2','L5']},projectTools:[{name:'image_format_convert',formats:['webp','png']},{name:'png_compress'}]};
+  const one={action:'psd',uploadId:sourceId,operation:'extract',layers:['L1','L2'],nextTool:'image_format_convert',targetFormat:'webp',download:true};
+  const two={...one,layers:['L5'],nextTool:'png_compress'};delete two.targetFormat;
+  const read=(...operations)=>readFoartPlan(JSON.stringify({schema:FOART_TOOL_SCHEMA,status:'act',reply:'按用途分开交稿',operations,remainingGoals:[]}),context);
+  const plan=read(one,two);
+  assert.deepEqual(plan.operations,[one,two]);assert.ok(completeProjectEdit(plan,context));
+  assert.equal(completeProjectEdit({...plan,remainingGoals:['还需原稿']},context),false);
+  assert.equal(completeProjectEdit(read(one,{...two,download:false}),context),false);
+  for(const bad of [one,{...one,layers:['L2','L5']},{...two,layers:['L12']},{...two,nextTool:'video_compress'},
+                    {...two,uploadId:'wrong'},{...one,operation:'open'},{...two,targetFormat:'jpg'}])assert.throws(()=>read(one,bad));
+  const ids=['tool-result-a','tool-result-b'];
+  context.uploads=ids.map(id=>({id,kind:'image'}));context.transferTools=context.projectTools;
+  const tool={action:'tool',operation:'run',name:'image_format_convert',inputIds:[ids[0]],targetFormat:'webp',download:true};
+  const other={action:'tool',operation:'run',name:'png_compress',inputIds:[ids[1]],download:true};
+  assert.deepEqual(read(tool,other).operations,[tool,other]);
+  assert.throws(()=>read(tool,tool));assert.throws(()=>read(tool,{...other,inputIds:['tool-result-stale']}));
+});
+
+test('a long reversible edit is validated and delivered as one plan instead of losing the export after six operations',()=>{
+  const layers=Array.from({length:9},(_,i)=>({id:'item'+i,visible:true,movable:true,width:20,height:10,x:i*20,y:30}));
+  const context={schema:FOART_TOOL_SCHEMA,controls:[],artEditor:{size:{width:200,height:100},canPlace:true,layers}};
+  const steps=layers.map(p=>({action:'art_layer',operation:'place',layerId:p.id,x:p.x,y:60}));
+  const save={action:'art_action',name:'export',format:'png'};
+  const read=operations=>readFoartPlan(JSON.stringify({schema:FOART_TOOL_SCHEMA,status:'act',reply:'改排版',operations,remainingGoals:[]}),context);
+  assert.deepEqual(read([...steps,save]).operations,[...steps,save]);
+  layers[8].locked=true;assert.throws(()=>read([...steps,save]),/画板/);
+  assert.throws(()=>validateFoartPlan({schema:FOART_TOOL_SCHEMA,status:'act',reply:'打开',operations:Array(7).fill({action:'open',surface:'drawing'})},context),/数量/);
+});
+
+test('a measured visible subset can be edited directly, but the project inventory never grants access outside the selected set',()=>{
+  const sourceId='upload-0',source={sourceId,layerIds:['L1','L3','L5'],size:{width:90,height:100},
+    rects:{L1:[0,0,15,15],L3:[20,0,15,15],L5:[40,0,15,15]}};
+  const context={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:sourceId,name:'pic.psd'}],projectImport:source};
+  const open={action:'psd',operation:'open',uploadId:sourceId,layers:['L3','L1']};
+  const move={action:'art_layer',operation:'place',layerId:'L3',x:32,y:50};
+  const select={action:'art_layer',operation:'select',layerIds:['L3','L1']};
+  const read=(first,step)=>readFoartPlan(JSON.stringify({schema:FOART_TOOL_SCHEMA,status:'act',reply:'做新稿',operations:[first,step]}),context);
+  for(const op of [move,select])assert.deepEqual(read(open,op).operations,[open,op]);
+  for(const layers of [['L1','L1'],['L1','L7'],['L1','L3','group'],['L1','L3','L3']])
+    assert.throws(()=>read({...open,layers},move));
+  for(const op of [{...move,layerId:'L5'},{...select,layerIds:['L3','L5']}])assert.throws(()=>read(open,op),/选区外/);
+  source.rects.L1=[10,10,0,15];assert.throws(()=>read(open,move));
+});
+
+test('the planner can center independent measured groups without affecting other targets or relative spacing',()=>{
+  const layers=[{id:'a',width:10},{id:'b',width:20},{id:'c',width:15}].map(l=>({...l,height:20,visible:true,movable:true,x:0,y:0}));
+  const size={width:120,height:100},context={schema:FOART_TOOL_SCHEMA,controls:[],artEditor:{canPlace:true,layers,size}};
+  const moves=layers.map(({id},i)=>({action:'art_layer',operation:'place',layerId:id,x:i*25,y:i===2?55:15,
+    centerX:i===2?'other':'row',centerY:'set'}));
+  const read=(operations,ctx=context)=>readFoartPlan(JSON.stringify({schema:FOART_TOOL_SCHEMA,status:'act',reply:'对齐',operations}),ctx).operations;
+  const expected=[[38,20],[63,20],[53,60]];
+  assert.deepEqual(read(moves).map(p=>[p.x,p.y]),expected);
+  const rows=moves.map((m,i)=>({...m,centerY:m.centerX,x:i===2?0:m.x}));
+  assert.deepEqual(read(rows).map(p=>[p.x,p.y]),expected,'separate groups must not land on top of each other');
+  const columns=rows.map(m=>({...m,x:m.y,y:m.x}));
+  const aligned=read(columns);
+  assert.equal(aligned[2].x-aligned[0].x,40);
+  assert.throws(()=>read([{...moves[0],x:0},{action:'art_layer',operation:'place',layerId:'b',x:55,y:40}]),/重叠/);
+  assert.ok(read(moves).every(p=>!('centerX' in p)&&!('centerY' in p)));
+  assert.throws(()=>read([...moves,moves[0]]));assert.throws(()=>read([{...moves[0],centerX:42}]));
+  assert.throws(()=>read([{...moves[0],x:-1}]));
+  const sourceId='upload-1',ids=['L4','L6','L8'],projectImport={sourceId,layerIds:ids,size,
+    rects:Object.fromEntries(layers.map((l,i)=>[ids[i],[0,0,l.width,l.height]]))};
+  const open={action:'psd',operation:'open',uploadId:sourceId,layers:ids};
+  const ctx={schema:FOART_TOOL_SCHEMA,controls:[],uploads:[{id:sourceId,name:'work.psd'}],projectImport};
+  assert.deepEqual(read([open,...moves.map((m,i)=>({...m,layerId:ids[i]}))],ctx).slice(1).map(p=>[p.x,p.y]),expected);
+  layers[1].locked=true;assert.throws(()=>read(moves));
+});
+
+test('alignment can use locked reference bounds, never edits them or silently substitutes the board',()=>{
+  const layers=['a','b','c','d'].map((id,i)=>({id,x:i*25+20,y:i<2?10:80,width:10,height:10,visible:true,locked:i<2,movable:i>1}));
+  const ctx={schema:FOART_TOOL_SCHEMA,controls:[],artEditor:{canPlace:true,size:{width:160,height:120},layers}};
+  const steps=layers.slice(2).map(p=>({action:'art_layer',operation:'place',layerId:p.id,x:p.x,y:38,centerX:['a','b']}));
+  const read=operations=>readFoartPlan(JSON.stringify({schema:FOART_TOOL_SCHEMA,status:'act',reply:'对齐',operations}),ctx).operations;
+  assert.deepEqual(read(steps).map(op=>[op.layerId,op.x,op.y]),[['c',20,38],['d',45,38]]);
+  for(const centerX of [['a','a'],['c'],[],['z'],['d']])assert.throws(()=>read([{...steps[0],centerX},steps[1]]));
+  const swapped=steps.map(({centerX,...p},i)=>({...p,x:10+i*25,centerY:centerX}));
+  assert.deepEqual(read(swapped).map(p=>[p.x,p.y]),[[20,38],[45,38]],'do not collapse the gap on the only separating axis');
+  assert.throws(()=>read(swapped.map(p=>({...p,y:10}))),/保留间隔/);
+  assert.throws(()=>read(swapped.map(p=>({...p,centerX:'canvas'}))),/方向冲突/);
+  layers[0].visible=false;assert.throws(()=>read(steps));
+});

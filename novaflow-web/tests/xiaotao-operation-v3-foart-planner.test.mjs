@@ -330,3 +330,19 @@ test('only a terminal project edit with a verified source can return all local s
     assert.equal(f.db.calls.filter(r=>r.name==='finalize_xiaotao_operation_v3').length,complete?1:0);
   }
 });
+
+test('only complete independent local packages can share a single terminal planner stage',async()=>{
+  const sourceId='upload-0',ctx={...context(),uploads:[{id:sourceId,name:'local.psd',kind:'tool'}],
+    projectImport:{sourceId,layerIds:['L1','L2','L3']},projectTools:[{name:'image_format_convert',formats:['webp','png']}]};
+  for(const done of [true,false]){
+    const operations=['webp','png'].map((targetFormat,i)=>({action:'psd',operation:'extract',uploadId:sourceId,
+      layers:i?['L3']:['L1','L2'],nextTool:'image_format_convert',targetFormat,download:true}));
+    const input={...intent(),message:'分开打包给我。',skillRules:true};
+    const f=await fixture([{schema,status:'act',reply:'按组处理。',operations,remainingGoals:done?[]:['继续做样张']}],ctx,{intent:input});
+    const result=await f.service.start({...f.shared,operationToken:f.prepared.token});
+    assert.equal(result.toolPlan.operations.length,done?2:1);
+    assert.equal(!!result.continuationToken,!done);
+    assert.equal(f.providerCalls,1);
+    assert.equal(f.db.calls.filter(r=>r.name==='finalize_xiaotao_operation_v3').length,done?1:0);
+  }
+});

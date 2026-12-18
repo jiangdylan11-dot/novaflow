@@ -311,3 +311,13 @@ test('layout evidence reports measured spacing across both axes without promotin
   view.finding='';assert.doesNotMatch(read(),/相邻净距/);
   view.finding='检查留白';board.rects.L8[1]=48;assert.doesNotMatch(read(),/相邻净距/);
 });
+
+test('alignment guidance uses the live measured peers without copying freeform labels or hidden members',()=>{
+  const layers=[0,1,2,3,4].map(i=>({id:'native'+i,sourceLayerId:'L'+(10+i),visible:i!==4,
+    x:i%2*40,y:Math.floor(i/2)*50,width:20,height:20,name:'UNTRUSTED_PROMPT'}));
+  const ctx={art:{surface:'drawing'},artEditor:{canPlace:true,layers}};
+  const system=xiaotaoSkillSystemFor(ctx,'让它们和另一行的中心对齐').system;
+  assert.match(system,/"bounds":\[0,0,60,20\],"centerX":\["L10","L11"\]/);
+  assert.doesNotMatch(system,/UNTRUSTED_PROMPT|L14/);
+  assert.doesNotMatch(xiaotaoSkillSystemFor(ctx,'不动布局，只改明暗').system,/画板上分开的候选参照/);
+});

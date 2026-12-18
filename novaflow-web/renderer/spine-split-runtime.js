@@ -12594,6 +12594,31 @@
       return changed
     })
   }
+  // Match the native canvas move: retain the original rasters and apply
+  // only positions. Commit the checked set once, with one undo snapshot.
+  async function placeUiLayers(edits, current) {
+    assertUiLayerMutation()
+    const set = activeSplitSet(), prior = state.parts
+    const positions = new Map(edits.map(({ id, x, y }) => [id, { x, y }]))
+    const targets = prior.filter(p => positions.has(p.id))
+    const width = state.sourceSize?.width, height = state.sourceSize?.height
+    if (!set?.uiLayerProject || !isUiLayerMode() || !positions.size || positions.size > 60 ||
+        positions.size !== edits.length || targets.length !== positions.size || new Set(targets.map(p => p.id)).size !== positions.size ||
+        !targets.every(p => {
+          const { x, y } = positions.get(p.id)
+          return !p.locked && p.visible !== false && [width, height, x, y, p.width, p.height].every(Number.isSafeInteger) &&
+            x >= 0 && y >= 0 && p.width > 0 && p.height > 0 && x + p.width <= width && y + p.height <= height
+        })) throw new Error('请核对画板、图层状态和位置，没有移动')
+    return runUiLayerMutation(async () => {
+      if (activeSplitSet() !== set || state.parts !== prior || !current()) throw new Error('画板或目标已变化，未应用移动')
+      const changed = targets.filter(p => p.x !== positions.get(p.id).x || p.y !== positions.get(p.id).y)
+      if (!changed.length) throw new Error('这些图层已经在目标位置，未重复移动')
+      const next = prior.map(p => positions.has(p.id) ? { ...p, ...positions.get(p.id) } : p)
+      pushSplitLayerUndoSnapshot('ui layer move', '')
+      await commitUiLayerParts(set, next, changed.at(-1).id)
+      return changed.length
+    })
+  }
   async function patchUiLayer(id, patch) {
     const part = state.parts.find(item => item.id === id)
     if (!part) throw new Error('请选择右侧图层')
@@ -36555,7 +36580,7 @@
       return {ok:true,action,sourceChanged,layersChanged,resources:addedResources,...(fileName?{fileName,output:{name:fileName,...exportResult}}:{}),message:state.message || '',phase:state.maskEditor?.active||state.selectionTool?.active||state.penTool?.active||state.objectTransfer?.active?'opened':sourceChanged || layersChanged || addedResources.length || exported?'completed':'returned'}
     },
     supportsSilentSourceResourceRegistration: true,
-    getUiLayerEditingSnapshot, subscribeUiLayerState, getUiLayerToolbarHost, addUiLayer, patchUiLayer, adjustUiLayerTone, removeUiLayer, moveUiLayer, exportUiLayerProject, getUiLayerExport, regenerateUiLayer, cancelUiLayerGeneration,
+    getUiLayerEditingSnapshot, subscribeUiLayerState, getUiLayerToolbarHost, addUiLayer, patchUiLayer, placeUiLayers, adjustUiLayerTone, removeUiLayer, moveUiLayer, exportUiLayerProject, getUiLayerExport, regenerateUiLayer, cancelUiLayerGeneration,
     undoUiLayerEdit: undoSplitLayerEdit, redoUiLayerEdit: redoSplitLayerEdit,
     importUiLayerProject,
     async extractUiObject(dataUrl, options = {}) {
