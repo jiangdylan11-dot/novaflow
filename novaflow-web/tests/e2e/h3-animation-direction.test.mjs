@@ -621,6 +621,25 @@ test('the dance brief corrects genre spelling in context and keeps original text
   assert.match(animation('breadking 在厨房待机').compiled.userText,/breadking/)
 })
 
+test('counted battle first drafts rehearse the weak phrase without prescribing choreography',()=>{
+  for(const [brief,count] of [
+    ['做一段4秒的HIPHOP街舞斗舞动画，至少12拍。',12],
+    ['做个4秒循环动画。Breaking街舞斗舞，要求舞蹈多变，完成12拍动作。',12],
+    ['8-count Popping dance battle',8]
+  ]){
+    const {userText}=animation(brief,brief).compiled
+    assert.match(userText,/Rehearse and edit your own combination/)
+    assert.match(userText,/only the revised choreography/)
+    assert.ok(userText.includes('consecutive parenthesized counts (1) through ('+count+')'))
+    assert.doesNotMatch(userText,/rooster|wing-hand|cross-step|replay the same/i)
+  }
+  for(const brief of [
+    '4秒自由斗舞','4秒12拍街舞，不要斗舞','12拍斗舞，不需要编号',
+    '斗舞前等待上场的待机','4秒12拍街舞斗舞，双脚固定','4秒12拍街舞斗舞，第3拍抬脚',
+    '4秒12拍斗舞，重复同一段动作','8-count hip-hop dance battle without numbering','4秒12拍Breaking斗舞，全程地板舞'
+  ]) assert.doesNotMatch(animation(brief,brief).compiled.userText,/Rehearse and edit/,brief)
+})
+
 test('a camera lock allows dance weight transfers while an idle or an explicit support constraint wins',()=>{
   const cue=/Choose the supports and transitions/
   assert.match(animation('镜头固定，跳机械舞').compiled.userText,cue)

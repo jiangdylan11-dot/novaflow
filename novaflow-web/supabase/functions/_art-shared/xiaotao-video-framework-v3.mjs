@@ -514,12 +514,17 @@ function performanceTiming(intent) {
   const freestyle=autonomous==='dance' && requestedBeats(activity)==null && !requestsFloorwork(activity);
   const counts=autonomous==='dance'&&!freestyle?pairs.length*2:null;
   const floorSolo=autonomous==='dance'&&requestsFloorwork(styleChange(feedback)||source+'\n'+feedback);
-  // A user asking for both a count and variety needs every accent to survive
-  // the bilingual rewrite. The director still decides all moves and grouping.
-  const numbered=!!counts && !floorSolo && !draft &&
-    !/(?:不要|不用|不必|不要求|不需要|无需).{0,6}(?:多变|丰富|编号|逐拍)/.test(activity) &&
-    /(?:舞蹈|动作|舞步|编舞).{0,4}(?:多变|丰富)|\bvaried (?:moves|dance|steps)\b/i.test(activity);
-  return {seconds,autonomous,freestyle,floorSolo,relisten,battle,numbered,redesign,expandDance,interpretDance,counts,lockReturn,sameBrief,pictureFacts,ends:keep?ends:null,pairs:autonomous==='dance'?null:pairs,recompose,checkSupport,restoreEase,halfTravel};
+  // Number the two tracks together, including battles where the user
+  // gives a count but does not explicitly ask for variety.
+  const canNumber=!!counts && !floorSolo && !draft &&
+    !/(?:不要|不用|不必|不要求|不需要|无需).{0,6}(?:多变|丰富|编号|逐拍)/.test(activity);
+  const rehearseBattle=canNumber && /斗舞|\bbattle\b/i.test(activity) &&
+    !restrictedSupport.test(activity) &&
+    !/\b(?:skip|without|no) (?:beat )?(?:numbers|numbering)\b/i.test(activity) &&
+    !/(?:不要|不想|无需|不是|取消).{0,5}斗舞|(?:照|保持)原(?:动作|编排|步法)|重复同|\b(?:repeat the same|keep the choreography)\b|\b(?:no|without) (?:a |the )?(?:dance )?battle\b/i.test(activity);
+  const numbered=rehearseBattle || (canNumber &&
+    /(?:舞蹈|动作|舞步|编舞).{0,4}(?:多变|丰富)|\bvaried (?:moves|dance|steps)\b/i.test(activity));
+  return {seconds,autonomous,freestyle,floorSolo,relisten,battle,numbered,rehearseBattle,redesign,expandDance,interpretDance,counts,lockReturn,sameBrief,pictureFacts,ends:keep?ends:null,pairs:autonomous==='dance'?null:pairs,recompose,checkSupport,restoreEase,halfTravel};
 }
 
 // On an open first draft, flag a missing transfer, never substitute the other
@@ -682,6 +687,14 @@ function movementContext(brief){
   ].filter(Boolean).join(' ');
 }
 
+// A counted battle can get a second pass within the existing response.
+// Only the revised bilingual actions reach H3. Moves and accents are authored per character.
+const REHEARSE_BATTLE=[
+  'Rehearse and edit your own combination before writing the timeline. In study.mechanics sketch a specific moving groove for this character and style, then a short rough pass of the final phrase by count. In study.silhouette pick the weakest run of counts where the dancer coasts, repeats or starts packing up. Replace it with a stronger answer to the earlier phrase. Name the counts and the new visible paths. Keep the opening pitch about situation and musical attitude.',
+  'Write only the revised choreography in action. Let us feel the pulse with the feet hidden and see it again with the upper body hidden. When the support catches the weight, send the free side on a readable counter-path. Develop the same groove through a change in lead, scale or direction that suits the genre. A battle is a conversation: how does this particular dancer answer the rival? Put the attitude in the timing, gaze and follow-through.',
+  'Give the closing phrase as much physical detail as the opening. Unless the user asks for a hold, keep dancing through the last count. For a loop the final accent itself lands in the opening shape with energy for the next beat. Save the frame match for the renderer. Keep acting for expression, without a second ending. In the music describe the same pulse over the requested duration.'
+].join(' ');
+
 function directCharacterTake(timing,source) {
   const {seconds,counts,autonomous}=timing;
   const variation=timing.redesign && !timing.recompose && !timing.expandDance && !timing.interpretDance
@@ -702,6 +715,7 @@ function directCharacterTake(timing,source) {
       style,
       counts ? 'Fit '+counts+' counts into '+seconds+' seconds. Include the total in performance. A phrase can span multiple counts. Choose phrase lengths from the movement and music. Use cumulative endBeat ending at '+counts+'. Give each count a visible accent within connected actions.'
         : 'Choose the pulse and natural phrase lengths. Use cumulative endSeconds ending at '+seconds+'.',
+      timing.rehearseBattle ? REHEARSE_BATTLE :
       timing.recompose && hipHop.test(activity) ? [
         'Let the groove lead. Invent a specific, unmistakable way this dancer puts their whole body into the music. Give that idea the lead in performance and in action. Do not default to a footwork showcase unless requested.',
         'Imagine the dancer with the legs cropped out. Could you still see the pulse, which side takes the weight, the syncopation and the attitude? If not, redesign the dance before writing. Let a planted foot keep carrying the weight while the upper body plays with the beat. Give each accent a visible path, direction and size. Let different parts catch the beat at different moments.',
