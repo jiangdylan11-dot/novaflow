@@ -76,8 +76,13 @@ export function createServerOwnedH3Intent({workflow}={}) {
     // Live 602: the paddle and the water went opposite ways because nothing said which way the boat heads. Any travel, push, throw or flow
     // gets its directions said next to the words, in frame terms.
     const row=DIRECTED_MOTION.test(prepared.prompt+'\n'+additional)?'\n\nDirections: look at the picture and write in both prompts, in frame terms (向左 / 向右 / 向上 / 向下), which way each moving thing heads, which way its action pushes (a stroke, kick or step drives the opposite way), and which way the water, dust, hair, cloth, smoke or bubbles react; all of them agree.':'';
+    // A complaint lists what went wrong. Feeding the rejected move as a
+    // positive requirement has produced an exaggerated version of that move.
+    const writerNote=timing?.restoreEase
+      ? additional.replace(repeatedDip,'上版重复的发力方式不合适。恢复轻松连贯的听歌律动。看图里这个角色的体态和神情，重新设计一个只有它才会有的小习惯。')
+      : additional;
     const writerSource=timing?.recompose ? danceContext(prepared.prompt) : prepared.prompt;
-    const userText='Source prompt:\n'+writerSource+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+additional+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing)+'\n\n'+LANGUAGE_CONTRACT;
+    const userText='Source prompt:\n'+writerSource+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+writerNote+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing)+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
     const userContent=[{type:'input_text',text:userText},...(images?[
       {type:'input_text',text:'First frame image:'},imageParts[0],...(imageParts[1]?[{type:'input_text',text:'Last frame image:'},imageParts[1]]:[])
@@ -366,6 +371,14 @@ function halfTravelPhrase(text) {
   return match ? (Number(match[1]) || '〇一二三四五六七八'.indexOf(match[1]))-1 : -1;
 }
 
+const repeatedDip=/(?:全是|都是|只会|一直|反复|总在|总是|别再|不要再)(?:在|做|一个|同一个|不断|重复|往下|上下|机械地|用力|身体|往复){0,3}(?:下压|下沉|上下蹲|往下压|耸肩|点头)(?:的?动作)?/;
+function rejectsIdleMotion(source,feedback) {
+  return repeatedDip.test(feedback) &&
+    /没有.{0,12}(?:松弛|个性)|太僵|太硬|呆板|不自然|不松弛|没.{0,4}个性|别再|不要再|太单一|只会/.test(feedback) &&
+    !/只改|仅改|不改动作|动作不变|保留动作|要求|我要|必须|希望|需要|改成|继续|只要/.test(feedback) &&
+    /听|节拍|律动|摇摆|\b(?:beat|groove|listening)\b/i.test(actionText(source)) &&
+    !isDance(actionText(source)+'\n'+feedback);
+}
 function performanceTiming(intent) {
   const {images,durationSeconds:seconds,prompt,requirements}=intent;
   // Validation feedback can itself mention dialogue or shot labels. It is
@@ -388,7 +401,13 @@ function performanceTiming(intent) {
   // On a validation retry, do not reject again over a stylistic choice.
   const openDance=pairs?.length>=5 && !draft && source===prompt && !restrictedSupport.test(brief) &&
     !/重复|反复|只用|只跳|练习|基础步|交叉|抬膝|踢|摆腿|蹲|踏步|定格|原地|\b(?:repeat\w*|drill|basic|only|toprock|cross\w*|kick\w*|squats?|march\w*)\b/i.test(brief);
-  return {seconds,ends:keep?ends:null,pairs,recompose,openDance,halfTravel:keep?halfTravelPhrase(requirements):-1};
+  // A quiet listening loop can hang in the music, but a sudden stop at
+  // the bottom of a dip turns an open brief into an accented hit.
+  const freeListener=!draft && source===prompt && !requirements && idleAction.test(source) &&
+    /听.{0,5}(?:歌|音乐|节奏)|随.{0,4}音乐|\blisten\w*\b.{0,24}(?:music|beat|song)/i.test(source) &&
+    !restrictedSupport.test(source) && !/停|顿|定格|卡点|急|只|压|点头|重拍|机械|卡拍|\b(?:stop|pause|hold|sharp|freeze|hit|nod|only)\b/i.test(source);
+  const restoreEase=draft && rejectsIdleMotion(source,requirements);
+  return {seconds,ends:keep?ends:null,pairs,recompose,openDance,freeListener,restoreEase,halfTravel:keep?halfTravelPhrase(requirements):-1};
 }
 
 function validateLine(part,required) {
@@ -397,7 +416,7 @@ function validateLine(part,required) {
       !!part.en.trim()!==!!part.zh.trim() || (required && !part.en.trim())) invalid();
 }
 
-function composePerformance(pair,{seconds,ends,pairs,openDance,halfTravel}) {
+function composePerformance(pair,{seconds,ends,pairs,openDance,freeListener,halfTravel}) {
   const rows=pair.phrases;
   if (!Array.isArray(rows) || !rows.length || rows.length>8 || (ends && ends.length!==rows.length)) invalidBecause('动作分段数量无效，局部修改请保持原来的分段。');
   if (pairs && rows.length!==pairs.length) invalidBecause('这段舞需要'+pairs.length+'组连续双拍，每组写两个前后相接的动作。');
@@ -437,6 +456,9 @@ function composePerformance(pair,{seconds,ends,pairs,openDance,halfTravel}) {
     for (const key of parts) validateLine(row[key],key==='movement');
     if (pairs && ['en','zh'].some(lang=>!row.accent[lang].trim() || row.movement[lang].trim()===row.accent[lang].trim())) {
       invalidBecause('第'+(i+1)+'组双拍中，movement 写第一拍，accent 写下一拍的不同动作，中英文都要写全。');
+    }
+    if (freeListener && /(?:最低点|下沉|下压|低头).{0,12}(?:急停|突然停|猛地停|骤停|定格)/.test(row.movement.zh+row.accent.zh)) {
+      invalidBecause('听音乐待机不需要在低点急停。让重心顺着起始姿态向一侧流动，头和身体形成反向的小弧线，再自然回到开头。');
     }
     const end=ends?.[i] ?? pairs?.[i] ?? row.endSeconds;
     if (end<=start || end>seconds || (i===rows.length-1 && end!==seconds)) invalidBecause('各动作的结束秒数必须递增，最后一段结束在所选时长。');
@@ -530,6 +552,9 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
     if (facialEdit) {
       notes.push('Show the requested attitude through a specific change of gaze direction, eyelid tension or gaze timing. For an eyes-only edit leave the head, body, contacts, amplitude, soundtrack and beat times unchanged. Do not invent eyewear.');
     }
+    if (timing?.restoreEase) {
+      notes.push('The user wants this listener to loosen up. Replace the repeated dip in the opening and timeline with a different action. Recast the listening habit from the picture. Let the resting line of action, apparent mass and attitude decide which part moves ahead of the music and what catches up late. Show the physical action itself, never write “personal habit” as the action. Keep the original character, contact limits, framing and soundtrack.');
+    }
     if (timing?.halfTravel>=0) {
       notes.push('Reduce travel in the requested scope to half its former distance. Keep the same leading joint, direction, number of accents, contacts and release. Describe the shorter path in the movement itself, using an observable endpoint. Carry over the original acting lines verbatim unless separately targeted.');
     }
@@ -574,12 +599,9 @@ function performanceDirection(source,feedback,seconds,mode,timing) {
       const footwork=/跺|踮|踏|迈步|抬脚|换脚|踢腿|抬腿|走动|挪步|点地|脚尖|脚跟|踩拍|摆胯|扭胯|\b(?:steps?|footwork|hip sway|tap|heel|toe)\b/i.test(brief);
       if (!listening && !footwork && /律动|groove/i.test(brief)) notes.push('A slow, small side-to-side weight shift is optional if the stance allows. Lead with the requested rhythmic gesture and keep the base quiet.');
       if (listening && !footwork) {
-        notes.push('Lead with an upper-body response to the sound. Show this listener quietly enjoying a rhythmic groove. Where standing, describe a stable lower body with both feet flat in the same places. Keep any slow, small side-to-side weight shift within the shoulders. The pelvis remains centered above the same contacts. Keep hip and leg cues out of the timeline. Give the groove a character-specific attitude and keep explicit user choreography.');
+        notes.push('When listening to music, make the first sentence show how the performer enjoys the beat through an upper-body response to the sound. Keep the groove flowing to the join. Let the attitude decide whether the performer openly enjoys the music or barely gives it away. Follow explicit limits on contacts, amplitude and tempo.');
         if (seconds>=2 && seconds<=3 && !/只(?:做|要|动|点|摆|听)|一次|一回|慢|睡|困|闭眼|单次|[0-9一二三四五六七八]拍|once|single|slow|sleep|closed eyes|beats?|bpm/i.test(brief)) {
-          notes.push('Keep a continuous, visible groove with two distinct small pulses. Write two timed phrases, each with a complete impulse and release. Choose their lengths by how this listener catches the beat. Put the characteristic motion first. Keep any requested gesture, count and timing. Use the resting expression as the emotional baseline and let one visible loose detail trail the stronger reversal.');
-          if (!revision) {
-            notes.push('Silently compare plausible ways this particular listener takes in music. Read the distribution of mass, posture, angle of the face, attitude and what the outfit lets move. Pick ONE dominant motion path, its leading joint and its timing. A compact alert stance can anticipate a beat with a quick check and a delayed answer. A broad load-bearing stance can roll the weight slowly through a shoulder with a late recoil. A guarded face can underplay the beat with an isolated angular accent and a long smooth release. These are possibilities. Choose from the image and request. If the clothes were hidden, the path and timing alone should still identify the performer. Avoid giving every listener two matching nods. Keep the original facing. Keep visible eyes readable under headwear, use posture with covered eyes. Name the subject by role and clothing alone in both languages. Keep movement and accent complementary and concise.');
-          }
+          notes.push('For an open brief, read the resting pose and expression. Choose one dominant motion path specific to this listener. If the stance allows, carry a slow, small side-to-side weight shift through a quicker personal accent. Let the free side yield naturally, then catch the return a little late. Use two connected phrases for the outward arc and its return. Keep visible eyes readable; where covered, act through posture. Describe only confirmed details. Keep feet near their marks and the head buoyant through the change of balance.');
         }
       }
     }

@@ -444,10 +444,10 @@ test('a relaxed listening idle can change balance without forcing steps on const
   const {compiled}=animation('让角色听着音乐有点律动，做个2秒待机','',2)
   assert.match(compiled.userText,cue)
   assert.match(compiled.userText,/Vary the attack and recovery/)
-  assert.match(compiled.userText,/pelvis remains centered/)
-  assert.match(compiled.userText,/two distinct small pulses/)
+  assert.doesNotMatch(compiled.userText,/pelvis remains centered|two distinct small pulses|feet flat in the same places/)
+  assert.match(compiled.userText,/outward arc and its return/)
   assert.doesNotMatch(animation('听音乐待机，只点一次头','',2).compiled.userText,/two distinct small pulses/)
-  assert.doesNotMatch(animation('听着音乐，待机时用脚尖点地').compiled.userText,/pelvis remains centered/)
+  assert.doesNotMatch(animation('听着音乐，待机时用脚尖点地').compiled.userText,cue)
   assert.doesNotMatch(compiled.systemText+compiled.userText,/anchor the original support points throughout|Omit foot-to-foot weight shifts|alternating support action/)
   assert.match(animation('镜头固定，街舞风格的待机律动').compiled.userText,cue)
   for(const brief of ['听音乐待机，双脚固定','坐着听歌，轻轻点头','待机，只眨眼','只呼吸，表情不变','做一段机械舞','seated idle listening to music']){
@@ -653,4 +653,27 @@ test('halving one phrase retains the approved acting, removes a repeated suffix 
   row.acting={zh:'',en:''}
   const missing=readDance(note,reply)
   assert.ok(workflow.reconcilePerformance(note.intent,missing,'idle').scopeError)
+})
+
+test('listening rejects an unsolicited hard stop once and respects an explicit one',()=>{
+  const reply=danceReply()
+  reply.phrases[0].accent={en:'The head reaches its lowest point with a sharp stop.',zh:'头部到达最低点并突然停止。'}
+  const brief='听着音乐有点律动，做个待机'
+  assert.throws(()=>readDance(animation(brief),reply),/低点急停/)
+  assert.ok(readDance(animation(brief+'，要求卡点急停'),reply))
+  assert.ok(readDance(animation(brief+'\n上一稿被退回的原因：动作重复。这次必须改正。'),reply))
+})
+
+test('a complaint about repeated dips changes the motion path while an eyes-only correction keeps it',()=>{
+  const source='【画面与动作】听着节拍，肩膀轻微律动。0–1秒：身体下沉。1–2秒：双肩抬起。'
+  const feedback='没有之前那种松弛感。有个性的待机的感觉了。全是下压动作'
+  const note=animation(source,feedback,2)
+  assert.equal(note.intent.requirements,feedback)
+  assert.match(note.compiled.userText,/Recast the listening habit/)
+  assert.doesNotMatch(note.compiled.userText,/全是下压动作/)
+  assert.match(note.compiled.userText,/轻松连贯的听歌律动/)
+  const explicit=animation(source,'我要全是下压动作，不能太僵。',2).compiled.userText
+  assert.match(explicit,/我要全是下压动作/)
+  assert.doesNotMatch(explicit,/Recast the listening habit/)
+  assert.doesNotMatch(animation(source,'只改眼神，虽然全是下压动作也先保留。',2).compiled.userText,/Recast the listening habit/)
 })
