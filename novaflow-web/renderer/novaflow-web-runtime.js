@@ -836,6 +836,7 @@
         return no('video-draft-incomplete',message,{quota,draftIssue:String(result?.draftIssue||'').slice(0,200)});
       }
       const accepted=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.reconcilePerformance?.(intent,draft,owner.owner)||draft;
+      if (accepted.scopeError) return no('video-edit-scope',accepted.scopeError,{quota});
       if (root.NovaFlowWebRuntime?.armH3Retake && retakeDevelopment) {
         const plan=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.retakePlan?.(accepted);
         if(plan) {

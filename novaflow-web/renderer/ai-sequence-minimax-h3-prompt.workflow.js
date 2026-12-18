@@ -1228,7 +1228,15 @@
   // contacts, camera and soundtrack. Never match by subject name or seed.
   const performances = new Map()
   const retakePlans = new WeakMap()
-  const facialRevision = feedback => /^(?:请|麻烦)?(?:只|仅)(?:改|调整|修改|加强|优化)(?:一下)?(?:眼神|眼睛|目光|表情)(?=[，,。！：:\s]|$)|^only (?:change|adjust) (?:the )?(?:eyes|gaze|expression)\b/i.test(stringValue(feedback).trim())
+  // A numbered facial note targets one channel within one phrase. Treating it
+  // as a whole-phrase rewrite can also replace the support and the rhythm.
+  function facePhrase(feedback) {
+    const text=stringValue(feedback).trim()
+    const hit=/^(?:请|麻烦)?(?:只|仅)(?:改|调整|修改|加强|优化)(?:一下)?第\s*([1-8一二三四五六七八])\s*段的?(?:眼神|眼睛|目光|表情)(?=[，,。！：:\s]|$)/.exec(text)
+    if(!hit || /第.{1,4}(?:拍|段)/.test(text.slice(hit[0].length)))return -1
+    return (Number(hit[1]) || '〇一二三四五六七八'.indexOf(hit[1]))-1
+  }
+  const facialRevision = feedback => facePhrase(feedback)>=0 || /^(?:请|麻烦)?(?:只|仅)(?:改|调整|修改|加强|优化)(?:一下)?(?:眼神|眼睛|目光|表情)(?=[，,。！：:\s]|$)|^only (?:change|adjust) (?:the )?(?:eyes|gaze|expression)\b/i.test(stringValue(feedback).trim())
   // A numbered phrase is the interval displayed in the bilingual timeline,
   // not a beat number. Never infer a phrase from a beat or from a new scene.
   function phraseRevision(feedback) {
@@ -1274,11 +1282,13 @@
     return previous.slice(0,a[0])+original.replace(/\S(?:.*\S)?/,()=>replacement)+previous.slice(a[1])
   }
   function reconcilePerformance(intent, draft, owner) {
+    const faceTarget=facePhrase(intent.requirements)
+    const missingFace={scopeError:'找不到相同素材和时间段的原稿，本次未改动。'}
     const cues = draft?.actingCues
     if (!owner || !Array.isArray(cues) || !cues.length || cues.length > 8 ||
         cues.some(cue => !/^\d+(?:\.\d+)?–\d+(?:\.\d+)?$/.test(cue?.range) ||
           ![cue.en, cue.zh].every(line => typeof line === 'string' && !/[\r\n]/.test(line))) ||
-        !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return draft
+        !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return faceTarget>=0 ? missingFace : draft
     const key = text => JSON.stringify([owner, intent.h3Mode, intent.durationSeconds,
       intent.references.map(ref => [ref.key, ref.sourceId]), text.trim()])
     // A retry can carry a validation message after the actual source draft.
@@ -1287,6 +1297,8 @@
     const matches = previous && previous.actingCues.length === cues.length &&
       cues.every((cue, i) => cue?.range && cue.range === previous.actingCues[i].range)
     let accepted = draft
+    if(faceTarget>=0 && (!matches || faceTarget>=cues.length))
+      return missingFace
     const target=phraseRevision(intent.requirements)
     if (matches && target>=0 && target<cues.length) {
       const binding=intent.h3Mode==='first_last'&&target>0&&target<cues.length-1&&
@@ -1306,13 +1318,28 @@
       const patch = {...previous, actingCues:previous.actingCues.slice()}
       let changed = false, safe = true
       for (let i = 0; i < cues.length; i++) {
+        if (faceTarget>=0 && faceTarget!==i) continue
         const old = previous.actingCues[i], next = cues[i]
+        // Older drafts could put a head tilt in the expression slot.
+        // Preserve that motion when adding an eye cue to such a row.
+        const facial=/眼|瞳|目光|视线|眸|眉|笑|脸|嘴|表情|面部|瞟|眨|凝视|注视|斜视|瞪|嘴角|唇/
+        const insert=faceTarget>=0 && !facial.test(old.zh)
+        if(faceTarget>=0 && !facial.test(next.zh)){safe=false;break}
         if (old.zh === next.zh) continue
         for (const [lang, field, unit] of [['zh','displayPrompt','秒：'],['en','modelPrompt','s:']]) {
           const text = patch[field], marker = old.range + unit
           const start = text.indexOf(marker)
           const end = text.indexOf(cues[i+1] ? cues[i+1].range + unit : '\n', start + marker.length)
           const phrase = text.slice(start, end)
+          if (insert) {
+            if(start<0 || end<=start || !next[lang] || !draft[field].includes(next[lang])){
+              safe=false
+              break
+            }
+            const at=start+marker.length
+            patch[field]=text.slice(0,at)+(lang==='en'?' ':'')+next[lang]+text.slice(at)
+            continue
+          }
           const index = text.indexOf(old[lang], start)
           if (!old[lang] || !next[lang] || !draft[field].includes(next[lang]) ||
               start < 0 || end <= start || !phrase.includes(old[lang]) ||
@@ -1327,6 +1354,7 @@
         changed = true
       }
       if (safe && changed && patch.modelPrompt.length <= 12000 && patch.displayPrompt.length <= 12000) accepted = patch
+      else if (faceTarget>=0) return {scopeError:'未能单独修改指定段落的表情，已保留原稿。'}
     }
     performances.set(key(accepted.displayPrompt), accepted)
     while (performances.size > 12) performances.delete(performances.keys().next().value)

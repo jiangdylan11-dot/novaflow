@@ -495,6 +495,50 @@ test('gaze-only feedback retains the accepted contacts, timing and sound within 
   assert.equal(generated.modelText,locked.modelPrompt)
 })
 
+test('a numbered eye note changes one cue even if the writer rearranges the whole shot',()=>{
+  const first=animation(), original=readDance(first,danceReply())
+  workflow.reconcilePerformance(first.intent,original,'eye-phrase')
+  const note=animation(original.displayPrompt,'只改第二段的眼神，朝画面右侧瞟一眼。')
+  const reply=danceReply()
+  reply.phrases[0].acting={en:'The eyes close.',zh:'双眼闭上。'}
+  reply.phrases[1].acting={en:'Eyes glance right.',zh:'眼睛向右瞟。'}
+  reply.phrases[1].accent={en:'The shoulders drop.',zh:'双肩下沉。'}
+  reply.modelPrompt.non_diegetic_music='A quiet piano.'
+  reply.displayPrompt.non_diegetic_music='轻柔钢琴声。'
+  const changed=readDance(note,reply)
+  const patch=(intent=note.intent,draft=changed)=>workflow.reconcilePerformance(intent,draft,'eye-phrase')
+  assert.ok(workflow.facialRevision(note.intent.requirements))
+  assert.ok(!workflow.facialRevision('只改第二段的眼神和肩膀'))
+  assert.ok(!workflow.facialRevision('只改第二拍的眼神'))
+  const locked=patch()
+  assert.equal(locked.modelPrompt,original.modelPrompt.replace('The eyes relax.','Eyes glance right.'))
+  assert.equal(locked.displayPrompt,original.displayPrompt.replace('眼睛放松。','眼睛向右瞟。'))
+  assert.equal(locked.actingCues[0].zh,original.actingCues[0].zh)
+  assert.equal(workflow.retakePlan(locked),undefined)
+  assert.ok(patch({...note.intent,references:[]}).scopeError)
+  assert.ok(patch({...note.intent,requirements:'只改第3段的表情'}).scopeError)
+  assert.ok(patch({...note.intent,durationSeconds:5}).scopeError)
+  assert.ok(patch(note.intent,{...changed,actingCues:[]}).scopeError)
+})
+
+test('a local gaze edit preserves an old head tilt and works again on the inserted cue',()=>{
+  const first=animation(), reply=danceReply()
+  reply.phrases[1].acting={en:'The head tilts slightly.',zh:'头微微侧倾。'}
+  const original=readDance(first,reply)
+  workflow.reconcilePerformance(first.intent,original,'head-tilt')
+  const apply=(draft,en,zh)=>{
+    const note=animation(draft.displayPrompt,'只改第2段的眼神，让视线看向右方。')
+    reply.phrases[1].acting={en,zh}
+    return workflow.reconcilePerformance(note.intent,readDance(note,reply),'head-tilt')
+  }
+  const one=apply(original,'Eyes glance right.','眼睛向右瞟。')
+  assert.ok(one.modelPrompt.includes('The head tilts slightly.'))
+  assert.ok(one.displayPrompt.includes('头微微侧倾。'))
+  const two=apply(one,'The eyes narrow.','双眼眯起。')
+  assert.equal(two.modelPrompt,one.modelPrompt.replace('Eyes glance right.','The eyes narrow.'))
+  assert.equal(two.displayPrompt,one.displayPrompt.replace('眼睛向右瞟。','双眼眯起。'))
+})
+
 test('local dance changes keep both languages, adjacent phrases, cues and soundtrack tied to the same source',()=>{
   const first=animation(), reply=danceReply()
   const middle=structuredClone(reply.phrases[0])
