@@ -273,8 +273,8 @@ test('music, costume, idle, exclusions and scoped feedback do not restage a danc
   assert.ok(!animation(prior,'表情不变，镜头拉远').compiled.timedPerformance)
 })
 
-test('four-second street dance briefs keep the twelve-count clock without dictating twelve tricks',()=>{
-  for (const style of ['breaking','hiphop','poping','街舞']) {
+test('named four-second dance styles keep the twelve-count clock without dictating twelve tricks',()=>{
+  for (const style of ['breaking','hiphop','poping']) {
     const {userText}=animation('做一段4秒的'+style+'舞蹈，循环。').compiled
     assert.match(userText,/Fit 12 counts into 4 seconds/)
     assert.doesNotMatch(userText,/exactly 6 rows/)
@@ -288,6 +288,34 @@ test('four-second street dance briefs keep the twelve-count clock without dictat
   assert.match(edit,/exactly 6 rows/)
   assert.doesNotMatch(edit,/Preserve other beats and timings verbatim|phrase ends in order/)
   assert.match(animation(action,'只改眼神').compiled.userText,/phrase ends in order: 1.2, 2.6, 4/)
+})
+
+test('an open street dance is phrased in real time without inventing a count',()=>{
+  const free=animation('让它跳一段4秒的街舞，律动自然，生动有个性，循环。')
+  assert.equal(free.compiled.characterStudy,'freestyle')
+  assert.doesNotMatch(free.compiled.userText,/12 counts|endBeat|floorwork/)
+  assert.match(free.compiled.userText,/endSeconds ending at 4/)
+  const schema=xiaotaoVideoResponseFormat('first_last',true,free.compiled.characterStudy).schema
+  assert.deepEqual(schema.properties.phrases.items.required,['endSeconds','action','acting'])
+  const line=(en,zh)=>({en,zh})
+  const draft={
+    study:{portrait:'角色观察',silhouette:'姿态'},
+    style:line('3D CG','三维动画'),silhouette:line('',''),
+    performance:line('A loose street dance. The torso traces a figure eight above quick shuffling steps.','一段轻快的街舞。脚下快速滑步，上身画八字。'),
+    phrases:danceReply().phrases.map(({movement,acting},i)=>({endSeconds:i?4:1.2,action:movement,acting})),
+    overall_soundscape:line('Foot taps.','脚步声。'),non_diegetic_music:line('Funk.','放克节拍。')
+  }
+  assert.deepEqual(schema.properties.study.required,['portrait','silhouette'])
+  const out=readDance(free,draft)
+  assert.ok(out.modelPrompt.includes('The torso traces a figure eight above quick shuffling steps.'))
+  assert.ok(out.displayPrompt.includes('脚下快速滑步，上身画八字。'))
+  assert.match(out.modelPrompt,/0–1\.2s:.*1\.2–4s:/)
+  assert.doesNotMatch(out.modelPrompt,/12 counts|角色观察/)
+  assert.doesNotMatch(out.displayPrompt,/12拍/)
+  assert.match(animation(out.displayPrompt,'只改眼神').compiled.userText,/phrase ends in order: 1.2, 4/)
+  assert.equal(animation('做一段4秒12拍的街舞').compiled.characterStudy,'dance')
+  assert.equal(animation('做一段4秒Breaking街舞').compiled.characterStudy,'dance')
+  assert.notEqual(animation('街舞风格听音乐待机').compiled.characterStudy,'freestyle')
 })
 
 test('pairing respects user timing, count, restraint and action scope',()=>{

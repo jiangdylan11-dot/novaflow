@@ -93,7 +93,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
     const compiled={input:[{role:'system',content:[{type:'input_text',text:systemText}]},
       {role:'user',content:userContent}],imageCount:images?images.length:0,textOnly:!images,systemText,userText,
       // A draft is written twice (English and Chinese); 1200 tokens cut wordier models off and it failed its checks.
-      outputTokens:3000,timedPerformance:!!timing,characterStudy:timing?.floorSolo?'floor':timing?.autonomous||false};
+      outputTokens:3000,timedPerformance:!!timing,characterStudy:timing?.freestyle?'freestyle':timing?.floorSolo?'floor':timing?.autonomous||false};
     const intentHash=digest({schema:images?'nf.xiaotao.operation.video-h3-vision.v1':'nf.xiaotao.operation.video-h3-text.v1',intent});
     return {intent,compiled,intentHash,validation:{context:prepared.context,current}};
   }
@@ -114,12 +114,13 @@ export function createServerOwnedH3Intent({workflow}={}) {
     if (plain(pair) && Object.hasOwn(pair,'phrases')) {
       const timing=performanceTiming(trusted.intent);
       if (!timing) invalid();
-      // The study describes staging for the writer only. Do not turn it
-      // into extra actions for H3 or editable text in either language.
+      // For freestyle the actual groove is authored directly in both
+      // languages. Keep observations about the performer out of the shot.
       if(Object.hasOwn(pair,'study')){
         const study=pair.study;
-        if(!timing.autonomous||!plain(study)||Object.keys(study).length!==3||
-           !['portrait','mechanics','silhouette'].every(k=>Object.hasOwn(study,k)&&
+        const fields=timing.freestyle?['portrait','silhouette']:['portrait','mechanics','silhouette'];
+        if(!timing.autonomous||!plain(study)||Object.keys(study).length!==fields.length||
+           !fields.every(k=>Object.hasOwn(study,k)&&
              typeof study[k]==='string'&&study[k].trim()&&study[k].length<=400))invalid();
         if(!Array.isArray(pair.phrases))invalid();
         pair.phrases=pair.phrases.map(row=>{
@@ -433,9 +434,13 @@ function performanceTiming(intent) {
   const autonomous=!draft && !scopedEdit(feedback) &&
     (isDance(activity)&&pairs&&!restrictedSupport.test(brief)?'dance':freeListener?'listen':'');
   const checkSupport=openDance && !feedback && !/手|掌|臂|翅|支撑|换撑|\b(?:hand\w*|palm\w*|arms?|wings?|support\w*)\b/i.test(source);
-  const counts=autonomous==='dance'?pairs.length*2:null;
+  // A broad street-dance brief leaves tempo and phrasing to the performer.
+  // Keep authored clocks, named disciplines and local revisions on their paths.
+  const freestyle=autonomous==='dance' && !feedback && !namedStyles.some(style=>style.test(activity)) &&
+    /街舞|斗舞|\bstreet dance\b/i.test(activity) && requestedBeats(activity)==null && !requestsFloorwork(activity);
+  const counts=autonomous==='dance'&&!freestyle?pairs.length*2:null;
   const floorSolo=autonomous==='dance'&&requestsFloorwork(styleChange(feedback)||source+'\n'+feedback);
-  return {seconds,autonomous,floorSolo,counts,lockReturn,sameBrief,pictureFacts,ends:keep?ends:null,pairs:counts?null:pairs,recompose,checkSupport,restoreEase,halfTravel};
+  return {seconds,autonomous,freestyle,floorSolo,counts,lockReturn,sameBrief,pictureFacts,ends:keep?ends:null,pairs:autonomous==='dance'?null:pairs,recompose,checkSupport,restoreEase,halfTravel};
 }
 
 // On an open first draft, flag a missing transfer, never substitute the other
@@ -583,6 +588,15 @@ function movementContext(brief){
 
 function directCharacterTake(timing,source) {
   const {seconds,counts,autonomous}=timing;
+  if(timing.freestyle){
+    return '\n\n'+[
+      'Choreograph a vibrant street dance solo for this character. Respect the request. Use study to choose the personality, dance language and showpiece that suit the pictured stance, face, proportions and outfit. What does this dancer want us to feel? Imagine the full performance to the music.',
+      'Open performance with the subject actively dancing. Sell the combo through its most striking contrasts in body and footwork. Write the underlying groove into the same sentence as a visible action. The animator sees only the bilingual fields.',
+      'Compose in musical phrases, each with its own shape and dynamics. Let the groove run under changing steps and gestures. Give the dancer room to travel within the frame. How does a planted foot redirect the whole dancer? Show where the weight goes, what the upper body plays against that change and the next move it sparks. Let a brief expression or moving accessory punctuate a hit. Make the strongest moment personal.',
+      'Read the timed actions aloud as one dance. Replace generic directions with lively, specific verbs, clear paths and quick combinations that fit the time. Connect movements across the phrase boundaries. Finish the loop on a musical resolution.',
+      'Use cumulative endSeconds ending at '+seconds+'. Translate faithfully into natural Chinese. Preserve costume contours in motion. Use only visible anatomy for contact sounds. Leave camera, timestamps and technical closure to the renderer.'
+    ].join(' ');
+  }
   const brief=[
     'Direct a memorable performance from the actual proportions, balance, clothing, mood and setting of this artwork. The user’s instructions take priority. Write study in Chinese before the bilingual shot. Each study entry is a concrete design decision, not a description of the task.',
     'portrait: read the held pose and face. What does this individual want to show or hide right now? Give that impulse a distinctive physical tell. mechanics: how does this body carry that impulse, where does the weight go, and what follows late? silhouette: describe the strongest readable pose in motion and how it differs from the pose on either side.',
