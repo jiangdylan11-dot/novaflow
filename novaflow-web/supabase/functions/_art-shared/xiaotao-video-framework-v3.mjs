@@ -505,7 +505,13 @@ function performanceTiming(intent) {
   // A bound amplitude revision inherits the shot from its source. The
   // reviewer may mention the camera or sound when asking to preserve it.
   const brief=amplitude?visual:visual+'\n'+editScope(feedback);
-  if (!images?.length || seconds>8 || !createH3Format().liveCameraLocked({intent:brief}) ||
+  // In a locked character shot a hand can pull a prop closer. Ignore only
+  // that verb for framing detection, not for writing the action.
+  const framing=(amplitude||bounded)&&/镜头固定|固定镜头/.test(visual)
+    ? brief.replace(/(手[掌指臂]?[把将][\u4e00-\u9fff]{1,12}?)拉近/g,(match,object)=>
+        /镜|机位|画面|主体|人物|角色|视角|景别|焦距|构图|距离/.test(object)?match:object)
+    : brief;
+  if (!images?.length || seconds>8 || !createH3Format().liveCameraLocked({intent:framing}) ||
       /分镜|转场|切镜|切到|镜头\s*2|\[Shot 2\]|<d>|台词|对白|旁白|配音|说(?:道|出|着)?\s*[：:“「"]|\b(?:cuts? to|montage|dialogue|says?|speaks?|voice[- ]?over)\b/i.test(brief)) return null;
   const spans=Array.from(visual.matchAll(/(\d+(?:\.\d+)?)\s*–\s*(\d+(?:\.\d+)?)\s*(?:秒|s)\s*[:：]/g));
   if (draft && !spans.length) return null;

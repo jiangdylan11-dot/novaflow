@@ -32,6 +32,15 @@ test('review uses native time and distinguishes local evidence from full amplitu
 })
 const P='一只小猫在草地上奔跑，阳光明媚';
 
+test('feedback asks for the target before picking samples in one interval',()=>{
+  const times=Array.from({length:12},(_,i)=>+((107/24-.001)*i/11).toFixed(2))
+  const windows=reader.performanceWindows('0–1.35秒：看。1.35–2.55秒：侧身。2.55–4秒：回正。',4,times)
+  const q=reader.buildChangeQuestion({message:'只改中间侧身',hasPreview:true,videoSamples:12,last:{surface:'video',windows}})
+  assert.ok(q.indexOf('"phrase"')>=0&&q.indexOf('"phrase"')<q.indexOf('"samples"'))
+  assert.match(q,/phrase=2 仅可选 index 5、6、7\n/)
+  const mixed={answer:'change',scope:'local',phrase:2,plan:'向前递出',samples:[6,8].map(index=>({index,detail:'侧身'}))}
+  assert.equal(reader.parseChange(JSON.stringify(mixed),times,null,windows).answer,'ask')
+})
 test('the question gives the brain what a colleague at the screen would know',()=>{
   const q=reader.buildQuestion({message:'再做一个1秒的循环动画',history:[{role:'user',content:'做一个2秒循环待机动画'},{role:'assistant',content:'已生成'}],
     page:{surface:'video',mode:'first_last',frames:['monkey.png','monkey.png'],seconds:2,prompt:P},last:{surface:'video',mode:'first_last',loop:true,request:'做一个2秒循环待机动画',outputs:['a.mp4']},pictureCount:0});
