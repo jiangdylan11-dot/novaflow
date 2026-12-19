@@ -5,6 +5,7 @@ import {createContext,runInContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
 import {normalizeCreditConfig} from '../../packages/shared/src/feature-credits.mjs';
 import {FOART_TOOL_SCHEMA,validateFoartPlan} from '../../packages/shared/src/foart-tool-plan.mjs';
+import {MODEL,probe} from '../helpers/xiaotao-route-probe.mjs';
 
 const version='sha256:'+'a'.repeat(64);
 function setup({ui=false,drawing=false,vision=false,omitHistory=false}={}) {
@@ -29,6 +30,9 @@ function mountPanel(e, pricing) {
   class Node {
     constructor(tag,text=''){this.tagName=tag.toUpperCase();this.children=[];this.style={};this.dataset={};this.attributes=new Map();this.hidden=false;this.className='';this.ownText=text;this.classList={add(){},remove(){}};nodes.push(this);}
     append(...children){for(const child of children){child.parentElement=this;this.children.push(child);}}
+    get parentNode(){return this.parentElement;}
+    get lastElementChild(){return this.children.at(-1);}
+    remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(child=>child!==this);this.parentElement=null;}
     replaceChildren(...children){this.children=[];this.ownText='';this.append(...children);}
     set textContent(value){this.children=[];this.ownText=String(value);} get textContent(){return this.ownText+this.children.map(child=>child.textContent).join('');}
     setAttribute(key,value){this.attributes.set(key,String(value));} getAttribute(key){return this.attributes.get(key)??null;}
@@ -38,8 +42,30 @@ function mountPanel(e, pricing) {
   const doc={readyState:'complete',hidden:false,createElement:tag=>new Node(tag),createTextNode:text=>new Node('#text',text),getElementById:id=>nodes.find(n=>n.id===id)||null,querySelectorAll:()=>[],addEventListener(){}};
   doc.body=new Node('body');Object.assign(e.root,{document:doc,innerWidth:900,innerHeight:700,addEventListener(){},setTimeout(){return 0;},clearTimeout(){},setInterval(){return 0;},clearInterval(){},electronAPI:{companionPricing:pricing,promptAssistantGetStatus:async()=>({ok:true,result:{features:{qwen35CpuTrial:true}}})}});
   e.root.NovaFlowXiaotaoArtAgent.mount();
-  return {controller:e.root.NovaFlowXiaotaoArtAgent.panel.controller,status:()=>nodes.find(n=>n.className==='nf-xiaotao-status')};
+  return {nodes,controller:e.root.NovaFlowXiaotaoArtAgent.panel.controller,status:()=>nodes.find(n=>n.className==='nf-xiaotao-status')};
 }
+
+test('live tool progress highlights just the status line and suppresses the matching footer until it clears',async()=>{
+  const planReply='我会按角色编排动作。',progress='提示词已优化，正在生成视频…';
+  const p=await probe({page:'video',genType:'first_last',frame:{width:512,height:512},planReply,
+    plans:[{action:'media',operation:{action:'generate_video',target:'video',prompt:'本轮动作'}}]});
+  const {nodes,controller,status}=mountPanel(p,p.api().companionPricing);
+  Object.assign(p.root,{electronAPI:p.api(),setTimeout,clearTimeout});
+  controller.setModel(MODEL);await controller.refreshPricingPolicy();
+  const tools=p.root.NovaFlowFoartTools,execute=tools.execute;
+  const line=nodes.find(n=>n.className==='nf-xiaotao-running');
+  let during;
+  tools.execute=async(op,opts)=>{
+    opts.onStatus(progress);
+    during={body:line.parentNode.textContent,highlight:line.textContent,hidden:status().hidden};
+    return execute(op,opts);
+  };
+  assert.ok(await controller.send('用首尾帧制作4秒街舞视频，直接生成'),controller.state.error);
+  assert.deepEqual(during,{body:planReply+'\n'+progress,highlight:progress,hidden:true});
+  assert.equal(status().hidden,false);
+  assert.equal(status().dataset.running,'false');
+  assert.ok(controller.state.messages.every(m=>!m.content.includes(progress)));
+});
 
 test('capability questions in active UI use pure chat without capturing project',async()=>{
   const e=setup({ui:true});e.controller.setModel('deepseek/deepseek-v4.1-flash-1214');await e.controller.refreshPricingPolicy();

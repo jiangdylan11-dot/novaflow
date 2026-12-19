@@ -121,8 +121,8 @@ export function createServerOwnedH3Intent({workflow}={}) {
       if (!timing) invalid();
       // A directed take opens with the situation. Keep the private study
       // out of the shot and the choreography on the timeline.
-      const overviewFirst=Object.hasOwn(pair,'study');
-      if(overviewFirst){
+      const hasStudy=Object.hasOwn(pair,'study');
+      if(hasStudy){
         const study=pair.study;
         const fields=timing.freestyle && !timing.recompose?['portrait','silhouette']:['portrait','mechanics','silhouette'];
         if(!timing.autonomous||!plain(study)||Object.keys(study).length!==fields.length||
@@ -164,7 +164,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
       const phrases=pair.phrases;
       // A dance pitch describes attitude ("competitive fire"), and the music
       // describes sound. Only the set and the performed action establish scenery.
-      if(overviewFirst && timing.autonomous==='dance' && typeof pair.silhouette?.en==='string' && pair.silhouette.en.trim()){
+      if(hasStudy && timing.autonomous==='dance' && typeof pair.silhouette?.en==='string' && pair.silhouette.en.trim()){
         // "Ready to fire again" describes a release of energy. Keep literal
         // fire in the set and in any action whose translation names it.
         const visibleAction=line=>typeof line?.en!=='string' ? '' :
@@ -172,7 +172,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
         danceScene=[pair.silhouette.en,...phrases.flatMap(row=>[visibleAction(row.movement),visibleAction(row.acting)])]
           .filter(value=>value.trim()).join('. ');
       }
-      actingCues=composePerformance(pair,timing,overviewFirst);
+      actingCues=composePerformance(pair,timing);
       if(timing.floorSolo || timing.headspinPhrases)checkFloorTrack(phrases);
     }
     if(!plain(pair)||!Object.hasOwn(pair,'modelPrompt')||!Object.hasOwn(pair,'displayPrompt')||
@@ -604,7 +604,7 @@ function sequencesMoves(text) {
   return /(?:接着|随后|紧接着|然后|再(?=带着|顺势|起身|回|落|收|转|跳|压|抬)|最后(?:再|回|收|落)|第[一二三四五六七八九十\d]+拍)|\b(?:followed by|and then|then (?:he|she|it|the|[a-z]+s)\b|and back up|on (?:count|beat) \d+)\b/i.test(text);
 }
 
-function composePerformance(pair,{seconds,ends,pairs,counts,checkSupport,halfTravel,lockReturn,battle,numbered},overviewFirst=false) {
+function composePerformance(pair,{seconds,ends,pairs,counts,checkSupport,halfTravel,lockReturn,battle,numbered}) {
   const rows=pair.phrases;
   if (!Array.isArray(rows) || !rows.length || rows.length>8 || (ends && ends.length!==rows.length)) invalidBecause('动作分段数量无效，局部修改请保持原来的分段。');
   if (pairs && rows.length!==pairs.length) invalidBecause('这段舞需要'+pairs.length+'组连续双拍，每组写两个前后相接的动作。');
@@ -619,23 +619,18 @@ function composePerformance(pair,{seconds,ends,pairs,counts,checkSupport,halfTra
       const en=lang==='en';
       const style=pair.style[lang].trim().replace(/[，,。.]+$/,'');
       const action=pair.performance[lang].trim();
-      if (overviewFirst && (battle || numbered) && sequencesMoves(action)){
+      if ((battle || numbered) && sequencesMoves(action)){
         invalidBecause('开场 performance 只用一句话交代角色、情景、节奏和态度。把先后顺序、具体动作和收尾放回相应的 action，保留分段编排，确保中英文一致。');
       }
-      // Let the overview establish the whole performance before describing the
-      // render medium or the set. Keep legacy and local edits in their format.
-      let intro=overviewFirst ? (en?'From <Picture 1>, ':'<Picture 1> 中，')
-        : (en?', from <Picture 1>, ':'，从 <Picture 1> 的姿态开始，');
+      // A revision may omit the private study. It still opens on the situation.
+      let intro=en?'From <Picture 1>, ':'<Picture 1> 中，';
       if ((counts||pairs) && requestedBeats(action)==null && !/\b(?:six|eight|ten|twelve|fourteen|sixteen)[ -](?:counts?|beats?)\b/i.test(action)) {
         const count=counts||pairs.length*2;
         intro+=en?'over '+count+' counts, ':'跟着'+count+'拍的节奏，';
       }
       if (!style || /<Picture/i.test(style+action+pair.silhouette[lang])) invalid();
-      const article=overviewFirst ? /^(The|An|A) / : /^The /;
-      const sentence=intro+(en?action.replace(article,word=>word.toLowerCase()):action);
-      const opening=overviewFirst
-        ? [/[.!?。！？]$/.test(sentence)?sentence:sentence+(en?'.':'。'),style+(en?'.':'。')]
-        : [style+sentence];
+      const sentence=intro+(en?action.replace(/^(The|An|A) /,word=>word.toLowerCase()):action);
+      const opening=[/[.!?。！？]$/.test(sentence)?sentence:sentence+(en?'.':'。'),style+(en?'.':'。')];
       pair[en?'modelPrompt':'displayPrompt']={
         [field]:'[Shot 1] '+[...opening,pair.silhouette[lang].trim()].filter(Boolean).join(en?' ':''),
         overall_soundscape:pair.overall_soundscape[lang].trim(),
@@ -879,8 +874,9 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
     if (technique) notes.push(technique);
   }
   if (timing) {
-    notes.push('Write six fields: style, silhouette, performance, phrases, overall_soundscape, non_diegetic_music. Each text is an en/zh pair. The server supplies [Shot 1] and <Picture 1> before the action. Supply no resource labels in the opening fields. Make the activity readable in silhouette. Keep the opening under 40 words. Keep the timed acting field independently editable. Put facial expressions there only. Write all head and body motion in movement or accent, including expressive poses. With a hidden face use posture and leave acting empty.');
-    notes.push('For a costumed figure, use the performing role plus visible costume instead of repeating a species name in the prompts. Preserve the exact outer head contour. A fitted item covering the head stays smooth, intact and snug through movement. Use the reference for anatomy. Give the viewer an unmistakable action in the opening sentence, including its change of shape.');
+    notes.push('Write six fields: performance, style, silhouette, phrases, overall_soundscape, non_diegetic_music. Each text is an en/zh pair. The server supplies [Shot 1] and <Picture 1>. In performance write one short sentence about who is doing what, in what situation, with what rhythm and attitude. Keep the story distinct from the visible backdrop and rendering. Reserve the physical details, timing and ending for phrases. Keep the timed acting field independently editable. Put facial expressions there only. Write all head and body motion in movement or accent, including expressive poses. With a hidden face use posture and leave acting empty.');
+    if(revision)notes.push('Carry the original situation and purpose into performance in both languages unless the user changes them. If the original opening already states them concisely, reuse that sentence without its reference label. Apply feedback about how to move only in the relevant timed actions. Leave loop and camera instructions to the renderer.');
+    notes.push('For a costumed figure, use the performing role plus visible costume instead of repeating a species name in the prompts. Preserve the exact outer head contour. A fitted item covering the head stays smooth, intact and snug through movement. Use the reference for anatomy. Make changes of shape unmistakable in the timed actions.');
     if (!revision || reviseAction) notes.push('Make the character act on something: show where attention goes just before the accent and how it changes after. Read the mood from this pose and setting. Keep fitted parts attached. Let only a visible loose part trail the strongest reversal. Keep facial limits and stillness as requested.');
     if (!preserveAction && (!revision || reviseAction)) {
       notes.push('For a character, make the opening a short playable direction. Show motive through a signature physical habit that fits the visible shape, costume and resting expression. Give it a setup, a surprise and a recovery that carries its momentum into the next action. Pick one dramatic high point. Keep face, base of support and lead limb visually separate there. A heavy character has a longer catch than a light one. Keep the face readable through the strongest change of level or direction. Use only visible features and preserve any intentional occlusion. Never introduce an extra actor.');

@@ -228,10 +228,19 @@ test('paired acting lines become one bilingual shot with the original contacts, 
     overall_soundscape:line('Light fabric rustles.','衣料轻响。'),
     non_diegetic_music:line('A syncopated bass line.','切分节奏的贝斯。')
   }
-  assert.deepEqual(takeFormat.required,Object.keys(pair))
+  assert.deepEqual(takeFormat.required,['performance','style','silhouette','phrases','overall_soundscape','non_diegetic_music'])
   const draft=readDance(take,pair)
-  assert.match(draft.modelPrompt,/\[Shot 1\] 3D CG, from Picture 1, the dancer snaps.*fitted cap.*0–1.5s:/)
-  assert.match(draft.displayPrompt,/从 @首帧 的姿态开始，舞者.*帽子.*1.5–4秒：/)
+  assert.match(draft.modelPrompt,/\[Shot 1\] From Picture 1, the dancer snaps.*3D CG\. .*fitted cap.*0–1.5s:/)
+  assert.match(draft.displayPrompt,/@首帧 中，舞者.*三维动画。.*帽子.*1.5–4秒：/)
+  const edit=animation('【画面与动作】\n【镜头 1】@首帧 中，舞者在斗舞现场等待上场。三维动画。0–1秒：轻轻起伏。1–2秒：回到起点。','减少静止停顿，保持两秒循环。',2)
+  assert.equal(edit.compiled.characterStudy,false)
+  assert.match(edit.compiled.userText,/Carry the original situation and purpose/)
+  assert.doesNotMatch(edit.compiled.userText,/unmistakable action in the opening sentence/)
+  const revised=readDance(edit,{...pair,
+    performance:line('The dancer waits for a turn at the battle.','舞者在斗舞现场等待上场。'),
+    phrases:pair.phrases.map((row,i)=>({...row,endSeconds:i+1}))})
+  assert.match(revised.displayPrompt,/@首帧 中，舞者在斗舞现场等待上场。三维动画。.*0–1秒：舞者.*1–2秒：/)
+  assert.match(revised.modelPrompt,/From Picture 1, the dancer waits for a turn at the battle\. 3D CG\. .*0–1s: The dancer.*1–2s:/)
   assert.ok(draft.displayPrompt.includes('衣料轻响。')&&draft.modelPrompt.includes('A syncopated bass line.'))
   assert.equal(draft.actingCues[0].en,'The eyes narrow.')
   assert.throws(()=>readDance(take,{...pair,style:line('3D CG','')}))

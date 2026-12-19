@@ -157,6 +157,39 @@ test('a yes in other words makes the proposed change',async()=>{
 });
 
 
+test('a reply to an edit offer decides what to do with the existing plan before asking for another design',async()=>{
+  const plan='双脚轮流承重，双翅和头部错拍摆动，减少静止停顿，保持首尾衔接。';
+  const feedback='感觉不太连贯，静态的时候太多了';
+  const start=async answers=>{
+    const task={surface:'video',mode:'first_last',loop:true,baseRequest:'做个2秒斗舞候场待机',outputs:[{id:'r0',name:'a.mp4'}]};
+    const plans=[{action:'media',operation:{action:'generate_video',target:'video',prompt:'按意见改'}}];
+    const replies=[{answer:'change',plan},...answers];
+    const p=await probe({page:'video',genType:'first_last',frame:{width:512,height:512},prompt:P,task,plans,reading:()=>replies.shift(),readingOff:true});
+    p.video.referenceSlots.push({...p.video.referenceSlots[0],key:'last_frame'});
+    assert.match((await p.say(feedback)).reply,/要按这个方向改吗/);
+    return p;
+  };
+  for(const message of ['改吧','按你说的方向改','麻烦替我落实到刚才那条里']){
+    const p=await start([{answer:'agree',plan}]);
+    const r=await p.say(message);
+    assert.ok(p.questions[1].includes(plan)&&p.questions[1].includes(message));
+    assert.doesNotMatch(p.questions[1],/用户明确要改时，answer=change/);
+    assert.deepEqual(r.ops,['generate_video']);
+    assert.ok(r.sent.includes(plan)&&r.sent.includes(feedback));
+  }
+  const p=await start([{answer:'explain',reply:'主要靠重心变化保持节奏。'},{answer:'resume'}]);
+  assert.deepEqual((await p.say('按你说的方向改，会不会又太像跳舞了？')).ops,[]);
+  const resumed=await p.say('那就落实刚才讨论的方案');
+  assert.deepEqual(resumed.ops,['generate_video']);
+  assert.ok(p.questions[2].includes('主要靠重心变化')&&resumed.sent.includes(plan));
+  const revise=await start([{answer:'change',plan:'保持双脚不移动，调整上身律动。'}]);
+  const changed=await revise.say('按你说的方向改，但双脚不能移动');
+  assert.deepEqual(changed.ops,[]);
+  assert.match(changed.reply,/保持双脚不移动/);
+  const wait=await start([{answer:'discuss',reply:'先不动。'}]);
+  assert.deepEqual((await wait.say('做出来应该不错，等我确认了再动')).ops,[]);
+});
+
 test('feedback compares only the matching output, never a different picture',async()=>{
   for(const matched of [true,false]){
     const task={surface:'image',mode:'txt2img',baseRequest:'画一只猫',revisions:['背景变暗'],outputs:[{id:'cat',name:'cat.png'}]};

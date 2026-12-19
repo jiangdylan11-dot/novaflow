@@ -20,7 +20,11 @@
 .nf-xiaotao-robot-state { font-size:9px; line-height:12px; font-weight:400; color:#aaaaaa; }
 .nf-xiaotao-robot[data-state="thinking"] .nf-xiaotao-antenna { animation:nf-xiaotao-pulse 1s ease-in-out infinite; }
 .nf-xiaotao-robot[data-state="working"] svg { animation:nf-xiaotao-work .9s ease-in-out infinite; }
-.nf-xiaotao-robot[data-state="thinking"] .nf-xiaotao-robot-state, .nf-xiaotao-robot[data-state="working"] .nf-xiaotao-robot-state { color:#cccccc; }
+#nf-xiaotao-art-root .nf-xiaotao-running,
+#nf-xiaotao-art-root .nf-xiaotao-status[data-running="true"],
+#nf-xiaotao-art-root .nf-xiaotao-job-list[data-running="true"],
+.nf-xiaotao-robot[data-state="thinking"] .nf-xiaotao-robot-state,
+.nf-xiaotao-robot[data-state="working"] .nf-xiaotao-robot-state { color:#34D3A1; }
 .nf-xiaotao-moving { box-shadow:none !important; transition:none !important; will-change:transform; }
 .nf-xiaotao-greeting { position:fixed; width:214px; box-sizing:border-box; padding:12px 27px 12px 13px; border:1px solid #555555; border-radius:11px; color:#dedede; background:#303030; font-size:12px; box-shadow:0 4px 18px #0004; }
 #nf-xiaotao-art-root .nf-xiaotao-greeting button { position:absolute; right:3px; top:3px; border:0; padding:0 5px; background:transparent; color:#bababa; line-height:18px; }

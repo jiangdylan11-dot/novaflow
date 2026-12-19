@@ -25,6 +25,8 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
     const dance=characterStudy==='dance'||characterStudy==='freestyle'||characterStudy==='rework';
     if(dance){
       properties.performance=bilingual('One sentence on the dancer, key outfit cues and the entire combination: dance style, musical energy and attitude. No list of body parts, specific poses, gestures or rendering details.');
+    }else if(!characterStudy){
+      properties.performance=bilingual('One short sentence establishing the subject, situation, purpose and overall energy. Keep the original occasion in a revision unless changed by the user. Name the style of performance and requested count when relevant. Leave body mechanics, gestures and transitions to the timed phrases. No rendering details or shot labels.');
     }
     if(characterStudy){
       // Elicit a production design, not a rationale or a sequence of moves.
@@ -64,7 +66,6 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
       row.action=bilingual('Play the feeling through a small rhythmic contrast in one flowing line. Include what carries on moving after the impulse softens. Keep the resting support. Avoid listing motionless parts.');
     }else{
       properties.silhouette=bilingual('Look closely at Picture 1. One short sentence about ONE verified item defining the outer contour in motion. Prefer the outermost headwear or garment. Distinguish skin, eyelids, markings and fur from worn objects. Omit ambiguous details around the eyes. Empty for an uncostumed subject.');
-      properties.performance=bilingual('One vivid active sentence naming the performance, the character’s attitude and the recognisable movement that expresses it. Show how it develops across the shot. For dance name the moving motif and its contrast. Identify by role or pronoun. Include the total number of dance counts when supplied. Omit labels, shot markers and time codes.');
     }
     const clock=characterStudy==='dance'||characterStudy==='floor'
       ? {endBeat:{type:'integer',description:'Cumulative last count of this phrase. Group the requested pulse around this dancer’s material. End exactly at the total count.'}}

@@ -1651,6 +1651,25 @@
     if(last?.attempts?.length)kept.push('上次已尝试 '+last.attempts.join(' / ')+'。若用户仍不满意，先判断是范围不对、改动不够还是破坏了保留项，提出不同做法，禁止擅自换模型。');
     const medium = last?.surface || page?.surface;
     const timeline=medium==='video'&&videoSamples===12&&hasPreview;
+    // A reply to a pending edit is a conversational decision. Don't ask the
+    // reader to critique the work again or require a plan for every reply.
+    const offered=previous?.plan?previous:previous?.previousPlan;
+    if(offered&&!hasPreview)return [
+      '你是 Foart 里的助手桃子。结合完整对话判断用户希望你现在做什么。只输出一个 JSON。',
+      '【作品】'+(medium==='video'?'视频':'图片')+' '+clip(targetName,100)+' '+clip(last?.request,240),
+      ...(kept.length?['【保留项】'+JSON.stringify(kept)]:[]),
+      '【用户之前的修改要求】'+clip(offered.feedback,500),
+      ...(offered.target?.observed?['【当时看到的作品】'+clip(offered.target.observed,220)]:[]),
+      '【桃子上一条修改意见，正在等用户确认】'+clip(offered.plan,400)+'\n要按这个方向改吗？',
+      ...(previous.question?['【此后讨论，仍未修改】'+clip(previous.feedback,500)+'\n桃子：'+clip(previous.question,300)]:[]),
+      '【用户的回复】'+clip(message,1000),
+      '把省略的主语、对象和指代放回对话理解。判断最新回复是否授权照原方案执行，还是改变了目标、范围或约束。不要把此前已讨论的意见当成新的要求。认可想法不一定授权执行，有附加条件时不能直接执行。',
+      ...(offered.needsRefinement?['用户有尚未合并的补充意见，先合并成新方案，不可直接执行。']:
+        previous.question?['只有明确要求回到原方案并照此执行才写 {"answer":"resume"}。仅回答上次追问不算授权。']:
+        ['用户明确让你落实这份方案且没有新要求时，只返回 {"answer":"agree"}。不要重写方案，也不要再要求确认。']),
+      '用户提出了实质变化才写 {"answer":"change","plan":"整合新要求后可执行的改法和保留项"}。缺少会影响执行的信息才写 {"answer":"ask","question":"只问缺少的部分"}。',
+      '询问原方案写 {"answer":"explain","reply":"简要解释这份方案的预期效果和不确定之处"}。解释时不要另提改法、承诺成片效果或再次索要确认。暂停或拒绝用 discuss 并在 reply 里简短回应。保留现状用 keep。转到其他话题用 other。'
+    ].join('\n');
     if(timeline&&last?.gesture&&!previous)return [
       last.gesture,
       '原要求 '+clip(last.request,320),
@@ -1754,9 +1773,9 @@
         data.observed=rows.map(row=>sampleTimes[row.index-1].toFixed(2)+'秒，'+clip(row.detail,90).replace(/[。\s]+$/,'')).join('。')+'。';
       }
     }
-    return {answer: ['agree', 'change', 'other', 'keep', 'ask', 'discuss'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
+    return {answer: ['agree', 'resume', 'explain', 'change', 'other', 'keep', 'ask', 'discuss'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
       ...(typeof data.observed==='string'?{observed:clip(data.observed,220)}:{}),
-      ...(data.answer==='discuss'&&typeof data.reply==='string'?{reply:clip(data.reply,400)}:{}),
+      ...(['discuss','explain'].includes(data.answer)&&typeof data.reply==='string'?{reply:clip(data.reply,400)}:{}),
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }

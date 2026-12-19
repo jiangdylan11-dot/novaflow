@@ -540,6 +540,7 @@
     if (message.role === 'status') {
       const failed = !message.receiptOnly && (message.level === 'error' || /失败|未成功|无法|不能|不支持|未放入|不可用|已失效|未完成/.test(message.content));
       const note = el('div', `nf-xiaotao-note${message.receiptOnly ? ' nf-xiaotao-receipt' : failed ? ' nf-xiaotao-note-error' : ''}`, message.content);
+      if(message.running&&!failed)note.classList.add('nf-xiaotao-running');
       note.setAttribute('role', failed ? 'alert' : 'note');
       if (message.memoryIds?.length && typeof undoMemory === 'function') {
         note.classList.add('nf-xiaotao-memory-note');
@@ -1824,13 +1825,20 @@
         parsed.plan=parsed.plan.replace(/#(1[0-2]|[1-9])(?![0-9a-f]|\s*\d+\.\d+\s*(?:s|秒))/gi,
           (label,n)=>Number.isFinite(sampleTimes[n-1])?sampleTimes[n-1].toFixed(2)+'秒':label);
       }
+      const offered=previous?.plan&&!previous.needsRefinement?previous:previous?.previousPlan;
+      if(parsed?.answer==='explain')return offered&&parsed.reply?{target,reply:parsed.reply,previousPlan:offered}:failure;
       if(parsed?.answer==='discuss')return parsed.reply?parsed:failure;
-      if(parsed?.answer==='agree'&&bareComplaint(message))return failure;
-      if(parsed?.answer==='agree'&&(/先别|不要|不行|不对|不满意|别动|不同意|不是|[?？]/.test(message)||discussionOnly(message)))
+      const approval=parsed?.answer==='agree'||parsed?.answer==='resume';
+      if(approval&&bareComplaint(message))return failure;
+      if(approval&&(/先别|不要|不行|不对|不满意|别动|不同意|不是|[?？]/.test(message)||discussionOnly(message)))
         return {answer:'discuss',reply:'我先不执行，保留当前作品。'};
+      if(parsed?.answer==='resume')return previous?.previousPlan?{answer:'resume'}:failure;
       if(parsed?.answer==='ask')return parsed.question?{target,question:parsed.question}:failure;
       if(previous?.question&&parsed?.answer==='agree')return {target,question:previous.question};
       if(bareComplaint(message)&&parsed?.answer!=='change')return failure;
+      // Some readers echo the plan in an agreement. It is still the pending
+      // proposal, not a second attempt at designing the same change.
+      if(previous?.plan&&parsed?.answer==='agree')return {answer:'agree'};
       if(!parsed||(!previous&&(parsed.answer==='agree'||parsed.answer==='other'||parsed.answer!=='keep'&&!parsed.plan))||
         (previous&&(!parsed.answer||parsed.answer==='change'&&!parsed.plan)))return failure;
       const alternate=reader.alternativePlan?.(parsed.plan,last?.attempts);
@@ -1838,7 +1846,8 @@
       const normalizePlan=text=>String(text||'').replace(/[\p{P}\s]/gu,'');
       const lastPlan=previous?.plan||(reviewed?reviewed.approved:evidence?.approved);
       if(lastPlan&&parsed.plan&&parsed.answer!=='keep'&&normalizePlan(lastPlan)===normalizePlan(parsed.plan)){
-        return {target,question:previous?'这个建议和刚才一样。你希望保留哪部分，哪部分换个方向？':
+        return {target,previousPlan:offered,
+          question:previous?'这个建议和刚才一样。你希望保留哪部分，哪部分换个方向？':
           '上一版已经试过这个改法。是改动不够明显，还是方向本身不对？'};
       }
       if(task?.surface==='video'&&images.length)parsed.sampledVideo=videoSamples;
@@ -2337,7 +2346,7 @@
       pushUser(message);
       const content=change.changed?'作品或当前选择已变化。请重新指定要看的结果。':change.reply||change.question;
       if(change.choose)pendingResultChoice={task:state.activeTask,feedback:message.replace(resultNumber,'')};
-      else if(change.target)pendingProposal={target:change.target,feedback:feedback.slice(-800),question:content};
+      else if(change.target)pendingProposal={target:change.target,feedback:feedback.slice(-800),question:content,previousPlan:change.previousPlan};
       state.messages.push({role:'assistant',content});
       state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content}].slice(-12);
       state.status=change.reply?'已回复，未执行修改':'等待补充反馈';notify();return true;
@@ -4181,14 +4190,15 @@
       }
       // Ephemeral progress is never copied to history or treated as a receipt.
       let liveStep='';
-      const showProgress=text=>{
-        if(operation===serial&&!signal.aborted&&!retired)onPreview(text);
+      const showPreview=(text,progress='')=>{
+        if(operation===serial&&!signal.aborted&&!retired)onPreview(text,progress);
       };
+      const showProgress=text=>showPreview(text,text);
       const onStatus=text=>{
         if (operation!==serial || signal.aborted || retired) return;
         state.status=text;
         notify();
-        if(liveStep)showProgress(liveStep+'\n'+text);
+        if(liveStep)showPreview(liveStep+'\n'+text,text);
       };
       const toolBinding=(context,controlIds)=>{
         const mediaActive=!!context.media?.active,audioOnly=mediaActive&&context.media.sub==='audio';
@@ -4704,7 +4714,7 @@
                 const publicLine=!completeLine&&line.startsWith('问')?line.replace(/([？?]).*$/,'$1'):line;
                 const visible=advice?buffer.trim():publicLine.match(/^(?:问|判断|观察)[：:]\s*(.*)$/)?.[1];
                 if(visible&&visible!==shown&&!/data:|https?:|已(?:生成|提取|下载|执行|修改|导出|完成)/i.test(visible)){
-                  shown=visible;showProgress(visible.slice(0,advice?1200:168));
+                  shown=visible;showPreview(visible.slice(0,advice?1200:168));
                 }
                 // A complete question can arrive well before the rest of the index.
                 // Accept one answer, but never act on a partial or unverified stream.
@@ -4728,7 +4738,7 @@
                   projectReply={schema:contract.FOART_TOOL_SCHEMA,status:advice?'reply':'clarify',reply,operations:[]};
               }else if(/^判断[：:]/.test(first)&&!/(已完成|已下载|已导出|已生成|data:|https?:)/i.test(first)){
                 projectFinding=first.slice(3,168);
-                showProgress(projectFinding);
+                showPreview(projectFinding);
               }
               if(earlyQuestion&&projectReply?.reply!==earlyQuestion.text)fail('画面识别和刚才的问题没有对上，未按该回答操作。');
               if(layers.length||advice&&observed.trim()){
@@ -4885,7 +4895,7 @@
             '\n本轮未执行的步骤（仅供重新规划）：'+JSON.stringify(recovery):'';
           const planMessage=foartOperationSession||closing?'':requestMessage+earlyFinishCorrection+(plannerNotes||feedbackNote||navigationNote?'\n【Foart 本轮工具提示】'+navigationNote+plannerNotes+feedbackNote:'');
           if(!closing&&!foartOperationSession&&planMessage.length>12000)fail('本次需求与执行记录过长，已保留已完成操作，请缩短补充说明');
-          activeRequest=root.crypto.randomUUID();if(round===0)activeStartedAt=Date.now();state.status=(receipts.length?summarize(receipts.slice(-1)).slice(0,100)+'；':'')+'桃子正在安排下一步…';notify();
+          activeRequest=root.crypto.randomUUID();if(round===0)activeStartedAt=Date.now();state.status='桃子正在安排下一步…';notify();
           const exportBrief=(continuingDownload()?requestMessage:positiveRequest).split(/[。；;\n]/).map(clause=>clause.match(/(?:导出|下载)[\s\S]*/)?.[0]||'').join('；');
           const exportFormats=[...new Set((exportBrief.match(/\b(?:PNG|PSD|JSON)\b/gi)||[]).map(value=>value.toLowerCase()))];
           if(!exportFormats.length&&wantsProjectPreview()&&!/\b(?:PSD|JSON)\b|(?:分层|可编辑|工程)(?:的)?(?:源)?文件/i.test(boardBrief||taskGoal))exportFormats.push('png');
@@ -4916,8 +4926,8 @@
           const approvedPlan=projectReply||(confirmedEdit?{schema:contract.FOART_TOOL_SCHEMA,status:'act',reply:'只修改「'+revision.deliveryLabel+'」。',
             operations:[{action:'image_generate',generationMode:'img2img',useResult:true,prompt:intent.approvedChange}]}:null);
           if(!finishNow&&!approvedPlan&&billing){billing.inFlight=true;publishBilling(billing);}
-          if(projectReply)showProgress(projectReply.reply);
-          else if(projectFinding&&!receipts.length&&!approvedPlan)showProgress(projectFinding);
+          if(projectReply)showPreview(projectReply.reply);
+          else if(projectFinding&&!receipts.length&&!approvedPlan)showPreview(projectFinding);
           else if(approvedPlan)showProgress(intent.reviewedReference?'正在绑定修改原图和同组参考图…':'正在绑定刚才确认的原图…');
           else if(!finishNow&&!receipts.length&&!recovery&&!invalidPlanRetries&&!providerRetried){
             const sources=[snapshot.artEditor?.layers?.length?'画板图层':'',snapshot.media?.active?'媒体工作区':'',snapshot.animation?.loaded?'骨骼工程':'',snapshot.effects?.active?'特效面板':'',snapshot.uploads?.length?'上传素材':''].filter(Boolean);
@@ -5417,7 +5427,7 @@
               if(layoutReview.question){
                 plan={schema:contract.FOART_TOOL_SCHEMA,status:'clarify',reply:layoutReview.question,operations:[]};
               }else{
-                showProgress(layoutReview.reason);
+                showPreview(layoutReview.reason);
                 // Only the user's original, single PNG request can add delivery.
                 const operations=[...layoutReview.edits,{action:'art_action',name:'export',format:'png'}];
                 plan=contract.validateFoartPlan({...plan,reply:layoutReview.reason,operations,remainingGoals:[]},snapshot);
@@ -5958,7 +5968,7 @@
             }
             state.toolTrace.push({name:'foart_'+op.action,result:copy(receipt)});state.status=summarize([receipt]);notify();
             liveStep='';
-            showProgress(state.status.slice(0,220)+(remainingGoals.length&&!receipt.outputs?.some(o=>o.downloadInitiated)?'\n待交付 · '+remainingGoals.join('、').slice(0,140):''));
+            showPreview(state.status.slice(0,220)+(remainingGoals.length&&!receipt.outputs?.some(o=>o.downloadInitiated)?'\n待交付 · '+remainingGoals.join('、').slice(0,140):''));
             if(destination&&receipt.plannerPrompt)break;
             if(op.action==='art_action'||op.action==='ui_layout'||op.action==='assign_upload'||op.action==='frame_open'||op.action==='media'&&['import_resource','save_mix'].includes(op.operation.action))break;
           }
@@ -6148,7 +6158,7 @@
       for(let i=0;i<40&&rt()?.captureContext?.().generationSurface!=='drawing';i++)await new Promise(done=>root.setTimeout(done,100));
       if(rt()?.captureContext?.().generationSurface!=='drawing'||typeof rt().setReference!=='function')return null;
       const job={stop:false,stage:'run',name,items};folderJob=job;
-      const progress={role:'status',content:''};state.messages.push(progress);
+      const progress={role:'status',running:true,content:''};state.messages.push(progress);
       const done=[],skipped=[];let why='';
       for(const [index,item] of items.entries()){
         if(job.stop||retired||folderJob!==job)break;
@@ -6280,7 +6290,7 @@
       job.stage='run';job.stop=false;
       const total=job.items.length,done=[],skipped=[],known=new Set(state.billingNotices.map(row=>row.id)),cost=new Map();
       const spent=()=>{for(const row of state.billingNotices)if(!known.has(row.id)&&Number.isFinite(row.confirmed))cost.set(row.id,row.confirmed);let sum=0;for(const value of cost.values())sum+=value;return Math.round(sum*100)/100;};
-      const progress={role:'status',content:''};state.messages.push(progress);
+      const progress={role:'status',running:true,content:''};state.messages.push(progress);
       const dropProgress=()=>{const at=state.messages.indexOf(progress);if(at>=0)state.messages.splice(at,1);};
       let misses=0,asked=false;
       for(let i=0;i<total;i++){
@@ -6702,8 +6712,7 @@
       }
       let proposalFeedback='';
       if(pendingProposal&&!folderItem&&recordMessage){const proposal=pendingProposal;pendingProposal=null;
-        const approveGesture=proposal.target?.gestureEdit&&/^按(?:你的|这个)?建议改(?:一下)?[。！!]?$/.test(message.trim());
-        if(!proposal.needsRefinement&&proposal.plan&&!state.staged.length&&(approveGesture||uploadApi()?.goAhead?.(message))){return acceptProposal(message,proposal);}
+        if(!proposal.needsRefinement&&proposal.plan&&!state.staged.length&&uploadApi()?.goAhead?.(message))return acceptProposal(message,proposal);
         // Any other answer is judged by the brain against the proposal: a yes in other words is a yes, a new view a new plan.
         if(!state.staged.length&&!state.pending){
           beginUser(message);state.pending=true;state.error='';state.status='桃子正在看你的回复…';notify();
@@ -6719,7 +6728,8 @@
           let answer=null;try{answer=retarget?await askChange(feedback,{focus:choice}):await askChange(message,{previous:proposal});}finally{if(turn===serial)state.pending=false;}
           if(retired||answer?.cancelled)return false;
           if(answer?.retry)pendingComparison=answer.retry;
-          if(answer?.question||answer?.changed||answer?.answer==='discuss')return replyToFeedback(message,answer,feedback);
+          if(answer?.answer==='resume'&&proposal.previousPlan)return acceptProposal(message,proposal.previousPlan);
+          if(answer?.question||answer?.changed||answer?.reply)return replyToFeedback(message,answer,feedback);
           if((retarget||bareComplaint(message))&&(!answer||answer.failed)){
             state.error=pendingComparison?'对照未完成，已取消旧方案。回复“重新分析”可再次对照，可能产生新的分析费用。':'未能分析这次反馈，已取消旧方案。请重新说明想改的地方。';state.status='未执行修改';notify();return false;
           }
@@ -8204,26 +8214,39 @@
     preview.setAttribute('aria-busy', 'true');
     const previewBody = el('div', 'nf-xiaotao-message-body');
     previewBody.style.whiteSpace = 'pre-wrap';
+    const progressLine = el('span','nf-xiaotao-running');
+    // The same status may arrive before the preview's next animation frame.
+    // Keep the footer available whenever the bubble isn't showing that status.
+    const syncStatusVisibility=()=>{
+      const text=status.textContent;
+      status.hidden=!!text&&((preview.parentNode===messages&&(progressLine.textContent===text||previewBody.textContent===text))||
+        renderedRows.some(row=>row.source.running&&row.content===text));
+    };
     preview.append(el('div', 'nf-xiaotao-message-label', '桃子'), previewBody);
     const makeController=()=>{
       const epoch=++controllerEpoch;
-      let pendingFrame, pendingText;
+      let pendingFrame, pendingText, pendingProgress;
       const paintPreview = () => {
         pendingFrame = undefined;
         if (epoch !== controllerEpoch || !pendingText) return;
         const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 60;
-        previewBody.textContent = pendingText;
+        progressLine.textContent = pendingProgress;
+        previewBody.textContent = pendingProgress ? pendingText.slice(0,-pendingProgress.length) : pendingText;
+        if(pendingProgress)previewBody.append(progressLine);
         if (!preview.parentNode) messages.append(preview);
+        syncStatusVisibility();
         if (follow) messages.scrollTop = messages.scrollHeight;
       };
-      const onPreview = text => {
+      const onPreview = (text,progress='') => {
         if (epoch !== controllerEpoch) return;
         pendingText = text;
+        pendingProgress = progress;
         if (!text) {
           if (pendingFrame !== undefined) root.cancelAnimationFrame?.(pendingFrame);
           pendingFrame = undefined;
           previewBody.textContent = '';
           if (preview.parentNode) preview.remove();
+          syncStatusVisibility();
           return;
         }
         if (!preview.parentNode || !root.requestAnimationFrame) paintPreview();
@@ -8313,7 +8336,8 @@
       if (CHAT_MODELS[state.modelId]?.retired) {retiredSelection.value=state.modelId;if (!retiredSelection.parentNode) modelSelect.prepend(retiredSelection);}
       else if (retiredSelection.parentNode) retiredSelection.remove();
       syncModelOptions();
-      if (chargeKey !== renderedCharges || state.messages.length !== rendered.length || state.messages.some((m, i) => m !== rendered[i])) {
+      if (chargeKey !== renderedCharges || state.messages.length !== rendered.length || state.messages.some((m, i) =>
+        m !== rendered[i] || (m.running && renderedRows.find(row=>row.source===m)?.content!==m.content))) {
         const newTurn=state.messages.slice(rendered.length).some(m=>m.role==='user');
         const follow=newTurn||messages.scrollHeight-messages.scrollTop-messages.clientHeight<60;
         rendered = state.messages.slice(); renderedCharges = chargeKey;
@@ -8370,6 +8394,9 @@
         : state.status || (state.provider==='api' && controller.modelAvailable(state.modelId)?'':CHAT_MODELS[state.modelId]?.detail) || '';
       error.textContent = state.error; error.hidden = !state.error; proposal.hidden = !state.proposal;
       const busy = state.pending || state.generating || state.applying || state.uploading || state.staging,retired=CHAT_MODELS[state.modelId]?.retired===true;
+      status.dataset.running=String(!!(busy||state.liveProgress)&&!state.error&&!state.confirmation&&!!state.status);
+      jobList.dataset.running=String(!!state.liveProgress);
+      syncStatusVisibility();
       mediaPromptPanel.hidden=!state.mediaPromptProposal&&!state.mediaPromptCanUndo;
       mediaPromptApply.hidden=mediaPromptCancel.hidden=!state.mediaPromptProposal;mediaPromptUndo.hidden=!state.mediaPromptCanUndo;
       mediaPromptApply.disabled=mediaPromptCancel.disabled=mediaPromptUndo.disabled=busy;

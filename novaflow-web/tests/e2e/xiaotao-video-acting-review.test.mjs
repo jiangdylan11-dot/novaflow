@@ -244,6 +244,11 @@ for(const scenario of ['accepted','missing path','changed source'])test('one bou
   let submitted,armed=0,sameSource=true,drafts=0
   const p=await probe({page:'video',genType:'first_last',frame:{width:384,height:384},visionVideo:true,prompt:timedGesture,plans:[job,job],
     chatHandler:async payload=>{
+      if(payload.message.includes('【用户的回复】')){
+        assert.match(payload.message,/只改第2段.*右臂在画面左侧/)
+        assert.match(payload.message,/【用户的回复】按建议改一下/)
+        return {ok:true,data:{reply:JSON.stringify({answer:'agree'})}}
+      }
       submitted=payload.message
       return {ok:true,data:{reply:JSON.stringify({answer:'change',gesture:repair,samples:evidence})}}
     }})
