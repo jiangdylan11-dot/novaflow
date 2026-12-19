@@ -5,6 +5,7 @@ import {restoreChineseTerms} from './h3-chinese-terms.mjs';
 import {createH3Format,createH3Workflow} from './xiaotao-h3-factory-v3.mjs';
 import {companionInput} from './companion-chat.mjs';
 import {breakingDirection,useHeadspinPhrases} from './xiaotao-breaking-direction.mjs';
+import {danceStyleText,hasStreetStyle,hipHop,popping,streetDirection} from './xiaotao-street-dance.mjs';
 
 const FIELDS=new Set(['mode','requestId','h3Mode','durationSeconds','prompt','requirements','references','images']);
 const REF_FIELDS=new Set(['key','kind','sourceId']);
@@ -346,7 +347,7 @@ function danceBrief(text) {
     .replace(/\bpoping\b/gi,'Popping');
 }
 function actionText(brief) {
-  return danceBrief(brief).split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0]
+  return danceStyleText(danceBrief(brief).split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0])
     .replace(/(?:音乐|配乐|伴奏|服装|穿搭|造型|soundtrack|outfit)\s*(?:换成|改为|改成|用|[:：]|to)?\s*(?:hip[- ]?hop|popp?ing|breaking|嘻哈)/gi,'')
     .replace(/(?:不要再?|别用|不用|去掉|取消|不跳|\b(?:without|no)\s+)(?:跳|做|用)?\s*(?:breaking|break[- ]?dance|hip[- ]?hop|popp?ing|霹雳舞|嘻哈舞|震感舞|机械舞|地板舞)(?:舞蹈|舞)?/gi,'')
     .replace(/(?:街舞|hip[- ]?hop|breaking|popp?ing|嘻哈)(?:风格|风|的)?\s*(?:配乐|音乐|伴奏|服装|穿搭|造型|music|soundtrack|outfit|clothing)/gi,'')
@@ -354,17 +355,14 @@ function actionText(brief) {
 }
 
 const breaking=/霹雳舞|地板舞|地面舞|\b(?:breaking|break[- ]?danc\w*|toprock|downrock|floor[ -]?work)\b/i;
-const hipHop=/嘻哈舞|\bhip[- ]?hop\b/i;
-const popping=/震感舞|\bpopp?ing\b/i;
 const robot=/机械舞|机器人舞|\brobot dance\b/i;
-const namedStyles=[breaking,hipHop,popping,robot];
 const floorwork=/地板舞|地板动作|地面舞|地板技|下地动作|\b(?:floor[ -]?work|downrock)\b/i;
 const excludesFloorwork=/(?:不要|不许|不用|不做|别|禁止|去掉|取消|避免|不需要|只做站立|全程站立)[^，。；\n]{0,6}(?:下地|地板|地面|floor[ -]?work|downrock)|\b(?:without|no|avoid|skip)\s+(?:any )?(?:floor[ -]?work|downrock)\b/i;
 function requestsFloorwork(text){
   if(excludesFloorwork.test(text))return false;
   return floorwork.test(actionText(text));
 }
-const isDance=action=>!idleAction.test(action) && (danceMotion.test(action) || namedStyles.some(style=>style.test(action)));
+const isDance=action=>!idleAction.test(action) && (danceMotion.test(action) || breaking.test(action) || robot.test(action) || hasStreetStyle(action));
 
 function danceDirection(restricted) {
   return 'Follow the requested dance styles and order. Use the vocabulary and musicality of the requested genre as this particular character would perform it. Describe the visible mechanics, timing and continuity of weight that distinguish the style. '+
@@ -436,7 +434,7 @@ function dancePairs(source,feedback,seconds,draft,variation) {
   if (scopedEdit(brief) || /逐拍|(?:\d+(?:\.\d+)?\s*[-–~至到]\s*)\d+(?:\.\d+)?\s*(?:秒|s|拍)/i.test(brief)) return null;
   let count=change??requestedBeats(action);
   if (count==null) {
-    if (seconds!==4 || ![breaking,hipHop,popping,/街舞|斗舞|\bstreet dance\b/i].some(style=>style.test(action)) ||
+    if (seconds!==4 || !(breaking.test(action) || hasStreetStyle(action) || /街舞|斗舞|\bstreet dance\b/i.test(action)) ||
         restrictedSupport.test(brief) || /慢|轻微|简单|舒缓|只做|停留|保持姿势|静止|定格|不要.{0,5}拍|节奏不变|BPM|slow|subtle|gentle|\bhold\b|freeze|only/i.test(brief)) return null;
     count=12;
   }
@@ -702,8 +700,7 @@ function movementContext(brief,spotlight){
       :spotlight
       ?'Breaking: build the groove around the requested technique. In study trace the load from entry through release. Before answering, check the bilingual timed actions against the named technique below. Name it at the moment it happens. If a different skill has taken its place or a limb pushes off without first taking weight, correct that passage. Choose the attitude, musical phrasing and transitions for this performer.'
       :'Breaking: design a memorable battle round. Explore how this anatomy could ride the beat from its stance into moving floorwork. In study imagine the most graphic supported shape this dancer can reach and the momentum that carries them through it. Favour an idea whose change of level and moving support show what makes the genre unique. Adapt to any limits in the request or picture. Technique check: a six-step is floor footwork with weight on the hands as the legs thread around. A freeze needs a believable load-bearing shape.'): '',
-    hipHop.test(brief)?'Hip-hop: groove is the elastic connection through the weight changes and the rebound between beats. A bounce or rock can keep its pulse while the steps, timing, direction and upper-body attitude play against it.':'',
-    popping.test(brief)?'Popping: a pop is a brief local contraction and release inside an ongoing groove. The tension and its disappearance are visible against the parts that stay loose. A large gesture or a robot pose on its own is not a hit.':''
+    streetDirection(brief)
   ].filter(Boolean).join(' ');
 }
 
@@ -857,6 +854,12 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
   if (dancing && !preserveAction && (!revision || reviseAction)) {
     const direction=danceDirection(restrictedSupport.test(brief));
     if (direction) notes.push(direction);
+    const street=streetDirection(action,{restricted:restrictedSupport.test(brief)});
+    if (street) notes.push(street);
+  } else if (dancing && revision && !facialEdit && !detailEdit && !/动作不变|不改动作/.test(feedback)) {
+    const edit=actionText(feedback).trim();
+    const technique=edit && streetDirection(action,{edit});
+    if (technique) notes.push(technique);
   }
   if (timing) {
     notes.push('Write six fields: style, silhouette, performance, phrases, overall_soundscape, non_diegetic_music. Each text is an en/zh pair. The server supplies [Shot 1] and <Picture 1> before the action. Supply no resource labels in the opening fields. Make the activity readable in silhouette. Keep the opening under 40 words. Keep the timed acting field independently editable. Put facial expressions there only. Write all head and body motion in movement or accent, including expressive poses. With a hidden face use posture and leave acting empty.');
