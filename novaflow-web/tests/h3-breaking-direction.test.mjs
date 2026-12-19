@@ -306,9 +306,8 @@ test('first takes distinguish moving support from the exit and keep other techni
   assert.doesNotMatch(tilted,/Windmill:|push the head clear|fixed crown/);
   assert.doesNotMatch(fresh('侧风车慢动作'),/next leg whip/);
   assert.match(fresh('托马斯全旋'),/leading heel.*trailing leg.*other lifting hand.*feet stay airborne/);
-  assert.match(fresh('托马斯全旋'),/entire turning window.*full-speed repeats in the same direction.*catch after the final fast pass/);
-  for (const other of ['慢动作托马斯','托马斯慢转','托马斯只转一圈','托马斯两次','并腿全旋','风车','空中托马斯','托马斯接头转']) {
-    assert.doesNotMatch(fresh(other),/full-speed repeats/,other);
+  for (const move of ['托马斯全旋','并腿全旋']) {
+    assert.doesNotMatch(fresh(move),/Compress the first complete orbit|full-speed repeats/,move);
   }
   assert.match(fresh('托马斯接头转'),/straddle in FRONT.*legs pass BEHIND.*ONE timed movement/);
   assert.match(fresh('空中托马斯'),/opposite palm catches FIRST.*Still upside down.*both feet high/);
@@ -395,8 +394,8 @@ test('first/last image planner includes only the current named move in the model
     assert.doesNotMatch(compile(open,open).userText,/main readable action/);
   }
   const fresh=compile(brief,brief);
-  assert.match(fresh.input.at(-1).content[0].text,/successive short timed phrases.*high V in FRONT.*wide split BEHIND.*wide V whips forward.*full-speed repeats/);
-  assert.doesNotMatch(fresh.input.at(-1).content[0].text,/ONE timed movement/);
+  assert.match(fresh.input.at(-1).content[0].text,/successive short timed phrases.*high V in FRONT.*wide split BEHIND.*wide V whips forward/);
+  assert.doesNotMatch(fresh.input.at(-1).content[0].text,/ONE timed movement|full-speed repeats/);
   assert.doesNotMatch(fresh.systemText,/Thomas Flare/);
   const spin=source+'，主打头转，要有起手式，高速连续转很多圈，入招出招和舞步自然衔接。';
   const first=compile(spin,spin);

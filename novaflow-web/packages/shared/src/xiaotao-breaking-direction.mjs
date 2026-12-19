@@ -328,9 +328,8 @@ export function breakingDirection(source, feedback = '', {headspinPhrases = fals
   const freshEntry = !feedback && headspinPhrases;
   const joins = freshEntry || joinCue.test(request);
   const mechanics = [...cues].map(cue=>solo ? soloMechanics.get(cue) ?? cue : cue).join(' ');
-  const cycle = solo && cues.has(flare) && !hasTurnPaceOverride(request) ? ' Keep the entire turning window. Give each support change just a fleeting instant, never a held leg extension. Compress the first complete orbit into the opening part of that window. Use the remaining time for several full-speed repeats in the same direction. In the timed actions show the next pass already overtaking the last hand release, arms pumping rapidly from hand to hand while the hips stay high. Preserve leg shape on every revolution. Keep the catch after the final fast pass.' : '';
   const technique = solo && cues.has(backspin)
     ? tuckedBackspin + ' For Backspin only: Describe several lightning-fast full revolutions while lying flat on the floor, spinning like a top on the upper back. Keep the feet overhead and the hold tight until the last turn. Reserve eye contact for the entry or exit. Keep the spin interval unchanged on a speed-only edit.'
-    : mechanics + turnPace(cues, request, !!feedback) + cycle;
+    : mechanics + turnPace(cues, request, !!feedback);
   return '\n\nNamed Breaking technique. Apply only within the requested action. Match these contacts to the actual anatomy, using wing-hands for a winged performer. In the final bilingual movement text name the requested skill and SHOW its changing silhouette and support through the action itself, even when condensed. Choose the entry, groove, timing and exit from the character and surrounding motion. Preserve all untouched phrases. ' + technique + connectPowerMove(cues, joins, freshEntry) + orbit + hold;
 }
