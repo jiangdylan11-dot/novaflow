@@ -212,6 +212,21 @@ test('distinguish the supporting surface, release and catch of a named Breaking 
     assert.doesNotMatch(breakingDirection(brief,'只改眼神'),feature);
   }
 });
+test('first takes distinguish moving support from the exit and keep other techniques isolated',()=>{
+  const fresh = skill => breakingDirection('做4秒Breaking斗舞，突出招牌动作'+skill);
+  const roll = fresh('风车');
+  assert.match(roll,/rapid successive windmills.*shoulder blades.*last pass/);
+  assert.doesNotMatch(roll,/head skimming|fixed crown|speed-only revision/);
+  const tilted = fresh('侧风车');
+  assert.match(tilted,/palm tap.*head skimming.*release of head contact only in the exit.*next leg whip/);
+  assert.doesNotMatch(tilted,/Windmill:|push the head clear|fixed crown/);
+  assert.doesNotMatch(fresh('侧风车慢动作'),/next leg whip/);
+  assert.match(fresh('托马斯全旋'),/distinct paths.*hips suspended.*hand switches/);
+  assert.match(fresh('空中托马斯'),/opposite palm catches FIRST.*Still upside down.*both feet high/);
+  assert.match(fresh('刷步'),/both feet airborne.*horizontal arc.*Catch on the feet/);
+  assert.match(fresh('空中宝贝定格'),/knee is seated.*raise only the far leg.*one deeply tucked foot/);
+});
+
 test('the existing pivot determines how the preceding step winds up',()=>{
   for (const [move,trace] of [['头转',/tangential push/],['背转',/outer hip.*trailing leg/],
     ['单手倒立转',/sweep the trailing leg/],['双手倒立转',/rising arc/],
