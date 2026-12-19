@@ -53,9 +53,11 @@ function connectPowerMove(cues, repair = false, freshEntry = false) {
   return ' For a power move inside a dance, choreograph both joins as part of the groove. The last weighted step supplies the direction and torque of the entry.'+transfer+approach+setup+exit+join+' Respect fixed time windows and a requested freeze ending. Choose the actual steps for this performer.';
 }
 
+const circle = 'Double leg circle: a straight-body circle on the floor supported only by the hands. Knees straight and ankles touching, both feet trace ONE path together. From front support with the feet behind, shift onto one hand and lift the other just long enough for both feet to sweep through that side. Lean the shoulders back as the hips swing forward into rear support, feet extended in front of the chest. Transfer onto the other hand and clear both feet past the opposite side into front support again. The hips and heels stay off the floor through the return. In Breaking this is floorwork, with no apparatus.';
 // A moving contact passes momentum on. Applying the fixed-axis cue here
 // would turn windmills into headspins and travelling moves into holds.
 const movingTurns = new Map([
+  [circle,'Sweep both feet rapidly together in one continuous orbit through both hand changes.'],
   [windmill,'Show rapid successive windmills as repeated rolls along the floor. Each fast scissor of the legs whips the chest face-up onto the shoulder blades again. Keep the torso low and both hands light until the last pass.'],
   [halo,'Sweep through fast linked halos. The next leg whip starts before the palms finish their push, all the way to the last turn.'],
   [flare,'Whip the split legs rapidly around the hands. Each heel is already accelerating past the next hand as the other hand lands.'],
@@ -91,6 +93,8 @@ function spinDirection(cues, request) {
 
 // Ambiguous names (a year, a camera effect, a verb) require dance context.
 const power = [
+  [/\bdouble[ -]leg circles?\b/i, circle],
+  [/\bstraddled? circles?\b/i, flare],
   [/\bairfl(?:are|air)s?\b/i,
     airflare],
   [/托马斯(?:全旋|旋转|动作)|(?:来|做|加|接)(?:一?个|一圈)托马斯(?!小火车|先生)|\bthomas fl(?:are|air)\b/i, flare],
@@ -147,15 +151,21 @@ function normalize(part, inDance) {
   return (inDance ? action.replace(/大风车/g, ' Airflare ') : action)
     .replace(/单手(?:或者?|还是|\/)双手倒立旋?转/g, '倒立单手或双手转')
     .replace(/(?:空中托马斯(?:全旋)?|\bair[ -]fl(?:are|air)s?\b)/gi, ' Airflare ')
+    // Consume the complete variant before the generic Flare matcher sees it.
+    .replace(/\b(?:(?:virgin|legs?[ -]together|closed[ -]leg) (?:thomas )?fl(?:are|air)s?|(?:thomas )?fl(?:are|air)s? with (?:both )?legs together)\b/gi, ' Double leg circle ')
+    .replace(/(?:(?:鞍马|马鞍|托马斯)式?的?)?并腿的?(?:托马斯(?:全旋)?|全旋)|(?:托马斯(?:全旋)?|鞍马全旋)(?:并腿(?:版|式)?|[双两]腿并拢)/g, ' Double leg circle ')
+    .replace(/(?:(?:鞍马|马鞍|托马斯)式?的?)?分腿的?(?:托马斯(?:全旋)?|全旋)/g, ' Straddled circle ')
     .replace(/侧风车/g, ' Halo ')
     .replace(/(?:镜头|把头|扭头|回头)转|头转(?:向|到|过|回|动|往|左|右)|\b(?:lens flare|flare effect|halo effect|head spins? to)\b/gi, '')
     .replace(/(?:采样|推理|生成|加速|默认)(?:步数)?\s*(?:用|为|设为)?\s*六步|六步采样|走六步|跑六步|\d{4}年代?|(?:19|20)\d\d\s*(?:年代|风格|[x×]|毫秒|像素|ms|px|fps)/gi, '');
 }
 
-function requestedMoves(source, request) {
+function collectMoves(source, request) {
   const inDance = dance.test(source) || dance.test(request) || namedSpin.test(request);
   const cues = new Set();
+  let legVariant;
   let freeze = false;
+  const apparatus = !inDance && /体操|鞍马上|pommel horse|gymnastics/i.test(request);
   for (const text of request.split(/[，。；！？,;.!?\n]/)) {
     if (!inDance && /基础定格|空中椅子|空椅|头转定格/.test(text)) continue;
     if (/(?:不要|别|不用|不许|不需要)(?:把.+?)?(?:改|换)|\b(?:do not|don't|never) replace\b/i.test(text)) continue;
@@ -164,9 +174,12 @@ function requestedMoves(source, request) {
     // A comparison can name a skill without asking the dancer to add it.
     // Keep any explicit move on either side of the aside.
     const clause = normalize(part.replace(/(?:是不是|是否是?|像不像|算不算|用不用|做不做).{1,18}?(?:并不重要|不重要|不关键|无所谓|都可以)/g, ''), inDance);
+    if (/^(?:双腿并拢|两腿并拢|并腿|legs together)(?:版|的)?$/i.test(clause.trim())) legVariant = circle;
+    if (/^(?:双腿分开|两腿分开|分腿|legs apart)(?:版|的)?$/i.test(clause.trim())) legVariant = flare;
     const found = [];
     for (const entry of techniques) {
       const [pattern, cue, needsDance] = entry;
+      if (apparatus && (cue === circle || cue === flare)) continue;
       if (needsDance && !inDance) continue;
       const pos = clause.search(pattern);
       if (pos >= 0) found.push({pos, cue, hold:freezes.includes(entry)});
@@ -174,6 +187,19 @@ function requestedMoves(source, request) {
     for (const hit of found.sort((a,b)=>a.pos-b.pos)) {
       cues.add(hit.cue);
       if (hit.hold) freeze = true;
+    }
+  }
+  return {cues, freeze, legVariant};
+}
+
+function requestedMoves(source, request) {
+  const {cues, freeze, legVariant} = collectMoves(source, request);
+  // “改成并腿” can refine one existing circle, never a different trick or a combo.
+  if (legVariant) {
+    const target = cues.size ? cues : collectMoves(source, source).cues;
+    if (target.size === 1 && (target.has(flare) || target.has(circle))) {
+      cues.clear();
+      cues.add(legVariant);
     }
   }
   return {cues, freeze};

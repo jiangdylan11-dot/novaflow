@@ -37,6 +37,30 @@ test('each named technique supplies distinctive physical mechanics in both input
   }
 });
 
+test('distinguish closed and straddled circles without prescribing another trick',()=>{
+  for (const skill of ['并腿全旋','并腿托马斯','托马斯全旋并腿版','托马斯双腿并拢','鞍马并腿全旋','马鞍式并腿全旋','Double leg circle','Virgin Flare','closed-leg flare','Flare with legs together']) {
+    const cue = breakingDirection(source+'，'+skill);
+    assert.match(cue,/Double leg circle:.*ankles touching.*rear support.*front support again/,skill);
+    assert.doesNotMatch(cue,/Thomas Flare:|straddle|split legs/,skill);
+  }
+  for (const skill of ['分腿全旋','托马斯全旋','鞍马分腿全旋','Straddled circles']) {
+    const cue = breakingDirection(source+'，'+skill);
+    assert.match(cue,/Thomas Flare:.*straddle/,skill);
+    assert.doesNotMatch(cue,/Double leg circle:/,skill);
+  }
+  const solo = source+'，托马斯全旋';
+  assert.match(breakingDirection(solo+'，双腿并拢'),/Double leg circle:/);
+  assert.match(breakingDirection(solo,'改成并腿版'),/Double leg circle:/);
+  assert.match(breakingDirection(source+'，并腿全旋','换成分腿'),/Thomas Flare:/);
+  assert.match(breakingDirection(source+'，并腿全旋接分腿全旋'),/Double leg circle:.*Thomas Flare:/);
+  assert.match(breakingDirection(source+'，并腿全旋','转速太慢了'),/Double leg circle:.*rotation window/);
+  assert.doesNotMatch(breakingDirection(source+'，慢动作并腿全旋'),/Sweep both feet rapidly/);
+  assert.equal(breakingDirection(source+'，头转','双腿并拢'),'');
+  assert.equal(breakingDirection(solo,'不要并腿全旋'),'');
+  assert.equal(breakingDirection('给马装上马鞍'),'');
+  assert.equal(breakingDirection('体操运动员在鞍马上做并腿全旋'),'');
+});
+
 test('an unrequested trick must not be introduced or revived on revision',()=>{
   for (const brief of [
     source,'做个2秒斗舞待机，等对方做完头转','普通舞蹈','做个Hip-hop斗舞','跳Popping',
