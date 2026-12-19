@@ -167,6 +167,7 @@ test('the default video route distinguishes an edit question from a general disc
   const advice=await p.say('中间探身和张开双翅的幅度太大了，有点像已经要起跳。想保留点头的节奏，让它更松弛，像在听拍等上场，首尾别停太久。你觉得怎么改？');
   assert.deepEqual(advice.ops,[]);
   assert.match(advice.reply,/保留点头[\s\S]*要按这个方向改吗/);
+  assert.match(advice.reply,/重新生成整段视频/);
   assert.match(p.questions[0],/上条成片/);
   const edited=await p.say('改吧');
   assert.deepEqual(edited.ops,['generate_video']);

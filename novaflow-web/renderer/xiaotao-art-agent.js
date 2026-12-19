@@ -2337,7 +2337,9 @@
       const context=change.proofSize?'我对照了成图和'+(change.proofAssumed?'假设按 ':' ')+change.proofSize+' 像素显示的'+(change.proofGrid?'同图 3×3 排列模拟。':'缩放模拟。'):change.sampledVideo===12?'我对照了成片从开头到结尾的 12 个取样画面。':change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。':
         change.referenceName?'我对照了「'+change.referenceName+'」，只改「'+target.output.deliveryLabel+'」。':change.paired?'我对照了修改前后的两版。':target?.multiple?'这次讨论「'+(target.output.name||'你指定的结果')+'」。':'';
       const reason=observed&&!plan.startsWith(observed)?observed.replace(/[。.\s]*$/,'。'):'';
-      const content=(context?context+'\n\n':'')+reason+plan.replace(/[。.\s]*$/,'。')+'\n\n要按这个方向改吗？';
+      const fullTake=state.activeTask?.surface==='video'&&typeof root.NovaFlowWebRuntime?.armH3Retake!=='function';
+      const content=(context?context+'\n\n':'')+reason+plan.replace(/[。.\s]*$/,'。')+
+        (fullTake?'\n\n会按这个方向重新生成整段视频，想保留的动作也可能变化。':'')+'\n\n要按这个方向改吗？';
       pushUser(message);state.messages.push({role:'assistant',content});
       state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content}].slice(-12);
       pendingProposal={feedback:target.ordinal?feedback.replace(target.ordinal.from,()=>target.ordinal.to):feedback,plan,next,target};state.error='';state.status='等待确认修改意见';notify();return true;
@@ -4434,7 +4436,16 @@
               const reviewed=intent?.approvedChange&&issued&&includeReferenceImages&&videoInputs.get(priorTask)===videoInputKey()&&
                 h3?.hasDraft?.(page?.genType,issued,page?.h3?.seconds);
               const editPage=!intent?.ratedVideo&&!intent?.approvedChange&&sameDraft&&(scopedEdit||intent?.revision&&!linkedWork);
-              const source=reviewed?issued:editPage?page.prompt:brief;
+              // A standalone first take uses the same brief twice as the
+              // director does in development. The planner's paraphrase can
+              // invent constraints (e.g. floorwork), changing the dance schema.
+              // Keep composed tasks, continuations and edits on their own inputs.
+              const directTake=includeReferenceImages&&!reviewed&&!editPage&&!linkedWork&&!answering&&
+                !intent?.checkpoint&&!intent?.revision&&!intent?.approvedChange&&!intent?.ratedVideo&&!intent?.go&&
+                !intent?.reviewedDelivery&&!scopedEdit&&!deliveries?.length&&
+                (turnBroughtFiles||!page.prompt||stalePrompt)&&taskGoal===message&&message.length<=1000&&
+                !/【画面与动作】|integrated_multimodal_description/.test(message);
+              const source=reviewed?issued:editPage?page.prompt:directTake?message:brief;
               const originalId=priorTask?.outputs?.length===1&&priorTask.outputs[0]?.id;
               const currentTake=()=>!signal.aborted&&operation===serial&&selectionStillCurrent()&&
                 priorTask===state.activeTask&&priorTask?.outputs?.length===1&&priorTask.outputs[0].id===originalId&&
@@ -4444,7 +4455,7 @@
               const alone=intent?.ratedVideo||linkedWork||/【画面与动作】/.test(source)?source:message;
               const tries=[{source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 {source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
-                ...(includeReferenceImages&&pictureFacts?[{source:bindMaterials(brief),images:false}]:[])];
+                ...(!directTake&&includeReferenceImages&&pictureFacts?[{source:bindMaterials(brief),images:false}]:[])];
               for(const attempt of spinEdit?tries.slice(0,1):gestureEdit?tries.slice(0,2):tries){
                 if(signal.aborted)break;
                 try{
@@ -4452,7 +4463,8 @@
                   const sourcePrompt=draftIssue?(attempt.source+'\n上一稿被退回的原因：'+draftIssue+'。这次必须改正。').slice(0,1500):attempt.source;
                   // 多参 checks its result against the requirement text word by word; the brief already carries everything.
                   const multi=root.NovaFlowAiSequenceGeneration?.capture?.()?.genType==='multi_reference';
-                  const snapshot=await capture({requestId:root.crypto.randomUUID(),requirements:multi?'':(change+(pictureFacts?'\n'+pictureFacts:'')).slice(0,1000),sourcePrompt,includeReferenceImages:attempt.images});
+                  const requirements=directTake&&attempt.images?bindMaterials(message):(change+(pictureFacts?'\n'+pictureFacts:'')).slice(0,1000);
+                  const snapshot=await capture({requestId:root.crypto.randomUUID(),requirements:multi?'':requirements,sourcePrompt,includeReferenceImages:attempt.images});
                   // The draft belongs to this mode, this length and these materials. Anything else on the page may move while
                   // the model writes (a frame still settling after its upload, the size, the board's own counters); the whole-page
                   // comparison would throw a finished draft away for those.
@@ -4473,7 +4485,9 @@
                   root.console?.warn?.('[Foart tools] video draft not accepted:',String(result?.error||draftIssue||'no text'));
                 }catch(error){root.console?.warn?.('[Foart tools] video draft failed:',String(error?.message||error));}
               }
-              // Even with no framework draft, what goes out says what is actually in the pictures.
+              // Don't spend a render on a planner summary after the director
+              // rejected the actual first take.
+              if(directTake&&!text)fail('视频动作稿未通过核对，未提交生成。'+draftIssue);
               if(precise){
                 if(!text||!currentTake())fail('指定段落未通过核对，已保留原片。');
                 retakeRequest={before:issued,after:text,id:originalId,current:currentTake};

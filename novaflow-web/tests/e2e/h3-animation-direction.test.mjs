@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {probe} from '../helpers/xiaotao-route-probe.mjs'
 import {xiaotaoVideoResponseFormat} from '../../packages/shared/src/xiaotao-video-response-format.mjs'
 import {canonicalizeXiaotaoV3VideoIntent,inspectXiaotaoV3VideoReply,holdFraming} from '../../packages/shared/src/xiaotao-video-framework-v3.mjs'
 import '../../renderer/h3-prompt-format.js'
@@ -201,6 +202,30 @@ function animation(prompt='做一段机械舞',requirements='',durationSeconds=4
   return canonicalizeXiaotaoV3VideoIntent({mode:'video-rewrite',requestId:'animation-1218',h3Mode:'first_last',durationSeconds,prompt,requirements,references,
     images:references.map(({key})=>({key,dataUrl:frameUrl}))},{visionEnabled:true})
 }
+test('first-take vision direction follows the user brief even when the routing plan invents moves',async()=>{
+  for(const [brief,seconds,kind] of [
+    ['做个2秒听音乐的循环待机动画，情景是嘻哈斗舞，等着轮到自己上场。',2,'listen'],
+    ...['Breaking','Hip-hop','Popping'].map(style=>['用这只鸡做一段4秒12拍的'+style+'斗舞循环动画。',4,'dance'])
+  ]){
+    const operation={action:'generate_video',target:'video',prompt:'给图中角色编排Toprock、定格和地板动作',seconds}
+    const p=await probe({page:'video',visionVideo:true,genType:'first_last',frame:{width:512,height:512},plans:[{action:'media',operation}]})
+    p.video.referenceSlots.push({...p.video.referenceSlots[0],key:'last_frame',sourceId:'f2'})
+    Object.assign(p.video.h3,{seconds,steps:6,fps:24,profile:'h3_original'})
+    const capture=p.root.NovaFlowMediaAgent.captureH3TextDraft
+    const seen=[]
+    p.root.NovaFlowMediaAgent.captureH3TextDraft=async x=>{seen.push(x);return capture(x)}
+    await p.say(brief)
+    assert.ok(seen.length)
+    for(const draft of seen){
+      assert.equal(draft.includeReferenceImages,true)
+      assert.equal(draft.sourcePrompt,brief)
+      assert.equal(draft.requirements,brief)
+      const actual=animation(draft.sourcePrompt,draft.requirements,seconds).compiled
+      assert.equal(actual.characterStudy,kind)
+      assert.deepEqual(actual.input,animation(brief,brief,seconds).compiled.input)
+    }
+  }
+})
 function danceReply(){
   const fields=(action,sound,music)=>({integrated_multimodal_description:action,overall_soundscape:sound,non_diegetic_music:music})
   const part=(en='',zh='')=>({en,zh})
