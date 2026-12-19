@@ -123,9 +123,19 @@ test('only axial spins call for a fixed pivot, with user timing taking precedenc
   for(const other of ['托马斯','风车','空中托马斯','侧风车','六步','肘定格','把后背转向镜头','不要背转']){
     assert.doesNotMatch(breakingDirection(source,other),rapid,other);
   }
-  assert.match(breakingDirection('做个背转'),/Spin flat/);
+  assert.match(breakingDirection('做个背转'),/spin flat/i);
   assert.match(breakingDirection('来个双手倒立转'),/stacked hands/);
   assert.doesNotMatch(breakingDirection('Breaking 头转半圈'),/repeatedly/);
+});
+
+test('a solo backspin lands on the back before tucking, while edits preserve the existing phrase',()=>{
+  const take=breakingDirection(source+'，突出招牌动作背转');
+  assert.match(take,/shoulder blades touch the floor.*feet lift.*BEFORE the tuck.*lying face up.*both arms around both shins.*upper back/);
+  assert.doesNotMatch(take,/disappear and reappear/);
+  assert.match(breakingDirection(source+'，背转','转速太慢了'),/full turns inside that same interval/);
+  for(const brief of ['背转接头转','风车接背转','慢动作背转','背转只转一圈','风车','头转']){
+    assert.doesNotMatch(breakingDirection(source+'，'+brief),/Give the descent its own phrase/,brief);
+  }
 });
 
 test('drive rolling turns through changing contacts and respect pace overrides',()=>{
@@ -161,7 +171,8 @@ test('drive rolling turns through changing contacts and respect pace overrides',
 
 test('short spin requests work without a genre and an either/or choice stays open',()=>{
   for(const brief of ['来个高速头转','头转需要快','做个高速背转','背转要超快速的转很多圈','加个Backspin']){
-    assert.match(breakingDirection(brief),/full turns inside that same interval/,brief);
+    assert.match(breakingDirection(brief),/lightning-fast full revolutions/,brief);
+    assert.match(breakingDirection(source,brief),/full turns inside that same interval/,brief);
   }
   for(const brief of ['倒立单手或者双手转','单手或双手倒立旋转']){
     const cue=breakingDirection(brief);
