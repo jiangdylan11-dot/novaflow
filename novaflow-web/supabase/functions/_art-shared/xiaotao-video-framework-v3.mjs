@@ -483,6 +483,11 @@ function revisitListening(source,feedback,battle) {
     /享受|陶醉|听歌的感觉|跟.{0,3}拍|律动|节奏感/.test(feedback) &&
     /没有|不像|没.{0,4}感觉|不够|不对|缺少|没在|看不出|感受不到/.test(feedback);
 }
+// A score can "push forward" (低音推进) without a camera push. Only parse
+// the authored visual section for camera cues. Keep new instructions separate.
+function visualSource(source) {
+  return source.split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0];
+}
 function performanceTiming(intent) {
   const {images,durationSeconds:seconds,prompt,requirements}=intent;
   // Validation feedback can itself mention dialogue or shot labels. It is
@@ -493,10 +498,10 @@ function performanceTiming(intent) {
   const sameBrief=!draft && (requirements===source || (!!tail && tail.split('\n').every(line=>/^图\d+：.+/.test(line))));
   const pictureFacts=sameBrief?tail:'';
   const feedback=sameBrief?'':requirements;
-  const brief=source+'\n'+editScope(feedback);
+  const visual=visualSource(source);
+  const brief=visual+'\n'+editScope(feedback);
   if (!images?.length || seconds>8 || !createH3Format().liveCameraLocked({intent:brief}) ||
       /分镜|转场|切镜|切到|镜头\s*2|\[Shot 2\]|<d>|台词|对白|旁白|配音|说(?:道|出|着)?\s*[：:“「"]|\b(?:cuts? to|montage|dialogue|says?|speaks?|voice[- ]?over)\b/i.test(brief)) return null;
-  const visual=source.split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0];
   const spans=Array.from(visual.matchAll(/(\d+(?:\.\d+)?)\s*–\s*(\d+(?:\.\d+)?)\s*(?:秒|s)\s*[:：]/g));
   if (draft && !spans.length) return null;
   const variation=draft && varyDance(source,feedback);
@@ -904,7 +909,7 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
 
 const DIRECTED_MOTION=/划船|划桨|划水|奔跑|跑步|跑向|冲刺|骑马|骑车|开车|飞向|飞过|游泳|游向|推车|推开|扔|投掷|抛出|踢球|吹风|风吹|刮风|喷水|喷火|水流|河流|瀑布|\b(?:row|rows|rowing|paddl\w*|runs|running|rides|riding|swims|swimming|throws|throwing|wind|flows|flowing)\b/i;
 export function holdFraming(intent,model,display) {
-  const words=intent.prompt+'\n'+editScope(intent.requirements);
+  const words=visualSource(intent.prompt)+'\n'+editScope(intent.requirements);
   if(!['image_video','first_last','text_video'].includes(intent.h3Mode)||!createH3Format().liveCameraLocked({intent:words}))return {model,display};
   const hex=/((?:[a-z-]+ ){0,2})(#[0-9a-f]{6})\b/i.exec(model);
   const frame=['image_video','first_last'].includes(intent.h3Mode)&&Array.isArray(intent.images);

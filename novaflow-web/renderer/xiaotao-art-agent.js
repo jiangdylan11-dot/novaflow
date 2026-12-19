@@ -6882,7 +6882,7 @@
       let critique=state.provider==='api'&&state.activeTask?.status==='completed'&&
         ['image','video'].includes(state.activeTask.surface)&&!invocationUploads.length&&!reverseImage&&
         ((simpleFeedback||checkResult)&&reviewable(state.activeTask)||explicitMismatch)&&!privateFeedback;
-      const capabilityOnly=!acceptedPlan&&!critique&&!reverseImage && !includeResult && !invocationUploads.length && uploadApi()?.missedResultRequest?.(message)!==true && (promptConversation||qwenCapabilityQuestion(message));
+      let capabilityOnly=!acceptedPlan&&!critique&&!reverseImage && !includeResult && !invocationUploads.length && uploadApi()?.missedResultRequest?.(message)!==true && (promptConversation||qwenCapabilityQuestion(message));
       const capabilityHistory=capabilityOnly?copy(state.history):null;
       const promptDiscussion=communityChatOnly&&(qwenPromptDiscussion(message)||qwenNoToolExplanation(message));
       // A specifically requested text-only drawing draft has its own operation;
@@ -6922,11 +6922,19 @@
         state.error='';state.status='已保留进度，等待继续';notify();return true;
       }
       turnReading=null;
-      if(!critique&&!acceptedPlan&&brainReadsTurn()&&state.provider==='api'&&!capabilityOnly&&!reverseImage&&!includeResult&&!pendingIntent?.offer&&(pendingIntent?.asked||uploadApi()?.smallTalk?.(message)!==true&&(uploadApi()?.goAhead?.(message)!=='strong'||state.staged.some(item=>item.status==='ready')))){
+      // A question about a finished clip can be asking for an edit proposal.
+      // In the default route let the reader distinguish that from ordinary
+      // conversation, without granting it permission to start a tool.
+      const readNormally=brainReadsTurn()&&!capabilityOnly;
+      const reviewDiscussion=!readNormally&&(!capabilityOnly||promptConversation)&&task?.discussion&&recordMessage&&!folderItem&&!pendingIntent&&
+        state.activeTask?.surface==='video'&&reviewable(state.activeTask)&&!privateFeedback&&!textFeedbackOnly(message)&&
+        !invocationUploads.length&&!state.staged.length&&selectedPricingPayload().operationVisionBillingV3===true;
+      if(!critique&&!acceptedPlan&&(readNormally||reviewDiscussion)&&state.provider==='api'&&!reverseImage&&!includeResult&&!pendingIntent?.offer&&(pendingIntent?.asked||uploadApi()?.smallTalk?.(message)!==true&&(uploadApi()?.goAhead?.(message)!=='strong'||state.staged.some(item=>item.status==='ready')))){
         const asked=pendingIntent?.asked?{original:pendingIntent.message,question:pendingIntent.question}:null;
         if(recordMessage)beginUser(message);
         let reading=await prepareTurn('桃子正在理解这句话…',job=>readTurn(message,state.staged.filter(item=>item.status==='ready'),asked,job).catch(()=>null));
         if(retired||reading===cancelledPreparation)return false;
+        if(reviewDiscussion&&!['review','talk','failed'].includes(reading?.kind))reading=null;
         if(reading?.kind==='failed'){state.status='未执行修改';state.error='暂时没能理解这次请求，未启动工具。请稍后重试。';notify();return false;}
         // Not sure what is meant: 小桃 asks one short question and waits (Dylan, 2026-11-17: 不太确定的可以先问一下用户).
         // The pictures of the turn stay attached, and the answer is read together with this request.
@@ -6939,7 +6947,7 @@
           state.history=[...(state.history||[]),{role:'user',content:message},{role:'assistant',content:reading.ask}];
           pendingIntent={surface:'foart',mode:'',foart:true,asked:true,question:reading.ask,message};state.error='';state.status='等待补充需求';notify();return true;
         }
-        if(reading?.kind==='review')critique=true;
+        if(reading?.kind==='review'){critique=true;capabilityOnly=false;}
         else if(reading&&reading.kind!=='prompt'){turnReading=reading;task=taskFromReading(reading,task);}
         // A turn answered in words is answered by the reading itself: the second request it used to wait for doubled the
         // time of every question (live 2.0.407: 14–16 s for "这个要多少积分").

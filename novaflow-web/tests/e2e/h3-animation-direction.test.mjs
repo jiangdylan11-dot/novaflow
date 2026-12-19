@@ -282,6 +282,13 @@ test('music, costume, idle, exclusions and scoped feedback do not restage a danc
   assert.match(local.userText,/phrase ends in order: 2, 4/)
   assert.doesNotMatch(local.userText,/eyes-only edit/)
   assert.ok(!animation(prior,'表情不变，镜头拉远').compiled.timedPerformance)
+  const withBass=prior.replace('【背景音乐】hiphop','【环境声音】擦地声。【背景音乐】低音滚动推进。')
+  const freeze=animation(withBass,'前面的舞步和后面回旋保留，中间下地定格更清楚。').compiled
+  assert.ok(freeze.timedPerformance)
+  assert.match(freeze.userText,/phrase ends in order: 2, 4/)
+  assert.match(freeze.userText,/低音滚动推进/)
+  assert.ok(!animation(withBass,'改成镜头推进').compiled.timedPerformance)
+  assert.ok(!animation(withBass.replace('扫腿','镜头推进，扫腿'),'只改表情').compiled.timedPerformance)
 })
 
 test('naming a style leaves the pulse open unless the dancer is given a count',()=>{
