@@ -160,6 +160,23 @@ test('a complaint about joins refers to existing power moves without adding new 
   }
 });
 
+test('protect the full spin window when a join edit explicitly forbids losing turns',()=>{
+  const feedback='旋转和舞步要自然衔接，不能为了衔接把旋转时间和圈数减少了。';
+  for(const move of ['头转','背转','单手倒立，下一段连续完成数圈高速完整旋转','双手倒立转']){
+    const prior=source+'，'+move;
+    const note=breakingDirection(prior,feedback);
+    assert.match(note,/Reserve the entire existing spin window.*PRECEDING step.*FOLLOWING phrase/,move);
+    assert.match(note,/Preserve every original time boundary, turn count and speed cue/);
+    assert.doesNotMatch(note,/more full turns/);
+    assert.match(breakingDirection(prior,'衔接自然，转速和圈数不变'),/Reserve the entire/);
+    assert.doesNotMatch(breakingDirection(prior,'衔接自然，转速加快，圈数增加'),/Reserve the entire/);
+  }
+  assert.match(breakingDirection(source+'，2000',feedback),/directly on top of the planted palm/);
+  assert.doesNotMatch(breakingDirection(source+'，单手倒立定格',feedback),/Reserve the entire/);
+  assert.doesNotMatch(breakingDirection(source+'，风车',feedback),/Reserve the entire/);
+  assert.equal(breakingDirection('站在原地，镜头旋转',feedback),'');
+});
+
 test('first/last image planner includes only the current named move in the model message',()=>{
   const dataUrl='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aS0AAAAASUVORK5CYII=';
   const references=['first_frame','last_frame'].map(key=>({key,kind:'image',sourceId:key+'-test'}));

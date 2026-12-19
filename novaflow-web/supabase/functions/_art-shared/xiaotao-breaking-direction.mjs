@@ -114,20 +114,35 @@ export function breakingDirection(source, feedback = '') {
       if (hit.hold) freeze = true;
     }
   }
+  // A floor on duration or turn count is a constraint on the join, not a
+  // request to change the spin. Keep explicit changes in the normal path.
+  const joinRequest = request.replace(/(?:不能|不要|不许|别|不得)[^，。！？；\n]{0,25}(?:圈数|转速|旋转时间)[^，。！？；\n]{0,5}(?:减少|缩短|变少|减慢|降低)|(?:保持|保留)?(?:旋转时间|转速|圈数)(?:和(?:旋转时间|转速|圈数))?(?:都)?(?:不变|不减|照旧|保持原样|不能减少)/g,'');
   // A note on how existing moves connect does not request a new trick.
   if (feedback && dance.test(source) &&
       /衔接|接不[上回起]|接得.{0,4}(?:硬|突兀)|进招|出招|脱节|过渡.{0,4}(?:硬|突兀|自然)|\b(?:transition|link the steps|connect the spin)\b/i.test(request) &&
-      !/镜头|音效|音乐|配乐|不要改|不用改|取消|删除|去掉|别改|不改动|换成|改成|转速|圈数|多转|加个|加入|\b(?:music|camera|audio|remove|replace|add|speed)\b/i.test(request)) {
+      !/镜头|音效|音乐|配乐|不要改|不用改|取消|删除|去掉|别改|不改动|换成|改成|转速|圈数|多转|加个|加入|\b(?:music|camera|audio|remove|replace|add|speed)\b/i.test(joinRequest)) {
     const action = source.split(/【环境声音】|overall_soundscape/)[0];
     const existing = action.split(/[，。；！？,;.!?\n]/).filter(part=>!excluded.test(part))
       .map(part=>normalize(part,true));
     const prior = new Set(power.filter(([pattern])=>existing.some(part=>pattern.test(part))).map(([,cue])=>cue));
+    // A draft may describe the handstand and its spin in adjacent phrases.
+    if (!prior.size && /(?:连续|高速|完整|整周).{0,12}旋转/.test(action)) {
+      if (existing.some(part=>/单手倒立/.test(part))) prior.add(handspin);
+      if (existing.some(part=>/双手倒立|叠掌倒立/.test(part))) prior.add(stackedSpin);
+    }
     if (prior.size && [...cues].every(cue=>prior.has(cue))) {
       const target = cues.size ? cues : prior;
       const contact = target.has(backspin)
-        ? ' On entry to the existing backspin keep the supporting foot down until the outside of the hip reaches the floor, then roll onto the shoulder blades. On exit uncoil through the side onto the receiving foot.'
+        ? ' On entry to the existing backspin keep the supporting foot down until the outside of the hip touches, then roll onto the shoulder blades in one accelerating sweep. On exit uncoil through the side onto the receiving foot.'
+        : target.has(stackedSpin)
+        ? ' Stack the second palm directly on top of the planted palm before both feet lift. Replace any cue about hands side by side or jumping before contact. Maintain this single pivot until the last turn.'
+        : target.has(handspin)
+        ? ' Transfer directly from the last low step to one planted palm, bringing the pelvis over that shoulder before the spin. The free arm can help receive the landing only after the last turn.'
         : '';
-      return '\n\nRepair only the transitions between the existing steps and power moves. Keep the performer, move order, spin interval and speed unchanged unless explicitly requested. Preserve the character description and unaffected actions verbatim. Keep duration in seconds. Do not infer a count from seconds or phrase boundaries. Replace the broken transfer itself in movement, rather than appending an explanation in accent. Keep all other timing. Do not insert a new trick.'+contact+connectPowerMove(target);
+      const reserve = [...target].some(cue=>spins.includes(cue))
+        ? ' Reserve the entire existing spin window for full-speed turns. Preserve every original time boundary, turn count and speed cue. Finish loading the pivot inside the PRECEDING step, still moving. Launch the first revolution immediately at the opening of the spin window. Keep the last revolution at full speed up to the boundary. Catch and redirect into the next step only in the FOLLOWING phrase. No held preparation, early braking or extra poses. Write the physical action once, with no commentary about transitions.'
+        : '';
+      return '\n\nRepair only the transitions between the existing steps and power moves. Keep the performer, move order, spin interval and speed unchanged unless explicitly requested. Preserve the character description and unaffected actions verbatim. Keep duration in seconds. Do not infer a count from seconds or phrase boundaries. Do not insert a new trick.'+contact+reserve+connectPowerMove(target);
     }
   }
   // A speed note can refer to a single spin already present in a dance draft.

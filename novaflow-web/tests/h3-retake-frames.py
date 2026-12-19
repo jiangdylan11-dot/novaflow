@@ -45,6 +45,33 @@ class TestRetake(unittest.TestCase):
         self.assertNotIn('single strong accent at the midpoint',prompt)
         self.assertNotIn('Turn.',prompt)
 
+    def test_transition_preserves_rotation_at_native_speed(self):
+        root = self.directory.parent
+        action = root/'transfer.txt'
+        action.write_text('Carry the existing step into the turn.', encoding='utf8')
+        prepare = api['prepare_transition']
+        for first,last,side in [(20,68,'entry'),(25,86,'exit'),(61,42,'exit')]:
+            with self.assertRaises(ValueError):
+                prepare(self.source,first,last,side,action,root/'invalid')
+        clip(self.render,self.frames)
+        source = self.source
+        for side,limits in [('entry',(5,26)),('exit',(78,99))]:
+            directory = root/side
+            prepare(source,26,78,side,action,directory)
+            with self.assertRaises(ValueError):
+                api['join'](source,directory,self.render,True,preserve_motion=True)
+            with self.assertRaises(ValueError):
+                api['join'](source,directory,self.render,False)
+            result = api['join'](source,directory,self.render,True)
+            self.assertEqual(tuple(result['anchors']),limits)
+            self.assertEqual(result['retained'],87)
+            source = directory/'review.mp4'
+        with api['video'](self.source) as a, api['video'](source) as b:
+            for i in range(107):
+                x,y = api['read_frame'](a),api['read_frame'](b)
+                if not (5<i<26 or 78<i<99):
+                    np.testing.assert_array_equal(x,y)
+
     def test_numbered_beat(self):
         def make_plan(beat):
             ranges = ['0–1.333','1.333–2.667','2.667–4']

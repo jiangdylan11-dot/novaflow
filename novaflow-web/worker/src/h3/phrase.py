@@ -4,6 +4,9 @@ Requires numpy, av, opencv-python and imageio-ffmpeg.
 prepare SOURCE.mp4 ORIGINAL.json REVISED.json PHRASE DIRECTORY [--beat N]
     Use paired first_last drafts, numbered from 1. Render shot.json through
     the H3 workflow with the two exported PNGs, the same seed and profile.
+prepare-transition SOURCE.mp4 FIRST LAST {entry,exit} ACTION.txt DIRECTORY
+    Local development. Protect an observed rotation (zero-based inclusive
+    native frame numbers). Render just the adjacent transfer. Join with --match-flat.
 join SOURCE.mp4 DIRECTORY RENDER.mp4 [--match-flat] [--preserve-motion | --single-accent {left,right}]
     Write a lossless review copy, verify all untouched decoded frames and
     retain the original audio stream. This checks isolation, not acting.
@@ -162,18 +165,37 @@ def local_action(old, new, number, beat=None):
 def prepare(source, original, revision, number, directory, beat=None):
     old = read_json(original)
     start, end, action = local_action(old, read_json(revision), number, beat)
+    duration = old['durationSeconds']
+    require(1 <= duration <= 10, '原片时长或帧数与动作稿不一致')
+    count = 17*math.ceil((round(duration*24)-5)/17)+5
+    lo, hi = [round(t*(count-1)/duration) for t in (start, end)]
+    prepare_frames(source, directory, action, count, lo, hi)
+
+
+def prepare_transition(source, first, last, side, action, directory):
+    # One native 22-frame shot, with two unchanged anchors. If the transfer
+    # does not fit, never borrow frames from the working spin.
+    with video(source) as reader:
+        count = int(reader.get(cv2.CAP_PROP_FRAME_COUNT))
+    require(22 <= count <= 243 and (count-5) % 17 == 0, '需要原生 H3 帧序')
+    require(0 <= first < last < count and side in ('entry','exit'), '旋转保护区间无效')
+    lo, hi = (first-21, first) if side == 'entry' else (last, last+21)
+    require(0 <= lo < hi < count, '衔接空间不足，已保留原片')
+    text = action.read_text(encoding='utf-8-sig').strip()
+    require(0 < len(text) <= 2000 and not re.search(r'[\r\n]|<Picture|\[Shot|\bPicture \d', text),
+            '仅支持单段衔接动作')
+    prepare_frames(source, directory, text, count, lo, hi, (first, last))
+
+
+def prepare_frames(source, directory, action, count, lo, hi, protected=None):
     with av.open(str(source)) as movie:
         require(len(movie.streams.video)==1,'原片必须包含一条视频轨')
         native_format(movie.streams.video[0])
     anchors = []
     with video(source) as reader:
-        count = int(reader.get(cv2.CAP_PROP_FRAME_COUNT))
-        duration = old['durationSeconds']
-        require(1 <= duration <= 10 and count == 17*math.ceil((round(duration*24)-5)/17)+5,
-                '原片时长或帧数与动作稿不一致')
+        require(int(reader.get(cv2.CAP_PROP_FRAME_COUNT)) == count, '原片时长或帧数与动作稿不一致')
         require(0 < reader.get(cv2.CAP_PROP_FRAME_WIDTH) <= 2048 and
                 0 < reader.get(cv2.CAP_PROP_FRAME_HEIGHT) <= 2048, '原片尺寸不支持局部重拍')
-        lo, hi = [round(t*(count-1)/old['durationSeconds']) for t in (start, end)]
         require(0 <= lo < hi <= count-1 and hi-lo >= 4, '片段过短，无法单独重拍')
         for i in range(hi+1):
             frame = read_frame(reader)
@@ -194,6 +216,8 @@ def prepare(source, original, revision, number, directory, beat=None):
     images = ['start.png', 'end.png']
     job = dict(mode='fl2v', images=images, width=width, height=height, fps=24, length=hi-lo+1, prompt=prompt)
     manifest = dict(source=digest(source), frames=count, lo=lo, hi=hi, width=width, height=height)
+    if protected:
+        manifest['protected'] = protected
     directory.mkdir()
     for filename, frame in zip(images, anchors):
         require(cv2.imwrite(str(directory/filename), frame), 'Cannot save anchor')
@@ -369,6 +393,12 @@ def encode(source, directory, render, flat, result, preserve_motion=False, singl
     lo, hi, count = meta['lo'], meta['hi'], meta['frames']
     width, height = meta['width'], meta['height']
     require(0 <= lo < hi <= count-1 and hi-lo >= 2, 'Invalid frame interval')
+    if 'protected' in meta:
+        first, last = meta['protected']
+        require(0 <= first < last < count and hi-lo == 21 and (hi == first or lo == last),
+                '衔接片段不能覆盖旋转区间')
+        require(flat and not (single_accent or preserve_motion or motion_indices is not None),
+                '保护旋转时必须核对接缝，不支持变速或选帧')
     # H3 returns the next legal 17n+5 frame count including both anchors.
     length = 17*math.ceil((hi-lo+1-5)/17)+5
     outputs = np.rint(np.linspace(0, length-1, hi-lo+1)).astype(int)
@@ -445,6 +475,13 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     prep = commands.add_parser('prepare')
     prep.add_argument('--beat', type=int)
+    transition = commands.add_parser('prepare-transition')
+    transition.add_argument('source', type=Path)
+    transition.add_argument('first', type=int)
+    transition.add_argument('last', type=int)
+    transition.add_argument('side', choices=['entry','exit'])
+    transition.add_argument('action', type=Path)
+    transition.add_argument('directory', type=Path)
     for name in ('source', 'original', 'revision', 'number', 'directory'):
         prep.add_argument(name, type=int if name == 'number' else Path)
     splice = commands.add_parser('join')
@@ -455,7 +492,7 @@ def main():
     timing.add_argument('--preserve-motion', action='store_true')
     timing.add_argument('--single-accent', choices=['left','right'])
     args = vars(parser.parse_args())
-    run = prepare if args.pop('command') == 'prepare' else join
+    run = {'prepare':prepare, 'prepare-transition':prepare_transition, 'join':join}[args.pop('command')]
     result = run(**args)
     if result:
         print(json.dumps(result))
