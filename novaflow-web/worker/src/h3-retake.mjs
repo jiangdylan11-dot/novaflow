@@ -70,7 +70,7 @@ async function prepareAmplitude({p,refs,taskDir,comfy,signal,path,work}) {
     await writeFile(join(work,stage+'.mp4'),bytes,{flag:'wx'});
     const result=await runReview(stage);
     if(attempt===1 && result.frames?.length) {
-      requireTake(result.frames.length<=16,'参考帧过多。');
+      requireTake(result.frames.length<=24,'参考帧过多。');
       for(const frame of result.frames) {
         requireTake(Number.isInteger(frame)&&frame>0&&frame<length-1,'参考帧越界。');
         guides.push({frame,image:await upload(join(work,frame+'.png'),'.png')});

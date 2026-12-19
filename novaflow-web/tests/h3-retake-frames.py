@@ -71,11 +71,42 @@ class TestRetake(unittest.TestCase):
         source[52] = np.roll(source[52], 12, axis=0)
         source[56] = np.roll(source[56], -12, axis=0)
         chosen = amplitude['choose'](np.stack((source, source[::-1])), 'smaller')
-        self.assertEqual(len(chosen), 16)
+        self.assertLessEqual(len(chosen), 24)
         self.assertIn(52, chosen)
         self.assertIn(56, chosen)
-        self.assertTrue(all(abs(i-j) <= 1 for i, (_, j) in chosen.items()))
+        # Preserve actual direction at each abrupt vertical reversal. Other
+        # repeated poses may be reused from a matching support phase.
+        clips = np.stack((source, source[::-1]))
+        for i in (52, 56):
+            k, j = chosen[i]
+            self.assertEqual(np.where(clips[k, j])[0].min(), np.where(source[i])[0].min())
         self.assertGreaterEqual(min(np.diff(list(chosen))), 3)
+
+    def test_lower_contour_cannot_disappear_behind_a_matching_body_track(self):
+        check = amplitude['review_motion']
+        source = np.zeros((107, 8))
+        source[:, 1] = np.sin(np.arange(107)*np.pi/6)*2
+        source[23:26, 6] = [-2, -4, -2]
+        source[70:73, 4] = [-2, -4, -2]
+        smaller = source*.7
+        self.assertEqual(check(source, smaller, 'smaller'), [])
+        smaller[23:26, 6] = 0
+        smaller[43:46, 4] = -3
+        issues = ' '.join(check(source, smaller, 'smaller'))
+        self.assertIn('缺少画面右下方', issues)
+        self.assertIn('新增画面左下方', issues)
+        self.assertTrue(check(source, source*1.3, 'smaller'))
+
+    def test_grounded_support_and_lift_do_not_swap_when_choosing_guides(self):
+        masks = np.zeros((2, 107, 96, 96), bool)
+        masks[:, :, 20:65, 26:70] = True
+        masks[:, :, 65:78, 33:39] = True
+        masks[:, :, 65:78, 57:63] = True
+        masks[0, 31:34, 70:78, 57:63] = False
+        masks[1, 31:34, 70:78, 33:39] = False
+        chosen = amplitude['choose'](masks, 'smaller')
+        self.assertTrue(any(31 <= i <= 33 and k == 0 and 31 <= j <= 33
+                            for i, (k, j) in chosen.items()))
 
     def test_headspin_last_turn_and_catch_share_the_final_phrase(self):
         cues = [dict(range=t) for t in ['0–1','1–2','2–3','3–4']]
