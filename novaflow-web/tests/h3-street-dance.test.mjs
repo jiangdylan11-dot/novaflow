@@ -12,9 +12,9 @@ function direction(prompt,requirements=prompt,durationSeconds=4) {
 
 const styles=[
   ['Hip-hop','嘻哈舞',/head-nodding bounce.*pelvis catch the downbeat.*shoulders swing a fraction late/],
-  ['Popping','震感舞',/mechanical illusion.*muscle hits.*separate hinges.*instant release/],
+  ['Popping','震感舞',/percussive muscle hits.*weight transfer.*instant release.*double hit/],
   ['Locking','锁舞',/exuberant funk.*hinged whole-body lock.*springs free/],
-  ['House','浩室舞',/two simultaneous speeds.*jack/],
+  ['House','浩室舞',/rolling jack.*two simultaneous speeds/],
   ['Krump','狂派舞',/explosive challenge.*biggest release late.*wind-up and sudden acceleration/]
 ];
 test('free briefs distinguish style mechanics without forcing a combo or count',()=>{
@@ -123,9 +123,22 @@ test('no dance brief from unrelated objects, music, wardrobe, waiting or another
   assert.doesNotMatch(direction('坐着跳House，双脚固定'),/two simultaneous speeds|subdivide it/);
 });
 
+test('a free Popping brief places a local hit inside continuing motion and respects named or edited moves',()=>{
+  const hit=/two planted soles.*loaded side jolts and relaxes.*instant release.*return to looseness inside that same beat/i;
+  const free=direction('给这个角色做一段Popping斗舞');
+  assert.match(free,hit);
+  assert.match(free,/other side stays loose/);
+  assert.doesNotMatch(free,/\bfire\b|two simultaneous speeds/i);
+  assert.doesNotMatch(direction('Popping斗舞，突出Fresno'),hit);
+  const draft='【画面与动作】Popping斗舞。0–2秒：做手波。2–4秒：做Fresno。';
+  assert.doesNotMatch(direction(draft,'只改第二段，换成Tutting'),hit);
+});
+
 test('open House layers rapid changes of support over a longer jack without rewriting named steps',()=>{
   const free=direction('用这只鸡做一段4秒12拍的House斗舞循环动画。');
-  assert.match(free,/skim the floor at double time.*catches the moving weight.*changing lead.*chest rolls/i);
+  assert.match(free,/torso groove first.*double time.*chest scoops forward.*pelvis comes through/i);
+  assert.match(free,/each timed phrase.*feet cross and release.*catches the moving weight immediately/i);
+  assert.match(free,/jack still reads above the waist alone/i);
   assert.doesNotMatch(free,/party rock|head-nodding bounce|muscle hits|exuberant funk|explosive challenge|grounded display/);
   assert.doesNotMatch(direction('House斗舞，先Skate接Loose Legs'),/two simultaneous speeds/);
   const draft='【画面与动作】House斗舞。0–2秒：做Skate。2–4秒：接Shuffle。';
