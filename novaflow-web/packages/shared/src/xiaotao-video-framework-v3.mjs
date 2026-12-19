@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {restoreChineseTerms} from './h3-chinese-terms.mjs';
 import {createH3Format,createH3Workflow} from './xiaotao-h3-factory-v3.mjs';
 import {companionInput} from './companion-chat.mjs';
-import {breakingDirection} from './xiaotao-breaking-direction.mjs';
+import {breakingDirection,useHeadspinPhrases} from './xiaotao-breaking-direction.mjs';
 
 const FIELDS=new Set(['mode','requestId','h3Mode','durationSeconds','prompt','requirements','references','images']);
 const REF_FIELDS=new Set(['key','kind','sourceId']);
@@ -86,7 +86,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
       ? additional.replace(repeatedDip,'上版重复的发力方式不合适。恢复轻松连贯的听歌律动。看图里这个角色的体态和神情，重新设计一个只有它才会有的小习惯。')
       : timing?.autonomous==='dance'?danceBrief(additional):additional;
     const writerSource=(timing?.recompose || timing?.expandDance) ? danceContext(prepared.prompt) : timing?.autonomous==='dance'?danceBrief(prepared.prompt):prepared.prompt;
-    const technique=breakingDirection(danceBrief(prompt),timing?.sameBrief?'':requirements);
+    const technique=breakingDirection(danceBrief(prompt),timing?.sameBrief?'':requirements,{headspinPhrases:timing?.headspinPhrases});
     const spotlight=!!technique && /突出|招牌|主打|重点|主要|为主|专门|专注|\b(?:feature|showcase|focus on|signature)\b/i.test(additional || writerSource);
     const userText='Source prompt:\n'+writerSource+evidence+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+writerNote+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing,spotlight)+technique+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
@@ -171,7 +171,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
           .filter(value=>value.trim()).join('. ');
       }
       actingCues=composePerformance(pair,timing,overviewFirst);
-      if(timing.floorSolo)checkFloorTrack(phrases);
+      if(timing.floorSolo || timing.headspinPhrases)checkFloorTrack(phrases);
     }
     if(!plain(pair)||!Object.hasOwn(pair,'modelPrompt')||!Object.hasOwn(pair,'displayPrompt')||
       Object.keys(pair).some(key=>!['modelPrompt','displayPrompt','editPolicy'].includes(key)))invalid();
@@ -527,6 +527,11 @@ function performanceTiming(intent) {
   const freestyle=autonomous==='dance' && requestedBeats(activity)==null && !requestsFloorwork(activity);
   const counts=autonomous==='dance'&&!freestyle?pairs.length*2:null;
   const floorSolo=autonomous==='dance'&&requestsFloorwork(styleChange(feedback)||source+'\n'+feedback);
+  // Give the transfer and the rotating hold their own movement and accent.
+  // Use the existing bilingual phrase format without introducing a draft.
+  if (counts && !draft && !feedback && !excludesFloorwork.test(source) && useHeadspinPhrases(danceBrief(source))) {
+    return {seconds,counts,sameBrief,pictureFacts,headspinPhrases:true,pairs:null,ends:null,halfTravel:-1};
+  }
   // Number the two tracks together, including battles where the user
   // gives a count but does not explicitly ask for variety.
   const canNumber=!!counts && !floorSolo && !draft &&
@@ -870,7 +875,9 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
       notes.push('This is a numbered beat edit. Keep every original (n) label in the same phrase in BOTH languages. Put all numbered clauses in movement, one short sentence per count ending in a full stop. Edit only the requested count, conserving its duration, entry and exit. Make the change visible at that instant without taking time from the adjacent accents. Keep expression in acting. Leave accent and response empty.');
     }
     if (timing.ends) notes.push('This is a local revision. Keep exactly these phrase ends in order: '+timing.ends.join(', ')+'. Copy unchanged Chinese actions verbatim. Keep each separate acting sentence in its original row, including all unchanged eye cues. For a change only to eyes or expression, put the complete replacement facial sentence in acting and leave the other acting sentences identical. Change only the named part of the targeted phrase and translate faithfully. Keep the other contacts, audio and framing.');
-    else if (timing.pairs) {
+    else if (timing.headspinPhrases) {
+      notes.push('Keep all '+timing.counts+' musical counts in '+seconds+' seconds. Design the phrasing from the picture and the dancer’s attitude. End the approach with the moving hips tucked over the loaded head. Give sustained Headspin its own timed phrase. In movement describe the inverted body with hips above shoulders and feet high, spinning at full speed around the planted top of the head. Use accent for the force continuing through that same support. Start the next phrase still spinning at top speed with feet high. As the last turn finishes, both hands catch the floor before the legs descend. Let that push lift the head and drive the landing directly into the next step in one continuous beat. Choose the durations and steps yourself.');
+    } else if (timing.pairs) {
       notes.push('Write exactly '+timing.pairs.length+' rows of two successive counts each. Use these endSeconds in order: '+timing.pairs.join(', ')+'. Write the first count in movement and its continuation in accent. Keep explicit choreography and change only the requested aspects.');
     } else notes.push('Place the most expressive accent first on your timeline, then budget its anticipation and release. Group the movement into the fewest connected phrases, typically '+(seconds<=2?'1–2':'2–4')+', at most 8. Contrast their lengths when appropriate. Aim for 15–35 English words per phrase. Spend the final accent arriving at the requested end pose. Keep the rhythm moving through the join for loops.');
   } else if (notes.length && mode!=='multi_reference') notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');

@@ -19,7 +19,7 @@ function windup(cue) {
   return '';
 }
 
-function connectPowerMove(cues, repair = false) {
+function connectPowerMove(cues, repair = false, freshEntry = false) {
   if (!power.some(([,cue])=>cues.has(cue))) return '';
   const linked = cues.size > 1;
   // A skill's standalone landing and the next skill's setup describe
@@ -27,7 +27,11 @@ function connectPowerMove(cues, repair = false) {
   const join = linked
     ? ' At each link describe one shared transfer in the requested order. Finish the first move on its moving support and use that momentum to load the next. Omit standalone landings, upright resets and repeated catches between moves. Respect any requested stop or reversal.'
     : '';
-  const approach = cues.has(headspin)
+  // Separate the low travelling sweep from the stationary contact that
+  // receives its torque. Keep the user's chosen setup for combinations.
+  const approach = freshEntry && !linked && cues.has(headspin)
+    ? ' In the timed action show the last dancing step flowing into a low turn around one planted hand, hips already turning as the free side counterbalances. Both hands drive that sweep straight into the first revolution without holding a headstand. Keep setup outside the spinning time. Let the top of the head take the weight at the center of the turn. From then on the head spins in place while the raised feet whip around it. Balance the limbs across that center so the accent speeds up the rotation without tipping the axis. Choose the steps and rhythm yourself.'
+    : cues.has(headspin)
     ? ' When entering a headspin from steps, design a low sweeping arc from the last step. Show the hips already turning as the hands take weight. Tighten that same arc into the first revolution without holding a headstand. Keep setup outside the spinning time. Choose the footwork yourself.'
     : '';
   // Extra setup detail can displace the main move in a short first take.
@@ -49,7 +53,7 @@ function spinDirection(cues, request) {
   const selected = spins.filter(cue=>cues.has(cue));
   if (!selected.length) return '';
   const names = selected.map(cue=>cue.split(':')[0]).join(', ');
-  const override = /慢动作|慢镜头|慢放|慢速|缓慢|慢慢|放慢|减速|慢一[点些]|不要快|匀速|原速|速度不变|半圈|[零一二三四五六七八九十两\d]+\s*(?:圈|周)|\b(?:slow(?:er|ly)?|slow[- ]mo(?:tion)?|half a turn|(?:one|two|three|four|\d+) (?:turns?|revolutions?|spins?))\b/i.test(request);
+  const override = spinOverride.test(request);
   const speed = override ? ' Respect the requested speed and turn count.' :
     ' In the timed movement itself describe a fast launch straight into several lightning-fast full revolutions in rapid succession. Show a tight axis and sustained top speed until the final catch. A visible costume detail flashes past the same side of the frame repeatedly, with no pause between turns.';
   const facing = override ? '' : ' During rotation let the face repeatedly disappear and reappear.';
@@ -120,11 +124,7 @@ function normalize(part, inDance) {
     .replace(/(?:采样|推理|生成|加速|默认)(?:步数)?\s*(?:用|为|设为)?\s*六步|六步采样|走六步|跑六步|\d{4}年代?|(?:19|20)\d\d\s*(?:年代|风格|[x×]|毫秒|像素|ms|px|fps)/gi, '');
 }
 
-export function breakingDirection(source, feedback = '') {
-  // A prior take is context only. Never turn a move mentioned in a previous
-  // draft into a new requirement for an unrelated revision.
-  const request = (feedback.trim() || source).split(/\n上一稿被退回的原因：|\n图\d+：/)[0];
-  if (/【画面与动作】|integrated_multimodal_description|待机|\b(?:idle|standby)\b|(?:只|仅)(?:改|调整|修改)(?:[^，。；！？,;.!?\n]{1,24}的)?(?:眼神|表情|声音|配乐|镜头)/i.test(request)) return '';
+function requestedMoves(source, request) {
   const inDance = dance.test(source) || dance.test(request) || namedSpin.test(request);
   const cues = new Set();
   let freeze = false;
@@ -148,6 +148,28 @@ export function breakingDirection(source, feedback = '') {
       if (hit.hold) freeze = true;
     }
   }
+  return {cues, freeze};
+}
+
+const joinCue = /入招|进招|起手式|出招|衔接|wind[- ]?up|transition/i;
+const spinOverride = /慢动作|慢镜头|慢放|慢速|缓慢|慢慢|放慢|减速|慢一[点些]|不要快|匀速|原速|速度不变|半圈|[零一二三四五六七八九十两\d]+\s*(?:圈|周)|\b(?:slow(?:er|ly)?|slow[- ]mo(?:tion)?|half a turn|(?:one|two|three|four|\d+) (?:turns?|revolutions?|spins?))\b/i;
+const explicitEntry = /双手|双翅|不用手|无手|直接倒立|原地倒立|\b(?:both hands|hands?[- ]free|headstand)\b/i;
+
+export function useHeadspinPhrases(brief) {
+  const request = brief.split(/\n上一稿被退回的原因：|\n图\d+：/)[0];
+  if ((!joinCue.test(request) && !/招牌|主打|重点|为主|\b(?:feature|signature|showcase|focus on)\b/i.test(request)) ||
+    explicitEntry.test(request) || spinOverride.test(request) ||
+    /逐拍|每拍|每一拍|编号|第.{1,4}拍|待机|定格|\b(?:numbered|each beat|idle|freeze)\b/i.test(request)) return false;
+  const {cues} = requestedMoves(request,request);
+  return cues.size===1 && cues.has(headspin);
+}
+
+export function breakingDirection(source, feedback = '', {headspinPhrases = false} = {}) {
+  // A prior take is context only. Never turn a move mentioned in a previous
+  // draft into a new requirement for an unrelated revision.
+  const request = (feedback.trim() || source).split(/\n上一稿被退回的原因：|\n图\d+：/)[0];
+  if (/【画面与动作】|integrated_multimodal_description|待机|\b(?:idle|standby)\b|(?:只|仅)(?:改|调整|修改)(?:[^，。；！？,;.!?\n]{1,24}的)?(?:眼神|表情|声音|配乐|镜头)/i.test(request)) return '';
+  const {cues,freeze}=requestedMoves(source,request);
   // A floor on duration or turn count is a constraint on the join, not a
   // request to change the spin. Keep explicit changes in the normal path.
   const joinRequest = request.replace(/(?:不能|不要|不许|别|不得)[^，。！？；\n]{0,25}(?:圈数|转速|旋转时间)[^，。！？；\n]{0,5}(?:减少|缩短|变少|减慢|降低)|(?:保持|保留)?(?:旋转时间|转速|圈数)(?:和(?:旋转时间|转速|圈数))?(?:都)?(?:不变|不减|照旧|保持原样|不能减少)/g,'');
@@ -194,5 +216,7 @@ export function breakingDirection(source, feedback = '') {
   const hold = !freeze ? '' : finish
     ? ' When the requested ending is this freeze, brake sharply into it and hold the silhouette. The last timed movement must describe holding the same balance through the last frame, with the required contacts and clearance still visible. End the text there. No release, landing or rise after it. Only loose clothing can settle.'
     : ' For each requested freeze, brake sharply into the balance on the accent, hold the silhouette long enough to read, then release from that same support.';
-  return '\n\nNamed Breaking technique. Apply only within the requested action. Match these contacts to the actual anatomy, using wing-hands for a winged performer. In the final bilingual movement text name the requested skill and SHOW its changing silhouette and support through the action itself, even when condensed. Choose the entry, groove, timing and exit from the character and surrounding motion. Preserve all untouched phrases. ' + [...cues].join(' ') + spinDirection(cues, request) + connectPowerMove(cues, /入招|进招|起手式|出招|衔接|wind[- ]?up|transition/i.test(request)) + orbit + hold;
+  const freshEntry = !feedback && headspinPhrases;
+  const joins = freshEntry || joinCue.test(request);
+  return '\n\nNamed Breaking technique. Apply only within the requested action. Match these contacts to the actual anatomy, using wing-hands for a winged performer. In the final bilingual movement text name the requested skill and SHOW its changing silhouette and support through the action itself, even when condensed. Choose the entry, groove, timing and exit from the character and surrounding motion. Preserve all untouched phrases. ' + [...cues].join(' ') + spinDirection(cues, request) + connectPowerMove(cues, joins, freshEntry) + orbit + hold;
 }

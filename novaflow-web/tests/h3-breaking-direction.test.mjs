@@ -194,6 +194,15 @@ test('carry a turning entry into a headspin without prescribing another skill',(
   assert.match(breakingDirection(source+'，是不是托马斯不重要但要做头转'),/Headspin:/);
 });
 
+test('a fresh headspin can carry a supported low turn into a stationary pivot',()=>{
+  const solo=source+'，主打头转，要有起手式，高速连续转很多圈，入招出招和舞步自然衔接。';
+  const cue=breakingDirection(solo,'',{headspinPhrases:true});
+  assert.match(cue,/one planted hand.*hips already turning.*head spins in place/);
+  assert.match(cue,/lightning-fast full revolutions/);
+  assert.doesNotMatch(breakingDirection(solo),/low turn around one planted hand/);
+  assert.doesNotMatch(breakingDirection(solo,'调整一下头转入招衔接',{headspinPhrases:true}),/low turn around one planted hand/);
+});
+
 test('protect the full spin window when a join edit explicitly forbids losing turns',()=>{
   const feedback='旋转和舞步要自然衔接，不能为了衔接把旋转时间和圈数减少了。';
   for(const move of ['头转','背转','单手倒立，下一段连续完成数圈高速完整旋转','双手倒立转']){
@@ -228,6 +237,22 @@ test('first/last image planner includes only the current named move in the model
   const fresh=compile(brief,brief);
   assert.match(fresh.input.at(-1).content[0].text,/straddle in FRONT.*legs pass BEHIND.*reopen the V in front.*ONE timed movement/);
   assert.doesNotMatch(fresh.systemText,/Thomas Flare/);
+  const spin=source+'，主打头转，要有起手式，高速连续转很多圈，入招出招和舞步自然衔接。';
+  const first=compile(spin,spin);
+  assert.equal(first.characterStudy,false);
+  assert.equal(first.timedPerformance,true);
+  assert.match(first.userText,/movement, accent, acting and response/);
+  assert.match(first.userText,/Keep all 12 musical counts in 4 seconds.*sustained Headspin.*hips above shoulders/);
+  assert.doesNotMatch(first.userText,/Repair only the transitions|consecutive parenthesized counts/);
+  assert.match(first.userText,/low turn around one planted hand/);
+  const signature=source+'，招牌地板动作来个头转。';
+  assert.match(compile(signature,signature).userText,/sustained Headspin its own timed phrase.*low turn around one planted hand/s);
+  assert.doesNotMatch(compile(brief,brief).userText,/sustained Headspin its own timed phrase/);
+  for(const other of [spin+'逐拍编号',spin+'双翅同时撑地',spin+'接托马斯全旋',source+'，高速背转，衔接自然',
+    source+'，慢速头转，自然衔接',spin+'只转两圈',source+'，不要头转，衔接好']) {
+    assert.doesNotMatch(compile(other,other).userText,/sustained Headspin its own timed phrase|low turn around one planted hand/,other);
+  }
+  assert.doesNotMatch(compile(brief,spin).userText,/sustained Headspin its own timed phrase/);
   const revised=compile(brief,'第二段换成头转');
   assert.match(revised.userText,/fixed crown/);
   assert.doesNotMatch(revised.userText,/straddle in FRONT/);
