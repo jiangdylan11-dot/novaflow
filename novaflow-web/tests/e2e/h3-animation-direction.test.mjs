@@ -202,6 +202,15 @@ function animation(prompt='做一段机械舞',requirements='',durationSeconds=4
   return canonicalizeXiaotaoV3VideoIntent({mode:'video-rewrite',requestId:'animation-1218',h3Mode:'first_last',durationSeconds,prompt,requirements,references,
     images:references.map(({key})=>({key,dataUrl:frameUrl}))},{visionEnabled:true})
 }
+test('local feedback holds a state across the existing gesture without changing first takes or amplitude edits',()=>{
+  const source='【画面与动作】\n【镜头 1】镜头固定。0–1秒：扶杖下蹲。1–2秒：起身。'
+  const edit=animation(source,'只改第1段，睁眼看前面。\n仅重拍有变化的动作拍。',2)
+  assert.match(edit.compiled.userText,/Only row 1 will be rendered/)
+  assert.match(edit.compiled.userText,/maintaining a state/)
+  for(const other of [animation('做个2秒待机动画。','',2),animation(source,'只改整体动作幅度，收小。保留原动作顺序和节奏。',2)]){
+    assert.doesNotMatch(other.compiled.userText,/Only row|maintaining a state/)
+  }
+})
 test('pulling a prop closer keeps a timed correction in the locked shot',()=>{
   const source='【画面与动作】\n【镜头 1】镜头固定。0–1.15秒：持杖手把竖立的木杖稍稍拉近。1.15–2秒：松手回落。'
   for(const request of ['只改整体动作幅度，收小。保留原动作顺序和节奏。','只改第1段，睁眼看前面。\n仅重拍有变化的动作拍。']){
