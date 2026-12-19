@@ -12,6 +12,7 @@ const script=fileURLToPath(new URL('./h3/phrase.py',import.meta.url));
 const motionScript=fileURLToPath(new URL('./h3/motion_repair.py',import.meta.url));
 const spinScript=fileURLToPath(new URL('./h3/spin_transition.py',import.meta.url));
 const amplitudeScript=fileURLToPath(new URL('./h3/amplitude.py',import.meta.url));
+const holdScript=fileURLToPath(new URL('./h3/eye_hold.py',import.meta.url));
 const run=promisify(execFile);
 const maxBytes=64*1024*1024;
 
@@ -98,6 +99,10 @@ async function execute(args,signal,file=script) {
 export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allowMotionRepair=false}) {
   const spin=p.spinTransition;
   const scaling=p.amplitude!==undefined;
+  const fix=p.phraseCorrection;
+  if(fix!==undefined)requireTake(allowMotionRepair && ['hold','redraw'].includes(fix?.kind) &&
+    !scaling && spin===undefined && !p.motionRepair && p.beat===undefined && !p.settleEarlier &&
+    !p.loras?.length && JSON.stringify(fix).length<=1500,'仅支持已核对的单段反馈纠正。');
   if(scaling)requireTake(allowMotionRepair && ['smaller','larger'].includes(p.amplitude) &&
     spin===undefined && p.motionRepair===undefined && p.phrase===undefined && p.beat===undefined &&
     !p.settleEarlier && !p.loras?.length,'调幅纠正仅支持本机开发环境的整段改稿。');
@@ -134,6 +139,11 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
   await writeFile(before,JSON.stringify(p.previous));
   await writeFile(after,JSON.stringify(p.revision));
   const prepare=['prepare',path,before,after,String(p.phrase),dir];
+  if(fix?.kind==='redraw'){
+    requireTake(typeof fix.action==='string' && /^[a-zA-Z][a-zA-Z .,;:!?'’()–-]{32,480}$/.test(fix.action),
+      '纠正动作描述无效。');
+    prepare.push('--correction',fix.action);
+  }
   if (p.beat!==undefined) {
     requireTake(Number.isInteger(p.beat) && p.beat>0 && p.beat<=16,'拍号无效。');
     prepare.push('--beat',String(p.beat));
@@ -142,6 +152,21 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
     ? JSON.parse(await execute([path,before,after,spin,dir],signal,spinScript))
     : null;
   if (!spin) await execute(prepare,signal);
+  if(fix){
+    const meta=JSON.parse(await readFile(join(dir,'source.json'),'utf8'));
+    const shot=JSON.parse(await readFile(join(dir,'shot.json'),'utf8'));
+    requireTake(fix.lo===meta.lo && fix.hi===meta.hi && shot.width===p.width && shot.height===p.height &&
+      shot.length>=5 && shot.length<=73,'复核区间与原片不一致。');
+    if(fix.kind==='hold'){
+      const request=join(work,'hold.json');
+      await writeFile(request,JSON.stringify(fix),{flag:'wx'});
+      const metrics=JSON.parse(await execute([path,dir,request],signal,holdScript));
+      const held=join(dir,'held.mp4');
+      requireTake(metrics.total===meta.frames && metrics.changed<=11 && (await lstat(held)).size<=maxBytes,
+        '眼部改动范围不明确。');
+      return {images:[],localCopy:{metrics,bytes:await readFile(held)}};
+    }
+  }
   const images=[];
   async function stage(folder) {
     const shot=JSON.parse(await readFile(join(folder,'shot.json'),'utf8'));

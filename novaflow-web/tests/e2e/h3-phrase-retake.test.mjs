@@ -11,7 +11,7 @@ const runtime=readFileSync(new URL('../../renderer/novaflow-web-runtime.js',impo
 const block=(a,b)=>runtime.slice(runtime.indexOf(a),runtime.indexOf(b,runtime.indexOf(a)))
 const plan={phrase:2,previous:{displayPrompt:'原稿',modelPrompt:'before'},revision:{displayPrompt:'改稿',modelPrompt:'after'}}
 const original={width:384,height:384,steps:6,profile:'h3_original',fps:24,durationSeconds:4,mode:'fl2v',prompt:'before',seed:42,images:['a.png','b.png']}
-function adapter(revision=plan){
+function adapter(revision=plan,workerVersion){
   const calls=[],uploads=new Map(),pendingUploads=[],identity={},source=new Blob(['original'])
   const root={crypto,location:{hostname:'localhost'},NovaFlowWebRuntime:{},
     NovaFlowAiSequenceGeneration:{resources:()=>[{id:'old',promptId:'t1'}]},
@@ -21,15 +21,41 @@ function adapter(revision=plan){
     H3_IDEMPOTENT_TASK_RELEASE_ENABLED:false,originOf:()=>'',intentFrom:i=>i,tasks:new Map(),taskOrigins:new Map(),
     control:async(method,url,body)=>{assert.equal(url,'/api/web/tasks');calls.push(body);return {task:{id:'t'+calls.length}}},
     putReferences:async(id,refs)=>assert.equal(uploads.get(refs.find(r=>r.kind==='video').name).bytes.byteLength,source.size)}
+  if(workerVersion){
+    root.location.hostname='foart.net'
+    context.computeNode={id:'owned'}
+    const create=context.control
+    context.control=async(method,url,body)=>url==='/api/web/workers'?
+      {workers:[{id:'owned',worker_version:workerVersion}]}:create(method,url,body)
+  }
   const session=vm.runInNewContext([
     block('const retakeDevelopment=','// Contains only this page session'),
     block('async function submitPrompt(body','// The renderer calls these with'),
     '({armH3Retake,retakeDrafts,submitPrompt})'].join('\n'),context)
   session.retakeDrafts.set('改稿',revision)
   const send=options=>session.submitPrompt({prompt:{module:'NovaFlowAiSequenceMiniMaxH3Workflow',method:'buildWorkflow',options}})
-  const arm=(amplitude)=>session.armH3Retake({before:'原稿',after:'改稿',id:'old',current:()=>true,amplitude})
+  const arm=(amplitude,phraseCorrection)=>session.armH3Retake({before:'原稿',after:'改稿',id:'old',current:()=>true,amplitude,phraseCorrection})
   return {send,calls,arm,context}
 }
+test('released feedback binds the corrected phrase and refuses old nodes before submitting',async()=>{
+  for(const version of ['2.0.621','2.0.622']){
+    const {send,arm,calls}=adapter(plan,version)
+    await send(original)
+    const fix={kind:'redraw',lo:24,hi:48,action:'Raise one hand and keep the other still.'}
+    const release=arm(undefined,fix)
+    try{
+      const job=send({...original,prompt:'after'})
+      if(version==='2.0.621'){
+        await assert.rejects(job,/2\.0\.622/)
+        assert.equal(calls.length,1)
+      }else{
+        await job
+        assert.equal(calls[1].parameters.phraseCorrection,fix)
+        assert.equal(calls[1].parameters.seed,42)
+      }
+    }finally{release()}
+  }
+})
 test('only a bound retake sends the exact prior video, original seed and both approved timelines',async()=>{
   const {send,calls,arm}=adapter()
   assert.throws(arm,/无法绑定/)

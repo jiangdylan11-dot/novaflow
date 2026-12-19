@@ -178,9 +178,13 @@ def local_action(old, new, number, beat=None):
     return (*map(float, cues[k]['range'].split('–')), after)
 
 
-def prepare(source, original, revision, number, directory, beat=None):
+def prepare(source, original, revision, number, directory, beat=None, correction=None):
     old = read_json(original)
     start, end, action = local_action(old, read_json(revision), number, beat)
+    if correction is not None:
+        require(beat is None and re.fullmatch(r"[a-zA-Z][a-zA-Z .,;:!?'’()–-]{32,480}", correction),
+                '纠正动作描述无效')
+        action = correction
     duration = old['durationSeconds']
     require(1 <= duration <= 10, '原片时长或帧数与动作稿不一致')
     count = 17*math.ceil((round(duration*24)-5)/17)+5
@@ -538,6 +542,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     prep = commands.add_parser('prepare')
     prep.add_argument('--beat', type=int)
+    prep.add_argument('--correction')
     transition = commands.add_parser('prepare-transition')
     transition.add_argument('source', type=Path)
     transition.add_argument('first', type=int)
