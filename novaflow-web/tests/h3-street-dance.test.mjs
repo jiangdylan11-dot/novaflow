@@ -14,7 +14,7 @@ const styles=[
   ['Hip-hop','嘻哈舞',/easy party rock.*answer late/,'Steve Martin'],
   ['Popping','震感舞',/segmented motion.*immediate release/,'Fresno'],
   ['Locking','锁舞',/funk showman.*locked silhouette/,'Up Lock'],
-  ['House','浩室舞',/travelling footwork.*rolling jack/,'Skate'],
+  ['House','浩室舞',/two simultaneous speeds.*jack/i,null],
   ['Krump','狂派舞',/grounded display.*chest exploding.*sternum/,'Stomp']
 ];
 test('free briefs offer contrasting alternatives from one style without forcing a combo or count',()=>{
@@ -23,8 +23,13 @@ test('free briefs offer contrasting alternatives from one style without forcing 
     assert.match(counted,trace,style);
     assert.match(counted,/consecutive parenthesized counts.*\(12\)/);
     assert.equal(styles.filter(([, ,pattern])=>pattern.test(counted)).length,1);
-    assert.ok(counted.includes(example+': '));
-    assert.match(counted,/alternatives or your own knowledge/);
+    if(example){
+      assert.ok(counted.includes(example+': '));
+      assert.match(counted,/alternatives or your own knowledge/);
+    }else{
+      assert.match(counted,/choose your own House vocabulary/i);
+      assert.doesNotMatch(counted,/Skate:|Pas de bourrée:|Loose Legs:|Shuffle:/);
+    }
     assert.doesNotMatch(counted,/requested technique\. |rooster/i);
     const free=direction('来一段'+alias+'斗舞');
     assert.match(free,trace,alias);
@@ -104,29 +109,40 @@ test('keep a requested join in order, respect removal, preserve unrelated action
   const draft='【画面与动作】Popping斗舞。0–2秒：他做Fresno。2–4秒：接手波。【背景音乐】House';
   const edit=direction(draft,'只改第二段，换成Tutting');
   assert.match(edit,/Tutting:.*only to the edited passage/);
-  assert.doesNotMatch(edit,/Fresno:|continuous jack/);
+  assert.doesNotMatch(edit,/Fresno:|continuous jack|two simultaneous speeds/);
   assert.doesNotMatch(direction(draft,'只改眼神，手波时看镜头'),/requested technique|Arm wave:/);
   assert.doesNotMatch(direction(draft,'不要把手波换成Fresno'),/Fresno:/);
   assert.match(direction(draft,'Popping 只改第二段，把手波换成 Tutting，其他拍和镜头不变'),/Tutting:.*only to the edited passage/);
   assert.doesNotMatch(direction(draft,'只改镜头，手波时镜头推进'),/requested technique/);
   assert.doesNotMatch(direction(draft,'取消Tutting'),/Tutting:/);
   assert.match(direction(draft,'把Popping换成Locking'),/funk showman/);
-  assert.match(direction(draft,'把Popping换成House。'),/rolling jack/);
+  assert.match(direction(draft,'把Popping换成House。'),/two simultaneous speeds/);
 });
 
 test('no dance brief from unrelated objects, music, wardrobe, waiting or another genre',()=>{
   for(const prompt of ['a house by the lake','a person locking the door','locking camera focus','听House音乐点点头',
     'Locking风格待机','Krump斗舞前的待机','服装换成Locking风格','做一段Breaking头转','跳芭蕾','普通角色眨眼',
     '听嘻哈音乐呼吸','配乐用Krump','不要跳浩室舞','做2秒的待机，配乐House']){
-    assert.doesNotMatch(direction(prompt),/Choose the signature from|alternatives or your own knowledge|requested technique\. /,prompt);
+    assert.doesNotMatch(direction(prompt),/Choose the signature from|alternatives or your own knowledge|two simultaneous speeds|requested technique\. /,prompt);
   }
-  assert.doesNotMatch(direction('坐着跳House，双脚固定'),/rolling jack|subdivide it/);
+  assert.doesNotMatch(direction('坐着跳House，双脚固定'),/two simultaneous speeds|subdivide it/);
+});
+
+test('open House layers rapid changes of support over a longer jack without rewriting named steps',()=>{
+  const free=direction('用这只鸡做一段4秒12拍的House斗舞循环动画。');
+  assert.match(free,/featherlight footwork.*syncopated foot rhythm.*weight exchanges/i);
+  assert.doesNotMatch(free,/party rock|muscle hits|showman|grounded display/);
+  assert.doesNotMatch(direction('House斗舞，先Skate接Loose Legs'),/two simultaneous speeds/);
+  const draft='【画面与动作】House斗舞。0–2秒：做Skate。2–4秒：接Shuffle。';
+  const fix=direction(draft,'只改第二段，换成农夫步，第一段不变');
+  assert.match(fix,/Farmer:.*only to the edited passage/);
+  assert.doesNotMatch(fix,/two simultaneous speeds|Skate:|Shuffle:/);
 });
 
 test('distinguish similar names, generic video words and accents in different styles',()=>{
   assert.match(direction('House / Skate'),/Skate:.*diagonally/);
   assert.match(direction('Locking Stop and Go'),/Stop & Go:.*quarter-turn/);
-  assert.doesNotMatch(direction('house by the sea with a farmer'),/Farmer:|rolling jack/);
+  assert.doesNotMatch(direction('house by the sea with a farmer'),/Farmer:|two simultaneous speeds/);
   assert.doesNotMatch(direction('Hip-hop斗舞，接Locking斗舞'),/alternatives or your own knowledge/);
   assert.match(direction('锁舞，上锁再指点'),/Up Lock:.*Point:/);
   assert.doesNotMatch(direction('Locking舞步 Up Lock'),/technique\. Lock:/);

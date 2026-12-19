@@ -130,14 +130,17 @@ const soloFocus=new Map([
     'An exuberant funk showman catches a split-second whole-body picture inside a fast loose up-down groove and rebounds straight through it. Enlarge the bent elbows and torso angle so the locked silhouette differs radically from the approach. Turn an accent into a playful exchange with a clear target.']],
   [popping, [['Body wave','Fresno','Tutting','Dime stop'],
     'Design a striking illusion of segmented motion with sharp repeated muscle hits. Keep the base planted and still enough for chest, neck and arms to work independently. Interrupt a smooth slow path with a sudden visible snap and immediate release localized to a large segment. Keep its neighbours quiet until the impulse arrives.']],
-  [house, [['Skate','Pas de bourrée','Loose Legs','Salsa Step'],
-    'Fast, weightless travelling footwork cuts two clearly different tracks under one continuous rolling jack. Make the feet trace changing paths across the floor. Fit several tiny quick transfers under one long roll through knees, hips and ribs. Keep the arms quiet. Show where the dancer travels, which foot bears weight and what frees the other foot.']],
+  // For open House briefs, describe how the feet and torso share time.
+  // Listing steps here encouraged a repeated free-leg kick in place.
+  [house, [[],
+    'House dance: let the audience see two simultaneous speeds. Put the physical contrast in the opening performance pitch: extremely fast, featherlight footwork under a long, liquid rolling torso groove. In study invent a syncopated foot rhythm this body can sustain, and sing a slower jack across it. Decide how this individual takes the challenge. Design from the floor up, keeping the feet close to the ground. Choose your own House vocabulary and direction changes. In each timed phrase show the changing footprint pattern and the longer chest-to-hip arc happening over those same contacts. Write complete fast steps with actual weight exchanges, not separate counts for lifting, posing and lowering a foot. Make the other foot take over straight away. Give the audience a clear change in the path and speed of the feet while the jack keeps flowing. Let the arms hang loose as counterbalance. In the music distinguish choreographic counts from drum beats. If giving a tempo keep it consistent with the duration and accents.']],
   [krump, [['Stomp','Chest pop','Arm swing','Jab'],
     'Make the whole performance a grounded display of barely contained pressure. State the low, planted power and the chest exploding against that stable base in the opening pitch. Let both feet stay wide and heavy for the core phrase. Track a single build and release through the ribs, torso and shoulders. Shorten the distances and sharpen the speed changes. A stamp bites the ground, a chest blast snaps the sternum far out then caves it inward, a cast arm whips back across the center against a twisting trunk. Choose how this dancer connects and varies the impulses. Keep the focus low and intense.']]
 ]);
 
 function signatureSolo([pattern,name,,moves]) {
   const [choices,focus]=soloFocus.get(pattern);
+  if(!choices.length)return focus;
   const options=moves.filter(([,label])=>choices.includes(label))
     .map(([,label,path])=>label+': '+path).join(' ');
   return name+': '+focus+' From these alternatives or your own knowledge choose a signature that suits this performer. '+options+
