@@ -7,9 +7,9 @@ const airflare = 'Airflare: a traveling jump between inverted one-arm handstands
 const swipe = 'Swipe: a twisting vault around the hands, from chest up to down to up again. End the approach in a raised reverse tabletop: BOTH feet flat ahead and ONE hand planted behind the hips, chest facing the ceiling, other arm reaching high. In the timed preparation name those three contacts. Check that both soles are still planted when the raised hand starts its throw. Write the entire turn in one continuous action. The free arm whips across and plants beside the first hand as the chest turns face down. Both feet push off together. Swing the hips sideways around the arms with both feet airborne together. Show the feet travelling across the frame in a single horizontal arc. The leading hand releases as the legs swing around to turn the chest up again. Catch on the feet in the raised starting shape before stepping out. The back stays clear.';
 const headspin = 'Headspin: carry the preceding turn through the change of support. The crown (top of the cap if worn) takes the weight as the turning hips rise directly over it. The hands push and lift clear. Keep this fixed crown on one floor point as the head, shoulders, hips and high feet spin together. The hands catch after the final revolution.';
 const backspin = 'Backspin: lower over the bent supporting leg onto the outside of the hip. A scissoring leg sweep rolls the weight from that hip across the back onto the shoulder blades. Pull knees and arms in, lifting the pelvis and feet. Spin flat around the same patch of upper back. Open out to brake and roll through the side before taking weight on a foot.';
-// In a standalone take, establish the horizontal support before describing
-// the tuck. Keeping both in the launch phrase can produce a spinning squat.
-const tuckedBackspin = 'Backspin: a dancer lying on their back spinning fast on the floor. Give the descent its own phrase. From the outer hip, a scissoring leg sweep rolls the torso all the way DOWN FLAT ON THE BACK. Both shoulder blades touch the floor and both feet lift high above the belly BEFORE the tuck. In the very next phrase lead with the horizontal silhouette: lying face up on the floor, spin flat on the same patch of upper back. Wrap both arms around both shins, hugging the knees against the chest with the soles up in the air through all the turns unless a different shape was requested. Only after the final turn open up, roll sideways onto a foot and rise.';
+// Hand off the moving heel to the spin. Ending the entry on a static
+// supine pose can interrupt the sweep or reverse the first revolution.
+const tuckedBackspin = 'Backspin: a dancer lying on their back spinning fast on the floor. Give the wind-up a visible silhouette: pivot low on a bent supporting leg, slide onto the outer hip and whip the extended heel sideways close to the floor. End this entry phrase in mid-sweep. The following leg chases the first. In the SAME timed action as the fast spin, carry that sweep down onto BOTH shoulder blades ALREADY TURNING. Lying flat face up on the floor, both feet fly above the belly. Tuck into a faster flat spin on the same patch of upper back. The tuck accelerates a turn already underway. Keep the sweep moving across the transfer, with no resting pose. Wrap both arms around both shins, hugging the knees against the chest with the soles up in the air through all the turns unless a different shape was requested. Only after the final turn open up, roll sideways onto a foot and rise.';
 const handspin = '1990: kick up into a tall handstand. The supporting arm stays straight, with shoulder, hips and ankles stacked almost vertically over one planted palm. The head stays off the floor beside that arm. The free arm stays attached at the shoulder and folds close to the ribs. Rotate around the palm with both feet above the hips until the catch.';
 const stackedSpin = '2000: plant one palm, then place the other directly on top of its back. Kick up into a vertical handstand with both feet high above the head. Both forearms converge to one shared pivot under the hips. Spin upside down over the stacked hands. Show that same single contact from takeoff through the final turning beat.';
 const handspinChoice = 'Handstand spin: choose either a 1990 on one palm or a 2000 with both hands stacked over one pivot. Keep the hips and legs high over that support throughout.';
@@ -62,8 +62,19 @@ const circle = 'Double leg circle: a straight-body circle on the floor supported
 const shoulderRoll = 'Windmill: a shoulder roll in a wide straddle. Give the drop into the first roll its own moving phrase before the fast repeats. From a low leg sweep the supporting arm folds until the near shoulder takes weight ON THE FLOOR. The waist twists, rolling the torso down flat on its upper back from one shoulder blade to the other. In this face-up passage both shoulder blades slide on the ground, both hands are free and the raised hips swing both straight legs far apart overhead. State the back contact explicitly in the timed text. Keep the torso down. On each pass the hips lead the twist at the waist, taking the chest briefly face down and pulling the next shoulder underneath. Push off only after the last roll.';
 // Give the two opposed support shapes distinct time in a solo circle.
 // A single dense phrase tended to hold the opening support for the whole turn.
-const joinedCircle = 'Double leg circle: the gymnastics circle on the floor, both legs locked together from knees to ankles, feet orbiting the hand supports. Describe the opposing silhouettes in successive short timed phrases, each ending in motion. Open through rear support: chest tipped UP, hands planted behind the hips, seat lifted and straight legs shooting out together in FRONT. Swing both feet low past the lifting near hand as the shoulders dive forward into front support, chest pointing DOWN with the straight legs flying out BEHIND. Sweep past the other lifting hand, the shoulders lean back and the joined feet fly forward into the original rear support. Rebound into the next circle. Make each change visible from the same camera side. The hips travel around the planted hands and the feet stay airborne.';
-const soloMechanics = new Map([[circle,joinedCircle],[windmill,shoulderRoll]]);
+function soloCircle(shape, pass) {
+  return shape + ' feet orbiting the hand supports. Describe the opposing silhouettes in successive short timed phrases, each ending in motion. Open through rear support: chest tipped UP, hands planted behind the hips, seat lifted and ' +
+    pass + ' into the original rear support. Rebound into the next circle. Make each change visible from the same camera side. The hips travel around the planted hands and the feet stay airborne.';
+}
+const joinedCircle = soloCircle(
+  'Double leg circle: the gymnastics circle on the floor, both legs locked together from knees to ankles,',
+  'straight legs shooting out together in FRONT. Swing both feet low past the lifting near hand as the shoulders dive forward into front support, chest pointing DOWN with the straight legs flying out BEHIND. Sweep past the other lifting hand, the shoulders lean back and the joined feet fly forward'
+);
+const splitCircle = soloCircle(
+  'Thomas Flare: the gymnastics straddled circle on the floor, straight legs stretched far apart,',
+  'long legs shooting apart in a high V in FRONT. The leading heel cuts high beside its shoulder as the trailing leg sweeps low past the lifting near hand. The shoulders dive forward into front support, chest pointing DOWN with the legs flying out in a wide split BEHIND. Sweep past the other lifting hand, the shoulders lean back and the wide V whips forward'
+);
+const soloMechanics = new Map([[circle,joinedCircle],[flare,splitCircle],[windmill,shoulderRoll]]);
 
 // A moving contact passes momentum on. Applying the fixed-axis cue here
 // would turn windmills into headspins and travelling moves into holds.
@@ -76,11 +87,15 @@ const movingTurns = new Map([
   [swipe,'Make the vault a sudden burst of speed. Carry the leg whip straight through the arm transfer to the landing.'],
 ]);
 
+function hasTurnPaceOverride(request) {
+  return spinOverride.test(request) || /慢转|慢点|慢版|放缓|降速|[一二两三四五六七八九十\d]+(?:次|转)|\b(?:once|twice|single turn|one pass)\b/i.test(request);
+}
+
 function turnPace(cues, request, revision) {
   const axis = spinDirection(cues, request);
   const rolling = [...cues].filter(cue=>movingTurns.has(cue));
   if (!rolling.length) return axis;
-  const override = spinOverride.test(request) || /慢转|慢点|慢版|放缓|降速|[一二两三四五六七八九十\d]+(?:次|转)|\b(?:once|twice|single turn|one pass)\b/i.test(request);
+  const override = hasTurnPaceOverride(request);
   const names = rolling.map(cue=>cue.split(':')[0]).join(', ');
   const pace = override ? 'Respect the specified tempo and repetition count.' :
     rolling.map(cue=>movingTurns.get(cue)).join(' ')+' In both timed action tracks show the speed through the moving support and the next pass. Leave the musical phrasing to the performer.';
@@ -249,9 +264,10 @@ export function breakingDirection(source, feedback = '', {headspinPhrases = fals
   // A floor on duration or turn count is a constraint on the join, not a
   // request to change the spin. Keep explicit changes in the normal path.
   const joinRequest = request.replace(/(?:不能|不要|不许|别|不得)[^，。！？；\n]{0,25}(?:圈数|转速|旋转时间)[^，。！？；\n]{0,5}(?:减少|缩短|变少|减慢|降低)|(?:保持|保留)?(?:旋转时间|转速|圈数)(?:和(?:旋转时间|转速|圈数))?(?:都)?(?:不变|不减|照旧|保持原样|不能减少)/g,'');
+  const reversedEntry = /(?:起手式?|入招|起势|起转|扫腿).{0,8}(?:反了|反向|方向不对|方向错|转反|反着)/.test(request);
   // A note on how existing moves connect does not request a new trick.
   if (feedback && dance.test(source) &&
-      (joinCue.test(request) || /接不[上回起]|接得.{0,4}(?:硬|突兀)|脱节|过渡.{0,4}(?:硬|突兀|自然)|(?:动作|旋转|转身|舞步|带着|顺着|借着|重点是)的?惯性|\b(?:link the steps|connect the spin)\b/i.test(request)) &&
+      (reversedEntry || joinCue.test(request) || /接不[上回起]|接得.{0,4}(?:硬|突兀)|脱节|过渡.{0,4}(?:硬|突兀|自然)|(?:动作|旋转|转身|舞步|带着|顺着|借着|重点是)的?惯性|\b(?:link the steps|connect the spin)\b/i.test(request)) &&
       !/镜头|音效|音乐|配乐|不要改|不用改|取消|删除|去掉|别改|不改动|换成|改成|转速|圈数|多转|加个|加入|\b(?:music|camera|audio|remove|replace|add|speed)\b/i.test(joinRequest)) {
     const action = source.split(/【环境声音】|overall_soundscape/)[0];
     const existing = action.split(/[，。；！？,;.!?\n]/).filter(part=>!excluded.test(part))
@@ -266,6 +282,9 @@ export function breakingDirection(source, feedback = '', {headspinPhrases = fals
     }
     if (prior.size && [...cues].every(cue=>prior.has(cue))) {
       const target = cues.size ? cues : prior;
+      if (reversedEntry && target.size === 1 && target.has(backspin)) {
+        return '\n\nCorrect only the wind-up of the existing backspin. Keep the established spin direction, support, timing, turn count and exit unchanged. Trace the first revolution back to the last planted foot. Match the initial pivot and low heel sweep to that direction. Let the trailing leg chase the heel onto the shoulder blades already turning, with no reversal or pause. Preserve every unaffected phrase.';
+      }
       const contact = target.has(backspin)
         ? ' On entry to the existing backspin keep the supporting foot down until the outside of the hip touches, then roll onto the shoulder blades in one accelerating sweep. Replace the old launch sentence entirely. Remove any backward fall or airborne jump before hip contact. On exit open out first, then uncoil through the side onto the receiving foot. Remove any second braking or landing action.'
         : target.has(stackedSpin)
@@ -280,6 +299,16 @@ export function breakingDirection(source, feedback = '', {headspinPhrases = fals
       return '\n\nRepair only the transitions between the existing steps and power moves. Keep the performer, move order, spin interval and speed unchanged unless explicitly requested. Preserve the character description and unaffected actions verbatim. Keep duration in seconds. Do not infer a count from seconds or phrase boundaries. Do not insert a new trick. Rewrite the affected joins in place. Remove superseded instructions. Each contact changes once. Check the order against the support still bearing weight.'+contact+reserve+rolling+connectPowerMove(target, true);
     }
   }
+  // A short pace complaint may use the family name even for a closed-leg
+  // circle. Preserve the actual variant, rather than re-defining the trick.
+  if (feedback && dance.test(source) &&
+      /^(?:这个|这段)?(?:托马斯(?:全旋)?|全旋|双腿全旋|并腿全旋|分腿全旋|flare)\s*(?:转得?|动作|速度|转速)?(?:有点慢|有些慢|偏慢|太慢了?|快一点|快点)[啊吧了。！.!\s]*$/i.test(request.trim())) {
+    const prior = requestedMoves(source,source.split(/【环境声音】|【背景音乐】|overall_soundscape/)[0]).cues;
+    const turns = [...prior].filter(cue=>movingTurns.has(cue) || spins.includes(cue));
+    if (turns.length === 1 && (turns[0] === flare || turns[0] === circle)) {
+      return '\n\nRevise only the existing spin. Keep its leg shape, support changes, travel direction, entry and exit verbatim wherever possible. Fit more full circles between the same first hand plant and final catch by linking the passing shapes faster. Preserve the duration and all other actions.';
+    }
+  }
   // A speed note can refer to a single spin already present in a dance draft.
   // Do not infer a new move or choose between several possible pivots.
   if (!cues.size && feedback && dance.test(source) &&
@@ -290,17 +319,18 @@ export function breakingDirection(source, feedback = '', {headspinPhrases = fals
     if (prior.size===1) return '\n\nRevise only the existing spin. Preserve the original performer, description and other movements verbatim. Put all added turns before the catch. Do not repeat the spin instruction in the landing phrase. Keep its support and timing. '+[...prior][0]+turnPace(prior, request, true);
   }
   if (!cues.size) return '';
-  const orbit = cues.has(flare) ? ' In ONE timed movement describe an uninterrupted circle of the feet around the hands. Choose the leading side. Give the two feet distinct paths in the action text, with the hips suspended and the legs stretched apart even at the hand switches. Carry the sweep through the return before landing. Keep the musical setup and release in adjoining phrases.' : '';
+  const solo = !feedback && cues.size === 1 && !spinOverride.test(request);
+  const orbit = !solo && cues.has(flare) ? ' In ONE timed movement describe an uninterrupted circle of the feet around the hands. Choose the leading side. Give the two feet distinct paths in the action text, with the hips suspended and the legs stretched apart even at the hand switches. Carry the sweep through the return before landing. Keep the musical setup and release in adjoining phrases.' : '';
   const finish = /最后|结尾|收尾|结束|停在|定住不动|保持到|\b(?:finish|end|close)(?:s|ing)? (?:on|in|with)\b|\bfinal (?:pose|freeze)\b/i.test(request);
   const hold = !freeze ? '' : finish
     ? ' When the requested ending is this freeze, brake sharply into it and hold the silhouette. The last timed movement must describe holding the same balance through the last frame, with the required contacts and clearance still visible. End the text there. No release, landing or rise after it. Only loose clothing can settle.'
     : ' For each requested freeze, brake sharply into the balance on the accent, hold the silhouette long enough to read, then release from that same support.';
   const freshEntry = !feedback && headspinPhrases;
   const joins = freshEntry || joinCue.test(request);
-  const solo = !feedback && cues.size === 1 && !spinOverride.test(request);
   const mechanics = [...cues].map(cue=>solo ? soloMechanics.get(cue) ?? cue : cue).join(' ');
+  const cycle = solo && cues.has(flare) && !hasTurnPaceOverride(request) ? ' Keep the entire turning window. Give each support change just a fleeting instant, never a held leg extension. Compress the first complete orbit into the opening part of that window. Use the remaining time for several full-speed repeats in the same direction. In the timed actions show the next pass already overtaking the last hand release, arms pumping rapidly from hand to hand while the hips stay high. Preserve leg shape on every revolution. Keep the catch after the final fast pass.' : '';
   const technique = solo && cues.has(backspin)
     ? tuckedBackspin + ' For Backspin only: Describe several lightning-fast full revolutions while lying flat on the floor, spinning like a top on the upper back. Keep the feet overhead and the hold tight until the last turn. Reserve eye contact for the entry or exit. Keep the spin interval unchanged on a speed-only edit.'
-    : mechanics + turnPace(cues, request, !!feedback);
+    : mechanics + turnPace(cues, request, !!feedback) + cycle;
   return '\n\nNamed Breaking technique. Apply only within the requested action. Match these contacts to the actual anatomy, using wing-hands for a winged performer. In the final bilingual movement text name the requested skill and SHOW its changing silhouette and support through the action itself, even when condensed. Choose the entry, groove, timing and exit from the character and surrounding motion. Preserve all untouched phrases. ' + technique + connectPowerMove(cues, joins, freshEntry) + orbit + hold;
 }

@@ -98,7 +98,8 @@ test('an unrequested trick must not be introduced or revived on revision',()=>{
     assert.equal(breakingDirection(previous,edit),breakingDirection(source,'头转'),edit);
   }
   assert.equal(breakingDirection(previous,'其他动作不变，第二段加个头转'),breakingDirection(source,'头转'));
-  assert.equal(breakingDirection('给白鸡做一个托马斯'),breakingDirection(source,'Flare'));
+  assert.equal(breakingDirection('给白鸡做一个托马斯'),breakingDirection(source+'，Flare'));
+  assert.equal(breakingDirection(source,'加一个托马斯'),breakingDirection(source,'Flare'));
   assert.equal(breakingDirection('白鸡表演','接一个头转'),breakingDirection(source,'头转'));
 });
 
@@ -126,19 +127,37 @@ test('only axial spins call for a fixed pivot, with user timing taking precedenc
   for(const other of ['托马斯','风车','空中托马斯','侧风车','六步','肘定格','把后背转向镜头','不要背转']){
     assert.doesNotMatch(breakingDirection(source,other),rapid,other);
   }
-  assert.match(breakingDirection('做个背转'),/spin flat/i);
+  assert.match(breakingDirection('做个背转'),/flat face up.*flat spin on the same patch of upper back/);
   assert.match(breakingDirection('来个双手倒立转'),/stacked hands/);
   assert.doesNotMatch(breakingDirection('Breaking 头转半圈'),/repeatedly/);
 });
 
 test('a solo backspin lands on the back before tucking, while edits preserve the existing phrase',()=>{
   const take=breakingDirection(source+'，突出招牌动作背转');
-  assert.match(take,/shoulder blades touch the floor.*feet lift.*BEFORE the tuck.*lying face up.*both arms around both shins.*upper back/);
+  assert.match(take,/pivot low.*outer hip.*mid-sweep.*following leg chases.*shoulder blades ALREADY TURNING.*flat face up.*both arms around both shins.*upper back/);
   assert.doesNotMatch(take,/disappear and reappear/);
   assert.match(breakingDirection(source+'，背转','转速太慢了'),/full turns inside that same interval/);
   for(const brief of ['背转接头转','风车接背转','慢动作背转','背转只转一圈','风车','头转']){
-    assert.doesNotMatch(breakingDirection(source+'，'+brief),/Give the descent its own phrase/,brief);
+    assert.doesNotMatch(breakingDirection(source+'，'+brief),/End this entry phrase in mid-sweep/,brief);
   }
+});
+
+test('feedback isolates an opposing wind-up or the pace of the existing circle',()=>{
+  const prior=source+'，背转';
+  for (const edit of ['起手式反了','扫腿方向不对','背转的起势转反了']) {
+    const note=breakingDirection(prior,edit);
+    assert.match(note,/Correct only the wind-up.*Keep the established spin direction.*trailing leg.*no reversal/);
+    assert.doesNotMatch(note,/On exit|clockwise|Rewrite the affected joins/);
+  }
+  assert.doesNotMatch(breakingDirection(source+'，背转接头转','起手式反了'),/Correct only the wind-up/);
+  assert.doesNotMatch(breakingDirection(prior,'只改眼神'),/Correct only the wind-up/);
+  for (const name of ['并腿全旋','托马斯全旋']) {
+    const note=breakingDirection(source+'，'+name,'托马斯有点慢。');
+    assert.match(note,/Revise only the existing spin.*leg shape.*more full circles.*same first hand plant and final catch/);
+    assert.doesNotMatch(note,/Thomas Flare:|Double leg circle:|ONE timed movement/);
+  }
+  assert.doesNotMatch(breakingDirection(prior,'托马斯有点慢'),/more full circles/);
+  assert.doesNotMatch(breakingDirection(source+'，托马斯','托马斯有点慢，换成风车'),/more full circles/);
 });
 
 test('drive rolling turns through changing contacts and respect pace overrides',()=>{
@@ -263,7 +282,7 @@ test('distinguish the supporting surface, release and catch of a named Breaking 
   const features=[
     ['风车',/near shoulder takes weight.*shoulder blade to the other.*hands are free/],
     ['侧风车',/side and crown.*small circle.*shoulders clear.*head contact/],
-    ['托马斯全旋',/screen left.*screen right.*split legs pass BEHIND.*opposite sides of the circle/],
+    ['托马斯全旋',/high V in FRONT.*leading heel.*trailing leg.*wide split BEHIND.*wide V whips forward/],
     ['空中托马斯',/handstand BEFORE pushing off.*airborne turn.*opposite palm catches FIRST/],
     ['刷步',/BOTH feet flat ahead and ONE hand.*both soles are still planted.*free arm whips across.*feet push off together.*chest up again.*Catch on the feet/],
     ['空中宝贝定格',/knee on the loaded upper arm.*far toes on the ground.*folded foot/],
@@ -286,7 +305,12 @@ test('first takes distinguish moving support from the exit and keep other techni
   assert.match(tilted,/palm tap.*head skimming.*release of head contact only in the exit.*next leg whip/);
   assert.doesNotMatch(tilted,/Windmill:|push the head clear|fixed crown/);
   assert.doesNotMatch(fresh('侧风车慢动作'),/next leg whip/);
-  assert.match(fresh('托马斯全旋'),/distinct paths.*hips suspended.*hand switches/);
+  assert.match(fresh('托马斯全旋'),/leading heel.*trailing leg.*other lifting hand.*feet stay airborne/);
+  assert.match(fresh('托马斯全旋'),/entire turning window.*full-speed repeats in the same direction.*catch after the final fast pass/);
+  for (const other of ['慢动作托马斯','托马斯慢转','托马斯只转一圈','托马斯两次','并腿全旋','风车','空中托马斯','托马斯接头转']) {
+    assert.doesNotMatch(fresh(other),/full-speed repeats/,other);
+  }
+  assert.match(fresh('托马斯接头转'),/straddle in FRONT.*legs pass BEHIND.*ONE timed movement/);
   assert.match(fresh('空中托马斯'),/opposite palm catches FIRST.*Still upside down.*both feet high/);
   assert.match(fresh('刷步'),/both feet airborne.*horizontal arc.*Catch on the feet/);
   assert.match(fresh('空中宝贝定格'),/knee is seated.*raise only the far leg.*one deeply tucked foot/);
@@ -371,7 +395,8 @@ test('first/last image planner includes only the current named move in the model
     assert.doesNotMatch(compile(open,open).userText,/main readable action/);
   }
   const fresh=compile(brief,brief);
-  assert.match(fresh.input.at(-1).content[0].text,/straddle in FRONT.*legs pass BEHIND.*reopen the V in front.*ONE timed movement/);
+  assert.match(fresh.input.at(-1).content[0].text,/successive short timed phrases.*high V in FRONT.*wide split BEHIND.*wide V whips forward.*full-speed repeats/);
+  assert.doesNotMatch(fresh.input.at(-1).content[0].text,/ONE timed movement/);
   assert.doesNotMatch(fresh.systemText,/Thomas Flare/);
   const spin=source+'，主打头转，要有起手式，高速连续转很多圈，入招出招和舞步自然衔接。';
   const first=compile(spin,spin);
