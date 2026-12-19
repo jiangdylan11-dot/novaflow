@@ -10,6 +10,47 @@ const imageTask={surface:'image',mode:'txt2img',baseRequest:'画一只小猫',ou
 const optimizeVideo=prompt=>({action:'media',operation:{action:'optimize_video_prompt',target:'video',prompt}});
 const generateVideo=prompt=>({action:'media',operation:{action:'generate_video',target:'video',prompt}});
 
+const fillOnly='用当前首尾帧里的角色，做一段4秒循环的 Popping 街舞斗舞。请你自行编排动作，只优化并填入视频提示词，先不生成视频。';
+const panelDraft='【参考帧对齐】\n【画面与动作】\n'+'角色随节拍移动重心。\n'.repeat(220)+'【背景音乐】';
+async function videoDraftProbe(){
+  const p=await probe({page:'video',genType:'first_last',frame:{width:512,height:512},plans:[optimizeVideo('本轮动作')],planReply:'我会写入提示词。\n'+panelDraft});
+  const execute=p.root.NovaFlowFoartTools.execute;
+  p.root.NovaFlowFoartTools.execute=async op=>{
+    const row=await execute(op);
+    if(op.operation?.action==='optimize_video_prompt'){
+      p.video.prompt=panelDraft;
+      Object.assign(row.results[0],{modeLabel:'首尾帧视频',displayPrompt:panelDraft,executedPrompt:'H3 execution text'});
+    }
+    return row;
+  };
+  return p;
+}
+test('video fill confirms only the write, and a later read uses the live panel without another plan',async()=>{
+  const p=await videoDraftProbe();
+  const filled=await p.say(fillOnly);
+  assert.deepEqual(filled.ops,['optimize_video_prompt']);
+  assert.equal(filled.reply,'已更新首尾帧视频面板里的提示词。');
+  assert.equal(p.video.prompt,panelDraft);
+  p.video.prompt+='\n手工修改';
+  const read=await p.say('把当前视频提示词发我看看');
+  assert.equal(read.reply,p.video.prompt);
+  assert.deepEqual(read.ops,[]);
+  assert.equal(p.starts.length,1);
+});
+test('an explicit preview includes the entire panel draft once, never the execution payload',async()=>{
+  const p=await videoDraftProbe();
+  const result=await p.say(fillOnly+'把提示词发我看看。');
+  assert.equal(result.reply,'已更新首尾帧视频面板里的提示词。\n\n'+panelDraft);
+  assert.deepEqual(result.ops,['optimize_video_prompt']);
+});
+test('reading an empty video prompt cannot start a rewrite',async()=>{
+  const p=await videoDraftProbe();
+  const result=await p.say('给我看看现在的提示词');
+  assert.equal(result.reply,'视频面板里还没有提示词。');
+  assert.equal(p.starts.length,0);
+  assert.deepEqual(result.ops,[]);
+});
+
 test('a change asked after a finished video is made, not written into the prompt box',async()=>{
   for(const words of ['改成夜晚','加入下雨的效果','猫跑得再快一点','让它跳起来','太暗了','优化一下','不够可爱，再可爱一点']){
     // Dylan 2026-12-14: the change is proposed first and made once the person agrees.

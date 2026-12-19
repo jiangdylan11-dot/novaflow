@@ -1261,6 +1261,16 @@
     const communityUploads = () => communityAttachmentMetadata(state.modelId,state.staged,lastUploads);
     // Read only the active surface's current prompt. A source-choice question
     // never submits a provider request or scans old chat/project contents.
+    function videoPromptReadRequest(message) {
+      const text=String(message).replace(/[\s，,。？！!?]/g,'').replace(/^请/,'')
+        .replace(/(?:当前|现在|刚才|刚写好|优化后|面板上)?的?(?:视频)?(?:提示词|prompt)(?:原文|全文)?/i,'提示词');
+      return /^把?提示词(?:是什么|是怎么样的)?(?:发给?我(?:看看|看下|看一下)?|给我看(?:看|下|一下)|贴出来|展示一下|显示出来|是什么)$/.test(text)||
+        /^(?:给我看(?:看|下|一下)|看看|展示|显示|查看|发给?我)提示词$/.test(text);
+    }
+    // Only an explicit request to see the draft should put panel text in chat.
+    function videoDraftPreview(message,displayPrompt) {
+      return displayPrompt&&String(message).split(/[，,。！？!?\n]|并且?把/).some(videoPromptReadRequest)?'\n\n'+displayPrompt:'';
+    }
     function activePromptSource() {
       try {
         const studio=root.NovaFlowAudioStudio,routeRevision=root.__NovaFlowArtGenerate?.captureContext?.()?.routeRevision;
@@ -3832,7 +3842,7 @@
       const summarizeRow=row=>(row.action==='image_generate'?imageReceipt(row)
         :row.action==='image_optimize'?row.phase==='applied'?'已按当前模型优化并写入提示词':row.message||'已打开原有优化入口，尚未应用结果'
         :row.action==='use_result'?'已将上次真实成图设为修改输入：'+row.name
-        :row.action==='media'?row.results.map(r=>r.action?.startsWith('generate_')?mediaGenerationReceipt(r):r.action==='save_mix'?'已将实际混音保存到资源列表：'+r.name+'（'+Number(r.seconds||0).toFixed(2)+' 秒）':r.fileName?'导出完成：'+r.fileName:r.action==='optimize_video_prompt'?'已优化并写入'+r.modeLabel+'提示词'+((r.executedPrompt||r.displayPrompt)?'：\n'+String(r.executedPrompt||r.displayPrompt).slice(0,2000):''):'已执行视频/音频操作：'+({trim:'裁切',split:'分割',move:'移动',rate:'变速',volume:'音量调整',fade:'淡入淡出',duplicate:'复制片段',remove:'移除片段',import_resource:'导入时间轴',save_mix:'保存实际混音资源',select_clip:'选择片段',loops:'片段循环',track_gain:'音轨音量',track_mute:'静音',track_solo:'独奏',clip_transform:'画面变换',clip_visibility:'画面显示',play:'播放',pause:'暂停',seek:'调整播放位置'}[r.action]||r.action)).join('\n')
+        :row.action==='media'?row.results.map(r=>r.action?.startsWith('generate_')?mediaGenerationReceipt(r):r.action==='save_mix'?'已将实际混音保存到资源列表：'+r.name+'（'+Number(r.seconds||0).toFixed(2)+' 秒）':r.fileName?'导出完成：'+r.fileName:r.action==='optimize_video_prompt'?'已更新'+(r.modeLabel||'视频')+'面板里的提示词。':'已执行视频/音频操作：'+({trim:'裁切',split:'分割',move:'移动',rate:'变速',volume:'音量调整',fade:'淡入淡出',duplicate:'复制片段',remove:'移除片段',import_resource:'导入时间轴',save_mix:'保存实际混音资源',select_clip:'选择片段',loops:'片段循环',track_gain:'音轨音量',track_mute:'静音',track_solo:'独奏',clip_transform:'画面变换',clip_visibility:'画面显示',play:'播放',pause:'暂停',seek:'调整播放位置'}[r.action]||r.action)).join('\n')
         :row.action==='psd'&&row.operation==='extract'?'已取出 '+row.outputs.map(o=>o.name+'（'+o.width+'×'+o.height+'）').join('、')
         :row.action==='tool'?row.operation==='run'?'工具处理结果：'+row.outputs.map(o=>o.downloadInitiated?'已发起下载 '+o.name:o.name+'（'+o.bytes+' 字节'+(o.keptOriginal?row.name==='image_format_convert'?'，格式相同，保留原文件':'，原文件更小，已保留原文件':'')+'）').join('、'):row.message
         :row.action==='particle'?row.message
@@ -5459,7 +5469,10 @@
             const auditRows=artifactRows.length?artifactRows:meaningfulRows.length?[...new Map(meaningfulRows.map(row=>[row.action+'|'+row.control+'|'+String(row.value),row])).values()]:receipts;
             const framed=done&&auditRows.find(r=>r.action==='art_action'&&r.phase==='completed'&&r.outputs?.some(o=>o.frame&&o.projectDownloadId));
             const receiptText=summarize(framed?auditRows.filter(r=>r.action!=='psd'):auditRows).split('\n').filter(text=>text&&!/已操作原生控件；/.test(text)).filter((text,index,all)=>all.indexOf(text)===index).slice(-8).join('\n');
-            const said=allDelivered?'':finishNow&&!chooseFrame?spoken:plan.reply;
+            const singleMedia=done&&!incomplete&&artifactRows.length===1&&artifactRows[0].action==='media'&&artifactRows[0].results?.length===1
+              ?artifactRows[0].results[0]:null;
+            const videoDraft=singleMedia?.action==='optimize_video_prompt'?singleMedia:null;
+            const said=allDelivered||videoDraft?'':finishNow&&!chooseFrame?spoken:plan.reply;
             const knownNames=new Set(receipts.flatMap(r=>[r.name,r.fileName,...(r.outputs||[]).map(v=>v.name),...(r.resources||[]).map(v=>v.name),...(r.results||[]).flatMap(v=>[v.name,v.fileName,...(v.resources||[]).map(w=>w.name)])]).filter(Boolean));
             const mentioned=said.match(/[^\s，。；：:（）()“”"<>]+\.(?:png|jpe?g|webp|mp4|webm|wav|mp3|psd)/gi)||[];
             const mediaModes=receipts.flatMap(r=>(r.results||[]).map(v=>v.mode).filter(Boolean));
@@ -5477,7 +5490,7 @@
             const internalId=compactDelivery&&(/^[\w:-]{12,}$/.test(said?.trim())&&/\d/.test(said)||
               batches.some(batch=>batch.outputs.some(o=>o.downloadId&&said?.includes(o.downloadId))));
             const explanation=replyMatches&&said&&said!==receiptText&&!internalId?said:'';
-            const detail=compactDelivery&&explanation&&/已发起下载|下载已发起/.test(explanation)&&
+            const detail=videoDraft?receiptText+videoDraftPreview(message,videoDraft.displayPrompt):compactDelivery&&explanation&&/已发起下载|下载已发起/.test(explanation)&&
               batches.every(r=>r.outputs.every(o=>o.downloadInitiated||!o.keptOriginal&&explanation.includes(o.name)))?'':fileSummary||receiptText;
             const finding=done&&designProject()&&projectFinding&&artifactRows.some(r=>r.action==='art_layer')&&
               !/https?:|data:|[<>{}]|\bL\d+\b/i.test(projectFinding)&&!explanation.includes(projectFinding)?projectFinding+'\n\n':'';
@@ -6469,6 +6482,14 @@
       if (state.pending || state.generating || state.applying || loopRunning()) return false;
       message = String(message || '').trim();
       earlyUser=null;
+      if(recordMessage&&!includeResult&&!folderItem&&!acceptedPlan&&!state.staged.length&&videoPromptReadRequest(message)){
+        const current=activePromptSource();
+        if(current?.surface==='video'){
+          pushUser(message);
+          state.messages.push({role:'assistant',content:current.pagePrompt.trim()?current.pagePrompt:'视频面板里还没有提示词。'});
+          state.error='';state.status='已查看视频提示词。';notify();return true;
+        }
+      }
       if(pendingIntent?.retryProject){
         const retry=pendingIntent;
         pendingIntent=null;
@@ -7292,7 +7313,7 @@
             videoContext:context,prompt:snapshot.request.prompt,requirements:snapshot.request.requirements,signal:abort.signal});
           if(!current()||optimized?.analysisBackend!=='qwen-cpu'||optimized?.modelIdentity?.id!=='qwen35-heretic'||optimized.resourcesReleased!==true||optimized.generationReady!==true||typeof optimized.displayPrompt!=='string'||!optimized.displayPrompt.trim())throw Error('本地视频优化结果或资源释放未确认，未应用。');
           await applyOptimizedMediaPrompt({surface:'video',prompt:optimized.displayPrompt,snapshot,bindingCurrent});
-          state.messages.push({role:'assistant',content:'视频提示词已优化并更新到输入框。本次依据文字和参考槽信息，未读取素材内容。'});
+          state.messages.push({role:'assistant',content:'视频提示词已优化并更新到输入框。本次依据文字和参考槽信息，未读取素材内容。'+videoDraftPreview(message,optimized.displayPrompt)});
           state.status='视频提示词已优化并更新。';return true;
         }
         const {onPricingQuote,confirmPricingQuote,confirmImageUpload}=onlineBusinessUi(selected.modelId,includeReferenceImages?()=>true:null,current);
@@ -7304,7 +7325,7 @@
         if(draft?.status!=='preview-only'||draft.applyAvailable!==false||draft.textOnly!==!includeReferenceImages||typeof draft.displayPrompt!=='string'||typeof draft.modelPrompt!=='string'||draft.h3Mode!==snapshot.request.h3Mode||draft.durationSeconds!==snapshot.request.durationSeconds)throw Error('视频草稿格式无效，未应用。');
         root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.rememberDraft?.({mode:draft.h3Mode,durationSeconds:draft.durationSeconds,prompt:draft.displayPrompt,modelText:draft.modelPrompt});
         await applyOptimizedMediaPrompt({surface:'video',prompt:draft.displayPrompt,snapshot,bindingCurrent});
-        state.messages.push({role:'assistant',content:'视频提示词已优化并更新到输入框。要现在直接生成吗？',receipts:[`本次实扣 ${displayCredits(result.quota.settled_credits)} 积分。`]});
+        state.messages.push({role:'assistant',content:'视频提示词已优化并更新到输入框。要现在直接生成吗？'+videoDraftPreview(message,draft.displayPrompt),receipts:[`本次实扣 ${displayCredits(result.quota.settled_credits)} 积分。`]});
         pendingIntent={surface:'video',mode:draft.h3Mode,foart:true,offer:true,go:true,message:'按页面上刚写好的视频提示词直接生成视频，不要再改写。'};
         state.status='视频提示词已优化并更新。';return true;
       }catch(error){state.error=String(error?.message||error);state.status='视频草稿未完成，未回填或生成。';return false;}
