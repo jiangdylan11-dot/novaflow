@@ -864,7 +864,7 @@
       }
       const accepted=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.reconcilePerformance?.(intent,draft,owner.owner)||draft;
       if (accepted.scopeError) return no('video-edit-scope',accepted.scopeError,{quota});
-      if (root.NovaFlowWebRuntime?.armH3Retake && retakeDevelopment) {
+      if (root.NovaFlowWebRuntime?.armH3Retake && retakeEnabled) {
         const plan=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.retakePlan?.(accepted);
         if(plan) {
           retakeDrafts.set(accepted.displayPrompt,plan);
@@ -2345,10 +2345,22 @@
   const grants = new Map();     // taskId -> download grant
   const uploads = new Map();    // filename -> { taskId, name }
   const pendingUploads = [];
-  // Exercise retakes from the development website using the real task path.
-  // Do not change the released H3 task contract or the idempotent submission.
+  // Keep raw pose controls and experimental transition jobs on loopback.
   const retakeDevelopment=!H3_IDEMPOTENT_TASK_RELEASE_ENABLED &&
     ['localhost','127.0.0.1','[::1]'].includes(root.location?.hostname);
+  const retakeEnabled=retakeDevelopment||(!H3_IDEMPOTENT_TASK_RELEASE_ENABLED&&
+    ['foart.net','www.foart.net'].includes(root.location?.hostname));
+  async function verifyFeedbackWorker(){
+    if(retakeDevelopment)return;
+    const id=computeNode?.id,epoch=computeNodeEpoch;
+    if(!id)throw new Error('请先选择自己的 Foart 算力节点，原片已保留。');
+    const response=await control('GET','/api/web/workers');
+    const worker=response?.workers?.find(w=>w.id===id);
+    const version=/^(\d+)\.(\d+)\.(\d+)$/.exec(worker?.worker_version||'');
+    if(!version||+version[1]<2||(+version[1]===2&&+version[2]===0&&+version[3]<622)||
+      computeNodeEpoch!==epoch||computeNode?.id!==id)
+      throw new Error('局部改稿需要连接自己的 Foart 2.0.622 或更新版本助手，原片已保留。');
+  }
   // Optional development-only cue in the multi-reference prompt. Strip it
   // before submission so the paired controls get identical model text.
   function stagePoseFrames(intent) {
@@ -2414,7 +2426,7 @@
   const retakeDrafts=new Map(),takeSettings=new Map();
   let armedRetake=null;
   foartSessionObservers.add(()=>{armedRetake=null;retakeDrafts.clear();takeSettings.clear();});
-  function armH3Retake({before,after,id,current,settleEarlier,amplitude}) {
+  function armH3Retake({before,after,id,current,settleEarlier,amplitude,phraseCorrection}) {
     const plan=retakeDrafts.get(after);
     const bridge=root.NovaFlowAiSequenceAssetBridge;
     const identity=bridge?.videoResourceIdentity?.(id);
@@ -2423,7 +2435,9 @@
     if(armedRetake||!settings||settings.epoch!==computeNodeEpoch||!identity||!before||plan?.previous.displayPrompt!==before||
       plan.previous.modelPrompt!==settings.prompt||plan.amplitude!==amplitude||!current())
       throw new Error('局部重拍无法绑定原片和对应动作稿，未生成。');
-    const entry={plan:settleEarlier===true?{...plan,settleEarlier:true}:plan,id,settings,bridge,used:false,current:()=>armedRetake===entry&&current()&&
+    if(phraseCorrection&&(!Number.isInteger(plan.phrase)||plan.beat!==undefined||settleEarlier||amplitude))
+      throw new Error('纠正必须绑定原来的单段动作。');
+    const entry={plan:phraseCorrection?{...plan,phraseCorrection}:settleEarlier===true?{...plan,settleEarlier:true}:plan,id,settings,bridge,used:false,current:()=>armedRetake===entry&&current()&&
       settings.epoch===computeNodeEpoch&&bridge===root.NovaFlowAiSequenceAssetBridge&&bridge.videoResourceIdentity(id)===identity};
     armedRetake=entry;
     return ()=>{
@@ -2437,7 +2451,7 @@
   async function resolveH3Take(bridge,id) {
     let identity=bridge.videoResourceIdentity?.(id);
     const epoch=foartSessionEpoch;
-    if(!retakeDevelopment||!identity?.promptId||identity.id!==id||!tasks.has(identity.promptId))
+    if(!retakeEnabled||!identity?.promptId||identity.id!==id||!tasks.has(identity.promptId))
       return bridge.resolveVideoResource(id);
     // A history preview and the published output share an id. During
     // publication React replaces the preview row. Bind the review to the
@@ -2476,6 +2490,11 @@
   }
   async function stageRetake(intent,entry) {
     const {settings,plan}=entry, o=intent.options;
+    if(!retakeDevelopment){
+      if(!retakeEnabled||plan.spinTransition!==undefined||plan.motionRepair)
+        throw new Error('当前版本不支持该实验性改稿，原片已保留。');
+      await verifyFeedbackWorker();
+    }
     if(entry.used||!entry.current()||o?.prompt!==plan.revision.modelPrompt||o.mode!=='fl2v'||
       o.loras?.length||settings.loras?.length||o.profile!=='h3_original'||o.fps!==24||o.steps!==6||
       !Number.isInteger(o.width)||!Number.isInteger(o.height)||
@@ -3129,7 +3148,7 @@
       stagePoseFrames(intent);
       if(/\[motion-feedback\b/i.test(intent.options?.prompt))await stageMotionFeedback(intent);
     }
-    const captureTake=retakeDevelopment&&h3&&intent.options?.mode==='fl2v'?intent.options:null;
+    const captureTake=retakeEnabled&&h3&&intent.options?.mode==='fl2v'?intent.options:null;
     if (h3&&armedRetake) await stageRetake(intent,armedRetake);
     if (H3_IDEMPOTENT_TASK_RELEASE_ENABLED && intent.module === 'NovaFlowAiSequenceMiniMaxH3Workflow' &&
         intent.method === 'buildWorkflow' && intent.options?.mode === 'fl2v') return submitIdempotentH3(intent, baseUrl);
@@ -4101,7 +4120,7 @@
 
   root.NovaFlowWebRuntime = {
     config: CONFIG,
-    ...(retakeDevelopment?{armH3Retake,resolveH3Take}:{}),
+    ...(retakeEnabled?{armH3Retake,resolveH3Take,verifyFeedbackWorker}:{}),
     version: '0.2.0',
     // Aliases to the same guarded helpers already exposed on electronAPI.
     artImageBindingAvailable,

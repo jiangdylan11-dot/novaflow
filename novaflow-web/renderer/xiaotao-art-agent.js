@@ -2357,7 +2357,8 @@
       const local=edit?.kind==='local';
       const fullTake=state.activeTask?.surface==='video'&&!local&&!target?.gestureEdit&&
         (edit||typeof root.NovaFlowWebRuntime?.armH3Retake!=='function');
-      const scope=local?'只在约 '+((edit.lo+1)/24).toFixed(2)+'–'+(edit.hi/24).toFixed(2)+' 秒内重拍，其余画面和原声保留。':
+      const scope=local?'只在约 '+((edit.lo+1)/24).toFixed(2)+'–'+(edit.hi/24).toFixed(2)+' 秒内重拍，其余画面和原声保留。'+
+        (edit.settleEarlier?'':'完成后会对照画面，发现偏差最多再纠正一次。审片和重拍可能增加耗时和积分消耗。'):
         fullTake&&['smaller','larger'].includes(edit?.kind)&&typeof root.NovaFlowWebRuntime?.armH3Retake==='function'?
           '会按原片节奏重新生成整段视频。检测到偏差时最多自动纠正一次，仍无法确认就保留原片。':
         fullTake?'会按这个方向重新生成整段视频，想保留的动作也可能变化。':'';
@@ -4152,7 +4153,7 @@
         releaseDrawingLock=active?.release;
         return active?.submission;
       }
-      let submittedVideoInputs,submittedDirection,retakeRequest,performanceDraft;
+      let submittedVideoInputs,submittedDirection,retakeRequest,performanceDraft,phraseReview;
       // A missing draft may fall back to a brief for a fresh video. For an
       // approved phrase this would spend a full take and change other frames.
       const performanceEdit=intent?.performanceEdit;
@@ -4197,9 +4198,19 @@
           const request=retakeRequest;
           retakeRequest=null;
           if(submittedDirection!==request.after)fail('局部重拍动作稿已变化，保留原片。');
-          const release=root.NovaFlowWebRuntime.armH3Retake(request);
-          try{return await tools.execute(op,options);}
-          finally{release();}
+          const submit=async phraseCorrection=>{
+            if(!request.current()||intent.ratedVideo&&!await intent.ratedVideo())fail('原片已变化，未继续改稿。');
+            const release=root.NovaFlowWebRuntime.armH3Retake({...request,phraseCorrection});
+            try{return await tools.execute(op,options);}
+            finally{release();}
+          };
+          if(performanceEdit?.kind!=='local'||request.settleEarlier||!intent.approvedChange||slot||deliveries)
+            return submit();
+          const look=resultLooker(request.current);
+          if(!look)fail('无法核对局部改稿画面，保留原片。');
+          phraseReview=await root.NovaFlowMediaAgent.reviewedRetake({source:request.id,scope:performanceEdit,
+            goal:{request:intent.revisionRequest,plan:intent.approvedChange},current:request.current,submit,look,status:onStatus});
+          return phraseReview.receipt;
         };
         if(!slot){
           const result=await executeMedia();
@@ -5591,6 +5602,11 @@
             if(done&&intent?.ratedVideo&&generatedMedia?.action==='generate_video'&&priorTask?.surface==='video'&&state.activeTask?.surface==='video'&&
               priorTask.outputs.length===1&&state.activeTask.outputs.length===1){
               videoRevisions.set(state.activeTask,{before:priorTask.outputs[0].id,after:state.activeTask.outputs[0].id,sameSource:intent.ratedVideo,attempts:[...(videoRevisions.get(priorTask)?.attempts||[]),intent.approvedChange].filter(Boolean).slice(-3),approved:intent.approvedChange});
+              if(phraseReview){
+                const note=phraseReview.corrected?'已从原片纠正一次，局部动作复核通过。':'局部动作复核通过。';
+                reply.content+='\n\n'+note;
+                state.history.at(-1).content+='\n'+note;
+              }
               if(['smaller','larger'].includes(performanceEdit?.kind)){
                 const task=state.activeTask,id=task.outputs[0].id;
                 const current=()=>!retired&&!signal.aborted&&operation===serial&&selectionStillCurrent()&&
@@ -6125,14 +6141,15 @@
     const folderNoun=kind=>kind==='image'?'这张图':kind==='video'?'这个视频':kind==='audio'?'这段音频':kind==='project'?'这个工程':'这个文件';
     const FOLDER_PROJECT=/\.(?:foart|nfproj|json|skel)$/i;
     // 用用户选的在线模型看图（xiaotao-result-check.js 提供看图工具）：换风格前先看旧特效；这条线路不能看图就返回 null。
-    function resultLooker(){
+    function resultLooker(reviewCurrent){
       const chat=api()?.artAgentChat;if(state.provider!=='api'||typeof chat!=='function'||!root.NovaFlowXiaotaoResultCheck)return null;
       return async(text,pictures=[])=>{
         const quote=currentPricingPolicy();if(!quote||quote.expiresAt-Date.now()<25000)await refreshPricingPolicy();
         const billing={turn:turnSeq,id:root.crypto.randomUUID(),modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:false,decimal:onlineOperationDecimalConfirmed()};
-        const pricing=selectedPricingPayload(),guard=api()?.captureFoartSessionGuard?.();
-        if(pricing.operationVisionBillingV3!==true||typeof guard!=='function'||guard()!==true)return '';
-        const images=await Promise.all(pictures.map(async(dataUrl,index)=>({dataUrl:await readerThumb(dataUrl),role:'attachment',source:index+1,name:'picture'+(index+1)+'.jpg'})));
+        const pricing=selectedPricingPayload(),session=api()?.captureFoartSessionGuard?.();
+        const guard=()=>session?.()===true&&(!reviewCurrent||reviewCurrent());
+        if(pricing.operationVisionBillingV3!==true||typeof session!=='function'||!guard())return '';
+        const images=await Promise.all(pictures.map(async(dataUrl,index)=>({dataUrl:reviewCurrent&&dataUrl.length<500000?dataUrl:await readerThumb(dataUrl),role:'attachment',source:index+1,name:'picture'+(index+1)+'.jpg'})));
         const response=await chat({requestId:root.crypto.randomUUID(),provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'zh-CN',message:text,history:[],artContext:{},readingOnly:true,images,uploads:[],imageSessionGuard:guard,confirmImageUpload:async()=>guard()===true});
         collectBilling(billing,response);
         return response?.ok===true&&typeof response?.data?.reply==='string'?response.data.reply:'';
@@ -7088,6 +7105,7 @@
       if(acceptedPlan&&state.activeTask)task={...task,surface:state.activeTask.surface,mode:state.activeTask.mode,revision:true,discussion:false,
         gestureEdit:acceptedPlan.target?.gestureEdit,
         performanceEdit:acceptedPlan.target?.performanceEdit,
+        revisionRequest:acceptedPlan.feedback,
         ratedVideo:acceptedPlan.target?.videoSource,inputKey:acceptedPlan.target?.inputKey,fromRating:!!acceptedPlan.target?.fromRating,reviewedImage:acceptedPlan.target?.image,reviewedReference:acceptedPlan.target?.referenceImage,approvedChange:acceptedPlan.plan,
         reviewedDelivery:acceptedPlan.target?.image&&acceptedPlan.target?.output?.deliveryId?acceptedPlan.target.output:
           acceptedPlan.target?.fromRating&&acceptedPlan.target.image?{...acceptedPlan.target.output,deliveryLabel:acceptedPlan.target.output.name||'本次成图'}:null};

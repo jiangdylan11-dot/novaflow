@@ -1208,8 +1208,10 @@ export function createWorker(options) {
     const motionRepair=localPhrase && !!parameters.motionRepair;
     const spinRepair=localPhrase && parameters.spinTransition!==undefined;
     const amplitudeRepair=localPhrase && parameters.amplitude!==undefined;
-    const developmentRepair=motionRepair || spinRepair || amplitudeRepair;
-    if (developmentRepair && (!options.developmentMotionRepair ||
+    const experimental=motionRepair || spinRepair;
+    const feedbackRepair=experimental || amplitudeRepair ||
+      (localPhrase && parameters.phraseCorrection!==undefined);
+    if (experimental && (!options.developmentMotionRepair ||
         !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/?$/.test(controlUrl))) {
       throw new Error('连续参考精修仅在本机开发节点可用。');
     }
@@ -1220,7 +1222,7 @@ export function createWorker(options) {
       const names = await waitForInputs(task.id, expectedRefs);
       if (localPhrase) {
         checkCancelled(task.id);
-        retake=await prepareRetake({parameters,allowMotionRepair:developmentRepair,refs:expectedRefs,taskDir:workerTaskDirectory(dataDir,task.id),
+        retake=await prepareRetake({parameters,allowMotionRepair:feedbackRepair,refs:expectedRefs,taskDir:workerTaskDirectory(dataDir,task.id),
           comfy,signal:activeTask.controller.signal});
         referenceFilenames.push(...retake.images);
       } else for (let i = 0; i < expectedRefs.length; i += 1) {
@@ -1239,18 +1241,21 @@ export function createWorker(options) {
     // does not fit a 16 GB card either way: unload everything whenever the task kind changes, and keep
     // the models loaded between tasks of the same kind. Only after the references are in: a task still
     // waiting for its upload must stay 'uploading', or the control plane refuses the browser's grant.
-    if (lastRuntimeKind && lastRuntimeKind !== runtime) {
+    const localCopy=retake?.localCopy;
+    if (!localCopy && lastRuntimeKind && lastRuntimeKind !== runtime) {
       await reportProgress(task.id, TASK_STATE.PROCESSING, 4, 'freeing memory for the ' + runtime + ' models');
       await comfy.freeMemory().catch((error) => log('free failed', { error: String(error?.message || error) }));
     }
-    lastRuntimeKind = runtime;
+    if(!localCopy)lastRuntimeKind = runtime;
 
-    await reportProgress(task.id, TASK_STATE.PROCESSING, 8, 'submitting to ComfyUI');
+    await reportProgress(task.id, TASK_STATE.PROCESSING, 8, localCopy?'核对局部修改和原声':'submitting to ComfyUI');
 
     // 2. Build the graph. The browser never saw or supplied any of this.
     let graph;
     let seed = null;
-    if (intent) {
+    if (localCopy) {
+      log('H3 local correction verified',{taskId:task.id,...localCopy.metrics});
+    } else if (intent) {
       const host = await workflowHost(runtime);
       if (!host) throw new Error('this worker has no renderer workflow host configured');
       // The browser recorded WHICH builder and WHAT options; the builder
@@ -1286,8 +1291,10 @@ export function createWorker(options) {
       seed = resolvedSeed(template, graph);
     }
 
-    assertSupportedDrawingGraph(intent, graph, task);
-    await loraCatalog.validateGraph(graph, parameters);
+    if(!localCopy){
+      assertSupportedDrawingGraph(intent, graph, task);
+      await loraCatalog.validateGraph(graph, parameters);
+    }
 
     // 3. Run.
     const startedAt = Date.now();
@@ -1311,12 +1318,12 @@ export function createWorker(options) {
         }
       });
     };
-    const history=await runGraph(graph);
+    const history=localCopy?null:await runGraph(graph);
 
     // 4. Pull results out of ComfyUI and into this task's folder, so the
     //    browser fetches them from the gateway and never touches ComfyUI.
     checkCancelled(task.id);
-    const produced = collectOutputs(history);
+    const produced = localCopy?[{filename:'Video_local_edit.mp4'}]:collectOutputs(history);
     if (!produced.length) throw new Error('ComfyUI finished without producing a file');
     if (retake && (produced.length!==1 || !/\.mp4$/i.test(produced[0].filename))) throw new Error('重拍结果格式异常，已保留原片。');
 
@@ -1324,11 +1331,11 @@ export function createWorker(options) {
     for (let i = 0; i < produced.length; i += 1) {
       checkCancelled(task.id);
       let item = produced[i];
-      let bytes = await comfy.viewFile(item);
-      if (retake) {
+      let bytes = localCopy?.bytes ?? await comfy.viewFile(item);
+      if (retake && !localCopy) {
         checkCancelled(task.id);
         let verified=await retake.finish(bytes);
-        if(developmentRepair && verified.retry){
+        if(feedbackRepair && verified.retry){
           checkCancelled(task.id);
           log(spinRepair?'H3 preparing protected exit':'H3 changing motion references',{taskId:task.id,issues:verified.issues});
           const host=await workflowHost(runtime);
