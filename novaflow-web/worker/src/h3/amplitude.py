@@ -89,8 +89,121 @@ def turns(points, count):
     return anchors[1:-1]
 
 
+def landmarks(masks):
+    """Offsets in image space. The two lower tracks are not joint IDs."""
+    y, x = np.where(masks[0, 0])
+    floor = y.max()
+    band = np.where(masks[0, 0, floor-round(np.ptp(y)*.12):])[1]
+    center = round((band.min()+band.max())/2)
+
+    def measure(frame):
+        yy, xx = np.where(frame)
+
+        def lower(side):
+            sy, sx = np.where(side)
+            if not len(sy):
+                return (yy.max(), 0)
+            bottom = sy.max()
+            return (bottom, sx[sy >= bottom-2].mean())
+
+        return (xx.mean(), yy.mean(), np.ptp(xx), yy.min(),
+                *lower(frame[:, :center]), *lower(frame[:, center:]))
+
+    points = np.array([[measure(frame) for frame in clip] for clip in masks])
+    return points-points[:, :1]
+
+
+def review_motion(ref, candidate, kind):
+    """Reject drift hidden by global projection or sparse preview samples."""
+    issues = []
+    for axis, name in ((0, '横移'), (1, '起伏'), (2, '展开'), (3, '顶部')):
+        x, y = ref[:, axis], candidate[:, axis]
+        if np.ptp(x) < (2.4 if axis < 2 else 5):
+            continue
+        a, b = x-x.mean(), y-y.mean()
+        norm = np.linalg.norm(a)*np.linalg.norm(b)
+        if not norm or a@b/norm < .70:
+            issues.append(name+'的连续节奏偏移')
+        elif kind == 'smaller' and np.std(b) > 1.15*np.std(a):
+            issues.append(name+'的整体摆幅反增')
+
+    # Short local rises on one side of the bottom contour. The other
+    # side must stay down. Ignore shared bobs, noisy edges and still poses.
+    def accents(points, side, other):
+        offset = points[:, side]-points[:, other]
+        baseline = np.median(offset)
+        return np.maximum(0., baseline-offset)
+
+    for axis, other, label in ((4, 6, '左'), (6, 4, '右')):
+        a, b = accents(ref, axis, other), accents(candidate, axis, other)
+        for source, target, status in ((a, b, '缺少'), (b, a, '新增')):
+            # A one-pixel excursion can result from mask quantization.
+            for i in np.flatnonzero(source >= 2):
+                if max(source[max(0, i-1)], source[min(len(a)-1, i+1)]) < 1:
+                    continue
+                if target[max(0, i-2):i+3].max() < max(1., source[i]*.4):
+                    issues.append(f'{status}画面{label}下方第{i+1}帧附近的动作')
+                    break
+    return issues
+
+
+def compact_poses(masks):
+    """Borrow only matching poses. The original frame is always eligible.
+
+    Feature order is x/y centre, width, top, then bottom and horizontal
+    location on each side. Encourage a smaller gesture without making
+    the supporting extremities follow the torso toward the centre.
+    """
+    rel = landmarks(masks)
+    weights = np.array([2.1, 1.4, .46, .49, .9, .32, .9, .49])
+    n = len(masks[0])
+    instants = turns(rel[0]*[1., 1., .19, .32, .9, .4, .9, .4], min(24, n//4))
+    chosen = {}
+    for i in instants:
+        goal = rel[0, i]*[.37, .46, .39, .5, .85, .64, .85, .64]
+
+        def score(pair):
+            k, j = pair
+            d = rel[k, j]
+            if np.any(d[:2]*rel[0, i, :2] < -.08):
+                return float('inf')
+            if np.any((rel[0, i, 4::2] <= -2) & (d[4::2] > -2)):
+                return float('inf')
+            a, b = masks[0, i], masks[k, j]
+            overlap = (a & b).sum()/(a | b).sum()
+            delta = (d-goal)*weights
+            if np.any(abs(d[5::2]-rel[0, i, 5::2]) > 2):
+                return float('inf')
+            if np.any((d[2:4]*rel[0, i, 2:4] < -2)):
+                return float('inf')
+            # Keep the same extremity by requiring similar lower contour
+            # and body profile if we borrow from a repeated pose.
+            if abs(i-j) > 3:
+                if k != 0 or overlap < .74 or abs(j-i) < 8 or abs(d[3]-rel[0, i, 3]) > 1:
+                    return float('inf')
+                # A still pose is ambiguous. Check momentum into and out of
+                # the hit, and keep lifts in their original support interval.
+                if np.min(rel[0, i-2:i+3, 4::2]) <= -2 or j < 3 or j+3 >= n:
+                    return float('inf')
+                for offset in (-3, 3):
+                    v = rel[0, i+offset, :2]-rel[0, i, :2]
+                    u = rel[k, j+offset, :2]-d[:2]
+                    if np.linalg.norm(v) > .8 and u@v <= 0:
+                        return float('inf')
+            if overlap < .68 or np.any((rel[0, i, 4::2] > -2) & (d[4::2] < -2)):
+                return float('inf')
+            return delta@delta + min(.04*(i-j)**2, .7) + 3*(1-overlap) + 16*max(0, .78-overlap)
+
+        chosen[i] = min(((k, j) for k in (0, 1) for j in range(1, n-1)),
+                        key=score)
+    return chosen
+
+
 def choose(masks, kind):
     """Match nearby poses by silhouette and offset. No retiming or image warps."""
+    if len(masks[0]) > 56 and kind == 'smaller':
+        return compact_poses(masks)
+
     def measure(mask):
         y, x = np.where(mask)
         return (x.mean(), y.mean(), np.ptp(x)*.18, np.ptp(y)*.18)
@@ -110,9 +223,7 @@ def choose(masks, kind):
     # Keep transfer spacing near a quarter second at 24 fps, even for a
     # longer performance. Cap the number of full-resolution VAE guides.
     step = max(6, (n-3)//16)
-    adaptive = n > 56 and scale < 1
-    instants = turns(rel[0], min(16, n//6)) if adaptive else range(step, n-3, step)
-    for i in instants:
+    for i in range(step, n-3, step):
         if scale > 1 and max(abs(rel[0, i, :2])) > peak*.62:
             # The first render can exaggerate one excursion and suppress
             # its return. Protect the missing side instead of freeing both.
@@ -123,11 +234,6 @@ def choose(masks, kind):
         def score(pair):
             k, j = pair
             delta = rel[k, j]-scale*rel[0, i]
-            if adaptive:
-                # A nearby pose can reverse a fast hit. Keep both the side
-                # and the up/down phase of each selected change of direction.
-                if (rel[0, i, :2]*rel[k, j, :2] < -.08).any():
-                    return float('inf')
             if overshoot:
                 delta[dominant] = 3*(rel[k, j, dominant]-.50*rel[0, i, dominant])
             a, b = masks[0, i], masks[k, j]
@@ -135,8 +241,6 @@ def choose(masks, kind):
             return delta@delta + .055*(i-j)**2 + 1.5*(1-overlap) + 16*max(0, .72-overlap)
 
         candidates = [(k, j) for k in (0, 1) for j in range(max(1, i-3), min(i+4, n-1))]
-        if adaptive:
-            candidates = [(k, j) for k, j in candidates if abs(i-j) <= 1]
         chosen[i] = min(candidates, key=score)
         if len(chosen) == 16:
             break
@@ -152,6 +256,10 @@ def check(source, work, kind, width, height, length, stage):
     render = work/(stage+'.mp4')
     track, after, _ = read(render, shape, length, bg)
     passed, reason = compare(original, track, kind)
+    if length > 56:
+        issues = review_motion(*landmarks(np.stack((before, after))), kind)
+        if issues:
+            passed, reason = False, '、'.join(issues)
     if not passed and stage == 'candidate':
         selected = choose(np.stack((before, after)), kind)
         for k, file in enumerate((source, render)):
