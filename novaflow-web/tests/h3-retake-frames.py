@@ -78,7 +78,7 @@ class TestRetake(unittest.TestCase):
                     displayPrompt='0–1秒：蓄力。1–3秒：头转多圈。3–4秒：落地。')
         draft = root/'draft.json'
         draft.write_text(json.dumps(plan),encoding='utf8')
-        def make(name, spans, invert=True, animate=True):
+        def make(name, spans, invert=True, animate=True, drift=0):
             data = np.zeros((107,96,96,3),dtype=np.uint8)
             data[:,:,:,0] = 250
             data[:,20:76,32:64] = [32,180,38]
@@ -89,6 +89,8 @@ class TestRetake(unittest.TestCase):
                         data[i,31:76,32:64] = [32,40+int(35*(1+np.cos(i*np.pi/5))),208] if i%10<5 else [32,211,45]
                     if invert:
                         data[i] = data[i,::-1]
+                    if drift:
+                        data[i] = np.roll(data[i], round(drift*np.sin(i*np.pi/5)), axis=1)
             path = root/(name+'.mp4')
             clip(path,data)
             return path
@@ -109,6 +111,14 @@ class TestRetake(unittest.TestCase):
             with self.assertRaises(ValueError):
                 spin['prepare'](src,draft,draft,'both',root/'invalid')
             self.assertFalse((root/'invalid').exists())
+        for drift in [2, 14]:
+            src = make('orbit'+str(drift),[(25,73)],drift=drift)
+            if drift == 2:
+                self.assertEqual(spin['locate'](src,'head')['observed'],[25,72])
+            else:
+                with self.assertRaisesRegex(ValueError, '支点横向漂移'):
+                    spin['prepare'](src,draft,draft,'both',root/'invalid')
+                self.assertFalse((root/'invalid').exists())
 
     def test_transition_preserves_rotation_at_native_speed(self):
         root = self.directory.parent

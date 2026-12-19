@@ -30,7 +30,7 @@ def technique(plan):
     return kinds[0]
 
 
-def observe(source):
+def observe(source, track_crown=False):
     with phrase['video'](source) as reader:
         count = int(reader.get(cv2.CAP_PROP_FRAME_COUNT))
         require(22 <= count <= 243 and (count-5) % 17 == 0, '需要原生 H3 帧序')
@@ -58,9 +58,16 @@ def observe(source):
                 require(a[palette].sum() > .025*area, '首帧上部特征不足')
             hits = palette[bins]
             level = (row[hits].mean()-y)/h if hits.sum() > .012*area else -1.
+            pivot = np.nan
+            if track_crown and level > .7:
+                # Track the opening head colours near the floor in camera
+                # space. A centred crop hides a head orbiting the hands.
+                contact = hits & (row >= y+h-.08*height)
+                if contact.sum() > .003*area:
+                    pivot = np.median(col[contact])/height
             image[labels != index] = 0
             crop = cv2.resize(image[y:y+h, x:x+w], (20,20), interpolation=cv2.INTER_AREA)
-            yield (h/height, (ground-y-h*.5)/height, level), crop.ravel()
+            yield (h/height, (ground-y-h*.5)/height, level, pivot), crop.ravel()
         require(not reader.grab(), '原片帧数不一致')
 
 
@@ -84,8 +91,8 @@ def recurrence(crops):
 
 def locate(source, kind):
     require(kind in ('head','back','hands'), '不支持该旋转类型')
-    rows, crops = zip(*observe(source))
-    height, elevation, level = np.asarray(rows).T
+    rows, crops = zip(*observe(source, track_crown=kind == 'head'))
+    height, elevation, level, pivot = np.asarray(rows).T
     crops = np.asarray(crops, dtype='float32')
     # A low spin stays close to the opening floor. An inverted spin
     # carries the distinctive upper feature below the body's midpoint.
@@ -103,6 +110,14 @@ def locate(source, kind):
             '主体方位与支撑类型不符，保留原片')
     lag = recurrence(crops[low:high+1])
     require(lag, '未见持续且可重复的朝向变化，保留原片')
+    if kind == 'head':
+        # Exclude the moving approach and catch from the measurement only.
+        # Allow brief occlusion and silhouette changes such as a turning brim.
+        core = pivot[low+lag//2:high+1-lag//2]
+        visible = core[np.isfinite(core)]
+        require(len(visible) >= max(lag, .6*len(core)), '头顶接地位置不清，无法确认头转支点，保留原片')
+        left, right = np.percentile(visible, [10, 90])
+        require(right-left <= .18, '头转支点横向漂移过大，无法只改起手和收势，保留原片')
     # Include uncertainty at both edges, plus the recovery while still low.
     # Never shorten a guard to satisfy the requested render length.
     first, last = max(0, low-2), min(len(rows)-1, high+2)
