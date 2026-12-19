@@ -874,7 +874,7 @@ test('a single numbered accent preserves the other beats, expressions, timing an
     const apply=draft=>workflow.reconcilePerformance(scaled.intent,draft,'scale')
     const full=apply(newer)
     assert.match(full.modelPrompt,/overall_soundscape: funk/)
-    assert.ok(!workflow.retakePlan(full))
+    assert.equal(workflow.retakePlan(full).amplitude,size==='收小'?'smaller':'larger')
     assert.ok(apply({...newer,modelPrompt:newer.modelPrompt.replace('(11)','')}).scopeError)
     assert.ok(apply({...newer,actingCues:newer.actingCues.slice(1)}).scopeError)
   }

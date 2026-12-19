@@ -12,6 +12,7 @@ import numpy as np
 
 api = runpy.run_path(str(Path(__file__).resolve().parents[1]/'worker/src/h3/phrase.py'))
 spin = runpy.run_path(str(Path(__file__).resolve().parents[1]/'worker/src/h3/spin_transition.py'))
+amplitude = runpy.run_path(str(Path(__file__).resolve().parents[1]/'worker/src/h3/amplitude.py'))
 
 
 def clip(path, frames):
@@ -23,6 +24,59 @@ def clip(path, frames):
 
 
 class TestRetake(unittest.TestCase):
+    def test_amplitude_checks_timing_and_both_directions(self):
+        check = amplitude['compare']
+        x = np.sin(np.arange(23)*2*np.pi/22)*3
+        source = np.column_stack((x, x*0, x*0))
+        self.assertTrue(check(source, source*.6, 'smaller')[0])
+        self.assertTrue(check(source, source*1.4, 'larger')[0])
+        self.assertFalse(check(source, source, 'larger')[0])
+        self.assertFalse(check(source, source*-.6, 'smaller')[0])
+        self.assertFalse(check(source, np.roll(source*1.4, 5, axis=0), 'larger')[0])
+        self.assertFalse(check(source, np.where(source < 0, source*2, source*.55), 'larger')[0])
+
+    def test_amplitude_guides_only_from_decoded_poses_and_no_failed_output(self):
+        def movie(scale):
+            frames = np.zeros((56, 96, 96, 3), np.uint8)
+            for j, frame in enumerate(frames):
+                left = 32 + round(10*scale*np.sin(j*2*np.pi/55))
+                frame[28:78, left:left+32] = 255
+            return frames
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            source = work/'original.mp4'
+            clip(source, movie(1))
+            clip(work/'candidate.mp4', movie(-.6))
+            clip(work/'corrected.mp4', movie(-.7))
+            def run(stage):
+                return amplitude['check'](source, work, 'smaller', 96, 96, 56, stage)
+            result = run('candidate')
+            self.assertTrue(0 < len(result['frames']) <= 8)
+            for i, (k, j) in result['origins'].items():
+                with api['video']([source, work/'candidate.mp4'][k]) as reader:
+                    for _ in range(j+1):
+                        expected = api['read_frame'](reader)
+                self.assertTrue(np.array_equal(expected, api['cv2'].imread(str(work/f'{i}.png'))))
+            self.assertFalse(run('corrected')['accepted'])
+            self.assertFalse((work/'verified.mp4').exists())
+            (work/'corrected.mp4').unlink()
+            clip(work/'corrected.mp4', movie(.65))
+            self.assertTrue(run('corrected')['accepted'])
+
+    def test_longer_phrase_anchors_reversals_between_regular_samples(self):
+        source = np.zeros((107, 96, 96), bool)
+        for j, mask in enumerate(source):
+            x = 32 + round(8*np.sin(j*2*np.pi/24))
+            mask[18:75, x:x+32] = True
+        source[52] = np.roll(source[52], 12, axis=0)
+        source[56] = np.roll(source[56], -12, axis=0)
+        chosen = amplitude['choose'](np.stack((source, source[::-1])), 'smaller')
+        self.assertEqual(len(chosen), 16)
+        self.assertIn(52, chosen)
+        self.assertIn(56, chosen)
+        self.assertTrue(all(abs(i-j) <= 1 for i, (_, j) in chosen.items()))
+        self.assertGreaterEqual(min(np.diff(list(chosen))), 3)
+
     def test_headspin_last_turn_and_catch_share_the_final_phrase(self):
         cues = [dict(range=t) for t in ['0–1','1–2','2–3','3–4']]
         cues[1].update(zh='目光坚定。',en='目光坚定。')

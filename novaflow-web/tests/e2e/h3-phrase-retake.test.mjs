@@ -20,14 +20,14 @@ function adapter(revision=plan){
   const context={root,Blob,uploads,pendingUploads,computeNodeEpoch:1,foartSessionObservers:new Set(),foartSessionEpoch:1,
     H3_IDEMPOTENT_TASK_RELEASE_ENABLED:false,originOf:()=>'',intentFrom:i=>i,tasks:new Map(),taskOrigins:new Map(),
     control:async(method,url,body)=>{assert.equal(url,'/api/web/tasks');calls.push(body);return {task:{id:'t'+calls.length}}},
-    putReferences:async(id,refs)=>assert.equal(uploads.get(refs[0].name).bytes.byteLength,source.size)}
+    putReferences:async(id,refs)=>assert.equal(uploads.get(refs.find(r=>r.kind==='video').name).bytes.byteLength,source.size)}
   const session=vm.runInNewContext([
     block('const retakeDevelopment=','// Contains only this page session'),
     block('async function submitPrompt(body','// The renderer calls these with'),
     '({armH3Retake,retakeDrafts,submitPrompt})'].join('\n'),context)
   session.retakeDrafts.set('改稿',revision)
   const send=options=>session.submitPrompt({prompt:{module:'NovaFlowAiSequenceMiniMaxH3Workflow',method:'buildWorkflow',options}})
-  const arm=()=>session.armH3Retake({before:'原稿',after:'改稿',id:'old',current:()=>true})
+  const arm=(amplitude)=>session.armH3Retake({before:'原稿',after:'改稿',id:'old',current:()=>true,amplitude})
   return {send,calls,arm,context}
 }
 test('only a bound retake sends the exact prior video, original seed and both approved timelines',async()=>{
@@ -51,6 +51,25 @@ test('only a bound retake sends the exact prior video, original seed and both ap
   release()
   await send(original)
   assert.equal(calls[2].parameters.mode,'fl2v')
+})
+test('amplitude correction binds the approved direction, endpoints and original video',async()=>{
+  const {send,calls,arm,context}=adapter({previous:plan.previous,revision:plan.revision,amplitude:'smaller'})
+  await send(original)
+  assert.throws(()=>arm('larger'),/无法绑定/)
+  const release=arm('smaller')
+  for(const name of original.images){
+    context.uploads.set(name,{bytes:new Uint8Array(1),kind:'image'})
+    context.pendingUploads.push({name,kind:'image',bytes:1})
+  }
+  await send({...original,seed:999,prompt:'after'})
+  release()
+  const {parameters:p,references:refs}=calls[1]
+  assert.equal(p.seed,42)
+  assert.equal(p.amplitude,'smaller')
+  assert.deepEqual(Array.from(refs,r=>r.name),[...original.images,p.source])
+  assert.equal(p.images,original.images)
+  await assert.rejects(prepareRetake({parameters:p,refs}),/仅支持本机开发环境/)
+  await assert.rejects(prepareRetake({parameters:{...p,phrase:1},refs,allowMotionRepair:true}),/仅支持本机开发环境/)
 })
 test('an explicit beat stays attached to its original phrase on submission',async()=>{
   const {send,calls,arm}=adapter({...plan,phrase:3,beat:11})

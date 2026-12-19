@@ -1,5 +1,5 @@
-// The browser supplies one already-rendered take. Only the worker can derive
-// the two new LoadImage resources and publish a verified *full-length* copy.
+// Only the worker can derive pose guides from the submitted take and
+// publish a verified full-length copy.
 import {execFile} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -11,8 +11,76 @@ import {foartRuntimeRoot} from './runtime-location.mjs';
 const script=fileURLToPath(new URL('./h3/phrase.py',import.meta.url));
 const motionScript=fileURLToPath(new URL('./h3/motion_repair.py',import.meta.url));
 const spinScript=fileURLToPath(new URL('./h3/spin_transition.py',import.meta.url));
+const amplitudeScript=fileURLToPath(new URL('./h3/amplitude.py',import.meta.url));
 const run=promisify(execFile);
 const maxBytes=64*1024*1024;
+
+// Keep the first render identical to normal fl2v. Only a measured mismatch
+// may spend a second pass, and both passes are checked against the source.
+async function prepareAmplitude({p,refs,taskDir,comfy,signal,path,work}) {
+  const endpoints=refs.filter(ref=>ref.kind==='image');
+  requireTake(Array.isArray(p.images) && p.images.length===2 && refs.length===endpoints.length+1 &&
+    new Set(p.images).size===endpoints.length && p.images.every(name=>endpoints.some(r=>r.name===name)) &&
+    p.durationSeconds===p.revision.durationSeconds && Number.isInteger(p.durationSeconds) &&
+    [p.width,p.height].every(x=>Number.isInteger(x)&&x>=128&&x<=2048) &&
+    p.width*p.height<=2048*1152,'需要与原片相同的首尾两张图片、时长和画幅。');
+  const timing=text=>text.match(/\d+(?:\.\d+)?–\d+(?:\.\d+)?s:|\(\d+\)/g);
+  const a=timing(p.previous.modelPrompt),b=timing(p.revision.modelPrompt);
+  requireTake(a?.length && JSON.stringify(a)===JSON.stringify(b) &&
+    p.previous.modelPrompt!==p.revision.modelPrompt,'调幅不能改变原动作的时间分段或拍号。');
+  const length=5+17*Math.ceil((24*p.durationSeconds-5)/17);
+  const runReview=async stage=>JSON.parse(await execute([path,work,p.amplitude,String(p.width),String(p.height),
+    String(length),stage],signal,amplitudeScript));
+  await runReview('source');
+  const images=[],renamed=new Map(),guides=[];
+  async function upload(file,ext) {
+    signal?.throwIfAborted();
+    const info=await lstat(file);
+    requireTake(info.isFile()&&info.size>0&&info.size<=maxBytes,'调幅参考帧不可用。');
+    const name='nfweb-'+randomUUID()+ext;
+    await comfy.uploadImage(name,await readFile(file));
+    images.push(name);
+    return name;
+  }
+  for(const {name} of endpoints) {
+    requireTake(/^[a-zA-Z0-9][\w.-]{0,150}\.(png|jpg|jpeg|webp)$/i.test(name),'参考帧名称无效。');
+    renamed.set(name,await upload(join(taskDir,'input',name),name.slice(name.lastIndexOf('.'))));
+  }
+  const options={mode:'fl2v',profile:p.profile,prompt:p.revision.modelPrompt,images:p.images.map(n=>renamed.get(n)),
+    seed:p.seed,width:p.width,height:p.height,fps:24,steps:6,length,durationSeconds:p.durationSeconds,
+    acceleration:p.acceleration==='off'?'off':'sage',outputPrefix:'video/retake-'+randomUUID()};
+  let attempt=0,attached=false;
+  return {options,images,guideGraph(graph) {
+    requireTake(!attached && guides.length && graph[5]?.class_type==='MiniMaxH3ImageToVideo' &&
+      graph[5].inputs.length===length && graph[9]?.class_type==='BasicGuider' && graph[3]?.class_type==='VAELoader',
+      '当前首尾帧工作流不支持姿态纠正。');
+    attached=true;
+    const guider=graph[9].inputs;
+    for(const [k,{image,frame}] of guides.entries()) {
+      requireTake(!graph[100+k]&&!graph[200+k],'工作流节点冲突。');
+      graph[100+k]={class_type:'LoadImage',inputs:{image}};
+      graph[200+k]={class_type:'MiniMaxH3AddGuide',inputs:{positive:guider.conditioning,
+        latent:['5',1],vae:['3',0],image:[String(100+k),0],frame_idx:frame}};
+      guider.conditioning=[String(200+k),0];
+    }
+  },async finish(bytes) {
+    signal?.throwIfAborted();
+    requireTake((attempt===0||attempt===1&&attached)&&bytes?.length<=maxBytes,'调幅纠正次数或文件大小超限。');
+    const stage=++attempt===1?'candidate':'corrected';
+    await writeFile(join(work,stage+'.mp4'),bytes,{flag:'wx'});
+    const result=await runReview(stage);
+    if(attempt===1 && result.frames?.length) {
+      requireTake(result.frames.length<=16,'参考帧过多。');
+      for(const frame of result.frames) {
+        requireTake(Number.isInteger(frame)&&frame>0&&frame<length-1,'参考帧越界。');
+        guides.push({frame,image:await upload(join(work,frame+'.png'),'.png')});
+      }
+      return {retry:{...options,outputPrefix:'video/retake-'+randomUUID()},issues:result.reason};
+    }
+    requireTake(result.accepted===true,result.reason||'调幅未能保留原动作节奏。');
+    return {bytes:await readFile(join(work,'verified.mp4')),metrics:{attempt,amplitude:p.amplitude,...result.metrics}};
+  }};
+}
 function requireTake(condition, reason) {
   if (!condition) throw new Error('局部重拍未通过，已保留原片。'+reason);
 }
@@ -29,6 +97,10 @@ async function execute(args,signal,file=script) {
 }
 export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allowMotionRepair=false}) {
   const spin=p.spinTransition;
+  const scaling=p.amplitude!==undefined;
+  if(scaling)requireTake(allowMotionRepair && ['smaller','larger'].includes(p.amplitude) &&
+    spin===undefined && p.motionRepair===undefined && p.phrase===undefined && p.beat===undefined &&
+    !p.settleEarlier && !p.loras?.length,'调幅纠正仅支持本机开发环境的整段改稿。');
   if (spin!==undefined) {
     requireTake(allowMotionRepair && ['entry','exit','both'].includes(spin) && !p.motionRepair &&
       p.beat===undefined && p.phrase===undefined,'旋转衔接仅支持本机开发环境自动定位，不能指定拍号或分段。');
@@ -38,10 +110,11 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
     return prepareMotionRepair({parameters:p,refs,taskDir,comfy,signal});
   }
   requireTake(p.mode==='phrase_retake' && p.profile==='h3_original' && p.fps===24 &&
-    Number.isSafeInteger(p.seed) && p.seed>=0 && p.steps===6 && (spin!==undefined || Number.isInteger(p.phrase)) &&
+    Number.isSafeInteger(p.seed) && p.seed>=0 && p.steps===6 && (scaling || spin!==undefined || Number.isInteger(p.phrase)) &&
     p.durationSeconds===p.previous?.durationSeconds && typeof p.durationSeconds==='number' &&
     p.durationSeconds>=1 && p.durationSeconds<=10,'需要原版 H3、24 fps、6 步及原片参数。');
-  requireTake(refs?.length===1 && refs[0].kind==='video' && refs[0].name===p.source &&
+  const sources=scaling?refs?.filter(ref=>ref.kind==='video'):refs;
+  requireTake(sources?.length===1 && sources[0].kind==='video' && sources[0].name===p.source &&
     /^retake-[a-f0-9-]{36}\.mp4$/.test(p.source),'请指定当前任务的原片。');
   for (const plan of [p.previous,p.revision]) {
     requireTake(plan?.h3Mode==='first_last' && Array.isArray(plan.actingCues) &&
@@ -56,6 +129,7 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
     '原片内容发生变化。');
   const work=join(taskDir,'retake-'+randomUUID()),dir=join(work,'shot');
   await mkdir(work);
+  if(scaling)return prepareAmplitude({p,refs,taskDir,comfy,signal,path,work});
   const before=join(work,'before.json'),after=join(work,'after.json');
   await writeFile(before,JSON.stringify(p.previous));
   await writeFile(after,JSON.stringify(p.revision));
