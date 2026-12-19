@@ -150,13 +150,13 @@ const soloFocus=new Map([
 
 const robotPopping=[
   'Popping: sell a precision Robot dance with electric hits and a funky stop-start rhythm. The performer keeps the original appearance.',
-  'Make the robotic illusion visible in the way joints move. Choose a bold sequence of key positions for this anatomy. Keep the feet planted.',
-  'Move one rigid section at a time like a motor driving a hinge or sliding a rail.',
-  'A joint travels at uniform speed to a clearly different angle, brakes dead for a split second, then a different joint takes over while the first stays fixed.',
-  'Make that handoff easy to see against a quiet neighbour. Contrast a slow segmented passage with a fast staccato answer.',
-  'On selected arrivals add a sharp local muscle hit and immediate release without disturbing the new angle. Let the character express attitude through timing.',
-  'In the timed actions name the moving part, its visible destination and what stays still. Keep the silhouette angular and asymmetric.',
-  'Avoid flapping, bouncing or holding a pose for a whole phrase.'
+  'Make the robotic illusion visible in the way joints move. Choose a bold sequence of different angular silhouettes that suits this anatomy.',
+  'Both soles stay glued to the floor. Think of a rigid frame with sliding and hinged parts.',
+  'Translate one part horizontally past a fixed landmark or pivot it to a clean right angle around a stationary joint.',
+  'Brake sharply at the new position and immediately pass motion to a different joint. Use brief local muscle hits and releases to punctuate these transfers.',
+  'Keep the shapes compact in front of the body, below shoulder level.',
+  'In the timed actions show where each moving part starts and ends relative to a stationary neighbour.',
+  'Give each phrase a different path, speed and attitude. Vary the handoffs rather than cycling through the same joints in order.'
 ].join(' ');
 
 // Keep the loose groove available when the performer needs to travel or

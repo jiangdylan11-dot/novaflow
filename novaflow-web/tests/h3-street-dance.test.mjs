@@ -12,7 +12,7 @@ function direction(prompt,requirements=prompt,durationSeconds=4) {
 
 const styles=[
   ['Hip-hop','嘻哈舞',/head-nodding bounce.*pelvis catch the downbeat.*shoulders swing a fraction late/],
-  ['Popping','震感舞',/precision Robot dance.*electric hits.*one rigid section.*joint takes over/],
+  ['Popping','震感舞',/precision Robot dance.*electric hits.*sliding and hinged parts.*pass motion to a different joint/],
   ['Locking','锁舞',/exuberant funk.*hinged whole-body lock.*springs free/],
   ['House','浩室舞',/rolling jack.*two simultaneous speeds/],
   ['Krump','狂派舞',/explosive challenge.*biggest release late.*wind-up and sudden acceleration/]
@@ -124,11 +124,12 @@ test('no dance brief from unrelated objects, music, wardrobe, waiting or another
 });
 
 test('open Popping hands motion between joints without changing the character or prescribing a combo',()=>{
-  const motor=/precision Robot dance.*electric hits.*one rigid section.*joint takes over/;
+  const motor=/precision Robot dance.*electric hits.*sliding and hinged parts.*pass motion to a different joint/;
   for(const brief of ['poppin','4秒12拍poppin','Poppin’ dance','跳一段poping斗舞','poppin 像机械人一样，突出关节位移']){
     const text=direction(brief);
     assert.match(text,motor,brief);
     assert.match(text,/original appearance/,brief);
+    assert.match(text,/horizontally past a fixed landmark.*right angle around a stationary joint.*below shoulder level/);
     assert.match(text,/local muscle hits? and (?:immediate )?releases?/i);
   }
   for(const brief of ['Popping斗舞，先Fresno再Tutting','跳Popping机械舞','poppin斗舞，脚固定','poppin 只做手波',

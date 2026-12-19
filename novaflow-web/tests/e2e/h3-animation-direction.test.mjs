@@ -990,7 +990,7 @@ test('open character studies stay off the bilingual camera track and keep expres
   assert.deepEqual(schema.properties.phrases.items.required,['endBeat','action','acting'])
   assert.match(take.compiled.userText,/six-step is floor footwork/)
   assert.doesNotMatch(take.compiled.userText,/local contraction and release|muscle hits|party rock|first second on mute/)
-  assert.match(animation('做一段4秒12拍Popping').compiled.userText,/precision Robot dance.*electric hits.*one rigid section.*joint takes over/)
+  assert.match(animation('做一段4秒12拍Popping').compiled.userText,/precision Robot dance.*electric hits.*sliding and hinged parts.*pass motion to a different joint/)
   assert.match(animation('做一段4秒12拍hiphop').compiled.userText,/head-nodding bounce.*pelvis catch the downbeat.*shoulders swing a fraction late/)
   const listen=animation('两秒听音乐待机','',2)
   assert.ok(listen.compiled.characterStudy)
