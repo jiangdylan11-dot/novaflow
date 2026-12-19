@@ -57,11 +57,19 @@ function connectPowerMove(cues, repair = false, freshEntry = false) {
 }
 
 const circle = 'Double leg circle: a straight-body circle on the floor supported only by the hands. Knees straight and ankles touching, both feet trace ONE path together. From front support with the feet behind, shift onto one hand and lift the other just long enough for both feet to sweep through that side. Lean the shoulders back as the hips swing forward into rear support, feet extended in front of the chest. Transfer onto the other hand and clear both feet past the opposite side into front support again. The hips and heels stay off the floor through the return. In Breaking this is floorwork, with no apparatus.';
+// On an isolated windmill, the shoulder drop can have its own moving phrase.
+// A linked entry instead shares the preceding move's last contact.
+const shoulderRoll = 'Windmill: a shoulder roll in a wide straddle. Give the drop into the first roll its own moving phrase before the fast repeats. From a low leg sweep the supporting arm folds until the near shoulder takes weight ON THE FLOOR. The waist twists, rolling the torso down flat on its upper back from one shoulder blade to the other. In this face-up passage both shoulder blades slide on the ground, both hands are free and the raised hips swing both straight legs far apart overhead. State the back contact explicitly in the timed text. Keep the torso down. On each pass the hips lead the twist at the waist, taking the chest briefly face down and pulling the next shoulder underneath. Push off only after the last roll.';
+// Give the two opposed support shapes distinct time in a solo circle.
+// A single dense phrase tended to hold the opening support for the whole turn.
+const joinedCircle = 'Double leg circle: the gymnastics circle on the floor, both legs locked together from knees to ankles, feet orbiting the hand supports. Describe the opposing silhouettes in successive short timed phrases, each ending in motion. Open through rear support: chest tipped UP, hands planted behind the hips, seat lifted and straight legs shooting out together in FRONT. Swing both feet low past the lifting near hand as the shoulders dive forward into front support, chest pointing DOWN with the straight legs flying out BEHIND. Sweep past the other lifting hand, the shoulders lean back and the joined feet fly forward into the original rear support. Rebound into the next circle. Make each change visible from the same camera side. The hips travel around the planted hands and the feet stay airborne.';
+const soloMechanics = new Map([[circle,joinedCircle],[windmill,shoulderRoll]]);
+
 // A moving contact passes momentum on. Applying the fixed-axis cue here
 // would turn windmills into headspins and travelling moves into holds.
 const movingTurns = new Map([
   [circle,'Sweep both feet rapidly together in one continuous orbit through both hand changes.'],
-  [windmill,'Show rapid successive windmills as repeated rolls along the floor. Each fast scissor of the legs whips the chest face-up onto the shoulder blades again. Keep the torso low and both hands light until the last pass.'],
+  [windmill,'Show rapid successive windmills as repeated rolls along the floor. Each fast scissor of the wide V whips the chest face-up onto the shoulder blades again. Keep the torso low and both hands light until the last pass.'],
   [halo,'Sweep through fast linked halos. The next leg whip starts before the palms finish their push, all the way to the last turn.'],
   [flare,'Whip the split legs rapidly around the hands. Each heel is already accelerating past the next hand as the other hand lands.'],
   [airflare,'Snap through the airborne hand switch at speed. Let the high split legs whip past the receiving shoulder without holding a handstand.'],
@@ -289,9 +297,10 @@ export function breakingDirection(source, feedback = '', {headspinPhrases = fals
     : ' For each requested freeze, brake sharply into the balance on the accent, hold the silhouette long enough to read, then release from that same support.';
   const freshEntry = !feedback && headspinPhrases;
   const joins = freshEntry || joinCue.test(request);
-  const soloBackspin = !feedback && cues.size === 1 && cues.has(backspin) && !spinOverride.test(request);
-  const technique = soloBackspin
+  const solo = !feedback && cues.size === 1 && !spinOverride.test(request);
+  const mechanics = [...cues].map(cue=>solo ? soloMechanics.get(cue) ?? cue : cue).join(' ');
+  const technique = solo && cues.has(backspin)
     ? tuckedBackspin + ' For Backspin only: Describe several lightning-fast full revolutions while lying flat on the floor, spinning like a top on the upper back. Keep the feet overhead and the hold tight until the last turn. Reserve eye contact for the entry or exit. Keep the spin interval unchanged on a speed-only edit.'
-    : [...cues].join(' ') + turnPace(cues, request, !!feedback);
+    : mechanics + turnPace(cues, request, !!feedback);
   return '\n\nNamed Breaking technique. Apply only within the requested action. Match these contacts to the actual anatomy, using wing-hands for a winged performer. In the final bilingual movement text name the requested skill and SHOW its changing silhouette and support through the action itself, even when condensed. Choose the entry, groove, timing and exit from the character and surrounding motion. Preserve all untouched phrases. ' + technique + connectPowerMove(cues, joins, freshEntry) + orbit + hold;
 }

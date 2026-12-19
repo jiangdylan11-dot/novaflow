@@ -40,7 +40,7 @@ test('each named technique supplies distinctive physical mechanics in both input
 test('distinguish closed and straddled circles without prescribing another trick',()=>{
   for (const skill of ['并腿全旋','并腿托马斯','托马斯全旋并腿版','托马斯双腿并拢','鞍马并腿全旋','马鞍式并腿全旋','Double leg circle','Virgin Flare','closed-leg flare','Flare with legs together']) {
     const cue = breakingDirection(source+'，'+skill);
-    assert.match(cue,/Double leg circle:.*ankles touching.*rear support.*front support again/,skill);
+    assert.match(cue,/Double leg circle:.*locked together from knees to ankles.*rear support.*front support.*original rear support/,skill);
     assert.doesNotMatch(cue,/Thomas Flare:|straddle|split legs/,skill);
   }
   for (const skill of ['分腿全旋','托马斯全旋','鞍马分腿全旋','Straddled circles']) {
@@ -53,6 +53,9 @@ test('distinguish closed and straddled circles without prescribing another trick
   assert.match(breakingDirection(solo,'改成并腿版'),/Double leg circle:/);
   assert.match(breakingDirection(source+'，并腿全旋','换成分腿'),/Thomas Flare:/);
   assert.match(breakingDirection(source+'，并腿全旋接分腿全旋'),/Double leg circle:.*Thomas Flare:/);
+  assert.match(breakingDirection(source+'，并腿全旋'),/successive short timed phrases.*in FRONT.*out BEHIND.*joined feet fly forward/);
+  assert.doesNotMatch(breakingDirection(source+'，并腿全旋接分腿全旋'),/successive short timed phrases/);
+  assert.match(breakingDirection(source+'，并腿全旋','转速太慢了'),/ankles touching.*rear support.*front support again/);
   assert.match(breakingDirection(source+'，并腿全旋','转速太慢了'),/Double leg circle:.*rotation window/);
   assert.doesNotMatch(breakingDirection(source+'，慢动作并腿全旋'),/Sweep both feet rapidly/);
   assert.equal(breakingDirection(source+'，头转','双腿并拢'),'');
@@ -167,6 +170,16 @@ test('drive rolling turns through changing contacts and respect pace overrides',
   assert.match(breakingDirection(feature+'，出招有惯性'),/Put the visible wind-up/);
   assert.doesNotMatch(breakingDirection(feature,'突出招牌动作风车'),/Repair only/);
   assert.match(breakingDirection(feature,'风车快一点，旋转时间不变'),/rotation window and exit times/);
+});
+
+test('a solo windmill rolls onto the shoulders before the hips drive repeated passes',()=>{
+  const first=breakingDirection(source+'，突出招牌动作风车');
+  assert.match(first,/near shoulder takes weight ON THE FLOOR.*waist twists.*shoulder blades slide on the ground.*hips lead the twist/);
+  assert.match(first,/wide V.*shoulder blades again.*until the last pass/);
+  for (const brief of ['风车接背转','侧风车','风车只转一圈','慢动作风车']) {
+    assert.doesNotMatch(breakingDirection(source+'，'+brief),/Give the drop into the first roll its own moving phrase/,brief);
+  }
+  assert.doesNotMatch(breakingDirection(source+'，风车','转速加快'),/Give the drop/);
 });
 
 test('short spin requests work without a genre and an either/or choice stays open',()=>{
