@@ -756,7 +756,12 @@ function directCharacterTake(timing,source,spotlight) {
     'portrait: read the held pose and face. What does this individual want to show or hide right now? Give that impulse a distinctive physical tell. mechanics: how does this body carry that impulse, where does the weight go, and what follows late? silhouette: describe the strongest readable pose in motion and how it differs from the pose on either side.',
   ];
   if(autonomous==='dance'){
-    const form=breaking.test(source)&&!hipHop.test(source)&&!popping.test(source)?'BREAKING FLOORWORK':'FLOORWORK in the requested style';
+    const activity=actionText(source);
+    const form=breaking.test(source)&&!hasStreetStyle(activity)?'BREAKING FLOORWORK':'FLOORWORK in the requested style';
+    // A named grounded move can reach this path via 地板动作 or floorwork.
+    // Supply its own mechanics without suggesting unrelated upright steps.
+    const floorTechnique=streetDirection(activity,{restricted:true});
+    if(floorTechnique)brief.push(floorTechnique);
     if(variation)brief.push(variation);
     brief.push(
       'Direct the requested floor dance ('+form+'). Imagine the music first. From the held attitude invent a personal groove. In study describe how the dancer plays with a recurring accent and how that rhythm changes when the support changes. What makes it feel danced even in the moments between tricks?',

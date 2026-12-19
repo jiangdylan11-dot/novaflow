@@ -11,19 +11,21 @@ function direction(prompt,requirements=prompt,durationSeconds=4) {
 }
 
 const styles=[
-  ['Hip-hop','嘻哈舞',/elastic connection.*pelvis.*party step/],
-  ['Popping','震感舞',/local contraction.*recoil.*neighboring/],
-  ['Locking','锁舞',/funk groove.*springs back/],
-  ['House','浩室舞',/continuous jack.*balls of the feet/],
-  ['Krump','狂派舞',/grounded call and response.*heavy plant/]
+  ['Hip-hop','嘻哈舞',/easy party rock.*answer late/,'Steve Martin'],
+  ['Popping','震感舞',/segmented motion.*immediate release/,'Fresno'],
+  ['Locking','锁舞',/funk showman.*locked silhouette/,'Up Lock'],
+  ['House','浩室舞',/travelling footwork.*rolling jack/,'Skate'],
+  ['Krump','狂派舞',/grounded display.*chest exploding.*sternum/,'Stomp']
 ];
-test('open solos select only their own mechanics without assigning a move or an unrequested count',()=>{
-  for(const [style,alias,trace] of styles){
+test('free briefs offer contrasting alternatives from one style without forcing a combo or count',()=>{
+  for(const [style,alias,trace,example] of styles){
     const counted=direction('给角色做4秒12拍的'+style+'斗舞循环动画');
     assert.match(counted,trace,style);
     assert.match(counted,/consecutive parenthesized counts.*\(12\)/);
     assert.equal(styles.filter(([, ,pattern])=>pattern.test(counted)).length,1);
-    assert.doesNotMatch(counted,/requested technique\. |Running Man|Fresno|Scooby Doo|Pas de bourrée|rooster/i);
+    assert.ok(counted.includes(example+': '));
+    assert.match(counted,/alternatives or your own knowledge/);
+    assert.doesNotMatch(counted,/requested technique\. |rooster/i);
     const free=direction('来一段'+alias+'斗舞');
     assert.match(free,trace,alias);
     assert.doesNotMatch(free,/Fit 12 counts/);
@@ -31,6 +33,32 @@ test('open solos select only their own mechanics without assigning a move or an 
 });
 
 const catalog=[
+  ['Hip-hop','Steve Martin','史蒂夫·马丁',/Rock onto a springy forward step,/],
+  ['Hip-hop','Shamrock','三叶草步',/Switch weight under a rolling upper/],
+  ['Hip-hop','The Prep','预备步',/Rock the upper body over small/],
+  ['Hip-hop','Body Roll','身体滚动',/Let the sternum rise and retreat/],
+  ['Popping','Robot','机械舞',/Move one rigid segment around a/],
+  ['Popping','Gliding','滑行步',/Raise one heel and load that/],
+  ['Popping','Moonwalk','太空步',/Raise one heel and load its/],
+  ['Popping','Animation','动画舞',/Break a single continuous path into/],
+  ['Locking','Up Lock','上锁',/Catch the rising phase of the/],
+  ['Locking','Pacing','挥拳',/From a bent arm near the/],
+  ['Locking','Skeeter Rabbit','兔子跳步',/Link a kick and quick step/],
+  ['Locking','Stop & Go','急停转向',/Catch a high lock, step back/],
+  ['Locking','Which-A-Way','钟摆步',/Swivel the knees in then out/],
+  ['Locking','Knee Drop','落膝',/Fold the knees in a quick/],
+  ['Locking','Jazz Split','爵士劈叉',/Slide one straight leg out along/],
+  ['House','Farmer','农夫步',/Lift alternating knees over quick light/],
+  ['House','Stomp','跺步',/Stamp the accent under the hips/],
+  ['House','Salsa Step','萨尔萨步',/Rock a foot forward or back,/],
+  ['House','Skate','溜冰步',/Push diagonally off one forefoot, coast/],
+  ['House','Lofting','地板流动',/Carry a continuous soft arc through/],
+  ['Krump','Buck','狂暴爆发',/Build intensity through the whole phrase/],
+  ['Krump','Kill-Off','终结技',/Shape a decisive climax from the/],
+  ['Krump','Ground Move','狂派地板',/Drop the weight to a low/],
+  ['Krump','Wobble','摇晃',/Keep the feet planted as alternating/],
+  ['Krump','Zone','专注蓄力',/Show a gathering state of focus/],
+  ['Krump','Buck Hop','重跳步',/Lift off one foot after the/],
   ['Hip-hop','Running Man','跑男步',/standing foot scoots back/],
   ['Hip-hop','Roger Rabbit','兔子步',/Flick a heel back/],
   ['Hip-hop','Cabbage Patch','卷心菜步',/Circle the forearms/],
@@ -51,7 +79,7 @@ const catalog=[
   ['House','Loose Legs','松腿步',/Swivel the free knee/],
   ['House','Shuffle','穿梭步',/Brush a free foot/],
   ['Krump','Stomp','重踏',/yielding knee/],
-  ['Krump','Chest pop','胸震',/sternum/],
+  ['Krump','Chest pop','胸震',/drive the sternum/],
   ['Krump','Arm swing','抡臂',/large curved path/],
   ['Krump','Jab','刺拳',/straight line into empty space/]
 ];
@@ -60,7 +88,7 @@ test('named accents are described physically in both request languages',()=>{
     for(const move of [name,alias]){
       const text=direction(style+'斗舞，突出'+move);
       assert.match(text,trace,style+' '+move);
-      assert.doesNotMatch(text,/audition two real named/);
+      assert.doesNotMatch(text,/alternatives or your own knowledge/);
       assert.ok(text.includes(name+': '));
       assert.equal(catalog.filter(([,,,p])=>p.test(text)).length,1,move);
     }
@@ -82,25 +110,40 @@ test('keep a requested join in order, respect removal, preserve unrelated action
   assert.match(direction(draft,'Popping 只改第二段，把手波换成 Tutting，其他拍和镜头不变'),/Tutting:.*only to the edited passage/);
   assert.doesNotMatch(direction(draft,'只改镜头，手波时镜头推进'),/requested technique/);
   assert.doesNotMatch(direction(draft,'取消Tutting'),/Tutting:/);
-  assert.match(direction(draft,'把Popping换成Locking'),/funk groove/);
-  assert.match(direction(draft,'把Popping换成House。'),/continuous jack/);
+  assert.match(direction(draft,'把Popping换成Locking'),/funk showman/);
+  assert.match(direction(draft,'把Popping换成House。'),/rolling jack/);
 });
 
 test('no dance brief from unrelated objects, music, wardrobe, waiting or another genre',()=>{
   for(const prompt of ['a house by the lake','a person locking the door','locking camera focus','听House音乐点点头',
     'Locking风格待机','Krump斗舞前的待机','服装换成Locking风格','做一段Breaking头转','跳芭蕾','普通角色眨眼',
     '听嘻哈音乐呼吸','配乐用Krump','不要跳浩室舞','做2秒的待机，配乐House']){
-    assert.doesNotMatch(direction(prompt),/Choose the signature from|audition two real named|requested technique\. /,prompt);
+    assert.doesNotMatch(direction(prompt),/Choose the signature from|alternatives or your own knowledge|requested technique\. /,prompt);
   }
-  assert.doesNotMatch(direction('坐着跳House，双脚固定'),/continuous jack|subdivide it/);
+  assert.doesNotMatch(direction('坐着跳House，双脚固定'),/rolling jack|subdivide it/);
 });
 
-test('open Hip-hop and Popping leave the step to the planner and a specific request takes priority',()=>{
-  for(const style of ['Hip-hop','Popping']){
-    const solo=direction('用这只鸡做一段4秒12拍的'+style+'斗舞循环动画。');
-    assert.match(solo,/audition two real named.*choose one yourself/i);
-    assert.doesNotMatch(solo,/Running Man|Roger Rabbit|Cabbage Patch|Bart Simpson|Fresno|Tutting/);
-  }
-  assert.doesNotMatch(direction('Hip-hop斗舞，接Locking斗舞'),/audition two real named/);
-  assert.doesNotMatch(direction('Hip-hop斗舞，第二段做Running Man'),/audition two real named/);
+test('distinguish similar names, generic video words and accents in different styles',()=>{
+  assert.match(direction('House / Skate'),/Skate:.*diagonally/);
+  assert.match(direction('Locking Stop and Go'),/Stop & Go:.*quarter-turn/);
+  assert.doesNotMatch(direction('house by the sea with a farmer'),/Farmer:|rolling jack/);
+  assert.doesNotMatch(direction('Hip-hop斗舞，接Locking斗舞'),/alternatives or your own knowledge/);
+  assert.match(direction('锁舞，上锁再指点'),/Up Lock:.*Point:/);
+  assert.doesNotMatch(direction('Locking舞步 Up Lock'),/technique\. Lock:/);
+  assert.match(direction('Popping舞蹈，King Tut接太空步'),/Tutting:.*Moonwalk:/);
+  assert.doesNotMatch(direction('Popping animation, 4 seconds'),/Animation:/);
+  assert.match(direction('House斗舞，滑步'),/Shuffle:/);
+  assert.match(direction('Popping斗舞，滑步'),/Gliding:/);
+  assert.doesNotMatch(direction('House斗舞，不要Skate'),/Skate:/);
+  assert.match(direction('Krump斗舞，先重踏，再爆胸，最后终结技'),/Stomp:.*Chest pop:.*Kill-Off:/);
+});
+
+test('named floorwork preserves the requested genre and stays off the standing solo path',()=>{
+  const low=direction('Krump斗舞，12拍地板动作');
+  assert.match(low,/Ground Move:.*grounded chest burst/);
+  assert.doesNotMatch(low,/BREAKING FLOORWORK|alternatives or your own knowledge/);
+  const loft=direction('House地板舞，12拍Lofting');
+  assert.match(loft,/Lofting:.*glide across/);
+  assert.doesNotMatch(loft,/BREAKING FLOORWORK|alternatives or your own knowledge/);
+  assert.match(direction('做4秒Breaking地板舞'),/BREAKING FLOORWORK/);
 });

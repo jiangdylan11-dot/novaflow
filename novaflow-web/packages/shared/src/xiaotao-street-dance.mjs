@@ -1,11 +1,11 @@
-// Physical vocabulary for the H3 writer. Only a requested technique gets a
-// movement description. Open briefs leave the choice of steps to the dancer.
+// Physical vocabulary for the H3 writer. Offer options on open briefs and
+// isolate the requested mechanics on named moves and local revisions.
 export const hipHop=/嘻哈舞|\bhip[- ]?hop\b/i;
 export const popping=/震感舞|震撼舞|\bpopp?ing\b/i;
 const locking=/锁舞|锁定舞|锁技舞|\blocking\b/i;
 const house=/浩室舞|豪斯舞|\bhouse\b/i;
 const krump=/狂派舞?|克朗普舞?|\bkrump(?:ing)?\b/i;
-const danceContext=/斗舞|街舞|舞蹈|舞步|舞种|跳|编舞|舞者|\b(?:dance\w*|dancing|battle|footwork|choreograph\w*)\b/i;
+const danceContext=/斗舞|街舞|舞蹈|舞步|舞种|跳|编舞|舞者|地板舞|地板动作|\b(?:dance\w*|dancing|battle|footwork|floorwork|choreograph\w*)\b/i;
 
 // House and locking are common words outside dance. Ignore technical,
 // soundtrack, wardrobe and negative references before inferring a genre.
@@ -20,58 +20,90 @@ const styles=[
   [hipHop,'Hip-hop',
     'Keep an elastic connection from the sole taking weight through the pelvis to the ribs. Let the body ride behind or ahead of the feet. Develop a recognizable party step by changing its path and timing while the bounce or rock continues through the landing.',
     [
-      [/\brunning[ -]man\b|奔跑步|跑男步/i,'Running Man','Lift one knee as the standing foot scoots back. Land the lifted foot forward and draw the other knee through underneath. Exchange legs with a low spring, staying in place.'],
-      [/\broger[ -]rabbit\b|兔子步|罗杰兔/i,'Roger Rabbit','Flick a heel back as the chest opens. Pull the other leg through as the chest folds, switching support with a buoyant backward rock.'],
-      [/\bcabbage[ -]patch\b|卷心菜步/i,'Cabbage Patch','Circle the forearms together in front, carrying the shoulders around while the weight rocks across the feet. Let the knees absorb each side.'],
-      [/\bbart[ -]simpson\b|巴特步/i,'Bart Simpson','Travel sideways in a low sliding step. Sweep the arms and rib cage against the shifting hips, draw the trailing foot in and rebound across.']
+      [/\brunning[ -]man\b|奔跑步|跑男步|原地跑/i,'Running Man','Lift one knee as the standing foot scoots back. Land the lifted foot forward and draw the other knee through underneath. Exchange legs with a low spring, staying in place.'],
+      [/\broger[ -]rabbit\b|兔子步|罗杰兔|兔子舞/i,'Roger Rabbit','Flick a heel back as the chest opens. Pull the other leg through as the chest folds, switching support with a buoyant backward rock.'],
+      [/\bcabbage[ -]patch\b|卷心菜步|卷心菜田|磨豆浆/i,'Cabbage Patch','Circle the forearms together in front, carrying the shoulders around while the weight rocks across the feet. Let the knees absorb each side.'],
+      [/\bbart[ -]simpson\b|巴特步|巴特[· ]?辛普森/i,'Bart Simpson','Travel sideways in a low sliding step. Sweep the arms and rib cage against the shifting hips, draw the trailing foot in and rebound across.'],
+      [/\bsteve[ -]martin\b|史蒂夫[· ]?马丁/i,'Steve Martin','Rock onto a springy forward step, lean into the tap and swing the forearms across then out with a playful rebound.'],
+      [/\bshamrock\b|三叶草步?|甩脚舞/i,'Shamrock','Switch weight under a rolling upper body. Flick the free foot sideways, arc it back under the hip and switch sides.'],
+      [/\b(?:the )?prep\b|预备步|整理衣领/i,'The Prep','Rock the upper body over small weight changes, pulling the elbows back and brushing alternately past the lapels. Keep the groove even without a collar.'],
+      [/\bbody[ -]roll\b|身体波浪|身体滚动/i,'Body Roll','Let the sternum rise and retreat into a rolling S through abdomen and pelvis. Let soft knees carry the curve back into the party groove.']
     ]],
   [popping,'Popping',
     'A pop is a brief local contraction and release. Set up a loose moving line, show the tiny recoil in the hit joint and instantly free it again. Let a quiet neighboring part reveal the isolation. Contrast the hit with a smooth transfer or a travelling ripple. Check that the joints move in succession, not as one rigid block.',
     [
-      [/\bhits?\b|震点|局部震动/i,'Hit','Keep the surrounding line quiet. Tighten one visible segment for an instant, release it to show a small recoil and leave a loose interval before the next pulse.'],
-      [/\bfresno\b|弗雷斯诺/i,'Fresno','Rock between the feet. On the weighted side rotate the forearm into a short hit, then relax as the weight passes across. Keep the other side loose.'],
-      [/\b(?:arm|hand)[ -]wav(?:e|ing)\b|手臂波浪|手波|电流手/i,'Arm wave','A single crest travels from the extremity through wrist, elbow and shoulder, across the chest and out the opposite limb. Each joint drops as its neighbor rises.'],
+      [/\b(?:hits?|pop)\b|震点|局部震动|肌肉震动/i,'Hit','Keep the surrounding line quiet. Tighten one visible segment for an instant, release it to show a small recoil and leave a loose interval before the next pulse.'],
+      [/\bfresno\b|弗雷斯诺|弗雷斯諾/i,'Fresno','Rock between the feet. On the weighted side rotate the forearm into a short hit, then relax as the weight passes across. Keep the other side loose.'],
+      [/\b(?:arm|hand)[ -]wav(?:e|ing)\b|(?<!body[ -])\bwaving\b|手臂波浪|手波|电流手?/i,'Arm wave','A single crest travels from the extremity through wrist, elbow and shoulder, across the chest and out the opposite limb. Each joint drops as its neighbor rises.'],
       [/\bbody[ -]wav(?:e|ing)\b|身体波浪|身波/i,'Body wave','Pass a visible curve through chest, abdomen, hips and bent knees. Each part recedes as the next advances.'],
-      [/\btutting\b|埃及手|几何手/i,'Tutting','Fold forearms into clear right angles. Pivot one segment around a still elbow or wrist to redraw the frame, keeping the corners crisp.'],
-      [/\bdime[ -]?stop\b|瞬停/i,'Dime stop','Carry a smooth moving line into an exact sudden stop with no overshoot, then restart from that very edge.']
+      [/\b(?:tutting|king[ -]?tut)\b|埃及手|几何折?手/i,'Tutting','Fold forearms into clear right angles. Pivot one segment around a still elbow or wrist to redraw the frame, keeping the corners crisp.'],
+      [/\bdime[ -]?stop\b|瞬停|急停(?!转向)/i,'Dime stop','Carry a smooth moving line into an exact sudden stop with no overshoot, then restart from that very edge.'],
+      [/\b(?:robot|botting)\b|机械舞/i,'Robot','Move one rigid segment around a distinct joint, brake sharply, then unlock the next segment while the rest of the structure stays still.'],
+      [/\bglid(?:ing|e)\b|滑步|滑行步/i,'Gliding','Raise one heel and load that forefoot. Slide the unloaded flat foot smoothly across the floor and exchange supports without bobbing.'],
+      [/\bmoon[ -]?walk\b|太空步|太空漫步/i,'Moonwalk','Raise one heel and load its forefoot. Slide the opposite flat foot backward, swap the raised heel and glide the other foot back at the same height.'],
+      [/\banimation[ -](?:style|technique|dance)\b|(?:做|接|来个|突出|用|改成|换成|转为)\s*animation\b|动画舞|逐帧定格/i,'Animation','Break a single continuous path into measured small pose increments with crisp holds, like stop motion. Keep the camera and playback cadence steady.']
     ]],
   [locking,'Locking',
     'Use a buoyant funk groove with outgoing, playful address. A loose swing suddenly catches in a distinct bent silhouette, readable for a moment, then springs back into motion. Vary the duration of the catches and the target of the attention. A lock needs the loose movement on both sides.',
     [
-      [/\b(?:campbell[ -]?)?lock\b(?!\s*(?:the )?(?:camera|focus|framing|view))|锁姿|锁住动作/i,'Lock','Rock up loosely, fold forward at the hips with knees soft and elbows bent into a compact lock, then release upright on the rebound.'],
+      [/(?<!up[ -])\b(?:campbell[ -]?)?lock\b(?!\s*(?:the )?(?:camera|focus|framing|view))|锁姿|锁住(?:动作)?|基础定格/i,'Lock','Rock up loosely, fold forward at the hips with knees soft and elbows bent into a compact lock, then release upright on the rebound.'],
       [/\bscooby[ -]?doo\b|史酷比步/i,'Scooby Doo','Sink into bent knees with the elbows caught. Split the arm lines fore and aft, spring up into a low forward kick, retract it as the other foot stamps and rebound.'],
-      [/\bwrist[ -]rolls?\b|转腕|绕腕/i,'Wrist roll','Let the bent elbow lead up. Circle the hand around the wrist near the shoulder and snap out of the circle on the accent.'],
-      [/\b(?:uncle sam[ -]?)?points?\b|指人|指向动作|指点步/i,'Point','Pick a target in the scene. Shoot a long arm line toward it, aim the gaze down the same line and pull the elbow back into the groove.'],
-      [/\bgive (?:yourself )?(?:a )?(?:five|5)\b|自击掌/i,'Give yourself five','Swing one palm into the waiting opposite palm as a self high-five. Let the impact send the arms apart with playful confidence.']
+      [/\b(?:wrist[ -]rolls?|(?:wrist[ -])?twirl)\b|转腕|绕手?腕/i,'Wrist roll','Let the bent elbow lead up. Circle the hand around the wrist near the shoulder and snap out of the circle on the accent.'],
+      [/\b(?:uncle sam[ -]?)?points?\b|指人|指向动作|指点步?|山姆大叔指/i,'Point','Pick a target in the scene. Shoot a long arm line toward it, aim the gaze down the same line and pull the elbow back into the groove.'],
+      [/\bgive (?:yourself )?(?:a )?(?:five|5)\b|自击掌/i,'Give yourself five','Swing one palm into the waiting opposite palm as a self high-five. Let the impact send the arms apart with playful confidence.'],
+      [/\b(?:up[ -]?lock|muscle[ -]?man)\b|上锁|大力士造型/i,'Up Lock','Catch the rising phase of the lock with both elbows high and bent, forearms up like a flex. Rebound down into the same funk pulse.'],
+      [/\bpacing\b|挥拳|拍打/i,'Pacing','From a bent arm near the shoulder, shoot the forearm out to the side and reel it back into the swinging groove.'],
+      [/\bskeeter[ -]?rabbit\b|兔子跳步/i,'Skeeter Rabbit','Link a kick and quick step with a springing hop onto the new support. Draw the trailing foot through in a shuffle. Keep the bounce across the transition.'],
+      [/\bstop\s*(?:&|and|n)\s*go\b|急停转向/i,'Stop & Go','Catch a high lock, step back with a punching arm line, quarter-turn and arrest the turn. Swing out of the stop to face front.'],
+      [/\bwhich[ -]?(?:a[ -]?)?way\b|钟摆步|摇摆步/i,'Which-A-Way','Swivel the knees in then out. Shift the hips across in a pendulum arc as the feet pivot and rebound to the other side.'],
+      [/\bknee[ -]?drop\b|跪地|落膝/i,'Knee Drop','Fold the knees in a quick controlled descent to a kneeling accent and spring back through the feet. Keep the legs tucked under the body.'],
+      [/\bjazz[ -]?split\b|爵士劈叉/i,'Jazz Split','Slide one straight leg out along the floor as the other folds beneath the hips, arrest the low split and draw the extended leg back in.']
     ]],
   [house,'House',
     'Keep a continuous jack, a rolling pulse through the ribs, spine and pelvis, while light feet subdivide it. Show quick changes of support on the balls of the feet. Let the torso float over a change of direction and keep rolling through it. Keep the feet in clear view.',
     [
       [/\bjack(?:ing)?\b|杰克律动/i,'Jack','Lead a rolling groove with the chest, let the pelvis follow under it and soften the knees as the ribs roll back into the next pulse.'],
-      [/\bpas de bourr[ée]e\b|帕德布雷|后交叉三步/i,'Pas de bourrée','Transfer weight behind the other foot, step sideways on the free foot, then land forward on the first foot. Keep the three placements light under one rolling torso pulse.'],
-      [/\bloose[ -]legs?\b|松腿步/i,'Loose Legs','Swivel the free knee inward and outward from the hip, let the lower leg flick loosely and transfer onto it to free the other leg.'],
-      [/\bshuffle\b|穿梭步/i,'Shuffle','Brush a free foot forward and back close to the floor, switch feet on a springy landing and let the shoulders ride the longer beat.']
+      [/\bpas de bourr[ée]e\b|帕德布雷|后交叉三步|三步交叉/i,'Pas de bourrée','Transfer weight behind the other foot, step sideways on the free foot, then land forward on the first foot. Keep the three placements light under one rolling torso pulse.'],
+      [/\bloose[ -]legs?\b|松腿步|面条腿/i,'Loose Legs','Swivel the free knee inward and outward from the hip, let the lower leg flick loosely and transfer onto it to free the other leg.'],
+      [/\bshuffle\b|穿梭步|曳步|滑步/i,'Shuffle','Brush a free foot forward and back close to the floor, switch feet on a springy landing and let the shoulders ride the longer beat.'],
+      [/\bfarmer\b|农夫步/i,'Farmer','Lift alternating knees over quick light plants. Let the arms swing loosely against the knees and keep the jack flowing through each change.'],
+      [/\bstomps?\b|跺步|重踏|跺脚/i,'Stomp','Stamp the accent under the hips and let the other foot skim sideways or back. Spring off the plant immediately into light travelling steps.'],
+      [/\bsalsa[ -]steps?\b|萨尔萨步/i,'Salsa Step','Rock a foot forward or back, replace weight on the base and draw the free foot home. Let the hips swing through the quick return.'],
+      [/\bskat(?:e|ing)\b|溜冰步/i,'Skate','Push diagonally off one forefoot, coast over the opposite bent knee while the free foot trails, then bank into the other diagonal.'],
+      [/\blofting\b|地板流动|洛夫特地板/i,'Lofting','Carry a continuous soft arc through bent legs down to floor level, glide across a changing support and spiral smoothly back to standing with the pulse intact.']
     ]],
   [krump,'Krump',
     'Build a personal, grounded call and response. Pressure gathers in the base and ribs, bursts outward, then recoils into a charged pocket. Contrast a heavy plant with a much faster upper-body answer. Let the dancer address the rival through an expressive change in posture. Keep the energy in dance, with no physical contact.',
     [
       [/\bstomps?\b|重踏|跺脚/i,'Stomp','Lift a foot, drive it into the floor and catch the weight through a yielding knee. Let the sudden load shoot back up the torso.'],
-      [/\bchest[ -]pops?\b|挺胸爆发|胸震|震胸/i,'Chest pop','Brace over a low base, drive the sternum sharply up and out, then pull it back in without moving the whole body as a block.'],
+      [/\bchest[ -]pops?\b|爆胸|挺胸爆发|胸震|震胸/i,'Chest pop','Brace over a low base, drive the sternum sharply up and out, then pull it back in without moving the whole body as a block.'],
       [/\b(?:arm[ -])?swings?\b|抡臂|甩臂|摆臂/i,'Arm swing','Wind through the ribs and shoulder. Cast the arm on a large curved path, brake it with a change of weight and let the recoil load the next effort.'],
-      [/\bjabs?\b|刺拳|直拳/i,'Jab','Shoot one arm on a short straight line into empty space and retract the elbow sharply. Keep the chest groove alive underneath.']
+      [/\bjabs?\b|刺拳|直拳/i,'Jab','Shoot one arm on a short straight line into empty space and retract the elbow sharply. Keep the chest groove alive underneath.'],
+      [/\bbuck\b(?![ -]?hop)|狂暴爆发|炸场/i,'Buck','Build intensity through the whole phrase. Compress into the base, then let increasingly forceful chest and arm accents burst out and reload. Keep each shape legible.'],
+      [/\bkill[ -]?off\b|终结技/i,'Kill-Off','Shape a decisive climax from the previous effort. Spend the gathered force in one unmistakable finishing accent with a clear stop and a controlled release.'],
+      [/\bground[ -]?moves?\b|地板动作|狂派地板/i,'Ground Move','Drop the weight to a low planted support, brace through a hand and a foot and drive the torso out of the low base with a grounded chest burst.'],
+      [/\bwobble\b|摇晃|抖动/i,'Wobble','Keep the feet planted as alternating short loaded side rocks travel through the trunk. Build pressure for a release, keeping the camera steady.'],
+      [/\bzone\b|专注蓄力/i,'Zone','Show a gathering state of focus in the gaze and compressed posture. Keep a small low pulse alive under the stillness before committing the force.'],
+      [/\bbuck[ -]?hop\b|重跳步/i,'Buck Hop','Lift off one foot after the other, then stamp down in succession. Catch the two landings in a grounded base and feed the impact upward.']
     ]]
 ];
 
-function matches(pattern,text) {
+function matches([pattern,,,moves],text) {
   if (!pattern.test(text)) return false;
   if (pattern!==house && pattern!==locking) return true;
-  return danceContext.test(text) || /浩室舞|豪斯舞|锁定?舞|锁技舞|(?:locking|house)舞|^\s*(?:house|locking)\s*[。！.!]?\s*$/i.test(text);
+  if(danceContext.test(text) || /浩室舞|豪斯舞|锁定?舞|锁技舞|(?:locking|house)舞|^\s*(?:house|locking)\s*[。！.!]?\s*$/i.test(text))return true;
+  // Short prompts such as “House / Skate” can omit the word "dance".
+  const title=/^\s*(?:来一?段|做一?段)?\s*(?:\d+\s*(?:秒|拍)\s*)*(?:house|locking)\b\s*[:：/，,、-]?\s*/i.exec(text);
+  if(!title)return false;
+  const rest=text.slice(title[0].length);
+  return !rest || moves.some(([alias])=>rest.search(alias)===0);
 }
 
 // A move can identify a style in a dance request. Only use distinctive
 // names here: a punch, point, wave, shuffle or stamp alone is ambiguous.
 const distinctive=new Set(['Running Man','Roger Rabbit','Cabbage Patch','Bart Simpson',
-  'Fresno','Tutting','Dime stop','Scooby Doo','Loose Legs']);
+  'Fresno','Tutting','Dime stop','Scooby Doo','Loose Legs','Shamrock',
+  'Up Lock','Skeeter Rabbit','Which-A-Way','Buck Hop','Lofting']);
 function positiveMoves(text) {
   return text.split(/[，。；！？,;.!?\n]/)
     .filter(part=>!/(?:不要|别|不用|不许).{0,20}(?:换成|改成|改为|替换)|\b(?:never|do not|don't) replace\b/i.test(part))
@@ -80,7 +112,7 @@ function positiveMoves(text) {
     .join(' ');
 }
 function selectedStyles(action) {
-  const explicit=styles.filter(([pattern])=>matches(pattern,action));
+  const explicit=styles.filter(style=>matches(style,action));
   if(explicit.length || !danceContext.test(action) ||
       /霹雳舞|机械舞|芭蕾|\b(?:breaking|ballet|robot)\b/i.test(action)) return explicit;
   const request=positiveMoves(action);
@@ -89,29 +121,47 @@ function selectedStyles(action) {
 
 export const hasStreetStyle=text=>selectedStyles(text).length>0;
 
-// These solo briefs benefit from choosing a specific step before drafting.
-// Preserve the looser phrasing for the other styles and for combinations.
-const auditionStyles=new Set([hipHop,popping]);
+// For an open solo, offer contrasting movement families, not a sequence.
+// A named move, scoped revision or physical constraint takes priority.
+const soloFocus=new Map([
+  [hipHop, [['Steve Martin','The Prep','Bart Simpson','Cabbage Patch'],
+    'Make an easy party rock unmistakable: weight travels broadly, hips take the landing, the relaxed shoulders and arms answer late in opposition. Play with the rhythm of the same social step, changing its direction and attitude.']],
+  [locking, [['Up Lock','Point','Stop & Go','Which-A-Way'],
+    'An exuberant funk showman catches a split-second whole-body picture inside a fast loose up-down groove and rebounds straight through it. Enlarge the bent elbows and torso angle so the locked silhouette differs radically from the approach. Turn an accent into a playful exchange with a clear target.']],
+  [popping, [['Body wave','Fresno','Tutting','Dime stop'],
+    'Design a striking illusion of segmented motion with sharp repeated muscle hits. Keep the base planted and still enough for chest, neck and arms to work independently. Interrupt a smooth slow path with a sudden visible snap and immediate release localized to a large segment. Keep its neighbours quiet until the impulse arrives.']],
+  [house, [['Skate','Pas de bourrée','Loose Legs','Salsa Step'],
+    'Fast, weightless travelling footwork cuts two clearly different tracks under one continuous rolling jack. Make the feet trace changing paths across the floor. Fit several tiny quick transfers under one long roll through knees, hips and ribs. Keep the arms quiet. Show where the dancer travels, which foot bears weight and what frees the other foot.']],
+  [krump, [['Stomp','Chest pop','Arm swing','Jab'],
+    'Make the whole performance a grounded display of barely contained pressure. State the low, planted power and the chest exploding against that stable base in the opening pitch. Let both feet stay wide and heavy for the core phrase. Track a single build and release through the ribs, torso and shoulders. Shorten the distances and sharpen the speed changes. A stamp bites the ground, a chest blast snaps the sternum far out then caves it inward, a cast arm whips back across the center against a twisting trunk. Choose how this dancer connects and varies the impulses. Keep the focus low and intense.']]
+]);
+
+function signatureSolo([pattern,name,,moves]) {
+  const [choices,focus]=soloFocus.get(pattern);
+  const options=moves.filter(([,label])=>choices.includes(label))
+    .map(([,label,path])=>label+': '+path).join(' ');
+  return name+': '+focus+' From these alternatives or your own knowledge choose a signature that suits this performer. '+options+
+    ' Use the opening performance sentence to sell the defining physical quality of this dance. In both timed tracks give the real step name at its first accent and make the path readable across connected counts. Develop the groove into a contrasting answer that changes the silhouette. Avoid repeating a leg lift, spreading the arms or simply dipping in place. Check the actual supports and sides against your chosen technique before answering. Remove secondary gestures that hide the signature.';
+}
 
 export function streetDirection(action, {edit='', restricted=false}={}) {
   const clauses=positiveMoves(edit || action);
   const selected=selectedStyles(action);
-  let audition=selected.length===1 && auditionStyles.has(selected[0][0]);
+  if(!edit && !restricted && selected.length===1 &&
+      !selected[0][3].some(([alias])=>alias.test(action))) {
+    return signatureSolo(selected[0]);
+  }
   const notes=[];
   for(const [,name,feel,moves] of selected) {
     const requested=moves.filter(([alias])=>alias.test(clauses));
     if(edit && !requested.length) continue;
     if(!edit && !restricted) notes.push(name+': '+feel);
     if(requested.length) {
-      audition=false;
       requested.sort(([a],[b])=>clauses.search(a)-clauses.search(b));
       notes.push(name+' — requested technique. '+requested.map(([,label,mechanics])=>label+': '+mechanics).join(' '));
     }
   }
   if(!notes.length) return '';
   if(edit) return notes.join(' ')+' Apply this only to the edited passage. Leave other actions and timings intact.';
-  const instruction=audition
-    ? 'For an open solo, silently audition two real named foundational moves from this style that suit the dancer in the image. Choose one yourself. At the start of study.mechanics when present, write its established name and what makes its path unmistakable. Generic swaying, bouncing or opening the arms cannot substitute for a step. In the bilingual timed actions actually USE the chosen name at its first accent and dance through its defining support and limb path. Let a second accent answer it with different timing or direction. Preserve specified moves, order and physical limits. Judge the result with the costume and music removed.'
-    : 'Choose the signature from the requested style and the character. Respect every named move, its order and the available supports. In both action tracks name the step and show its mechanics in motion. Make the accent legible from the actual anatomy. Let its release lead into a variation with a different rhythm or direction. Avoid a list of disconnected tricks.';
-  return notes.join(' ')+' '+instruction;
+  return notes.join(' ')+' Choose the signature from the requested style and the character. Respect every named move, its order and the available supports. In both action tracks name the step and show its mechanics in motion. Make the accent legible from the actual anatomy. Let its release lead into a variation with a different rhythm or direction. Avoid a list of disconnected tricks.';
 }
