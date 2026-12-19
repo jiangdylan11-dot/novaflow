@@ -1,10 +1,12 @@
+// GENERATED COPY - source: packages/shared/src/xiaotao-video-framework-v3.mjs
 // Server-owned H3 draft contract with optional opening/closing images.
 // Each request receives an isolated H3 factory.
 import {createHash} from 'node:crypto';
 import {restoreChineseTerms} from './h3-chinese-terms.mjs';
 import {createH3Format,createH3Workflow} from './xiaotao-h3-factory-v3.mjs';
 import {companionInput} from './companion-chat.mjs';
-import {breakingDirection} from './xiaotao-breaking-direction.mjs';
+import {breakingDirection,useHeadspinPhrases} from './xiaotao-breaking-direction.mjs';
+import {danceStyleText,hasStreetStyle,hipHop,popping,streetDirection} from './xiaotao-street-dance.mjs';
 
 const FIELDS=new Set(['mode','requestId','h3Mode','durationSeconds','prompt','requirements','references','images']);
 const REF_FIELDS=new Set(['key','kind','sourceId']);
@@ -86,7 +88,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
       ? additional.replace(repeatedDip,'上版重复的发力方式不合适。恢复轻松连贯的听歌律动。看图里这个角色的体态和神情，重新设计一个只有它才会有的小习惯。')
       : timing?.autonomous==='dance'?danceBrief(additional):additional;
     const writerSource=(timing?.recompose || timing?.expandDance) ? danceContext(prepared.prompt) : timing?.autonomous==='dance'?danceBrief(prepared.prompt):prepared.prompt;
-    const technique=breakingDirection(danceBrief(prompt),timing?.sameBrief?'':requirements);
+    const technique=breakingDirection(danceBrief(prompt),timing?.sameBrief?'':requirements,{headspinPhrases:timing?.headspinPhrases});
     const spotlight=!!technique && /突出|招牌|主打|重点|主要|为主|专门|专注|\b(?:feature|showcase|focus on|signature)\b/i.test(additional || writerSource);
     const userText='Source prompt:\n'+writerSource+evidence+(additional?'\n\nUser requirements (apply them to the source prompt as a visible change; never return the source plan unchanged; a complaint about the last result, such as the water has no waves or is static, asks for its opposite):\n'+writerNote+resize:'')+row+performanceDirection(prepared.prompt,additional,intent.durationSeconds,intent.h3Mode,timing,spotlight)+technique+'\n\n'+LANGUAGE_CONTRACT;
     const imageParts=images?validatedImages.input.at(-1).content.filter(part=>part.type==='input_image'):[];
@@ -171,7 +173,7 @@ export function createServerOwnedH3Intent({workflow}={}) {
           .filter(value=>value.trim()).join('. ');
       }
       actingCues=composePerformance(pair,timing,overviewFirst);
-      if(timing.floorSolo)checkFloorTrack(phrases);
+      if(timing.floorSolo || timing.headspinPhrases)checkFloorTrack(phrases);
     }
     if(!plain(pair)||!Object.hasOwn(pair,'modelPrompt')||!Object.hasOwn(pair,'displayPrompt')||
       Object.keys(pair).some(key=>!['modelPrompt','displayPrompt','editPolicy'].includes(key)))invalid();
@@ -340,13 +342,20 @@ const restrictedSupport=/原地不动|上半身|坐着|坐姿|不离地|(?:脚|�
 // Normalize only the director's copy of an unambiguous dance brief.
 // Keep user text, quoted names, captions and existing drafts verbatim.
 function danceBrief(text) {
-  if (!/街舞|斗舞|舞蹈|舞步|跳舞|\bdanc\w*\b/i.test(text) ||
-      /文字|字样|写着|字幕|名叫|叫做|名字|原文|标志|标语|["“「]|【画面与动作】|integrated_multimodal_description|\b(?:text|logo|named|caption)\b/i.test(text)) return text;
+  if (/文字|字样|写着|字幕|名叫|叫做|名字|原文|标志|标语|["“「]|【画面与动作】|integrated_multimodal_description|\b(?:text|logo|named|caption)\b/i.test(text)) return text;
+  const dance=/街舞|斗舞|舞蹈|舞步|跳舞|\bdanc\w*\b/i.test(text);
+  if (dance || /跳|编舞|机械|机器人|关节|震感|\d+\s*(?:秒|拍)|^\s*poppin\b['’]?\s*(?:舞|只?做|[。！.!]?\s*$)/i.test(text)) {
+    text=text.replace(/\bpoppin\b['’]?/gi,'Popping');
+  }
+  if (!dance) return text;
   return text.replace(/\b(?:breadking|breakign|breaing)\b/gi,'Breaking')
     .replace(/\bpoping\b/gi,'Popping');
 }
 function actionText(brief) {
-  return danceBrief(brief).split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0]
+  let action=danceStyleText(danceBrief(brief).split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0]);
+  // Preserve a rejected Robot interpretation when stripping excluded genres.
+  if(popping.test(action))action=action.replace(/(不要再?|别用|不用|去掉|取消|不跳)\s*(?:跳|做|用)?机械舞/g,'不要机械感');
+  return action
     .replace(/(?:音乐|配乐|伴奏|服装|穿搭|造型|soundtrack|outfit)\s*(?:换成|改为|改成|用|[:：]|to)?\s*(?:hip[- ]?hop|popp?ing|breaking|嘻哈)/gi,'')
     .replace(/(?:不要再?|别用|不用|去掉|取消|不跳|\b(?:without|no)\s+)(?:跳|做|用)?\s*(?:breaking|break[- ]?dance|hip[- ]?hop|popp?ing|霹雳舞|嘻哈舞|震感舞|机械舞|地板舞)(?:舞蹈|舞)?/gi,'')
     .replace(/(?:街舞|hip[- ]?hop|breaking|popp?ing|嘻哈)(?:风格|风|的)?\s*(?:配乐|音乐|伴奏|服装|穿搭|造型|music|soundtrack|outfit|clothing)/gi,'')
@@ -354,17 +363,14 @@ function actionText(brief) {
 }
 
 const breaking=/霹雳舞|地板舞|地面舞|\b(?:breaking|break[- ]?danc\w*|toprock|downrock|floor[ -]?work)\b/i;
-const hipHop=/嘻哈舞|\bhip[- ]?hop\b/i;
-const popping=/震感舞|\bpopp?ing\b/i;
 const robot=/机械舞|机器人舞|\brobot dance\b/i;
-const namedStyles=[breaking,hipHop,popping,robot];
 const floorwork=/地板舞|地板动作|地面舞|地板技|下地动作|\b(?:floor[ -]?work|downrock)\b/i;
 const excludesFloorwork=/(?:不要|不许|不用|不做|别|禁止|去掉|取消|避免|不需要|只做站立|全程站立)[^，。；\n]{0,6}(?:下地|地板|地面|floor[ -]?work|downrock)|\b(?:without|no|avoid|skip)\s+(?:any )?(?:floor[ -]?work|downrock)\b/i;
 function requestsFloorwork(text){
   if(excludesFloorwork.test(text))return false;
   return floorwork.test(actionText(text));
 }
-const isDance=action=>!idleAction.test(action) && (danceMotion.test(action) || namedStyles.some(style=>style.test(action)));
+const isDance=action=>!idleAction.test(action) && (danceMotion.test(action) || breaking.test(action) || robot.test(action) || hasStreetStyle(action));
 
 function danceDirection(restricted) {
   return 'Follow the requested dance styles and order. Use the vocabulary and musicality of the requested genre as this particular character would perform it. Describe the visible mechanics, timing and continuity of weight that distinguish the style. '+
@@ -436,7 +442,7 @@ function dancePairs(source,feedback,seconds,draft,variation) {
   if (scopedEdit(brief) || /逐拍|(?:\d+(?:\.\d+)?\s*[-–~至到]\s*)\d+(?:\.\d+)?\s*(?:秒|s|拍)/i.test(brief)) return null;
   let count=change??requestedBeats(action);
   if (count==null) {
-    if (seconds!==4 || ![breaking,hipHop,popping,/街舞|斗舞|\bstreet dance\b/i].some(style=>style.test(action)) ||
+    if (seconds!==4 || !(breaking.test(action) || hasStreetStyle(action) || /街舞|斗舞|\bstreet dance\b/i.test(action)) ||
         restrictedSupport.test(brief) || /慢|轻微|简单|舒缓|只做|停留|保持姿势|静止|定格|不要.{0,5}拍|节奏不变|BPM|slow|subtle|gentle|\bhold\b|freeze|only/i.test(brief)) return null;
     count=12;
   }
@@ -527,6 +533,11 @@ function performanceTiming(intent) {
   const freestyle=autonomous==='dance' && requestedBeats(activity)==null && !requestsFloorwork(activity);
   const counts=autonomous==='dance'&&!freestyle?pairs.length*2:null;
   const floorSolo=autonomous==='dance'&&requestsFloorwork(styleChange(feedback)||source+'\n'+feedback);
+  // Give the transfer and the rotating hold their own movement and accent.
+  // Use the existing bilingual phrase format without introducing a draft.
+  if (counts && !draft && !feedback && !excludesFloorwork.test(source) && useHeadspinPhrases(danceBrief(source))) {
+    return {seconds,counts,sameBrief,pictureFacts,headspinPhrases:true,pairs:null,ends:null,halfTravel:-1};
+  }
   // Number the two tracks together, including battles where the user
   // gives a count but does not explicitly ask for variety.
   const canNumber=!!counts && !floorSolo && !draft &&
@@ -690,13 +701,14 @@ function composePerformance(pair,{seconds,ends,pairs,counts,checkSupport,halfTra
 
 // Definitions distinguish neighbouring dance forms. They are never a
 // prescribed sequence, and do not override a user’s chosen interpretation.
-function movementContext(brief){
+function movementContext(brief,spotlight){
   return [
     breaking.test(brief)?(excludesFloorwork.test(brief)||/站立步|保持站姿|全程站立|只跳站立|\b(?:toprock|upright only)\b/i.test(brief)
       ?'Toprock is upright, with rhythmic placement across the body and a countering upper body. Translate toprock as 站立步. Choreograph the shape traced by the foot and the weight coming off it.'
+      :spotlight
+      ?'Breaking: build the groove around the requested technique. In study trace the load from entry through release. Before answering, check the bilingual timed actions against the named technique below. Name it at the moment it happens. If a different skill has taken its place or a limb pushes off without first taking weight, correct that passage. Choose the attitude, musical phrasing and transitions for this performer.'
       :'Breaking: design a memorable battle round. Explore how this anatomy could ride the beat from its stance into moving floorwork. In study imagine the most graphic supported shape this dancer can reach and the momentum that carries them through it. Favour an idea whose change of level and moving support show what makes the genre unique. Adapt to any limits in the request or picture. Technique check: a six-step is floor footwork with weight on the hands as the legs thread around. A freeze needs a believable load-bearing shape.'): '',
-    hipHop.test(brief)?'Hip-hop: groove is the elastic connection through the weight changes and the rebound between beats. A bounce or rock can keep its pulse while the steps, timing, direction and upper-body attitude play against it.':'',
-    popping.test(brief)?'Popping: a pop is a brief local contraction and release inside an ongoing groove. The tension and its disappearance are visible against the parts that stay loose. A large gesture or a robot pose on its own is not a hit.':''
+    streetDirection(brief)
   ].filter(Boolean).join(' ');
 }
 
@@ -714,7 +726,7 @@ function directCharacterTake(timing,source,spotlight) {
     ? 'Read the previous solo to locate the repetition. Identify the groove and the strongest character moment worth keeping. Recompose the rest with contrasting dance phrases from this style. In study compare what the audience sees early, in the middle and late. If the same step or arm pose is just mirrored, sped up or renamed, replace that passage. Change how the dancer takes weight, the path and the timing of the reply. Let the end of one movement launch the next. Keep the original music and duration.' : '';
   if(autonomous==='dance' && !timing.floorSolo){
     const activity=excludesFloorwork.test(source)?source:actionText(source);
-    const style=movementContext(activity);
+    const style=movementContext(activity,spotlight);
     return '\n\n'+[
       'Write performance first. In one compact sentence identify the dancer by the clearest costume cues and pitch the entire combination by dance style, tempo, power and attitude. Aim for 25–40 English words. Reserve individual steps, signature poses and the ending for the timed actions. The reference establishes the opening pose and orientation. Mention the initial view only if clear. Keep anatomy, rendered style, static poses and body-part instructions out of performance. Use style only for the rendering medium and silhouette only for the setting.',
       timing.redesign && timing.recompose?'The user could not recognize a dance. Rebuild the movement from the music and the dancer. Pick a recognizable groove from this dance tradition. Show how its defining action recurs and develops with a clear change in direction, level or syncopation. Preserve the performer, framing and sound. Make the dance unmistakable even in silhouette.':'',
@@ -752,7 +764,12 @@ function directCharacterTake(timing,source,spotlight) {
     'portrait: read the held pose and face. What does this individual want to show or hide right now? Give that impulse a distinctive physical tell. mechanics: how does this body carry that impulse, where does the weight go, and what follows late? silhouette: describe the strongest readable pose in motion and how it differs from the pose on either side.',
   ];
   if(autonomous==='dance'){
-    const form=breaking.test(source)&&!hipHop.test(source)&&!popping.test(source)?'BREAKING FLOORWORK':'FLOORWORK in the requested style';
+    const activity=actionText(source);
+    const form=breaking.test(source)&&!hasStreetStyle(activity)?'BREAKING FLOORWORK':'FLOORWORK in the requested style';
+    // A named grounded move can reach this path via 地板动作 or floorwork.
+    // Supply its own mechanics without suggesting unrelated upright steps.
+    const floorTechnique=streetDirection(activity,{restricted:true});
+    if(floorTechnique)brief.push(floorTechnique);
     if(variation)brief.push(variation);
     brief.push(
       'Direct the requested floor dance ('+form+'). Imagine the music first. From the held attitude invent a personal groove. In study describe how the dancer plays with a recurring accent and how that rhythm changes when the support changes. What makes it feel danced even in the moments between tricks?',
@@ -847,9 +864,19 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
     notes.push('For stiffness, stagger the initiation, impact and recovery instead of moving every part in unison. In the requested scope only, let visible flexible details trail a reversal, overshoot and settle. For facial acting, let the gaze anticipate a change, a visible expression react to the effort, and the face relax on recovery. Respect any fixed expression or still detail, and use only features present in the reference.');
   }
   if (fixedFace && notes.length) notes.push('Keep the facial expression fixed as requested. Omit any suggested face or eye changes.');
-  if (dancing && !preserveAction && (!revision || reviseAction)) {
+  if (dancing && !revision && limited && popping.test(action) && /只做|\bonly\b/i.test(action)) {
+    // Supply only the requested mechanics, without opening a new solo.
+    const technique=streetDirection(action,{restricted:true});
+    if (technique) notes.push(technique);
+  } else if (dancing && !preserveAction && (!revision || reviseAction)) {
     const direction=danceDirection(restrictedSupport.test(brief));
     if (direction) notes.push(direction);
+    const street=streetDirection(action,{restricted:restrictedSupport.test(brief)});
+    if (street) notes.push(street);
+  } else if (dancing && revision && !facialEdit && !detailEdit && !/动作不变|不改动作/.test(feedback)) {
+    const edit=actionText(feedback).trim();
+    const technique=edit && streetDirection(action,{edit});
+    if (technique) notes.push(technique);
   }
   if (timing) {
     notes.push('Write six fields: style, silhouette, performance, phrases, overall_soundscape, non_diegetic_music. Each text is an en/zh pair. The server supplies [Shot 1] and <Picture 1> before the action. Supply no resource labels in the opening fields. Make the activity readable in silhouette. Keep the opening under 40 words. Keep the timed acting field independently editable. Put facial expressions there only. Write all head and body motion in movement or accent, including expressive poses. With a hidden face use posture and leave acting empty.');
@@ -870,7 +897,9 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
       notes.push('This is a numbered beat edit. Keep every original (n) label in the same phrase in BOTH languages. Put all numbered clauses in movement, one short sentence per count ending in a full stop. Edit only the requested count, conserving its duration, entry and exit. Make the change visible at that instant without taking time from the adjacent accents. Keep expression in acting. Leave accent and response empty.');
     }
     if (timing.ends) notes.push('This is a local revision. Keep exactly these phrase ends in order: '+timing.ends.join(', ')+'. Copy unchanged Chinese actions verbatim. Keep each separate acting sentence in its original row, including all unchanged eye cues. For a change only to eyes or expression, put the complete replacement facial sentence in acting and leave the other acting sentences identical. Change only the named part of the targeted phrase and translate faithfully. Keep the other contacts, audio and framing.');
-    else if (timing.pairs) {
+    else if (timing.headspinPhrases) {
+      notes.push('Keep all '+timing.counts+' musical counts in '+seconds+' seconds. Design the phrasing from the picture and the dancer’s attitude. End the approach with the moving hips tucked over the loaded head. Give sustained Headspin its own timed phrase. In movement describe the inverted body with hips above shoulders and feet high, spinning at full speed around the planted top of the head. Use accent for the force continuing through that same support. Let the next phrase catch the last turn and lead into the dance step. Choose the durations and steps yourself.');
+    } else if (timing.pairs) {
       notes.push('Write exactly '+timing.pairs.length+' rows of two successive counts each. Use these endSeconds in order: '+timing.pairs.join(', ')+'. Write the first count in movement and its continuation in accent. Keep explicit choreography and change only the requested aspects.');
     } else notes.push('Place the most expressive accent first on your timeline, then budget its anticipation and release. Group the movement into the fewest connected phrases, typically '+(seconds<=2?'1–2':'2–4')+', at most 8. Contrast their lengths when appropriate. Aim for 15–35 English words per phrase. Spend the final accent arriving at the requested end pose. Keep the rhythm moving through the join for loops.');
   } else if (notes.length && mode!=='multi_reference') notes.push('Return one JSON object with modelPrompt and displayPrompt. Each is a nested object with exactly these three string keys: integrated_multimodal_description, overall_soundscape, non_diegetic_music. No Markdown.');

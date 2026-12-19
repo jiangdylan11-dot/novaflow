@@ -45,14 +45,14 @@ test('Xiaotao applies local H3 result without reading reference frames, or ignor
   for(const mode of modes)for(const stale of [false,true]){
     let valid=true,applied='',captureArgs,modelArgs;
     const ctx=vm.createContext({crypto:webcrypto,TextEncoder,Uint8Array,atob,console,setTimeout,clearTimeout,setInterval,clearInterval,AbortController});
-    const marker='return Object.freeze({state, undoMemory, retire, businessModelSnapshot,';assert.equal(agent.split(marker).length,2);
-    vm.runInContext(agent.replace(marker,'return Object.freeze({prepareSelectedH3TextDraft, state, retire, businessModelSnapshot,'),ctx);
+    const marker='return Object.freeze({state,';assert.equal(agent.split(marker).length,2);
+    vm.runInContext(agent.replace(marker,marker+' prepareSelectedH3TextDraft,'),ctx);
     ctx.NovaFlowAiSequenceGeneration={capture:()=>({genType:mode}),optimizationContext:async()=>({modelId:'minimax_h3_local',mode,durationSeconds:2})};
     ctx.NovaFlowMediaAgent={captureH3TextDraft:async options=>{captureArgs=options;return {request:{h3Mode:mode,durationSeconds:2,prompt:'角色向前走',requirements:'优化'},isCurrent:()=>valid,applyDraft:async text=>{applied=text;return {phase:'applied'}}};}};
     ctx.__NovaFlowSmartAI={optimizeForAgent:async options=>{modelArgs=options;if(stale)valid=false;return {analysisBackend:'qwen-cpu',modelIdentity:{id:'qwen35-heretic'},resourcesReleased:true,generationReady:true,displayPrompt:'优化后的动作'};}};
     const api={qwenBusinessAvailableSync:()=>true,qwen21NativeRewriteV3AvailableSync:()=>true,captureFoartSessionGuard:()=>()=>true};
     const controller=ctx.NovaFlowXiaotaoArtAgent.createController({bridge:{clearPrepared(){}},storage:{getItem(){return null},setItem(){}},api:()=>api});
-    // 小桃 opens on 豆包 since 2.0.321; this case is about the local brain, so pick it as a person would.
+    // Select the local brain explicitly, independent of the current online default.
     controller.setModel('qwen3.5-9b-heretic');
     assert.equal(await controller.prepareSelectedH3TextDraft('优化提示词',{recordMessage:false}),!stale,controller.state.error);
     assert.equal(captureArgs.includeReferenceImages,false);assert.equal(modelArgs.assistantSelectionScope,'xiaotao');assert.equal(applied,stale?'':'优化后的动作');
