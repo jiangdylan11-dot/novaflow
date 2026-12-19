@@ -2414,14 +2414,14 @@
   const retakeDrafts=new Map(),takeSettings=new Map();
   let armedRetake=null;
   foartSessionObservers.add(()=>{armedRetake=null;retakeDrafts.clear();takeSettings.clear();});
-  function armH3Retake({before,after,id,current,settleEarlier}) {
+  function armH3Retake({before,after,id,current,settleEarlier,amplitude}) {
     const plan=retakeDrafts.get(after);
     const bridge=root.NovaFlowAiSequenceAssetBridge;
     const identity=bridge?.videoResourceIdentity?.(id);
     const resource=root.NovaFlowAiSequenceGeneration?.resources?.().find(r=>r.id===id);
     const settings=takeSettings.get(resource?.promptId);
     if(armedRetake||!settings||settings.epoch!==computeNodeEpoch||!identity||!before||plan?.previous.displayPrompt!==before||
-      plan.previous.modelPrompt!==settings.prompt||!current())
+      plan.previous.modelPrompt!==settings.prompt||plan.amplitude!==amplitude||!current())
       throw new Error('局部重拍无法绑定原片和对应动作稿，未生成。');
     const entry={plan:settleEarlier===true?{...plan,settleEarlier:true}:plan,id,settings,bridge,used:false,current:()=>armedRetake===entry&&current()&&
       settings.epoch===computeNodeEpoch&&bridge===root.NovaFlowAiSequenceAssetBridge&&bridge.videoResourceIdentity(id)===identity};
@@ -2490,7 +2490,7 @@
     const sha256=Array.from(new Uint8Array(await root.crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
     if(!entry.current())throw new Error('原片已变化，未提交重拍。');
     const source='retake-'+root.crypto.randomUUID()+'.mp4';
-    for(const name of o.images||[]){
+    for(const name of plan.amplitude?[]:o.images||[]){
       const pos=pendingUploads.findIndex(r=>r.name===name&&r.kind==='image');
       if(pos!==-1&&!uploads.get(name)?.artBinding){pendingUploads.splice(pos,1);uploads.delete(name);}
     }
@@ -2498,7 +2498,8 @@
     uploads.set(source,{bytes,kind:'video',mimeType:'video/mp4',slot:'video',retake:entry});
     pendingUploads.push({name:source,kind:'video',bytes:bytes.byteLength});
     intent.options={mode:'phrase_retake',profile:o.profile,fps:o.fps,steps:o.steps,width:o.width,height:o.height,
-      durationSeconds:o.durationSeconds,seed:settings.seed,acceleration:settings.acceleration||'sage',source,sha256,...plan};
+      durationSeconds:o.durationSeconds,seed:settings.seed,acceleration:settings.acceleration||'sage',source,sha256,...plan,
+      ...(plan.amplitude?{images:o.images}: {})};
   }
   // Contains only this page session's unfinished guarded H3 submission. In
   // particular, raw reference bytes are never persisted across login/reload.

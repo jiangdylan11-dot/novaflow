@@ -1207,12 +1207,14 @@ export function createWorker(options) {
       intent.method==='buildWorkflow' && parameters.mode==='phrase_retake';
     const motionRepair=localPhrase && !!parameters.motionRepair;
     const spinRepair=localPhrase && parameters.spinTransition!==undefined;
-    const developmentRepair=motionRepair || spinRepair;
+    const amplitudeRepair=localPhrase && parameters.amplitude!==undefined;
+    const developmentRepair=motionRepair || spinRepair || amplitudeRepair;
     if (developmentRepair && (!options.developmentMotionRepair ||
         !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/?$/.test(controlUrl))) {
       throw new Error('连续参考精修仅在本机开发节点可用。');
     }
-    if (localPhrase && expectedRefs.length!==(motionRepair?3:1)) throw new Error('局部重拍缺少唯一原片，未执行。');
+    if (localPhrase && (amplitudeRepair?![2,3].includes(expectedRefs.length):expectedRefs.length!==(motionRepair?3:1)))
+      throw new Error('重拍缺少唯一原片或参考素材，未执行。');
     if (expectedRefs.length) {
       await reportProgress(task.id, TASK_STATE.UPLOADING, 2, 'waiting for reference upload');
       const names = await waitForInputs(task.id, expectedRefs);
@@ -1298,13 +1300,14 @@ export function createWorker(options) {
       activeTask.comfy = comfy; activeTask.promptId = promptId;
       if (activeTask.controller.signal.aborted || localTasks?.get(task.id)?.status === 'cancelled') await comfy.cancelPrompt(promptId);
       checkCancelled(task.id);
-      await reportProgress(task.id, TASK_STATE.PROCESSING, retry?55:12, retry?'正在更换动作参考':'queued in ComfyUI', promptId);
+      const retryStatus=amplitudeRepair?'正在依据原片纠正幅度和节奏':'正在更换动作参考';
+      await reportProgress(task.id, TASK_STATE.PROCESSING, retry?55:12, retry?retryStatus:'queued in ComfyUI', promptId);
 
       // A cancel from the page reaches this render through the task's cancel watch (claimAndRun).
       return comfy.waitForPrompt(promptId, {
         signal: activeTask.controller.signal,
         onProgress: async (pct, note) => {
-          await reportProgress(task.id, TASK_STATE.PROCESSING, motionRepair || parameters.spinTransition==='both' ? Math.min(98,(retry?55:12)+Math.round(pct*.42)):pct, note, promptId);
+          await reportProgress(task.id, TASK_STATE.PROCESSING, amplitudeRepair || motionRepair || parameters.spinTransition==='both' ? Math.min(98,(retry?55:12)+Math.round(pct*.42)):pct, note, promptId);
         }
       });
     };
@@ -1330,7 +1333,8 @@ export function createWorker(options) {
           log(spinRepair?'H3 preparing protected exit':'H3 changing motion references',{taskId:task.id,issues:verified.issues});
           const host=await workflowHost(runtime);
           const next=await host.buildGraph({module:intent.module,method:intent.method,options:verified.retry});
-          assertGraphLoadsTaskInputs(next,referenceFilenames);
+          if(amplitudeRepair)retake.guideGraph(next);
+          assertGraphLoadsTaskInputs(next,retake.images);
           assertSupportedDrawingGraph(intent,next,task);
           await loraCatalog.validateGraph(next,parameters);
           const retryFiles=collectOutputs(await runGraph(next,true));

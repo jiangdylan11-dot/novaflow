@@ -1409,6 +1409,9 @@
         accepted[field]=next+previous[field].slice(old.length)
         if(accepted[field].length>12000)return lostTiming
       }
+      if(intent.h3Mode==='first_last')retakePlans.set(accepted,{
+        amplitude:intent.requirements.startsWith('只改整体动作幅度，收小。')?'smaller':'larger',previous,revision:accepted
+      })
     } else if(spin && previous && intent.h3Mode==='first_last' && !beat && target<0){
       retakePlans.set(accepted,{spinTransition:spin,previous,revision:accepted})
     } else if(beat){

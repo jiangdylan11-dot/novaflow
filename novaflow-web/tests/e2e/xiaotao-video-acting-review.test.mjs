@@ -291,7 +291,11 @@ for(const scope of ['smaller','larger','local'])test('video feedback binds the a
   media.captureFeedbackPreview=async id=>({motion:{id},count:12,times:Array.from({length:12},(_,i)=>+(i*73/24/11).toFixed(2)),
     dataUrl:'data:image/jpeg;base64,AAAA',sameSource:async()=>true})
   p.root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow.phraseRevision=msg=>msg.startsWith('只改第3段，')?2:-1
-  p.root.NovaFlowWebRuntime={...p.root.NovaFlowWebRuntime,armH3Retake:r=>{assert.equal(r.settleEarlier,true);armed++;return ()=>{}}}
+  p.root.NovaFlowWebRuntime={...p.root.NovaFlowWebRuntime,armH3Retake:r=>{
+    if(scope==='local')assert.equal(r.settleEarlier,true)
+    else assert.equal(r.amplitude,scope)
+    armed++;return ()=>{}
+  }}
   await p.say('按当前提示词直接生成视频')
   const offer=await p.say(scope==='local'?'收尾那一下太生硬，你看看怎么改？':scope==='smaller'?'整体幅度有点大，你看看怎么改？':'整体幅度有点小，你看看怎么改？')
   assert.match(question,/local\|smaller\|larger\|whole/)
@@ -303,7 +307,7 @@ for(const scope of ['smaller','larger','local'])test('video feedback binds the a
   }
   const result=await p.say('按建议改一下')
   assert.equal(drafts,1,result.error+result.reply)
-  assert.equal(armed,scope==='local'?1:0,result.error+result.reply)
+  assert.equal(armed,1,result.error+result.reply)
   assert.ok(result.ops.includes('generate_video'),result.error+result.reply)
   if(scope!=='local')assert.ok(result.reply.includes('r1→r2→'+scope),result.reply)
 })

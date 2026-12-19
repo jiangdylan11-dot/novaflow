@@ -2358,6 +2358,8 @@
       const fullTake=state.activeTask?.surface==='video'&&!local&&!target?.gestureEdit&&
         (edit||typeof root.NovaFlowWebRuntime?.armH3Retake!=='function');
       const scope=local?'只在约 '+((edit.lo+1)/24).toFixed(2)+'–'+(edit.hi/24).toFixed(2)+' 秒内重拍，其余画面和原声保留。':
+        fullTake&&['smaller','larger'].includes(edit?.kind)&&typeof root.NovaFlowWebRuntime?.armH3Retake==='function'?
+          '会按原片节奏重新生成整段视频。检测到偏差时最多自动纠正一次，仍无法确认就保留原片。':
         fullTake?'会按这个方向重新生成整段视频，想保留的动作也可能变化。':'';
       const content=(context?context+'\n\n':'')+reason+plan.replace(/[。.\s]*$/,'。')+
         (scope?'\n\n'+scope:'')+'\n\n要按这个方向改吗？';
@@ -4154,7 +4156,9 @@
       // A missing draft may fall back to a brief for a fresh video. For an
       // approved phrase this would spend a full take and change other frames.
       const performanceEdit=intent?.performanceEdit;
-      const requiresRetake=performanceEdit?.kind==='local'||!!intent?.gestureEdit||(!performanceEdit&&
+      const amplitude=typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&
+        ['smaller','larger'].includes(performanceEdit?.kind)&&performanceEdit.kind;
+      const requiresRetake=!!amplitude||performanceEdit?.kind==='local'||!!intent?.gestureEdit||(!performanceEdit&&
         typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&
         (root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.phraseRevision?.(intent?.approvedChange||message)>=0||
         root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.beatRevision?.(intent?.approvedChange||message)>0||
@@ -4520,9 +4524,10 @@
               if(directTake&&!text)fail('视频动作稿未通过核对，未提交生成。'+draftIssue);
               if(performanceEdit&&(!text||!currentTake()))fail('改稿范围未通过核对，未提交生成。'+draftIssue);
               if(performanceEdit)performanceDraft=text;
-              if(precise){
+              if(precise||amplitude){
                 if(!text||!currentTake())fail('指定段落未通过核对，已保留原片。');
                 retakeRequest={before:issued,after:text,id:originalId,current:currentTake,
+                  ...(amplitude?{amplitude}:{}),
                   ...(performanceEdit?.settleEarlier?{settleEarlier:true}:{})};
               }
               if(!text)return pictureFacts&&!brief.includes(pictureFacts.slice(0,20))?{...op,operation:{...op.operation,prompt:(brief+'\n画面实际内容：'+pictureFacts).slice(0,1500)}}:op;
