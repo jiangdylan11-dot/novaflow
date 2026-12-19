@@ -3230,7 +3230,7 @@
     // travels with the file, so any brain can answer about it and the planner can name its layers or animations.
     async function describeProjectFiles() {
       const files=root.FoartXiaotaoFiles;if(typeof files?.describe!=='function')return;
-      const fresh=state.staged.filter(item=>item.status==='ready'&&item.described===undefined&&/\.(?:psd|json|atlas|docx)$/i.test(item.name));
+      const fresh=state.staged.filter(item=>item.status==='ready'&&item.described===undefined&&/\.(?:psd|json|atlas|docx|txt|md|csv)$/i.test(item.name));
       const siblings=state.staged.map(item=>item.file);
       for(const item of fresh){
         item.described='';
@@ -6322,6 +6322,8 @@
       try{
         listing=await folderApi().list(handle,{deep:job.deep});
         for(const entry of listing.files){
+          // A brief is an explicit chat attachment, never an implicit job in a folder.
+          if(/\.(?:txt|md|csv)$/i.test(entry.name)){job.left++;continue;}
           // A project file (Foart project, Spine or Photoshop JSON) is opened in 动画, not attached.
           if(FOLDER_PROJECT.test(entry.name)){job.items.push({name:entry.path,kind:'project',entry});continue;}
           let file=null,verdict=null;try{file=await entry.file();verdict=uploads?.inspectUpload?.(file);}catch{verdict=null;}
@@ -6397,6 +6399,39 @@
         +(rest>0?job.stop?'。已按你的要求停下，还有 '+rest+' 个没做':'。连着几个都没做成，我先停下了，还有 '+rest+' 个没做':'')+(job.left?'。另外 '+job.left+' 个不是工程、图片、视频或音频，没有动':'')+(skipped.length&&job.why?'。没做成的原因：'+job.why.replace(/[。.]$/,''):'')
         +'。'+(done.length?job.items.some(item=>item.kind==='project')?'工程都留在动画里，原文件没有改动。':'结果在仓库里，原文件没有改动。':'')+(used>0?'这次一共用了 '+used+' 积分。':'');
       state.status='';return folderSay(reply);
+    }
+    let animationBatch=null;
+    function animationBatchTurn(text){
+      if(!root.FoartAnimationHost||!root.FoartAnimationBatch)return null;
+      if(!animationBatch)animationBatch=root.FoartAnimationHost.create({
+        model:()=>state.modelId,owner:()=>api()?.captureFoartBillingOwner?.(),retired:()=>retired,
+        available:()=>state.provider==='api'&&typeof api()?.artAgentChat==='function',
+        user:message=>{beginUser(message);pushUser(message);},
+        clear:()=>{releasePreviews(state.staged);state.staged=[];lastUploads=[];lastPreparedTask='';notify();},
+        busy:on=>{if(retired)return;state.pending=on;state.error='';state.status=on?'正在核对动画清单…':'';notify();},
+        progress:text=>{if(!retired){state.status=text;notify();}},
+        say:content=>{if(!retired){state.messages.push({role:'assistant',content});notify();}},
+        thumb:async file=>readerThumb(await readPreview(file)),
+        async ask(requestId,text,pictures,current){
+          const unsent=error=>({ok:false,unsent:true,error});
+          if(state.provider!=='api'||typeof api()?.artAgentChat!=='function')return unsent('请使用支持看图的在线模型排清单和评分。');
+          const quote=currentPricingPolicy();
+          if(!quote||quote.expiresAt-Date.now()<25000)await refreshPricingPolicy();
+          const pricing=selectedPricingPayload(),guard=api()?.captureFoartSessionGuard?.();
+          if(!pricing.operationVisionBillingV3||typeof guard!=='function'||!guard()||!current())return unsent('当前账号、价格或看图能力未就绪，未提交。');
+          const billing={turn:turnSeq,id:requestId,modelId:state.modelId,owner:billingOwner(),confirmed:0,confirmedCount:0,quoted:0,allQuoted:true,unknown:false,inFlight:true,decimal:onlineOperationDecimalConfirmed()};
+          const images=pictures.map((dataUrl,index)=>({dataUrl,role:'attachment',source:index+1,name:index?'成片抽帧.jpg':'原图.png'}));
+          const response=await api().artAgentChat({requestId,provider:'api',...selectedModelPayload(state.modelId),...pricing,mode:'chat',promptLanguage:'zh-CN',message:text,
+            history:[],artContext:{},readingOnly:true,images,uploads:[],imageSessionGuard:guard,confirmImageUpload:async()=>current()&&guard()===true});
+          if(!retired&&guard())collectBilling(billing,response);
+          const cost=response?.data?.quota?.settled_credits;
+          if(response?.ok===true&&response.data?.quota?.status==='settled'&&Number.isFinite(cost))return {ok:true,text:response.data.reply,cost};
+          const safe=!response?.billingUnknown&&(response?.providerSubmitted===false||response?.billingConfirmed===true&&cost===0&&response.retryable===true);
+          return {ok:false,unsent:safe,transient:safe&&response?.retryable===true,...(response?.billingConfirmed?{cost}:{}),
+            error:response?.billingUnknown?'费用未确认，先查原订单。':response?.error||'模型结算结果未确认。'};
+        }
+      });
+      return animationBatch.handle(text,state.staged.filter(item=>item.status==='ready'));
     }
     // 整套动画特效的回合（foart-set-turn.js）。对话怎么走在那个模块里；这里把桃子的手交给它：
     // 带来的文件、一次在线模型调用（和读句子那次同一条路、同样结算）、发消息、打包下载。
@@ -6565,6 +6600,10 @@
       if (state.pending || state.generating || state.applying || loopRunning()) return false;
       message = String(message || '').trim();
       earlyUser=null;
+      if(recordMessage&&!includeResult&&!folderItem&&!acceptedPlan&&!folderJob){
+        const batch=animationBatchTurn(message);
+        if(batch!==null)return batch;
+      }
       if(recordMessage&&!includeResult&&!folderItem&&!acceptedPlan&&!state.staged.length&&videoPromptReadRequest(message)){
         const current=activePromptSource();
         if(current?.surface==='video'){
@@ -7870,6 +7909,7 @@
     function businessModelSnapshot(){return Object.freeze({provider:state.provider,modelId:state.modelId,epoch:businessModelEpoch});}
     function subscribeBusinessModel(listener){if(typeof listener!=='function')throw Error('invalid listener');businessModelListeners.add(listener);return ()=>businessModelListeners.delete(listener);}
     async function stop() {
+      if(animationBatch?.stop())return;
       if(preparing){
         const job=preparing;preparing=null;job.release();++serial;
         state.pending=false;state.status='已停止后续操作';onPreview('');notify();
@@ -7947,6 +7987,7 @@
     function releaseStagedMedia() { releaseCurrentStagedMedia(); }
     // Detach this UI session without cancelling work already submitted.
     function retire() {
+      animationBatch?.stop();
       if(retired)return false;
       if(activeChatBilling?.inFlight){activeChatBilling.unknown=true;publishBilling(activeChatBilling);}
       if(activeFoartBilling?.inFlight){activeFoartBilling.unknown=true;publishBilling(activeFoartBilling);}
@@ -7955,7 +7996,7 @@
       stopStatusPolling(); releaseStagedMedia();
       return true;
     }
-    function reset() {lastEffectRevision=null;lastRating=null;pendingComparison=null;pendingResultChoice=null;if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; pausedJobs.clear();layerBook=null; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();activeDirection=null;earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
+    function reset() {if(!state.pending)animationBatch?.reset();lastEffectRevision=null;lastRating=null;pendingComparison=null;pendingResultChoice=null;if(folderJob){folderJob.stop=true;folderJob=null;}pendingProposal=null;if (CHAT_MODELS[state.modelId]?.retired || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;  if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false; pausedJobs.clear();layerBook=null; ++serial; stopStatusPolling(); activeRequest = ''; activeSnapshot = null; activeMode = 'chat'; lastRequestMessage = ''; carryAttachments = null; carryAsk = null; scopedRules.clear();activeDirection=null;earlyUser=null;lastUploads=[];conversationInputs=[];lastPreparedTask='';pendingIntent=null;pendingPromptSource=null;state.promptSourceCancelledNotice='';clearMediaPromptReview();bridge.clearPrepared(); releaseCurrentStagedMedia(); sessions[state.provider]={messages:[],history:[],conversationId:''}; Object.assign(state, {activeTask:null,messages:[], history:[],historyOriginUnknown:false, conversationId:'', proposal:null, proposalSnapshot:null, applied:false, confirmation:null,samplingApproval:null,operation:null,error:'', toolTrace:[], staged:[], pendingUploads:[], pendingUploadId:'', status:state.mode === 'drawing' ? '当前模型的新对话，将使用当前绘图内容' : '当前模型的新对话，可以直接聊天'}); notify(); return true;}
     function setProvider(provider) {
       if (!['local','api'].includes(provider) || provider === state.provider || state.pending || state.generating || state.applying || state.uploading) return false;
       return setModel(provider === 'local' ? 'qwen3.5-9b-heretic' : DEFAULT_XIAOTAO_MODEL_ID);
@@ -7963,6 +8004,7 @@
     function setModel(modelId) {
       const model = CHAT_MODELS[modelId];
       if (!model || model.retired || modelId === state.modelId || state.pending || state.generating || state.applying || state.uploading || state.staging || state.staged.some(item=>item.status==='reading')) return false;
+      animationBatch?.reset();
       if(pendingFoartImageReview)root.NovaFlowFoartTools?.cancelImageReview?.(pendingFoartImageReview.id);
       pendingFoartImageReview=null;foartImageReviewUndo=null;state.foartImageReviewCanUndo=false;
       clearMediaPromptReview();

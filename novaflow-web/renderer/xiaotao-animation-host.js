@@ -1,0 +1,203 @@
+// Browser-owned batch state. Account-scoped web locks serialize the control
+// request and its journal across tabs. Videos are staged separately from the
+// manifest, so persisting progress never clones the entire batch of movies.
+(function(root){
+  'use strict';
+  const pause=message=>Object.assign(Error(message),{pause:true,permanent:true});
+  const uuid=()=>root.crypto.randomUUID();
+  const seed=()=>root.crypto.getRandomValues(new Uint32Array(1))[0];
+  function openStore(){
+    return new Promise((resolve,reject)=>{
+      const request=root.indexedDB.open('foart-animation-batches',1);
+      request.onupgradeneeded=()=>request.result.createObjectStore('orders');
+      request.onblocked=request.onerror=()=>reject(pause('无法打开本机进度，未提交动画。'));
+      request.onsuccess=()=>resolve(request.result);
+    });
+  }
+  function records(db,owner){
+    const tx=(mode,work)=>new Promise((resolve,reject)=>{
+      const transaction=db.transaction('orders',mode);
+      transaction.onabort=()=>reject(pause('本机进度保存失败，请检查浏览器剩余空间后继续。'));
+      transaction.oncomplete=()=>resolve(result?.result);
+      let result;
+      try{result=work(transaction.objectStore('orders'));}catch(e){transaction.abort();reject(e);}
+    });
+    const get=key=>tx('readonly',s=>s.get(key));
+    const save=job=>tx('readwrite',s=>s.put(job,owner));
+    const key=(job,file)=>owner+'/'+job.id+'/'+file;
+    return {
+      read:()=>get(owner),save,remove:()=>tx('readwrite',s=>s.delete(owner)),
+      init:(job,files)=>tx('readwrite',s=>{
+        files.forEach((file,i)=>s.put(file,key(job,i)));
+        s.put(job,owner);
+      }),
+      image:(job,i)=>get(key(job,i)),
+      saveBlob:(job,take,blob)=>tx('readwrite',s=>s.put(blob,key(job,take.key))),
+      loadBlob:(job,take)=>get(key(job,take.key)),
+      dropBlob:(job,take)=>tx('readwrite',s=>s.delete(key(job,take.key))),
+      cleanup:job=>tx('readwrite',s=>{
+        job.sources.forEach((_,i)=>s.delete(key(job,i)));
+        for(const r of job.rows)for(const t of r.takes)s.delete(key(job,t.key));
+        if(job.phase==='finished'){
+          // Retain a receipt, not the source files, vision responses or a directory handle.
+          const sources=job.sources.map(({name})=>({name}));
+          const rows=job.rows.map(row=>({...row,takes:row.takes.map(({review,...take})=>take)}));
+          s.put({...job,doc:'',brief:'',edited:'',directory:null,sources,rows},owner);
+        }
+      })
+    };
+  }
+  async function documentText(item){
+    let content='';
+    if(/\.docx$/i.test(item.name)){
+      if(!root.FoartDocx)throw Error('Word 读取模块没有加载。');
+      const doc=await root.FoartDocx.read(item.file,{limit:12001});
+      content=doc.text;
+    }else{
+      try{content=new TextDecoder('utf-8',{fatal:true}).decode(await item.file.arrayBuffer());}
+      catch{throw Error(item.name+' 需要 UTF-8 文本。');}
+    }
+    if(!content.trim()||content.includes('\0'))throw Error(item.name+' 没有可读取的正文，请检查文字和表格。');
+    return content.trim();
+  }
+  function settings(){
+    const w=root.NovaFlowAiSequenceMiniMaxH3Workflow;
+    if(!w?.getProfileSettings)throw Error('H3 视频组件没有就绪。');
+    const profile=w.assertProfileActive(w.getSelectedProfile());
+    const v=w.getProfileSettings(profile);
+    return {profile,durationSeconds:v.durationSeconds,fps:v.fps,steps:v.steps,acceleration:v.acceleration,
+      ...(v.resolutionMode==='custom'?{width:v.width,height:v.height}:{aspectRatio:v.aspectRatio,megapixels:v.megapixels})};
+  }
+  function makeRequest(job,row,take) {
+    const source=job.sources[row.source],ext=source.name.split('.').at(-1).toLowerCase();
+    if(!['png','webp','jpg','jpeg'].includes(ext))throw Error('不支持的原图格式。');
+    const names=(row.loop?['start','end']:['start']).map(k=>'anim-'+take.key+'-'+k+'.'+ext);
+    const {pass,...profile}=job.settings;
+    const motion=take.motion;
+    const prompt='Animate the exact subject in the input image. Preserve identity, outfit, proportions, colors and props. '+motion+
+      (row.loop?' Complete one seamless loop, returning to the original pose and framing.':'');
+    return {task_type:'renderer_workflow',workflow:{module:'NovaFlowAiSequenceMiniMaxH3Workflow',method:'buildWorkflow'},
+      parameters:{...profile,prompt,mode:row.loop?'fl2v':'i2v',durationSeconds:row.seconds,images:names,seed:take.seed,outputPrefix:'video/Video',loras:[]},
+      references:names.map(name=>({name,kind:'image',bytes:source.size}))};
+  }
+  // A timeout may have swallowed a successful POST. The unique filenames are
+  // generated before that POST and echoed in the owner's task list.
+  function matchingTask(tasks,request){
+    const p=request.parameters;
+    const matches=tasks.filter(t=>t.task_type==='renderer_workflow'&&t.model_id==='minimax-h3'&&
+      t.parameters?.seed===p.seed&&t.parameters.profile===p.profile&&t.parameters.mode===p.mode&&
+      JSON.stringify(t.parameters.images)===JSON.stringify(p.images));
+    return matches.length===1?matches[0].id:null;
+  }
+  function environment(host,ticket,binding,store) {
+    const runtime=root.NovaFlowWebRuntime,warehouse=root.NovaFlowWebWarehouse,model=host.model();
+    const mode=runtime?.computeMode,node=runtime?.computeNode?.id||'';
+    function current(){
+      return binding.current()&&!host.retired()&&host.model()===model&&root.NovaFlowWebRuntime===runtime&&
+        runtime?.computeMode===mode&&(runtime?.computeNode?.id||'')===node;
+    }
+    const check=()=>{
+      if(ticket.paused)throw pause('批量制作已暂停。');
+      if(!current())throw pause('账号、模型或算力节点已变化，批量任务已暂停。');
+    };
+    const save=async job=>{
+      if(!binding.current())throw pause('账号已变化，未继续。');
+      await store.save(job);
+    };
+    const thumbCache=new Map();
+    async function thumb(job,i){
+      if(!thumbCache.has(i)){
+        const file=await store.image(job,i);check();
+        if(!file)throw pause('原图没有保存在本机，未重新提交。');
+        thumbCache.set(i,await host.thumb(file));
+      }
+      return thumbCache.get(i);
+    }
+    return {
+      ...store,check,save,model,uuid,seed,document:documentText,settings,thumb,progress:host.progress,
+      duration:(seconds,fps)=>root.NovaFlowAiSequenceMiniMaxH3Workflow.normalizeDuration({seconds,fps}).actualDuration,
+      say:text=>{if(current())host.say(text);},
+      wait:ms=>new Promise(resolve=>root.setTimeout(resolve,ms)),
+      ask:(id,text,images)=>{check();return host.ask(id,text,images,()=>current()&&!ticket.paused);},
+      async bind(job){
+        check();
+        if(!runtime?.control||!runtime?.putTaskInput||!runtime?.fetchTaskOutput)throw pause('请在 FOART 官网连接算力节点。');
+        const directory=await warehouse?.captureFolder?.();
+        if(!directory)throw pause('请到仓库连接文件夹或恢复授权，再回复「开始制作」。');
+        if(job.directory&&!await job.directory.isSameEntry(directory))throw pause('仓库目录已改变，请重新连接这批原来的目录。');
+        if(job.compute&&(job.compute.mode!==mode||job.compute.node!==node))throw pause('请切回本批原先的算力节点再继续。');
+        if(settings().profile!==job.settings.profile)throw pause('请切回清单中的 H3 版本，没有自动切换。');
+        job.directory=directory;job.compute={mode,node};check();
+      },
+      async write(job,path,name,blob){
+        check();
+        const result=await warehouse.saveFolder({path,files:[{name,bytes:blob}],expectedDirectory:job.directory});
+        if(!result?.ok){
+          if(result?.reason==='error')throw Object.assign(Error(result.error||'仓库写入失败'),{pause:true});
+          throw pause('仓库授权或文件夹已变化，请恢复原目录后回复「继续批量动画」。');
+        }
+      },
+      request:makeRequest,
+      async locate(request){
+        check();
+        const result=await runtime.control('GET','/api/web/tasks?limit=100');
+        check();
+        return matchingTask(result?.tasks||[],request);
+      },
+      async submit(request){
+        check();
+        // Same self-hosted renderer workflow as the H3 video panel. Never fall
+        // back to a provider or touch the currently edited board and its uploads.
+        const response=await runtime.control('POST','/api/web/tasks',request);
+        const id=response?.task?.id;
+        if(typeof id!=='string'||!/^[a-z0-9_-]{1,128}$/i.test(id))throw pause('创建响应未确认，请查看原任务。');
+        return id;
+      },
+      async query(id){
+        check();
+        const result=await runtime.control('GET','/api/web/tasks/'+encodeURIComponent(id));
+        check();
+        if(result?.task?.id!==id)throw Error('视频任务尚未找到。');
+        return result.task;
+      },
+      async upload(id,name,job,row){
+        const file=await store.image(job,row.source);check();
+        if(!file||file.size!==job.sources[row.source].size)throw pause('找不到原图，未发送其他文件。');
+        await runtime.putTaskInput(id,name,new Uint8Array(await file.arrayBuffer()),undefined,{assertCurrent:check,retryConnection:true,expectedNodeId:node});
+      },
+      async download(task){
+        check();
+        const files=(task.output_manifest?.files||[]).filter(f=>/\.(mp4|webm)$/i.test(f.name||''));
+        if(files.length!==1)throw Error('无法唯一确认原任务的成片。');
+        const data=await runtime.fetchTaskOutput(task,files[0].name,{assertCurrent:check});check();
+        if(!data?.byteLength)throw Error('原任务尚未传回视频。');
+        return new root.Blob([data],{type:/\.webm$/i.test(files[0].name)?'video/webm':'video/mp4'});
+      },
+      async digest(blob){
+        const hash=await root.crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+        return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+      },
+      async frames(blob,id){
+        const sheet=await root.NovaFlowMediaAgent.captureFeedbackPreview(id,current,{timeline:true,dense:true,batchBlob:blob});
+        if(sheet?.count!==12||!sheet.dataUrl||!Number.isFinite(sheet.seconds))throw Error('成片无法解码抽帧，保留原件待评分。');
+        return {dataUrl:sheet.dataUrl,seconds:sheet.seconds,frozen:sheet.motion?.peak===0&&sheet.motion.count>1};
+      }
+    };
+  }
+  function create(host){
+    return root.FoartAnimationBatch.create({...host,async lock(ticket,work){
+      const binding=host.owner();
+      if(!binding?.owner||!binding.current())throw Error('请登录后继续，任务进度只在当前账号使用。');
+      if(!root.navigator?.locks||!root.indexedDB)throw Error('请用支持本机存储的 Chrome 或 Edge 打开官网。');
+      return root.navigator.locks.request('foart-animation-batch/'+binding.owner,{ifAvailable:true},async lock=>{
+        if(!lock)throw Error('另一个页面正在处理这批动画，未重复提交。');
+        const db=await openStore();
+        try{
+          const env=environment(host,ticket,binding,records(db,binding.owner));
+          env.check();return await work(env);
+        }finally{db.close();}
+      });
+    }});
+  }
+  root.FoartAnimationHost=Object.freeze({create,makeRequest,documentText,matchingTask});
+})(typeof window==='undefined'?globalThis:window);

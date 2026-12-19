@@ -65,6 +65,13 @@
       catch (error) { return { kind: 'psd', text: '', error: String(error?.message || error) } }
     }
     // a Word requirements document: its headings, paragraphs and tables as text (foart-docx-reader.js)
+    if (['txt','md','csv'].includes(ext)) {
+      try {
+        const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()).trim()
+        if (!text || text.includes('\0')) throw Error()
+        return {kind:'doc',text:text.slice(0,6000),headings:[text.split(/\r?\n/)[0].slice(0,60)]}
+      } catch {return {kind:'doc',text:'',error:'请使用有正文的 UTF-8 文本'}}
+    }
     if (ext === 'docx') {
       if (!root.FoartDocx) return { kind: 'doc', text: '', error: 'Word 文档读取模块未加载' }
       try { const doc = await root.FoartDocx.read(file, { limit: 6000 }); return { kind: 'doc', text: 'Word 文档（' + doc.headings.length + ' 个标题）：\n' + doc.text, headings: doc.headings } }

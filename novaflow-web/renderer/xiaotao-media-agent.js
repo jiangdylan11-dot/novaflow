@@ -1320,7 +1320,7 @@
     }
     return selectMotionWindows(takes,anchors,feedback,frames);
   }
-  async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false,editorSource,dense=false,acting=false}={}){
+  async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false,editorSource,dense=false,acting=false,batchBlob}={}){
     if(editorSource&&current()){
       const scene=editorSource.open();
       if(!scene)return "";
@@ -1328,16 +1328,17 @@
       finally{scene.dispose?.();}
     }
     const bridge=root.NovaFlowAiSequenceAssetBridge;
-    if(!id||!bridge?.resolveVideoResource||!root.document?.createElement||!current())return '';
+    const direct=batchBlob && batchBlob instanceof root.Blob && timeline;
+    if(!id||(!direct&&!bridge?.resolveVideoResource)||!root.document?.createElement||!current())return '';
     let video,ownedUrl,timer,expired=false;
     const valid=()=>!expired&&current();
     const read=async()=>{
       // The web resolver can materialize a fresh File from a URL on every
       // read. Track the actual gallery row before decoding and avoid
       // re-downloading the video on every validity check.
-      const initial=timeline&&bridge.videoResourceIdentity?.(id);
-      const resolveTake=timeline&&root.NovaFlowWebRuntime?.resolveH3Take;
-      const file=resolveTake?await resolveTake(bridge,id):await bridge.resolveVideoResource(id);
+      const initial=!direct&&timeline&&bridge.videoResourceIdentity?.(id);
+      const resolveTake=!direct&&timeline&&root.NovaFlowWebRuntime?.resolveH3Take;
+      const file=direct?{resourceId:id,blob:batchBlob}:resolveTake?await resolveTake(bridge,id):await bridge.resolveVideoResource(id);
       const identity=(resolveTake&&file?.resourceIdentity)||initial;
       if(!valid()||file?.resourceId!==id)return '';
       const blob=file.blob||file.file||root.NovaFlowWebRuntime?.fileForToken?.(file.localPath);
@@ -1354,6 +1355,7 @@
       if(!valid()||!Number.isFinite(video.duration)||video.duration<=0||!video.videoWidth||!video.videoHeight)return '';
       const preview=await sheet(null,video,wait,valid,{timeline,measureHighlights,dense,acting});
       if(!preview||!timeline)return preview;
+      if(direct)return {...preview,seconds:video.duration};
       // The asset bridge owns the file. A weak reference lets the gallery
       // release large removed media even if the review stays in the chat.
       const original=identity?new WeakRef(identity):blob instanceof root.Blob?new WeakRef(blob):null;
@@ -1375,7 +1377,7 @@
       }};
     };
     try{
-      return await Promise.race([read(),new Promise(resolve=>{timer=root.setTimeout(()=>resolve(''),timeline?5000:2500);})]);
+      return await Promise.race([read(),new Promise(resolve=>{timer=root.setTimeout(()=>resolve(''),direct?30000:timeline?5000:2500);})]);
     }catch{return '';}
     finally{
       expired=true;root.clearTimeout(timer);

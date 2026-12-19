@@ -65,7 +65,7 @@
     return FORMATS.find(item => item.ext === ext) || null;
   }
   function fileAccept() {
-    const extensions = FORMATS.map(item => '.' + item.ext);
+    const extensions = FORMATS.map(item => '.' + item.ext).concat(['.txt','.md','.csv']);
     const mimes = [...new Set(FORMATS.flatMap(item => [...item.mimes]))];
     return extensions.concat(mimes).join(',');
   }
@@ -83,6 +83,13 @@
   function inspectUpload(file) {
     const name = String(file?.name || '未命名文件');
     const ext = extensionOf(name);
+    // Chat briefs are read in the browser. Do not extend the worker upload allowlist.
+    if (['txt','md','csv'].includes(ext)) {
+      const mimeType=mimeOf(file?.type),size=Number(file?.size);
+      if(!['','text/plain','text/markdown','text/x-markdown','text/csv','application/vnd.ms-excel','application/octet-stream'].includes(mimeType) ||
+          !Number.isFinite(size)||size<=0||size>1024*1024)return {ok:false,message:name+' 请使用 1 MB 内的 UTF-8 需求文档'};
+      return {ok:true,name,ext,kind:'tool',mimeType,size,maxBytes:1024*1024};
+    }
     const known = formatByExtension(ext);
     if (!known) return {ok:false, message:`不支持 ${name}：只能上传 PNG、JPG、JPEG、WEBP、MP4、MOV、WEBM、MP3、WAV、M4A、AAC、OGG、FLAC，以及 PSD 和 Spine 工程（JSON + ATLAS + 图集图）`};
     const mime = mimeOf(file?.type);

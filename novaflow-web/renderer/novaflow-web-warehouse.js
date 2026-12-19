@@ -310,7 +310,13 @@
   // lost everything to a reboot, and the download itself needed confirming). Nothing is renamed; the
   // caller picks a path that is new. { ok, folder } or { ok: false, reason } when no folder can be written.
   const folderPart = (name) => String(name || '').replace(/[<>:"|?*\\/\x00-\x1f]/g, '_').replace(/[. ]+$/g, '').slice(0, 80) || 'Foart';
-  async function saveFolder({ path = [], files = [] } = {}) {
+  // A long job must never follow a change of warehouse into a different directory.
+  async function captureFolder() {
+    await ready;
+    const selected = db ? await transaction('settings', 'readonly', store => store.get('directory')) : directory;
+    return selected && await selected.queryPermission({mode:'readwrite'}) === 'granted' ? selected : null;
+  }
+  async function saveFolder({ path = [], files = [], expectedDirectory } = {}) {
     await ready;
     try {
       return await enqueue(async () => {
@@ -320,6 +326,7 @@
           directory = selected;
         }
         if (!directory) return { ok: false, reason: 'disconnected' };
+        if (expectedDirectory && !await directory.isSameEntry(expectedDirectory)) return { ok: false, reason: 'changed' };
         permission = await directory.queryPermission({ mode: 'readwrite' });
         if (permission !== 'granted') { tell(); return { ok: false, reason: 'permission' }; }
         let target = directory;
@@ -792,5 +799,5 @@
     await ready; await enqueue(async () => { await flushNow(); await refreshList(); }); tell();
     return { ok: true, result: { opened: true, mapped: !!directory } };
   }
-  root.NovaFlowWebWarehouse = { open, save, saveFolder, whenSaved, pendingNotice, connect, authorize, disconnect, openFolder, removeAsset, clearTemporary, ready };
+  root.NovaFlowWebWarehouse = { open, save, saveFolder, captureFolder, whenSaved, pendingNotice, connect, authorize, disconnect, openFolder, removeAsset, clearTemporary, ready };
 })(typeof window !== 'undefined' ? window : globalThis);
