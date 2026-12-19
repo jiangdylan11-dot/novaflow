@@ -1750,7 +1750,11 @@
       ...(timeline&&last?.windows?[
         '仅在用户要求提前停稳、缩短收势余动且目标是最后一段时，额外输出布尔字段 settleEarlier 为 true。仅要求更有力、换姿势、加动作或更晚停下均不填。',
         '根据反馈的指向决定修改范围。只想让同一套动作整体更克制或更放开，分别填 smaller 或 larger。保留节奏、表情和动作顺序，具体说哪些支撑、活动范围和跟随要怎样变化。不要用慢放、加速、增删舞步或改镜头代替调幅。整套重编、跨段或声音变化填 whole。',
-        '只针对某一下时填 local 和唯一的 phrase。必须按实际取样定位，两条观察都来自同一段内部；仅首段可用开场、末段可用最后一格作衔接对照。多次类似动作要核对用户说的是哪一次。不确定时用 ask，不得扩大修改。plan 只写改法，不写段号、帧号或取样编号。分段对应的取样序号为 '+JSON.stringify(last.windows.map(({phrase,samples})=>({phrase,samples}))),
+        '只改某一下时先选 local 和唯一的 phrase，再从该行选两个不同的 index 核对画面。重复动作要区分先后。不要跨行选图。看不清就 ask，不扩大修改。plan 只写改法，不写编号。每段允许的样本如下。\n'+
+          last.windows.map(({phrase,samples},i,all)=>{
+            const ids=[...(i===0?[1]:[]),...samples,...(i===all.length-1?[12]:[])];
+            return 'phrase='+phrase+' 仅可选 index '+ids.join('、');
+          }).join('\n'),
       ]:[]),
       ...(previous ? ['【用户之前的修改要求】' + clip(previous.feedback, 400), previous.question ? '【桃子上次追问，尚无待执行方案】' + clip(previous.question, 160) : '【桃子上一条修改意见，正在等用户确认】' + clip(previous.plan, 400), '【用户的回复】' + clip(message, 600)]
         : wantPlan ? ['【用户对刚做好的成品说】' + clip(message, 600)] : []),
@@ -1759,7 +1763,10 @@
       ...(previous ? [previous.question ? '根据追问和回答补全改法。尚无待执行方案，禁止 agree。' : '仅明确同意原方案且没有任何新意见时写 agree。否定或补充要求时写 change，整合成完整新方案。', '无关的新话题写 other。'] : []),
       plan,
       '只输出对应的字段，省略空字段。change 可附 next 数组，给出用户可能追加的要求，每条最多12字，不重复方案或声称已改好。',
-      '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+(timeline?'"samples":[{"index":1,"detail":"这一格的可见事实"},{"index":2,"detail":"另一格的可见事实"}],':hasPreview?'"observed":"仅change，当前事实",':'')+(timeline&&last?.windows?'"scope":"local|smaller|larger|whole","phrase":"仅local填整数",':'')+'"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
+      '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+
+        (timeline&&last?.windows?'"scope":"local|smaller|larger|whole","phrase":"仅local填整数",':'')+
+        (timeline?'"samples":[{"index":1,"detail":"这一格的可见事实"},{"index":2,"detail":"另一格的可见事实"}],':hasPreview?'"observed":"仅change，当前事实",':'')+
+        '"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
     ].join('\n');
   }
   // Sample labels refer to the rendered clock (e.g. 56 frames), while the

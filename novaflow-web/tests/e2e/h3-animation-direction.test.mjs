@@ -202,6 +202,17 @@ function animation(prompt='做一段机械舞',requirements='',durationSeconds=4
   return canonicalizeXiaotaoV3VideoIntent({mode:'video-rewrite',requestId:'animation-1218',h3Mode:'first_last',durationSeconds,prompt,requirements,references,
     images:references.map(({key})=>({key,dataUrl:frameUrl}))},{visionEnabled:true})
 }
+test('pulling a prop closer keeps a timed correction in the locked shot',()=>{
+  const source='【画面与动作】\n【镜头 1】镜头固定。0–1.15秒：持杖手把竖立的木杖稍稍拉近。1.15–2秒：松手回落。'
+  for(const request of ['只改整体动作幅度，收小。保留原动作顺序和节奏。','只改第1段，睁眼看前面。\n仅重拍有变化的动作拍。']){
+    const result=animation(source,request,2)
+    assert.equal(result.compiled.timedPerformance,true)
+    assert.match(result.compiled.userText,/木杖稍稍拉近/)
+    for(const changed of [source.replace('木杖','镜头'),source+'最后镜头拉远。']){
+      assert.equal(animation(changed,request,2).compiled.timedPerformance,false)
+    }
+  }
+})
 test('first-take vision direction follows the user brief even when the routing plan invents moves',async()=>{
   for(const [brief,seconds,kind] of [
     ['做个2秒听音乐的循环待机动画，情景是嘻哈斗舞，等着轮到自己上场。',2,'listen'],
