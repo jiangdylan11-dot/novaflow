@@ -24,6 +24,42 @@ def clip(path, frames):
 
 
 class TestRetake(unittest.TestCase):
+    def test_diagnostic_blink_window_does_not_span_other_movements(self):
+        tool = runpy.run_path(str(Path(__file__).resolve().parents[1]/'tools/h3-eye-hold.py'))
+        window = tool['blink_window']
+        self.assertEqual(window(dict(issue=[6, 8, 10, 12], usable=[0, 2, 4, 14])), (4, 14))
+        for issue, usable in [([6, 10], [0, 4, 8, 12]), ([6], [4, 8]),
+                              ([6], [0, 4, 6, 8]), ([6], [0, 4]), ([0, 2], [4]),
+                              ([2, 4, 6, 8, 10, 12], [0, 14])]:
+            with self.assertRaises(ValueError):
+                window(dict(issue=issue, usable=usable))
+
+    def test_quiet_amplitude_requires_sustained_body_motion_and_same_timing(self):
+        track = amplitude['quiet_track']
+        masks = np.zeros((56, 96, 96), bool)
+        masks[:, 26:78, 31:62] = True
+        masks[12, 17:26, 31:62] = True
+        self.assertIsNone(track(masks))
+        for i, delta in enumerate(np.rint(4*np.sin(np.linspace(0, 2*np.pi, 56))).astype(int)):
+            masks[i] = False
+            masks[i, 26+delta:78, 31:62] = True
+        motion = track(masks)
+        self.assertIsNotNone(motion)
+        bigger = motion.copy()
+        bigger[:, [0, 1, 3]] *= 1.5
+        sparse = motion[::3, :3]*.2
+        def accepts(candidate):
+            return amplitude['compare'](sparse, sparse, 'larger', quiet=(motion, candidate))[0]
+        self.assertTrue(accepts(bigger))
+        self.assertFalse(accepts(motion))
+        self.assertFalse(accepts(-bigger))
+        self.assertFalse(accepts(np.roll(bigger, 15, axis=0)))
+        bigger[:, 1] = motion[:, 1]
+        self.assertFalse(accepts(bigger))
+        masks[3:10, 78:83, 31:62] = True
+        self.assertIsNone(track(masks))
+        self.assertFalse(accepts(None))
+
     def test_amplitude_checks_timing_and_both_directions(self):
         check = amplitude['compare']
         x = np.sin(np.arange(23)*2*np.pi/22)*3

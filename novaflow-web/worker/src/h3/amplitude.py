@@ -46,7 +46,7 @@ def read(path, shape, length, bg=None):
     return np.array(track)-track[0], np.array(masks), bg
 
 
-def compare(original, candidate, kind):
+def compare(original, candidate, kind, *, quiet=None):
     # Match reviewAmplitude in xiaotao-media-agent.js. Additional per-side
     # check prevents a larger left swing from hiding a lost right swing.
     changed, issues = [], []
@@ -66,6 +66,8 @@ def compare(original, candidate, kind):
                 issues.append(name+'单侧幅度反向变化')
     if issues:
         return False, '、'.join(issues)
+    if quiet is not None:
+        return review_quiet(*quiet)
     if not changed:
         return False, '没有测到明确的幅度变化'
     return True, '、'.join(changed)
@@ -179,6 +181,8 @@ def compact_poses(masks):
             # Keep the same extremity by requiring similar lower contour
             # and body profile if we borrow from a repeated pose.
             if abs(i-j) > 3:
+                if n <= 56:
+                    return float('inf')
                 if k != 0 or overlap < .74 or abs(j-i) < 8 or abs(d[3]-rel[0, i, 3]) > 1:
                     return float('inf')
                 # A still pose is ambiguous. Check momentum into and out of
@@ -194,8 +198,15 @@ def compact_poses(masks):
                 return float('inf')
             return delta@delta + min(.04*(i-j)**2, .7) + 3*(1-overlap) + 16*max(0, .78-overlap)
 
-        chosen[i] = min(((k, j) for k in (0, 1) for j in range(1, n-1)),
-                        key=score)
+        best = min(((k, j) for k in (0, 1) for j in range(1, n-1)), key=score)
+        if n <= 56:
+            # During a plateau both clips may be at full extension. Pinning
+            # those frames reproduces the very excursion we need to reduce.
+            # Let H3 connect the last compact pose to the next one instead.
+            old = rel[0, i, :2]
+            if old@old >= 4 and rel[best][:2]@old >= .85*(old@old):
+                continue
+        chosen[i] = best
     return chosen
 
 
@@ -203,6 +214,12 @@ def choose(masks, kind):
     """Match nearby poses by silhouette and offset. No retiming or image warps."""
     if len(masks[0]) > 56 and kind == 'smaller':
         return compact_poses(masks)
+    # A fixed step can miss an entire dip and constrain the following rise.
+    # Use the reversals of the upper outline for a grounded, short gesture.
+    if kind == 'smaller' and quiet_track(masks[0]) is not None:
+        compact = compact_poses(masks)
+        if len(compact) >= 3:
+            return compact
 
     def measure(mask):
         y, x = np.where(mask)
@@ -247,15 +264,62 @@ def choose(masks, kind):
     return chosen
 
 
+def quiet_track(masks):
+    """Measure subtle movement against a stable base at native frame times.
+
+    A small nod can move the upper outline while the centroid barely
+    moves. Reject isolated edge flicker and large shifts of the lower edge.
+    """
+    track = []
+    for mask in masks:
+        y, x = np.where(mask)
+        track.append((x.mean(), y.mean(), np.ptp(x), np.percentile(y, 2), y.max()))
+    series = np.array(track)
+    if np.ptp(series[:, 4]) > 2:
+        return None
+    smooth = np.median(np.lib.stride_tricks.sliding_window_view(series, 3, axis=0), axis=-1)
+    if np.ptp(smooth[:, 3]) < 4 or np.ptp(smooth[:, :2], axis=0).max() < 1.5:
+        return None
+    return smooth - smooth[0]
+
+
+def review_quiet(detail, candidate):
+    """Check a larger, grounded gesture when the sparse centre is inconclusive."""
+    if candidate is None:
+        return False, '无法确认原有支撑和起伏'
+    gains = []
+    for axis in (0, 1, 3):
+        x, y = detail[:, axis], candidate[:, axis]
+        if np.ptp(x) < 1.5:
+            continue
+        a, b = x-x.mean(), y-y.mean()
+        if a@b <= .70*np.linalg.norm(a)*np.linalg.norm(b):
+            return False, '小幅动作的方向或时机改变'
+        gain = np.linalg.norm(b)/np.linalg.norm(a)
+        if gain < .85:
+            return False, '小幅动作收缩'
+        # Require a sustained gain as well as a larger range. A single
+        # higher tip, a wider elbow or a shift of origin cannot pass alone.
+        if gain >= 1.20 and np.ptp(y) >= 1.20*np.ptp(x):
+            gains.append(axis)
+    if 3 in gains and len(gains) >= 2:
+        return True, '上缘起伏和身体摆幅同步增大'
+    return False, '没有测到明确的幅度变化'
+
+
 def check(source, work, kind, width, height, length, stage):
     shape = (height, width)
     original, before, bg = read(source, shape, length)
-    require(np.ptp(original[:, :2], axis=0).max() >= 1.2, '原片运动范围过小，无法可靠核对节奏。')
+    subtle = np.ptp(original[:, :2], axis=0).max() < 1.2
+    if subtle:
+        detail = quiet_track(before) if length <= 56 and kind == 'larger' else None
+        require(detail is not None, '原片运动范围过小，无法可靠核对节奏。')
     if stage == 'source':
         return {'ready': True}
     render = work/(stage+'.mp4')
     track, after, _ = read(render, shape, length, bg)
-    passed, reason = compare(original, track, kind)
+    quiet = (detail, quiet_track(after)) if subtle else None
+    passed, reason = compare(original, track, kind, quiet=quiet)
     if length > 56:
         issues = review_motion(*landmarks(np.stack((before, after))), kind)
         if issues:

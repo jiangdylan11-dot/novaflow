@@ -802,6 +802,15 @@ function directCharacterTake(timing,source,spotlight) {
 
 function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
   if (timing?.autonomous) return directCharacterTake(timing,source,spotlight);
+  if (timing?.bounded && !/[（(]1[）)]/.test(source) && !isDance(actionText(source))) {
+    const row=/^只改第([1-8])段，/.exec(feedback)?.[1];
+    return '\n\n'+[
+      'Only row '+row+' will be rendered between its original boundary frames. Keep every other phrase, the opening description and audio unchanged. Return the full bilingual phrases array with exact endSeconds '+timing.ends.join(', ')+'.',
+      'Write the selected movement as a self-contained shot. Lead with the requested visible result and carry it through the original action, including the extremum. Distinguish maintaining a state from entering it late. Keep existing support and body timing. Do not add preparatory business.',
+      'For a gaze correction describe visible open eyes and the pupil path to the target while the head moves, unless the request explicitly needs closure. For a held object use the object identified by the user, even if the old text misnamed it. State its visible separation from a body landmark throughout the motion. Use positive spatial descriptions.',
+      'Keep each field short. Put expression in acting. Leave accent and response empty unless essential. Never repeat the same movement in a second field.'
+    ].join(' ');
+  }
   // A request to preserve expression or rhythm should not also enter
   // facial direction, timing redesign or the dance composition rules.
   if (timing?.amplitude) {
