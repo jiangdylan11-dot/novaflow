@@ -146,7 +146,10 @@ test('a complaint about joins refers to existing power moves without adding new 
   assert.match(cue,/Repair only the transitions.*spin interval and speed/);
   assert.match(cue,/last weighted step.*first foot taking weight/);
   assert.doesNotMatch(cue,/Headspin:|Backspin:|lightning-fast/);
-  assert.equal(breakingDirection(before,'背转和舞步衔接得太硬了'),cue);
+  const backOnly=breakingDirection(before,'背转和舞步衔接得太硬了');
+  assert.match(backOnly,/outer hip.*trailing leg/);
+  assert.doesNotMatch(backOnly,/tangential push/);
+  assert.match(cue,/tangential push/);
   assert.match(cue,/Do not infer a count.*supporting foot down until the outside of the hip/);
   assert.doesNotMatch(breakingDirection(before,'头转和舞步衔接得太硬了'),/outside of the hip/);
   assert.match(breakingDirection(before,'加个风车衔接'),/Windmill:/);
@@ -157,6 +160,17 @@ test('a complaint about joins refers to existing power moves without adding new 
   }
   for (const change of ['只改音乐衔接','不用改衔接','去掉背转','镜头过渡太硬']) {
     assert.equal(breakingDirection(before,change),'',change);
+  }
+});
+test('the existing pivot determines how the preceding step winds up',()=>{
+  for (const [move,trace] of [['头转',/tangential push/],['背转',/outer hip.*trailing leg/],
+    ['单手倒立转',/sweep the trailing leg/],['双手倒立转',/rising arc/],
+    ['风车',/second heel/],['空中托马斯',/SAME loaded hand/]]) {
+    const draft=source+'，'+move;
+    assert.match(breakingDirection(draft+'，要有起手式'),trace);
+    if(move!=='双手倒立转')assert.doesNotMatch(breakingDirection(draft),/Put the visible wind-up/);
+    assert.match(breakingDirection(draft,'起手式得改，入招出招和舞步要连贯'),trace);
+    assert.doesNotMatch(breakingDirection(draft,'只改眼神'),trace);
   }
 });
 

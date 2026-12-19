@@ -1322,9 +1322,35 @@
     }
     return previous.slice(0,a[0])+original.replace(/\S(?:.*\S)?/,()=>replacement)+previous.slice(a[1])
   }
+  function spinRevision(source, feedback) {
+    const text=stringValue(feedback).trim().split(/\r?\n/,1)[0]
+    const body=stringValue(source).split('【环境声音】')[0]
+    if(!/【画面与动作】/.test(body)||!/头转|头顶旋转|背转|背旋|(?:单手|双手|叠掌)倒立|倒立(?:单手|双手)|\b(?:1990|2000|headspin|backspin)\b/i.test(body)||
+       !/旋转|转动|圈|转体|转速/.test(body)||!text||
+       /不要改|不改|别改|换成|改成|加个|加入|删除|取消|去掉|多转|少转|镜头|音乐|配乐|音效|眼神|表情|第.{1,4}(?:拍|段)|加快|减速|变速|转速.{0,5}(?:提高|更快|放慢)|圈数.{0,5}(?:增加|翻倍|加倍)|延长|变慢/.test(text))return ''
+    const entry=/入招|进招|起手式|起转前/.test(text)
+    const exit=/出招|收招|转完后/.test(text)
+    if(entry||exit)return entry&&exit?'both':entry?'entry':'exit'
+    return /(?:旋转|头转|背转|倒立转).{0,20}(?:接不[上回]|衔接|过渡)/.test(text)?'both':''
+  }
   function reconcilePerformance(intent, draft, owner) {
     const beat=beatRevision(intent.requirements)
     const faceTarget=facePhrase(intent.requirements)
+    const spin=spinRevision(intent.prompt,intent.requirements)
+    // Some revisions return bilingual inline times without a separate
+    // expression track. Recover only an exact, paired and complete timeline.
+    if(spin && draft && !draft.actingCues){
+      const ranges=(text,re)=>Array.from(stringValue(text).matchAll(re),m=>m[1])
+      const zh=ranges(draft.displayPrompt,/(\d+(?:\.\d+)?–\d+(?:\.\d+)?)秒：/g)
+      const en=ranges(draft.modelPrompt,/(\d+(?:\.\d+)?–\d+(?:\.\d+)?)(?:s:| seconds[:,])/g)
+      let end=0
+      if(zh.length>=3 && zh.length===en.length && zh.every((r,i)=>{
+        const [a,b]=r.split('–').map(Number)
+        if(a!==end||b<=a||r!==en[i])return false
+        end=b
+        return true
+      })&&end===intent.durationSeconds)draft={...draft,actingCues:zh.map(range=>({range,en:'',zh:''}))}
+    }
     const missedBeat={scopeError:'没有找到对应拍号的中英文动作或时间不一致，已保留原稿。'}
     const missingFace={scopeError:'找不到相同素材和时间段的原稿，本次未改动。'}
     const cues = draft?.actingCues
@@ -1343,7 +1369,9 @@
     if(faceTarget>=0 && (!matches || faceTarget>=cues.length))
       return missingFace
     const target=phraseRevision(intent.requirements)
-    if(beat){
+    if(spin && previous && intent.h3Mode==='first_last' && !beat && target<0){
+      retakePlans.set(accepted,{spinTransition:spin,previous,revision:accepted})
+    } else if(beat){
       if(!matches || intent.durationSeconds!==previous.durationSeconds ||
           /(?:只改|仅改|只调整|仅调整)?第[^，。\n]{1,5}拍的?(?:眼神|目光|表情|眼睛)/.test(intent.requirements))return missedBeat
       const patch={...previous}
@@ -1503,6 +1531,7 @@
     rememberDraft,
     facialRevision,
     phraseRevision,
+    spinRevision,
     beatRevision,
     retakePlan: draft=>retakePlans.get(draft),
     reconcilePerformance,

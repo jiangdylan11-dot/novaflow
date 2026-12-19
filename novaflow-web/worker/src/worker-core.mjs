@@ -1206,7 +1206,9 @@ export function createWorker(options) {
     const localPhrase=intent?.module==='NovaFlowAiSequenceMiniMaxH3Workflow' &&
       intent.method==='buildWorkflow' && parameters.mode==='phrase_retake';
     const motionRepair=localPhrase && !!parameters.motionRepair;
-    if (motionRepair && (!options.developmentMotionRepair ||
+    const spinRepair=localPhrase && parameters.spinTransition!==undefined;
+    const developmentRepair=motionRepair || spinRepair;
+    if (developmentRepair && (!options.developmentMotionRepair ||
         !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/?$/.test(controlUrl))) {
       throw new Error('连续参考精修仅在本机开发节点可用。');
     }
@@ -1216,7 +1218,7 @@ export function createWorker(options) {
       const names = await waitForInputs(task.id, expectedRefs);
       if (localPhrase) {
         checkCancelled(task.id);
-        retake=await prepareRetake({parameters,allowMotionRepair:motionRepair,refs:expectedRefs,taskDir:workerTaskDirectory(dataDir,task.id),
+        retake=await prepareRetake({parameters,allowMotionRepair:developmentRepair,refs:expectedRefs,taskDir:workerTaskDirectory(dataDir,task.id),
           comfy,signal:activeTask.controller.signal});
         referenceFilenames.push(...retake.images);
       } else for (let i = 0; i < expectedRefs.length; i += 1) {
@@ -1302,7 +1304,7 @@ export function createWorker(options) {
       return comfy.waitForPrompt(promptId, {
         signal: activeTask.controller.signal,
         onProgress: async (pct, note) => {
-          await reportProgress(task.id, TASK_STATE.PROCESSING, motionRepair?Math.min(98,(retry?55:12)+Math.round(pct*.42)):pct, note, promptId);
+          await reportProgress(task.id, TASK_STATE.PROCESSING, motionRepair || parameters.spinTransition==='both' ? Math.min(98,(retry?55:12)+Math.round(pct*.42)):pct, note, promptId);
         }
       });
     };
@@ -1323,9 +1325,9 @@ export function createWorker(options) {
       if (retake) {
         checkCancelled(task.id);
         let verified=await retake.finish(bytes);
-        if(motionRepair && verified.retry){
+        if(developmentRepair && verified.retry){
           checkCancelled(task.id);
-          log('H3 changing motion references',{taskId:task.id,issues:verified.issues});
+          log(spinRepair?'H3 preparing protected exit':'H3 changing motion references',{taskId:task.id,issues:verified.issues});
           const host=await workflowHost(runtime);
           const next=await host.buildGraph({module:intent.module,method:intent.method,options:verified.retry});
           assertGraphLoadsTaskInputs(next,referenceFilenames);

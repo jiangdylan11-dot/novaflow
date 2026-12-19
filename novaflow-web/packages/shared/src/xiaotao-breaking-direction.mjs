@@ -8,9 +8,28 @@ const stackedSpin = '2000: plant one palm, then place the other directly on top 
 const handspinChoice = 'Handstand spin: choose either a 1990 on one palm or a 2000 with both hands stacked over one pivot. Keep the hips and legs high over that support throughout.';
 const spins = [headspin, backspin, handspin, stackedSpin, handspinChoice];
 
-function connectPowerMove(cues) {
+function windup(cue) {
+  if (cue === headspin) return 'As the hands and crown take weight, wind the split legs against the shoulders. Unwind the hips with a tangential push from both hands, then release. Catch with the hands and arc one leg down into the next step.';
+  if (cue === backspin) return 'Curve the last step down onto the outer hip. Whip the long leg low across the floor, the trailing leg chasing it as the shoulder blades roll down. Tuck only once already turning. Unfold the leading foot under the body to carry the roll into footwork.';
+  if ([handspin, stackedSpin, handspinChoice].includes(cue)) return 'Wind the shoulders against the stepping hip as the palm presses down BESIDE the foot still bearing weight. Write that shared ground contact FIRST. With the pivot already loaded sweep the trailing leg in a rising arc. Only now let the last toe leave and draw both feet over the turning pivot. After the final turn let one foot catch low and the other step through on the same arc.';
+  if (cue === flare) return 'Sweep one long leg low off the last step and vault the hips over the planted arm so the other leg slices high in opposition. Carry the leading foot around into the first step out.';
+  if (cue.startsWith('Airflare:')) return 'Drive a wide split upward from the step. While inverted, swing the free arm across and push off the SAME loaded hand to fly directly onto the other hand, legs still overhead. Lower the feet only after the new hand bears weight.';
+  if (cue.startsWith('Windmill:')) return 'A low circular leg whip lifts the hips as the supporting elbow folds. The second heel drives up past the first shoulder, carrying the roll straight through face-up onto the opposite shoulder without stopping there. The returning hands redirect that sweep into the exit.';
+  if (cue.startsWith('Halo:')) return 'Sweep the legs wide as the elbows yield. Let that sweep tilt the head onto its circular path. Push the chest back up from the returning palms before the feet catch.';
+  return '';
+}
+
+function connectPowerMove(cues, repair = false) {
   if (!power.some(([,cue])=>cues.has(cue))) return '';
-  return ' For a power move inside a dance, choreograph both joins as part of the groove. The last weighted step supplies the direction and torque of the entry. Show which joint yields, which contact takes the load next and when the previous contact lifts. Carry the same momentum across the phrase boundary. On exit, let the remaining rotation and the first foot taking weight drive the next dance accent before the body straightens. Avoid an unrelated jump or reset. Respect fixed time windows and a requested freeze ending. Choose the actual steps for this performer.';
+  // Extra setup detail can displace the main move in a short first take.
+  const detailed = repair || cues.has(stackedSpin);
+  const setup = detailed
+    ? ' Put the visible wind-up in the preceding step and the release in the following step. Adapt these mechanics to the chosen direction and anatomy: '+[...cues].map(windup).filter(Boolean).join(' ')
+    : '';
+  const exit = detailed
+    ? ' For a linked move or a requested freeze, transfer directly to its support instead of stepping out.'
+    : ' Avoid an unrelated jump or reset.';
+  return ' For a power move inside a dance, choreograph both joins as part of the groove. The last weighted step supplies the direction and torque of the entry. Show which joint yields, which contact takes the load next and when the previous contact lifts. Carry the same momentum across the phrase boundary.'+setup+' On exit, let the remaining rotation and the first foot taking weight drive the next dance accent before the body straightens.'+exit+' Respect fixed time windows and a requested freeze ending. Choose the actual steps for this performer.';
 }
 
 function spinDirection(cues, request) {
@@ -44,7 +63,7 @@ const power = [
 ];
 const freezes = [
   [/\bbaby[ -]?freeze\b|(?<!空中)宝贝定格|基础定格/i,
-    'Baby Freeze: brace one bent elbow against the side of the waist. Both palms and the side of the head form a low base. Lower the cheek to floor level between the two visible hand contacts before lifting either foot. Keep those three contacts as the tucked knees lift sideways and both feet hang clear.'],
+    'Baby Freeze: brace one bent elbow against the side of the waist. Both palms and the side of the head form a low base. Lower the cheek to floor level between the two visible hand contacts before lifting either foot. Keep those three contacts as the tucked knees lift sideways and both feet hang clear. Turn sideways to camera on the way down so the gap under the belly and the bent supporting arm remain visible in the hold.'],
   [/\bair[ -]?baby\b|空中宝贝定格/i,
     'Airbaby: plant the palm and perch a bent knee on the loaded upper arm before takeoff. Show the knee resting on the near elbow in profile, heel pulled in under the hips. Tilt forward over the palm and extend only the other leg back and up as the free hand lifts. Keep the knee touching the arm and the head off the floor.'],
   [/\bair[ -]?chair\b|空中椅子|空椅(?!子)/i,
@@ -60,11 +79,11 @@ const steps = [
   [/\btop[ -]?rock\b|摇滚步/i,
     'Toprock: keep the torso upright and the beat springy. Step out of the base, let the pelvis travel over the landing foot as the chest rocks in counterpoint, rebound to center and change lead. Let the shoulders carry the rhythm between footfalls.'],
   [/\bindian[ -]?step\b|印第安步/i,
-    'Indian Step: spring from the base and place one foot diagonally across the front as the arms spread. The toe taps past the other foot and immediately springs back to the open base in the same phrase. Answer on the other side. Keep the rebound visible between touches.'],
+    'Indian Step: spring from the base and place one foot diagonally across the front as the arms spread. The toe taps past the other foot and immediately springs back to the open base in the same phrase. Answer on the other side. Keep the rebound visible between touches. Keep both touches on the floor across the center line, with ankles crossing visibly and weight returning immediately.'],
   [/\bcross[ -]?step\b|交叉步/i,
     'Cross Step: cross the moving foot in front of the support, twist into the new weight, then uncross on the rebound. Keep the crossing readable at ankle level.', true],
   [/\b(?:six|6)[ -]?step\b|六步(?:舞|法|脚步)?|6步脚步/i,
-    'Six-Step: show six successive foot placements around the hands in one low orbit. From a squat, plant the right hand beside the hip as the right foot crosses the left. Step the left foot back, then the right, planting the second palm to reach a wide plank. Step the left foot forward as the right palm lifts, thread the right foot beneath the left knee and sweep the left around into the squat. Mirror all sides together if needed. Trace the feet through the outgoing and returning halves of the orbit in the movement text. The hands transfer weight between steps and do not count as footsteps.', true],
+    'Six-Step: show six successive foot placements around the hands in one low orbit. From a squat, plant the right hand beside the hip as the right foot crosses the left. Step the left foot back, then the right, planting the second palm to reach a wide plank. Step the left foot forward as the right palm lifts, thread the right foot beneath the left knee and sweep the left around into the squat. Mirror all sides together if needed. Trace the feet through the outgoing and returning halves of the orbit in the movement text. The hands transfer weight between steps and do not count as footsteps. Give each foot its own landing in order, alternating feet. Make the low travel around the hands continuous, with no kick held in place.', true],
   [/\bCCs?\b|左右侧踢步/i,
     'CCs: rock low over one hand and the opposite planted foot. With the right hand and left foot planted, kick the right leg across the front and counterbalance with the left arm. Return the kicking foot under the hip, then switch support. Mirror all four roles together for the other side. Choose either side to lead. A planted limb cannot kick or counterbalance at the same instant.', true],
   [/\bswipes?\b|刷步|腾空扫腿翻转/i,
@@ -119,7 +138,7 @@ export function breakingDirection(source, feedback = '') {
   const joinRequest = request.replace(/(?:不能|不要|不许|别|不得)[^，。！？；\n]{0,25}(?:圈数|转速|旋转时间)[^，。！？；\n]{0,5}(?:减少|缩短|变少|减慢|降低)|(?:保持|保留)?(?:旋转时间|转速|圈数)(?:和(?:旋转时间|转速|圈数))?(?:都)?(?:不变|不减|照旧|保持原样|不能减少)/g,'');
   // A note on how existing moves connect does not request a new trick.
   if (feedback && dance.test(source) &&
-      /衔接|接不[上回起]|接得.{0,4}(?:硬|突兀)|进招|出招|脱节|过渡.{0,4}(?:硬|突兀|自然)|\b(?:transition|link the steps|connect the spin)\b/i.test(request) &&
+      /衔接|接不[上回起]|接得.{0,4}(?:硬|突兀)|进招|入招|出招|起手式|脱节|过渡.{0,4}(?:硬|突兀|自然)|\b(?:transition|wind[- ]?up|link the steps|connect the spin)\b/i.test(request) &&
       !/镜头|音效|音乐|配乐|不要改|不用改|取消|删除|去掉|别改|不改动|换成|改成|转速|圈数|多转|加个|加入|\b(?:music|camera|audio|remove|replace|add|speed)\b/i.test(joinRequest)) {
     const action = source.split(/【环境声音】|overall_soundscape/)[0];
     const existing = action.split(/[，。；！？,;.!?\n]/).filter(part=>!excluded.test(part))
@@ -133,7 +152,7 @@ export function breakingDirection(source, feedback = '') {
     if (prior.size && [...cues].every(cue=>prior.has(cue))) {
       const target = cues.size ? cues : prior;
       const contact = target.has(backspin)
-        ? ' On entry to the existing backspin keep the supporting foot down until the outside of the hip touches, then roll onto the shoulder blades in one accelerating sweep. On exit uncoil through the side onto the receiving foot.'
+        ? ' On entry to the existing backspin keep the supporting foot down until the outside of the hip touches, then roll onto the shoulder blades in one accelerating sweep. Replace the old launch sentence entirely. Remove any backward fall or airborne jump before hip contact. On exit open out first, then uncoil through the side onto the receiving foot. Remove any second braking or landing action.'
         : target.has(stackedSpin)
         ? ' Stack the second palm directly on top of the planted palm before both feet lift. Replace any cue about hands side by side or jumping before contact. Maintain this single pivot until the last turn.'
         : target.has(handspin)
@@ -142,7 +161,7 @@ export function breakingDirection(source, feedback = '') {
       const reserve = [...target].some(cue=>spins.includes(cue))
         ? ' Reserve the entire existing spin window for full-speed turns. Preserve every original time boundary, turn count and speed cue. Finish loading the pivot inside the PRECEDING step, still moving. Launch the first revolution immediately at the opening of the spin window. Keep the last revolution at full speed up to the boundary. Catch and redirect into the next step only in the FOLLOWING phrase. No held preparation, early braking or extra poses. Write the physical action once, with no commentary about transitions.'
         : '';
-      return '\n\nRepair only the transitions between the existing steps and power moves. Keep the performer, move order, spin interval and speed unchanged unless explicitly requested. Preserve the character description and unaffected actions verbatim. Keep duration in seconds. Do not infer a count from seconds or phrase boundaries. Do not insert a new trick.'+contact+reserve+connectPowerMove(target);
+      return '\n\nRepair only the transitions between the existing steps and power moves. Keep the performer, move order, spin interval and speed unchanged unless explicitly requested. Preserve the character description and unaffected actions verbatim. Keep duration in seconds. Do not infer a count from seconds or phrase boundaries. Do not insert a new trick. Rewrite the affected joins in place. Remove superseded instructions. Each contact changes once. Check the order against the support still bearing weight.'+contact+reserve+connectPowerMove(target, true);
     }
   }
   // A speed note can refer to a single spin already present in a dance draft.
@@ -160,5 +179,5 @@ export function breakingDirection(source, feedback = '') {
   const hold = !freeze ? '' : finish
     ? ' When the requested ending is this freeze, brake sharply into it and hold the silhouette. The last timed movement must describe holding the same balance through the last frame, with the required contacts and clearance still visible. End the text there. No release, landing or rise after it. Only loose clothing can settle.'
     : ' For each requested freeze, brake sharply into the balance on the accent, hold the silhouette long enough to read, then release from that same support.';
-  return '\n\nNamed Breaking technique. Apply only within the requested action. Match these contacts to the actual anatomy, using wing-hands for a winged performer. In the final bilingual movement text name the requested skill and SHOW its changing silhouette and support through the action itself, even when condensed. Choose the entry, groove, timing and exit from the character and surrounding motion. Preserve all untouched phrases. ' + [...cues].join(' ') + spinDirection(cues, request) + connectPowerMove(cues) + orbit + hold;
+  return '\n\nNamed Breaking technique. Apply only within the requested action. Match these contacts to the actual anatomy, using wing-hands for a winged performer. In the final bilingual movement text name the requested skill and SHOW its changing silhouette and support through the action itself, even when condensed. Choose the entry, groove, timing and exit from the character and surrounding motion. Preserve all untouched phrases. ' + [...cues].join(' ') + spinDirection(cues, request) + connectPowerMove(cues, /入招|进招|起手式|出招|衔接|wind[- ]?up|transition/i.test(request)) + orbit + hold;
 }

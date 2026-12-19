@@ -10,6 +10,7 @@ import {foartRuntimeRoot} from './runtime-location.mjs';
 
 const script=fileURLToPath(new URL('./h3/phrase.py',import.meta.url));
 const motionScript=fileURLToPath(new URL('./h3/motion_repair.py',import.meta.url));
+const spinScript=fileURLToPath(new URL('./h3/spin_transition.py',import.meta.url));
 const run=promisify(execFile);
 const maxBytes=64*1024*1024;
 function requireTake(condition, reason) {
@@ -27,12 +28,17 @@ async function execute(args,signal,file=script) {
   }
 }
 export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allowMotionRepair=false}) {
+  const spin=p.spinTransition;
+  if (spin!==undefined) {
+    requireTake(allowMotionRepair && ['entry','exit','both'].includes(spin) && !p.motionRepair &&
+      p.beat===undefined && p.phrase===undefined,'旋转衔接仅支持本机开发环境自动定位，不能指定拍号或分段。');
+  }
   if(p.motionRepair){
     requireTake(allowMotionRepair,'连续参考精修仅在本机开发环境可用。');
     return prepareMotionRepair({parameters:p,refs,taskDir,comfy,signal});
   }
   requireTake(p.mode==='phrase_retake' && p.profile==='h3_original' && p.fps===24 &&
-    Number.isSafeInteger(p.seed) && p.seed>=0 && p.steps===6 && Number.isInteger(p.phrase) &&
+    Number.isSafeInteger(p.seed) && p.seed>=0 && p.steps===6 && (spin!==undefined || Number.isInteger(p.phrase)) &&
     p.durationSeconds===p.previous?.durationSeconds && typeof p.durationSeconds==='number' &&
     p.durationSeconds>=1 && p.durationSeconds<=10,'需要原版 H3、24 fps、6 步及原片参数。');
   requireTake(refs?.length===1 && refs[0].kind==='video' && refs[0].name===p.source &&
@@ -58,26 +64,56 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
     requireTake(Number.isInteger(p.beat) && p.beat>0 && p.beat<=16,'拍号无效。');
     prepare.push('--beat',String(p.beat));
   }
-  await execute(prepare,signal);
-  const shot=JSON.parse(await readFile(join(dir,'shot.json'),'utf8'));
-  requireTake(shot.width===p.width && shot.height===p.height && shot.length>=5 && shot.length<=73,
-    '分辨率发生变化或片段超出可重拍长度。');
+  const observation=spin
+    ? JSON.parse(await execute([path,before,after,spin,dir],signal,spinScript))
+    : null;
+  if (!spin) await execute(prepare,signal);
   const images=[];
-  for (const side of ['start','end']) {
-    signal?.throwIfAborted();
-    const name='nfweb-'+randomUUID()+'-'+side+'.png';
-    await comfy.uploadImage(name,await readFile(join(dir,side+'.png')));
-    images.push(name);
+  async function stage(folder) {
+    const shot=JSON.parse(await readFile(join(folder,'shot.json'),'utf8'));
+    requireTake(shot.width===p.width && shot.height===p.height && shot.length>=5 && shot.length<=73,
+      '分辨率发生变化或片段超出可重拍长度。');
+    const pair=[];
+    for (const side of ['start','end']) {
+      signal?.throwIfAborted();
+      const name='nfweb-'+randomUUID()+'-'+side+'.png';
+      await comfy.uploadImage(name,await readFile(join(folder,side+'.png')));
+      images.push(name);
+      pair.push(name);
+    }
+    return {...shot,images:pair,profile:p.profile,steps:p.steps,seed:p.seed,
+      acceleration:p.acceleration==='off'?'off':'sage',outputPrefix:'video/retake-'+randomUUID()};
   }
-  const options={...shot,images,profile:p.profile,steps:p.steps,seed:p.seed,
-    acceleration:p.acceleration==='off'?'off':'sage',outputPrefix:'video/retake-'+randomUUID()};
-  return {options,images,async finish(bytes) {
+  const options=await stage(dir);
+  const exit=spin==='both' ? await stage(join(dir,'exit')) : null;
+  let entry;
+  return {options,images,...(observation ? {observation} : {}),async finish(bytes) {
     signal?.throwIfAborted();
-    const render=join(work,'segment.mp4');
+    const folder=entry ? join(dir,'exit') : dir;
+    const input=entry ? join(dir,'review.mp4') : path;
+    const render=join(folder,'segment.mp4');
     await writeFile(render,bytes,{flag:'wx'});
-    const metrics=JSON.parse(await execute(['join',path,dir,render,'--match-flat'],signal));
-    const result=join(dir,'review.mp4');
+    const metrics=JSON.parse(await execute(['join',input,folder,render,'--match-flat'],signal));
+    if (observation) {
+      const [first,last]=observation.protected;
+      const [lo,hi]=metrics.anchors;
+      requireTake(metrics.total===observation.frames && metrics.retained===metrics.total-20 &&
+        (spin==='exit' || entry ? lo===last : hi===first),'衔接重拍涉及保护段。');
+      if (!entry && spin!=='exit') await execute(['check-entry',dir],signal,spinScript);
+      metrics.observation=observation;
+    }
+    const result=join(folder,'review.mp4');
     requireTake(metrics.seams.length===2 && (await lstat(result)).size<=maxBytes,'局部改稿超出交付范围。');
+    if (exit && !entry) {
+      await execute(['link-exit',dir],signal,spinScript);
+      entry=metrics;
+      return {retry:exit};
+    }
+    if (entry) {
+      metrics.entry=entry;
+      metrics.retained-=metrics.total-entry.retained;
+      metrics.changed+=entry.changed;
+    }
     return {bytes:await readFile(result),metrics};
   }};
 }

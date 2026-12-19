@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {webcrypto as crypto,createHash} from 'node:crypto'
 import vm from 'node:vm'
 import {prepareRetake} from '../../worker/src/h3-retake.mjs'
+import '../../renderer/ai-sequence-minimax-h3-prompt.workflow.js'
 
 // Exercise the real submission adapter without creating a paid task.
 const runtime=readFileSync(new URL('../../renderer/novaflow-web-runtime.js',import.meta.url),'utf8')
@@ -80,4 +81,34 @@ test('retake worker rejects extra files and a non-task source before reading any
   const p={...original,mode:'phrase_retake',phrase:2,source:'../other.mp4',previous:{durationSeconds:4}}
   const ref={kind:'video',name:p.source}
   for(const refs of [[],[ref],[ref,ref]])await assert.rejects(prepareRetake({parameters:p,refs}),/当前任务的原片/)
+})
+test('a spin repair is tied to the actual take, with no caller supplied frame interval',async()=>{
+  const h=globalThis.NovaFlowAiSequenceMiniMaxH3PromptWorkflow
+  const intent={prompt:'Breaking 头转',durationSeconds:4,h3Mode:'first_last',
+    references:[{key:'first_frame',sourceId:'abc'}]}
+  const first={...intent,displayPrompt:'【画面与动作】0–1秒：入招。1–3秒：头转数圈。3–4秒：落地。',
+    modelPrompt:'0–1s: Dip. 1–3s: Headspin. 3–4s: Land.',
+    actingCues:['0–1','1–3','3–4'].map(range=>({range,zh:'',en:''}))}
+  h.reconcilePerformance(intent,first,'test')
+  assert.equal(h.spinRevision(first.displayPrompt,'优化起手式'),'entry')
+  assert.equal(h.spinRevision(first.displayPrompt,'出招接不上'),'exit')
+  assert.equal(h.spinRevision(first.displayPrompt,'出招改成风车'),'')
+  assert.equal(h.spinRevision('待机','入招出招'),'')
+  const revision={...first,actingCues:undefined,displayPrompt:first.displayPrompt.replace('入招','起势'),
+    modelPrompt:'From 0–1 seconds, wind. From 1–3 seconds, several revolutions. From 3–4 seconds, land.'}
+  const edit={...intent,prompt:first.displayPrompt,requirements:'入招出招要有起手式'}
+  const accepted=h.reconcilePerformance(edit,revision,'test')
+  assert.equal(h.retakePlan(accepted).spinTransition,'both')
+  assert.equal(h.retakePlan(accepted).previous,first)
+  assert.equal(h.retakePlan(h.reconcilePerformance(edit,revision,'someone else')),undefined)
+  const {send,calls,arm}=adapter({spinTransition:'both',previous:plan.previous,revision:plan.revision})
+  await send({...original})
+  const release=arm()
+  await send({...original,prompt:'after'})
+  const p=calls[1].parameters
+  assert.equal(p.spinTransition,'both')
+  assert.equal(p.phrase,undefined)
+  await assert.rejects(prepareRetake({parameters:p}),/本机开发/)
+  await assert.rejects(prepareRetake({parameters:{...p,phrase:1},allowMotionRepair:true}),/拍号/)
+  release()
 })

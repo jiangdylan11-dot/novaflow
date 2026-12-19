@@ -4114,7 +4114,8 @@
       const requiresRetake=!!intent?.gestureEdit||(
         typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&
         (root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.phraseRevision?.(intent?.approvedChange||message)>=0||
-        root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.beatRevision?.(intent?.approvedChange||message)>0));
+        root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.beatRevision?.(intent?.approvedChange||message)>0||
+        !!root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.spinRevision?.(priorTask&&videoDirections.get(priorTask),intent?.approvedChange||message)));
       async function dispatchTool(op,options){
         if(redirect)return null;
         const kind=savedMediaKind(op);
@@ -4365,7 +4366,8 @@
               const h3=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow,page=root.NovaFlowAiSequenceGeneration?.capture?.();
               const pageDraft=h3?.hasDraft?.(page?.genType,page?.prompt,page?.h3?.seconds);
               const change=intent?.approvedChange||message;
-              const timedEdit=h3?.phraseRevision?.(change)>=0||h3?.beatRevision?.(change)>0;
+              const spinEdit=typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&h3?.spinRevision?.(priorTask&&videoDirections.get(priorTask),change);
+              const timedEdit=!!spinEdit||h3?.phraseRevision?.(change)>=0||h3?.beatRevision?.(change)>0;
               const scopedEdit=h3?.facialRevision?.(change)||timedEdit;
               const precise=action==='generate_video'&&timedEdit&&
                 typeof root.NovaFlowWebRuntime?.armH3Retake==='function';
@@ -4423,7 +4425,7 @@
               const tries=[{source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 {source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 ...(includeReferenceImages&&pictureFacts?[{source:bindMaterials(brief),images:false}]:[])];
-              for(const attempt of gestureEdit?tries.slice(0,2):tries){
+              for(const attempt of spinEdit?tries.slice(0,1):gestureEdit?tries.slice(0,2):tries){
                 if(signal.aborted)break;
                 try{
                   // The retry is told what the last draft got wrong, the way the planner retry is.

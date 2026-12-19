@@ -11,6 +11,7 @@ import numpy as np
 
 
 api = runpy.run_path(str(Path(__file__).resolve().parents[1]/'worker/src/h3/phrase.py'))
+spin = runpy.run_path(str(Path(__file__).resolve().parents[1]/'worker/src/h3/spin_transition.py'))
 
 
 def clip(path, frames):
@@ -45,6 +46,46 @@ class TestRetake(unittest.TestCase):
         self.assertNotIn('single strong accent at the midpoint',prompt)
         self.assertNotIn('Turn.',prompt)
 
+    def test_auto_spin_is_measured_and_cannot_shrink_to_fit(self):
+        root = self.directory.parent
+        plan = dict(h3Mode='first_last',durationSeconds=4,
+                    actingCues=[dict(range=t) for t in ['0–1','1–3','3–4']],
+                    modelPrompt='From 0–1 seconds, wind up. From 1–3 seconds, headspin through full revolutions. From 3–4 seconds, catch.',
+                    displayPrompt='0–1秒：蓄力。1–3秒：头转多圈。3–4秒：落地。')
+        draft = root/'draft.json'
+        draft.write_text(json.dumps(plan),encoding='utf8')
+        def make(name, spans, invert=True, animate=True):
+            data = np.zeros((107,96,96,3),dtype=np.uint8)
+            data[:,:,:,0] = 250
+            data[:,20:76,32:64] = [32,180,38]
+            data[:,20:31,32:64] = [240,220,18]
+            for lo,hi in spans:
+                for i in range(lo,hi):
+                    if animate:
+                        data[i,31:76,32:64] = [32,40+int(35*(1+np.cos(i*np.pi/5))),208] if i%10<5 else [32,211,45]
+                    if invert:
+                        data[i] = data[i,::-1]
+            path = root/(name+'.mp4')
+            clip(path,data)
+            return path
+        for i,(begin,end) in enumerate([(26,68),(33,80)]):
+            src = make(str(i),[(begin,end)])
+            d = root/('pair'+str(i))
+            result = spin['prepare'](src,draft,draft,'both',d)
+            self.assertEqual(result['observed'],[begin,end-1])
+            first,last = result['protected']
+            self.assertLess(first,begin)
+            self.assertGreaterEqual(last,end)
+            for folder,word,span in [(d,'wind up',[first-21,first]),(d/'exit','catch',[last,last+21])]:
+                self.assertIn(word,api['read_json'](folder/'shot.json')['prompt'])
+                meta = api['read_json'](folder/'source.json')
+                self.assertEqual([meta['lo'],meta['hi']],span)
+        for src in [make('upright',[(25,73)],False),make('still',[(25,73)],True,False),
+                    make('ambiguous',[(22,48),(55,82)]),make('late',[(43,90)])]:
+            with self.assertRaises(ValueError):
+                spin['prepare'](src,draft,draft,'both',root/'invalid')
+            self.assertFalse((root/'invalid').exists())
+
     def test_transition_preserves_rotation_at_native_speed(self):
         root = self.directory.parent
         action = root/'transfer.txt'
@@ -71,6 +112,31 @@ class TestRetake(unittest.TestCase):
                 x,y = api['read_frame'](a),api['read_frame'](b)
                 if not (5<i<26 or 78<i<99):
                     np.testing.assert_array_equal(x,y)
+
+    def test_ground_transfer_refuses_a_flying_entry_and_conflicting_draft(self):
+        root = self.directory.parent
+        for name,raise_by in [('ground',0),('jump',14)]:
+            d = root/name
+            d.mkdir()
+            frames = np.concatenate([self.frames[:1]]*39)
+            frames[19] = np.roll(frames[19],-raise_by,axis=0)
+            clip(d/'review.mp4',frames)
+            (d/'source.json').write_text(json.dumps(dict(hi=28,protected=[28,34])),encoding='utf8')
+            if raise_by:
+                with self.assertRaisesRegex(ValueError,'F19'):
+                    spin['check_entry'](d)
+            else:
+                spin['check_entry'](d)
+        plan = dict(actingCues=[dict(range=t) for t in ['0–1','1–3','3–4']],
+                    modelPrompt='0–1s: Both feet lift. Roll onto the outer hip. 1–3s: Backspin for several revolutions. 3–4s: Catch.',
+                    displayPrompt='0–1秒：起手。1–3秒：背转。3–4秒：落地。')
+        with self.assertRaisesRegex(ValueError,'腾空'):
+            spin['transfer'](plan,'entry')
+        plan.update(actingCues=[dict(range=t) for t in ['0–1','1–3','3–3.5','3.5–4']],
+                    modelPrompt='0–1s: Sweep. 1–3s: Backspin for several revolutions. 3–3.5s: Roll onto one hip. 3.5–4s: Rise on the beat. Match Picture 2.',
+                    displayPrompt='0–1秒：起手。1–3秒：背转。3–3.5秒：侧滚。3.5–4秒：起身。')
+        self.assertEqual(spin['transfer'](plan,'exit',dict(risingAtExit=True)),'Rise on the beat.')
+        self.assertEqual(spin['transfer'](plan,'exit',dict(risingAtExit=False)),'Roll onto one hip.')
 
     def test_numbered_beat(self):
         def make_plan(beat):
