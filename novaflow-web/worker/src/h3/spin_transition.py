@@ -121,6 +121,36 @@ def locate(source, kind):
                 available=[side for side, ok in [('entry',first>=21), ('exit',last+21<len(rows))] if ok])
 
 
+def headspin_phrases(moves):
+    # A continuous turn can extend into the last timed phrase. Split
+    # only where a visible catch follows the remaining turns, never at
+    # the word "spin" in a preparation, and never on a guessed frame.
+    spin = re.compile(r'\b(?:revolutions|full turns|inverted body (?:turns|spins)|'
+                      r'(?:turns|spins) (?:rapidly |at full speed )?around the (?:fixed |planted )?(?:head|crown))\b', re.I)
+    catch = re.compile(r'\b(?:wings?|hands?|palms?|wing-hands?) (?:then )?(?:reach down and )?'
+                       r'(?:catch|plant|brace|press)\b', re.I)
+    active = [i for i,s in enumerate(moves) if spin.search(s)]
+    require(active and active[0] > 0 and active == list(range(active[0], active[-1]+1)),
+            '无法确认单段连续头转')
+    last = active[-1]
+    clauses = re.split(r'(?<=[.;!?])\s+', moves[last].strip())
+    stop = max(i for i,s in enumerate(clauses) if spin.search(s))
+    if any(catch.search(s) for s in clauses[stop+1:]):
+        tail = clauses[stop+1:]
+    else:
+        require(last+1 < len(moves), '未能从头转中独立提取落地动作')
+        tail = re.split(r'(?<=[.;!?])\s+', moves[last+1].strip())
+    recovery = []
+    for clause in tail:
+        if re.search(r'Picture \d|\bcamera\b|overall_soundscape|\bloop\b',clause,re.I):
+            break
+        recovery.append(clause)
+    exit_action = ' '.join(recovery)
+    require(catch.search(exit_action) and re.search(r'\b(?:feet|foot|lands?|landing)\b',exit_action,re.I),
+            '头转收势缺少明确的接地和回步')
+    return moves[active[0]-1].strip(), exit_action
+
+
 def transfer(plan, side, observation=None):
     parts = re.split(r'(?:From )?(\d+(?:\.\d+)?–\d+(?:\.\d+)?)(?:s:| seconds[:,])\s*', plan['modelPrompt'])
     moves = parts[2::2]
@@ -128,6 +158,16 @@ def transfer(plan, side, observation=None):
     require(parts[1::2] == [cue['range'] for cue in plan['actingCues']] ==
             re.findall(r'(\d+(?:\.\d+)?–\d+(?:\.\d+)?)秒：', plan['displayPrompt']), '中英文动作段不匹配')
     turns = [i for i,s in enumerate(moves) if re.search(r'\b(?:revolutions|full turns)\b', s, re.I)]
+    mixed = (len(turns) != 1 or turns[0] == len(moves)-1 or 'Picture 2' in moves[turns[0]+1])
+    if observation and observation.get('kind') == 'head' and mixed:
+        for i, cue in enumerate(plan['actingCues']):
+            # The expression field can duplicate its Chinese counterpart in
+            # an English action. It is not part of the support transfer.
+            expression = cue.get('en','')
+            if expression and expression == cue.get('zh') and re.search(r'[\u4e00-\u9fff]',expression):
+                moves[i] = moves[i].replace(expression,'').strip()
+        entry, exit_action = headspin_phrases(moves)
+        return checked_action(entry if side == 'entry' else exit_action)
     require(len(turns) == 1 and 0 < turns[0] < len(moves)-1, '旋转与衔接未独立描述')
     index = turns[0]+(-1 if side == 'entry' else 1)
     action = moves[index].strip()
@@ -145,6 +185,10 @@ def transfer(plan, side, observation=None):
         # airborne launch and the newly requested grounded entry together.
         require(not re.search(r'\bboth feet (?:lift|leave|rise|come off)\b[^.]*\..*\b(?:outer hip|outside of the hip|supporting foot)\b',
                               action, re.I), '背转起手同时要求先腾空和脚下支撑，保留原片')
+    return checked_action(action)
+
+
+def checked_action(action):
     require(0 < len(action) <= 1600 and not re.search(r'[\r\n]|<Picture|\[Shot|\bPicture \d', action),
             '衔接文字包含其他镜头或动作')
     return action

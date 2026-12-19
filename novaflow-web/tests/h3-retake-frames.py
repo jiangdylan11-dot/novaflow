@@ -23,6 +23,30 @@ def clip(path, frames):
 
 
 class TestRetake(unittest.TestCase):
+    def test_headspin_last_turn_and_catch_share_the_final_phrase(self):
+        cues = [dict(range=t) for t in ['0–1','1–2','2–3','3–4']]
+        cues[1].update(zh='目光坚定。',en='目光坚定。')
+        plan = dict(actingCues=cues,displayPrompt='0–1秒：踏步。1–2秒：蓄力。2–3秒：头转。3–4秒：转完落地。',
+                    modelPrompt='0–1s: Step. 1–2s: Sweep low and load the crown. 目光坚定。 '
+                                '2–3s: The inverted body spins around the fixed crown. '
+                                '3–4s: Finish the last revolutions; the wings catch first, then the feet land. '
+                                'Rebound into the step. Return to Picture 2. Camera locked.')
+        def action(side, source=plan):
+            return spin['transfer'](source,side,dict(kind='head'))
+        self.assertEqual(action('entry'),'Sweep low and load the crown.')
+        self.assertEqual(action('exit'),'the wings catch first, then the feet land. Rebound into the step.')
+        numbered = dict(plan,modelPrompt=plan['modelPrompt'].replace(
+            'The inverted body spins around the fixed crown.','(7) Complete several revolutions.').replace(
+            'Finish the last revolutions; the wings catch first','(9) The wing-hands reach down and catch first'))
+        self.assertEqual(action('exit',numbered),'(9) The wing-hands reach down and catch first, then the feet land. Rebound into the step.')
+        text = plan['modelPrompt']
+        for other in [text.replace('the wings catch first','pause'),
+                      text.replace('then the feet land','hold it'),
+                      text.replace('Sweep low and load the crown','Make full turns').replace('inverted body spins around the fixed crown','performer stands up'),
+                      text.replace('2–3s:', '2–3.5s:')]:
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                action('exit',dict(plan,modelPrompt=other))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
