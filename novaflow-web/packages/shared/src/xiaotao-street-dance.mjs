@@ -148,8 +148,26 @@ const soloFocus=new Map([
   [krump, 'Krump: the character drives a raw, explosive challenge from a wide, deep stance. Make the energy build to the biggest release late in the round. Imagine the feet planted far apart pushing the floor away as the torso lashes violently from side to side. Choose your own Krump vocabulary, from a heavy stomp and chest pop to a massive arm swing or a jab. A swing carves an enormous arc across the body and pulls the whole torso into it. A chest pop blasts the sternum outward then caves it in. Design the contrasting speeds, with a visible wind-up and sudden acceleration through the target. Let the rebound gather into the next attack. Keep the stance wide under the most powerful changes of direction right through the climax. Let the face show pressure building before it erupts.']
 ]);
 
-function signatureSolo([pattern]) {
-  return soloFocus.get(pattern)+' In the opening pitch sell that distinctive quality of motion. In study pick a signature that fits this body and decide what will identify the genre in the first second on mute. Choose your own vocabulary and sequence. In both timed tracks make that physical signature unmistakable early, then transform it later with a new path and timing. Drop any repeated lift, spread or dip that distracts from it.';
+const robotPopping=[
+  'Popping: sell a precision Robot dance with electric hits and a funky stop-start rhythm. The performer keeps the original appearance.',
+  'Make the robotic illusion visible in the way joints move. Choose a bold sequence of key positions for this anatomy. Keep the feet planted.',
+  'Move one rigid section at a time like a motor driving a hinge or sliding a rail.',
+  'A joint travels at uniform speed to a clearly different angle, brakes dead for a split second, then a different joint takes over while the first stays fixed.',
+  'Make that handoff easy to see against a quiet neighbour. Contrast a slow segmented passage with a fast staccato answer.',
+  'On selected arrivals add a sharp local muscle hit and immediate release without disturbing the new angle. Let the character express attitude through timing.',
+  'In the timed actions name the moving part, its visible destination and what stays still. Keep the silhouette angular and asymmetric.',
+  'Avoid flapping, bouncing or holding a pose for a whole phrase.'
+].join(' ');
+
+// Keep the loose groove available when the performer needs to travel or
+// the brief explicitly rejects mechanical movement.
+const rejectsRobot=/(?:不想|不要|不许|别|避免|去掉|拒绝|不用|不做|不喜欢|减少|减弱|没有)[^，。,.\n]{0,8}(?:机器人|机械|机器感)|太机械|(?:机械感|机器人感).{0,4}(?:太强|太重)|\b(?:no|without|avoid|less|not|too)\s+(?:a\s+)?(?:robot\w*|mechanical)/i;
+const looseOrTravelling=/松弛|流畅连绵|脚步|走步|换脚|迈步|抬脚|行进|下地|\b(?:footwork|travel\w*|steps?|walk\w*)\b/i;
+
+function signatureSolo([pattern],action) {
+  const useRobot=pattern===popping && !rejectsRobot.test(action) && !looseOrTravelling.test(action);
+  const focus=useRobot?robotPopping:soloFocus.get(pattern);
+  return focus+' In the opening pitch sell that distinctive quality of motion. In study pick a signature that fits this body and decide what will identify the genre in the first second on mute. Choose your own vocabulary and sequence. In both timed tracks make that physical signature unmistakable early, then transform it later with a new path and timing. Drop any repeated lift, spread or dip that distracts from it.';
 }
 
 export function streetDirection(action, {edit='', restricted=false}={}) {
@@ -157,7 +175,7 @@ export function streetDirection(action, {edit='', restricted=false}={}) {
   const selected=selectedStyles(action);
   if(!edit && !restricted && selected.length===1 &&
       !selected[0][3].some(([alias])=>alias.test(action))) {
-    return signatureSolo(selected[0]);
+    return signatureSolo(selected[0],action);
   }
   const notes=[];
   for(const [,name,feel,moves] of selected) {

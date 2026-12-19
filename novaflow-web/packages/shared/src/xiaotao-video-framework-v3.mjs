@@ -341,13 +341,20 @@ const restrictedSupport=/原地不动|上半身|坐着|坐姿|不离地|(?:脚|�
 // Normalize only the director's copy of an unambiguous dance brief.
 // Keep user text, quoted names, captions and existing drafts verbatim.
 function danceBrief(text) {
-  if (!/街舞|斗舞|舞蹈|舞步|跳舞|\bdanc\w*\b/i.test(text) ||
-      /文字|字样|写着|字幕|名叫|叫做|名字|原文|标志|标语|["“「]|【画面与动作】|integrated_multimodal_description|\b(?:text|logo|named|caption)\b/i.test(text)) return text;
+  if (/文字|字样|写着|字幕|名叫|叫做|名字|原文|标志|标语|["“「]|【画面与动作】|integrated_multimodal_description|\b(?:text|logo|named|caption)\b/i.test(text)) return text;
+  const dance=/街舞|斗舞|舞蹈|舞步|跳舞|\bdanc\w*\b/i.test(text);
+  if (dance || /跳|编舞|机械|机器人|关节|震感|\d+\s*(?:秒|拍)|^\s*poppin\b['’]?\s*(?:舞|只?做|[。！.!]?\s*$)/i.test(text)) {
+    text=text.replace(/\bpoppin\b['’]?/gi,'Popping');
+  }
+  if (!dance) return text;
   return text.replace(/\b(?:breadking|breakign|breaing)\b/gi,'Breaking')
     .replace(/\bpoping\b/gi,'Popping');
 }
 function actionText(brief) {
-  return danceStyleText(danceBrief(brief).split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0])
+  let action=danceStyleText(danceBrief(brief).split(/【环境声音】|【背景音乐】|overall_soundscape:|non_diegetic_music:/i)[0]);
+  // Preserve a rejected Robot interpretation when stripping excluded genres.
+  if(popping.test(action))action=action.replace(/(不要再?|别用|不用|去掉|取消|不跳)\s*(?:跳|做|用)?机械舞/g,'不要机械感');
+  return action
     .replace(/(?:音乐|配乐|伴奏|服装|穿搭|造型|soundtrack|outfit)\s*(?:换成|改为|改成|用|[:：]|to)?\s*(?:hip[- ]?hop|popp?ing|breaking|嘻哈)/gi,'')
     .replace(/(?:不要再?|别用|不用|去掉|取消|不跳|\b(?:without|no)\s+)(?:跳|做|用)?\s*(?:breaking|break[- ]?dance|hip[- ]?hop|popp?ing|霹雳舞|嘻哈舞|震感舞|机械舞|地板舞)(?:舞蹈|舞)?/gi,'')
     .replace(/(?:街舞|hip[- ]?hop|breaking|popp?ing|嘻哈)(?:风格|风|的)?\s*(?:配乐|音乐|伴奏|服装|穿搭|造型|music|soundtrack|outfit|clothing)/gi,'')
@@ -856,7 +863,11 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
     notes.push('For stiffness, stagger the initiation, impact and recovery instead of moving every part in unison. In the requested scope only, let visible flexible details trail a reversal, overshoot and settle. For facial acting, let the gaze anticipate a change, a visible expression react to the effort, and the face relax on recovery. Respect any fixed expression or still detail, and use only features present in the reference.');
   }
   if (fixedFace && notes.length) notes.push('Keep the facial expression fixed as requested. Omit any suggested face or eye changes.');
-  if (dancing && !preserveAction && (!revision || reviseAction)) {
+  if (dancing && !revision && limited && popping.test(action) && /只做|\bonly\b/i.test(action)) {
+    // Supply only the requested mechanics, without opening a new solo.
+    const technique=streetDirection(action,{restricted:true});
+    if (technique) notes.push(technique);
+  } else if (dancing && !preserveAction && (!revision || reviseAction)) {
     const direction=danceDirection(restrictedSupport.test(brief));
     if (direction) notes.push(direction);
     const street=streetDirection(action,{restricted:restrictedSupport.test(brief)});

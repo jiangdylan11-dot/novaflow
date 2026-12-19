@@ -12,7 +12,7 @@ function direction(prompt,requirements=prompt,durationSeconds=4) {
 
 const styles=[
   ['Hip-hop','嘻哈舞',/head-nodding bounce.*pelvis catch the downbeat.*shoulders swing a fraction late/],
-  ['Popping','震感舞',/percussive muscle hits.*weight transfer.*instant release.*double hit/],
+  ['Popping','震感舞',/precision Robot dance.*electric hits.*one rigid section.*joint takes over/],
   ['Locking','锁舞',/exuberant funk.*hinged whole-body lock.*springs free/],
   ['House','浩室舞',/rolling jack.*two simultaneous speeds/],
   ['Krump','狂派舞',/explosive challenge.*biggest release late.*wind-up and sudden acceleration/]
@@ -123,9 +123,30 @@ test('no dance brief from unrelated objects, music, wardrobe, waiting or another
   assert.doesNotMatch(direction('坐着跳House，双脚固定'),/two simultaneous speeds|subdivide it/);
 });
 
-test('a free Popping brief places a local hit inside continuing motion and respects named or edited moves',()=>{
+test('open Popping hands motion between joints without changing the character or prescribing a combo',()=>{
+  const motor=/precision Robot dance.*electric hits.*one rigid section.*joint takes over/;
+  for(const brief of ['poppin','4秒12拍poppin','Poppin’ dance','跳一段poping斗舞','poppin 像机械人一样，突出关节位移']){
+    const text=direction(brief);
+    assert.match(text,motor,brief);
+    assert.match(text,/original appearance/,brief);
+    assert.match(text,/local muscle hits? and (?:immediate )?releases?/i);
+  }
+  for(const brief of ['Popping斗舞，先Fresno再Tutting','跳Popping机械舞','poppin斗舞，脚固定','poppin 只做手波',
+     '不要跳poppin斗舞','Poppin配乐做2秒待机','字幕写着poppin','poppin bubbles','做个街舞动画，衣服上写着Poppin']){
+    assert.doesNotMatch(direction(brief),motor,brief);
+  }
+  const draft='【画面与动作】Popping斗舞。0–2秒：做手波。2–4秒：做Fresno。';
+  assert.doesNotMatch(direction(draft,'只改眼神'),motor);
+  assert.match(direction('Poppin斗舞，做机械舞'),/Robot: Move one rigid segment/);
+  assert.match(direction('poppin 只做手波'),/Arm wave:/);
+});
+
+test('Popping without robot styling keeps a loose weight transfer and honors technique requests',()=>{
   const hit=/two planted soles.*loaded side jolts and relaxes.*instant release.*return to looseness inside that same beat/i;
-  const free=direction('给这个角色做一段Popping斗舞');
+  const free=direction('给这个角色做一段Popping斗舞，不要像机器人');
+  assert.match(direction('Popping斗舞，别太机械'),hit);
+  assert.match(direction('poppin斗舞，不要机械舞'),hit);
+  assert.match(direction('Popping with footwork'),hit);
   assert.match(free,hit);
   assert.match(free,/other side stays loose/);
   assert.doesNotMatch(free,/\bfire\b|two simultaneous speeds/i);
