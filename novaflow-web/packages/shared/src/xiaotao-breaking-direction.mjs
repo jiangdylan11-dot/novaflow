@@ -224,6 +224,16 @@ export function breakingDirection(source, feedback = '', {headspinPhrases = fals
   // draft into a new requirement for an unrelated revision.
   const request = (feedback.trim() || source).split(/\n上一稿被退回的原因：|\n图\d+：/)[0];
   if (/【画面与动作】|integrated_multimodal_description|待机|\b(?:idle|standby)\b|(?:只|仅)(?:改|调整|修改)(?:[^，。；！？,;.!?\n]{1,24}的)?(?:眼神|表情|声音|配乐|镜头)/i.test(request)) return '';
+  // The bilingual planner also renders "Double leg circle" as 双腿全旋.
+  // Resolve it only from explicit leg contact in the same movement sentence.
+  if (feedback && dance.test(source) && source.includes('双腿全旋')) {
+    source = source.split(/【环境声音】|【背景音乐】|overall_soundscape/)[0]
+      .replace(/[^。！？；\n]+/g, sentence => {
+        if (!sentence.includes('双腿全旋') || /分腿|张开双腿|双腿分开|不要并拢|不并拢/.test(sentence)) return sentence;
+        return /(?:双腿|双脚|脚踝)(?:并拢|相并)|并拢(?:伸直)?的双腿/.test(sentence)
+          ? sentence.replaceAll('双腿全旋','并腿全旋') : sentence;
+      });
+  }
   const {cues,freeze}=requestedMoves(source,request);
   // A floor on duration or turn count is a constraint on the join, not a
   // request to change the spin. Keep explicit changes in the normal path.

@@ -61,6 +61,23 @@ test('distinguish closed and straddled circles without prescribing another trick
   assert.equal(breakingDirection('体操运动员在鞍马上做并腿全旋'),'');
 });
 
+test('recover a double leg circle from a translated movement only when leg contact is explicit',()=>{
+  const draft='【画面与动作】角色正在Breaking斗舞。';
+  for (const description of [
+    '让并拢的双腿完成双腿全旋的下一次快速扫转，再次换手回到前撑。',
+    '他下沉进入双腿全旋：向后倒到髋部后方的双翅支撑上，双腿并拢伸直向前踢出。',
+  ]) {
+    const prior=draft+description;
+    assert.match(breakingDirection(prior,'换成分腿'),/Thomas Flare:/);
+    assert.match(breakingDirection(prior,'转速太慢了'),/Double leg circle:.*rotation window/);
+    assert.match(breakingDirection(prior,'入招衔接不自然'),/full original window/);
+    assert.equal(breakingDirection(prior,'只改眼神'),'');
+  }
+  for (const text of ['先让双脚并拢。然后双腿全旋。','双腿全旋时双腿分开，收势时双脚并拢。','双腿全旋。【环境声音】双脚并拢。']) {
+    assert.equal(breakingDirection(draft+text,'转速太慢了'),'');
+  }
+});
+
 test('an unrequested trick must not be introduced or revived on revision',()=>{
   for (const brief of [
     source,'做个2秒斗舞待机，等对方做完头转','普通舞蹈','做个Hip-hop斗舞','跳Popping',
