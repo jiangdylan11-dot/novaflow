@@ -1575,7 +1575,7 @@
           seconds:video?.h3?.seconds,prompt:info.pagePrompt}:info.surface==='audio'?{surface:'audio'}:{surface:'image',mode:rt?.state?.mode,refs:Array.from(rt?.references?.()||[]).filter(Boolean).map(ref=>ref.name||'已有图片'),prompt:info.pagePrompt};
       const images=[];
       const modelId=state.modelId;
-      const target=focus||previous?.target||feedbackTarget(task,message);
+      const target={...(focus||previous?.target||feedbackTarget(task,message))};
       if(target.ambiguous)return {choose:true,question:'你指的是哪个结果？告诉我“第几张”或“第几条”，我再对照原要求看。'};
       const outputId=target.output?.id,evidence=reviewEvidence.get(task);
       const reviewed=target.output?.deliveryId&&evidence?.images.find(item=>item.id===outputId);
@@ -1583,7 +1583,7 @@
       let videoSource,olderSource,detailSamples,previousHighlights,motion,previousMotion,profile,lightMap,priorLightMap,layerStats,canShade=false;
       const axisChanges=[];
       const inputKey=task?.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
-      let gesture;
+      let gesture,windows;
       const project=jobProject(),style=direction();
       const drawing=drawingInputs.get(task);
       let drawingCapability;
@@ -1595,7 +1595,7 @@
       if(!stillReviewing())return interrupted();
       const textOnly=textFeedbackOnly(message);
       const compare=outputId&&pricing.operationVisionBillingV3===true&&(task.status==='completed'||rating&&task.editorSource)&&!textOnly&&
-        (!previous||previous.question&&bareComplaint(message)||/(?:再|重新).{0,3}(?:看图|看看|对比|检查)/.test(message));
+        (!previous||previous.question&&(target.reviewPerformance||bareComplaint(message))||/(?:再|重新).{0,3}(?:看图|看看|对比|检查)/.test(message));
       if(compare&&task.surface==='video'&&root.NovaFlowMediaAgent?.captureFeedbackPreview){
         state.status='正在查看上次成片的动作变化…';notify();
         const measureHighlights=rating||/特效|打击感|光效|发光|闪光|亮度|太亮|太暗|爆点|粒子|拖尾|vfx/i.test([task.baseRequest,message].join(' '));
@@ -1609,14 +1609,15 @@
           if(videoSamples===12){detailSamples=preview.detailSamples;sampleTimes=preview.times;highlights=preview.highlights;motion=root.NovaFlowMediaAgent.motionText?.(preview.motion);axisChanges[0]=!!preview.motion?.axis;}
           // Propose only a single bound repair. A normal review, an editor
           // selection or a later revision must not silently arm another take.
-          if(!rating&&!previous&&task===owner&&task.outputs?.length===1&&inputKey&&inputKey===videoInputKey()&&
-            videoSamples===12&&typeof preview.sameSource==='function'&&!videoRevisions.has(task)&&
+          if(!rating&&(!previous||target.reviewPerformance)&&task===owner&&task.outputs?.length===1&&inputKey&&inputKey===videoInputKey()&&
+            videoSamples===12&&typeof preview.sameSource==='function'&&
             typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&video?.genType==='first_last'&&
             video.h3?.profile==='h3_original'&&+video.h3.steps===6&&+video.h3.fps===24){
             const issued=videoDirections.get(task);
             if(issued&&root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.hasDraft?.(video.genType,issued,video.h3.seconds)){
-              gesture=root.NovaFlowMediaAgent.gestureReview?.(issued,message,sampleTimes,preview.motion?.hold);
-              if(gesture)videoSource=preview.sameSource;
+              if(!previous&&!videoRevisions.has(task))gesture=root.NovaFlowMediaAgent.gestureReview?.(issued,message,sampleTimes,preview.motion?.hold);
+              if(!gesture)windows=reader.performanceWindows?.(issued,+video.h3.seconds,sampleTimes);
+              if(gesture||windows)videoSource=preview.sameSource;
             }
           }
           images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的'+videoSamples+'个时间点'});
@@ -1720,6 +1721,7 @@
       if(last&&motion)last.motion=motion;
       if(last&&detailSamples)last.detailSamples=detailSamples;
       if(last&&gesture)last.gesture=gesture.instruction;
+      if(last&&windows)last.windows=windows;
       if(last&&lightMap)last.lightMap=lightMap;
       if(last&&priorLightMap)last.priorLightMap=priorLightMap;
       if(last&&layerStats)last.layerStats=layerStats;
@@ -1779,7 +1781,7 @@
       if(!stillReviewing())return interrupted();
       const failure={failed:true,retry:referenceName&&!previous?{target,stillReviewing,message}:null};
       if(!answer?.ok)return failure;
-      if((report||gesture)&&videoSource&&(!await videoSource()||olderSource&&!await olderSource()||!stillReviewing()))return interrupted();
+      if((report||gesture||windows)&&videoSource&&(!await videoSource()||olderSource&&!await olderSource()||!stillReviewing()))return interrupted();
       if(report&&task.editorSource&&!task.editorSource.unchanged())return {changed:true};
       if(report){
         const parsed=reader.readRating(answer.data?.reply,report);
@@ -1811,7 +1813,15 @@
         const remember=parsed.items.length===1&&lastRating?.items?.length===1?rememberHint(parsed.items[0]):'';
         return {reply:parsed.reply+remember+(diagnostic&&profile?'\n'+profile:'')+(motion?'\n当前版　'+motion:'')+(previousMotion?'\n改前版　'+previousMotion:'')+(repair?'\n可直接说“只恢复上一版四角透明”，我会先检查切角范围，再在本地生成独立副本。':'')};
       }
-      const parsed=reader.parseChange(answer.data?.reply,sampleTimes,gesture);
+      const parsed=reader.parseChange(answer.data?.reply,sampleTimes,gesture,windows);
+      if(windows)target.reviewPerformance=true;
+      if(target.reviewPerformance&&parsed?.answer==='change'&&!parsed.scope)
+        return {target,question:'需要重新核对修改范围。请指出要改的动作或整段的幅度，原片已保留。'};
+      if(parsed?.answer==='change'&&parsed.scope){
+        target.performanceEdit=parsed.scope;
+        target.videoSource=videoSource;
+        target.inputKey=inputKey;
+      }
       if(gesture&&parsed?.answer==='change'){
         if(!parsed.observed||root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.phraseRevision?.(parsed.plan)!==gesture.phrase-1)
           return {reply:'未能核对指定动作和对应取样，原片已保留。'};
@@ -2337,9 +2347,14 @@
       const context=change.proofSize?'我对照了成图和'+(change.proofAssumed?'假设按 ':' ')+change.proofSize+' 像素显示的'+(change.proofGrid?'同图 3×3 排列模拟。':'缩放模拟。'):change.sampledVideo===12?'我对照了成片从开头到结尾的 12 个取样画面。':change.sampledVideo?'我对照了成片 10%、50%、90% 处的三个画面。':
         change.referenceName?'我对照了「'+change.referenceName+'」，只改「'+target.output.deliveryLabel+'」。':change.paired?'我对照了修改前后的两版。':target?.multiple?'这次讨论「'+(target.output.name||'你指定的结果')+'」。':'';
       const reason=observed&&!plan.startsWith(observed)?observed.replace(/[。.\s]*$/,'。'):'';
-      const fullTake=state.activeTask?.surface==='video'&&typeof root.NovaFlowWebRuntime?.armH3Retake!=='function';
+      const edit=target?.performanceEdit;
+      const local=edit?.kind==='local';
+      const fullTake=state.activeTask?.surface==='video'&&!local&&!target?.gestureEdit&&
+        (edit||typeof root.NovaFlowWebRuntime?.armH3Retake!=='function');
+      const scope=local?'只在约 '+((edit.lo+1)/24).toFixed(2)+'–'+(edit.hi/24).toFixed(2)+' 秒内重拍，其余画面和原声保留。':
+        fullTake?'会按这个方向重新生成整段视频，想保留的动作也可能变化。':'';
       const content=(context?context+'\n\n':'')+reason+plan.replace(/[。.\s]*$/,'。')+
-        (fullTake?'\n\n会按这个方向重新生成整段视频，想保留的动作也可能变化。':'')+'\n\n要按这个方向改吗？';
+        (scope?'\n\n'+scope:'')+'\n\n要按这个方向改吗？';
       pushUser(message);state.messages.push({role:'assistant',content});
       state.history=[...withoutMemory(state.history||[]),{role:'user',content:message},{role:'assistant',content}].slice(-12);
       pendingProposal={feedback:target.ordinal?feedback.replace(target.ordinal.from,()=>target.ordinal.to):feedback,plan,next,target};state.error='';state.status='等待确认修改意见';notify();return true;
@@ -4129,10 +4144,11 @@
         releaseDrawingLock=active?.release;
         return active?.submission;
       }
-      let submittedVideoInputs,submittedDirection,retakeRequest;
+      let submittedVideoInputs,submittedDirection,retakeRequest,performanceDraft;
       // A missing draft may fall back to a brief for a fresh video. For an
       // approved phrase this would spend a full take and change other frames.
-      const requiresRetake=!!intent?.gestureEdit||(
+      const performanceEdit=intent?.performanceEdit;
+      const requiresRetake=performanceEdit?.kind==='local'||!!intent?.gestureEdit||(!performanceEdit&&
         typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&
         (root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.phraseRevision?.(intent?.approvedChange||message)>=0||
         root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.beatRevision?.(intent?.approvedChange||message)>0||
@@ -4148,6 +4164,10 @@
         if(kind==='generate_video'){
           submittedVideoInputs=videoInputKey();
           const prompt=String(op.operation?.prompt||'').trim();
+          if(performanceEdit){
+            if(!performanceDraft||prompt!==performanceDraft)fail('提交的动作稿和确认的改稿不一致，已保留原片。');
+            performanceDraft=null;
+          }
           submittedDirection=prompt.length<=1500&&/【画面与动作】[\s\S]*0–[\d.]+秒：/.test(prompt)?prompt:'';
         }
         if(kind==='generate_video'&&intent?.ratedVideo&&(!await intent.ratedVideo()||!selectionStillCurrent()||state.activeTask!==priorTask||intent.inputKey!==videoInputKey()))
@@ -4387,19 +4407,23 @@
               // "好的，开始生成" changes nothing: the finished draft on the page goes out as it is.
               const h3=root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow,page=root.NovaFlowAiSequenceGeneration?.capture?.();
               const pageDraft=h3?.hasDraft?.(page?.genType,page?.prompt,page?.h3?.seconds);
-              const change=intent?.approvedChange||message;
+              const change=performanceEdit?root.FoartXiaotaoIntent.performanceChange(performanceEdit,intent.approvedChange):intent?.approvedChange||message;
               const spinEdit=typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&h3?.spinRevision?.(priorTask&&videoDirections.get(priorTask),change);
               const timedEdit=!!spinEdit||h3?.phraseRevision?.(change)>=0||h3?.beatRevision?.(change)>0;
               const scopedEdit=h3?.facialRevision?.(change)||timedEdit;
               const precise=action==='generate_video'&&timedEdit&&
                 typeof root.NovaFlowWebRuntime?.armH3Retake==='function';
               const gestureEdit=intent?.gestureEdit;
+              if(performanceEdit&&performanceEdit.kind!=='local'&&timedEdit)
+                fail('改稿与已确认的整段范围不一致，原片已保留。');
+              if(performanceEdit?.kind==='local'&&(!precise||h3.phraseRevision(change)!==performanceEdit.phrase-1))
+                fail('修改范围和原片不一致，已保留原片。');
               if(gestureEdit&&(!precise||h3.phraseRevision(change)!==gestureEdit.phrase-1))
                 fail('局部重拍范围已变化，原片已保留，未重新生成整段。');
               if(!intent?.ratedVideo&&action==='generate_video'&&pageDraft&&!scopedEdit&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
               const capture=root.NovaFlowMediaAgent?.captureH3TextDraft,method=api()?.promptAssistantVideoDraft;
               if(terms?.operation_video_rewrite_v3!==true||typeof capture!=='function'||typeof method!=='function'){
-                if(precise)fail('局部重拍的动作稿服务不可用，已保留原片。');
+                if(precise||performanceEdit)fail('改稿服务不可用，已保留原片。');
                 return op;
               }
               onStatus(precise?'正在核对原片与指定段落。重拍只生成副本。':scopedEdit&&action==='generate_video'?'正在局部调整动作稿。H3 会重新生成整段，其他画面也可能变化。':'正在按视频框架整理提示词…');
@@ -4450,20 +4474,20 @@
               const currentTake=()=>!signal.aborted&&operation===serial&&selectionStillCurrent()&&
                 priorTask===state.activeTask&&priorTask?.outputs?.length===1&&priorTask.outputs[0].id===originalId&&
                 videoInputs.get(priorTask)===videoInputKey();
-              if(precise&&(!originalId||!issued||source!==issued||!currentTake()))
+              if((precise||performanceEdit)&&(!originalId||!issued||source!==issued||!currentTake()))
                 fail('找不到对应的单条原片和动作稿，未提交重拍。');
               const alone=intent?.ratedVideo||linkedWork||/【画面与动作】/.test(source)?source:message;
               const tries=[{source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 {source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 ...(!directTake&&includeReferenceImages&&pictureFacts?[{source:bindMaterials(brief),images:false}]:[])];
-              for(const attempt of spinEdit?tries.slice(0,1):gestureEdit?tries.slice(0,2):tries){
+              for(const attempt of spinEdit||performanceEdit?tries.slice(0,1):gestureEdit?tries.slice(0,2):tries){
                 if(signal.aborted)break;
                 try{
                   // The retry is told what the last draft got wrong, the way the planner retry is.
                   const sourcePrompt=draftIssue?(attempt.source+'\n上一稿被退回的原因：'+draftIssue+'。这次必须改正。').slice(0,1500):attempt.source;
                   // 多参 checks its result against the requirement text word by word; the brief already carries everything.
                   const multi=root.NovaFlowAiSequenceGeneration?.capture?.()?.genType==='multi_reference';
-                  const requirements=directTake&&attempt.images?bindMaterials(message):(change+(pictureFacts?'\n'+pictureFacts:'')).slice(0,1000);
+                  const requirements=performanceEdit?change:directTake&&attempt.images?bindMaterials(message):(change+(pictureFacts?'\n'+pictureFacts:'')).slice(0,1000);
                   const snapshot=await capture({requestId:root.crypto.randomUUID(),requirements:multi?'':requirements,sourcePrompt,includeReferenceImages:attempt.images});
                   // The draft belongs to this mode, this length and these materials. Anything else on the page may move while
                   // the model writes (a frame still settling after its upload, the size, the board's own counters); the whole-page
@@ -4488,6 +4512,8 @@
               // Don't spend a render on a planner summary after the director
               // rejected the actual first take.
               if(directTake&&!text)fail('视频动作稿未通过核对，未提交生成。'+draftIssue);
+              if(performanceEdit&&(!text||!currentTake()))fail('改稿范围未通过核对，未提交生成。'+draftIssue);
+              if(performanceEdit)performanceDraft=text;
               if(precise){
                 if(!text||!currentTake())fail('指定段落未通过核对，已保留原片。');
                 retakeRequest={before:issued,after:text,id:originalId,current:currentTake};
@@ -4508,7 +4534,7 @@
               return text?{...op,operation:{...op.operation,prompt:text}}:op;
             }
           }catch(error){
-            if(action==='generate_video'&&requiresRetake)throw error;
+            if(action==='generate_video'&&(requiresRetake||performanceEdit))throw error;
             root.console?.warn?.('[Foart tools] framework prompt skipped:',String(error?.message||error));
           }
           return op;
@@ -6989,6 +7015,7 @@
       if(pendingIntent?.checkpoint)pendingIntent=null;
       if(acceptedPlan&&state.activeTask)task={...task,surface:state.activeTask.surface,mode:state.activeTask.mode,revision:true,discussion:false,
         gestureEdit:acceptedPlan.target?.gestureEdit,
+        performanceEdit:acceptedPlan.target?.performanceEdit,
         ratedVideo:acceptedPlan.target?.videoSource,inputKey:acceptedPlan.target?.inputKey,fromRating:!!acceptedPlan.target?.fromRating,reviewedImage:acceptedPlan.target?.image,reviewedReference:acceptedPlan.target?.referenceImage,approvedChange:acceptedPlan.plan,
         reviewedDelivery:acceptedPlan.target?.image&&acceptedPlan.target?.output?.deliveryId?acceptedPlan.target.output:
           acceptedPlan.target?.fromRating&&acceptedPlan.target.image?{...acceptedPlan.target.output,deliveryLabel:acceptedPlan.target.output.name||'本次成图'}:null};

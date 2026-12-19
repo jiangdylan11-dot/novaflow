@@ -854,6 +854,24 @@ test('a single numbered accent preserves the other beats, expressions, timing an
   assert.equal(result.displayPrompt,previous.displayPrompt.replace('（11）回弹。','（11）滚肩。'))
   assert.equal(workflow.retakePlan(result).beat,11)
   assert.equal(workflow.retakePlan(result).phrase,3)
+  const local={...edit.intent,requirements:'只改第3段，滚肩更有力。\n仅重拍有变化的动作拍。'}
+  const last=workflow.reconcilePerformance(local,take(true),'count')
+  assert.equal(workflow.retakePlan(last)?.beat,11)
+  assert.equal(last.modelPrompt,result.modelPrompt)
+  const old=take(false),newer=take(true)
+  old.modelPrompt=old.modelPrompt.replace('funk','overall_soundscape: funk')
+  newer.modelPrompt=newer.modelPrompt.replace('rock','overall_soundscape: rock')
+  workflow.reconcilePerformance(first.intent,old,'scale')
+  for(const size of ['收小','放大']){
+    const scaled=animation(old.displayPrompt,'只改整体动作幅度，'+size+'。保留原动作顺序和节奏。')
+    assert.match(scaled.compiled.userText,/Rescale the whole performance/)
+    const apply=draft=>workflow.reconcilePerformance(scaled.intent,draft,'scale')
+    const full=apply(newer)
+    assert.match(full.modelPrompt,/overall_soundscape: funk/)
+    assert.ok(!workflow.retakePlan(full))
+    assert.ok(apply({...newer,modelPrompt:newer.modelPrompt.replace('(11)','')}).scopeError)
+    assert.ok(apply({...newer,actingCues:newer.actingCues.slice(1)}).scopeError)
+  }
   assert.ok(patch(take(true),'other').scopeError)
   for(const bad of ['(12)','', '(8)']) {
     const draft=take(true)

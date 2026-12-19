@@ -1747,6 +1747,10 @@
       '结合原始要求、近期修改、实际回执和最新反馈。未确认的建议没执行过。反复未解决要换做法，可建议用户换模型，不能代为切换。',
       talk ? '【之前的对话】\n' + talk : '【之前的对话】无',
       ...(timeline ? ['change 时先写 samples 数组，恰好两项。index 填图上序号 1 到 12，detail 只写这一格眼见的细节，不能写时间、推测、建议或全程结论。'] : hasPreview ? ['change 时先写 observed，只描述当前作品可见事实，不写期望或建议。plan 不重复 observed。'] : []),
+      ...(timeline&&last?.windows?[
+        '根据反馈的指向决定修改范围。只想让同一套动作整体更克制或更放开，分别填 smaller 或 larger。保留节奏、表情和动作顺序，具体说哪些支撑、活动范围和跟随要怎样变化。不要用慢放、加速、增删舞步或改镜头代替调幅。整套重编、跨段或声音变化填 whole。',
+        '只针对某一下时填 local 和唯一的 phrase。必须按实际取样定位，两条观察都来自同一段内部；仅首段可用开场、末段可用最后一格作衔接对照。多次类似动作要核对用户说的是哪一次。不确定时用 ask，不得扩大修改。plan 只写改法，不写段号、帧号或取样编号。分段对应的取样序号为 '+JSON.stringify(last.windows.map(({phrase,samples})=>({phrase,samples}))),
+      ]:[]),
       ...(previous ? ['【用户之前的修改要求】' + clip(previous.feedback, 400), previous.question ? '【桃子上次追问，尚无待执行方案】' + clip(previous.question, 160) : '【桃子上一条修改意见，正在等用户确认】' + clip(previous.plan, 400), '【用户的回复】' + clip(message, 600)]
         : wantPlan ? ['【用户对刚做好的成品说】' + clip(message, 600)] : []),
       '',
@@ -1754,10 +1758,42 @@
       ...(previous ? [previous.question ? '根据追问和回答补全改法。尚无待执行方案，禁止 agree。' : '仅明确同意原方案且没有任何新意见时写 agree。否定或补充要求时写 change，整合成完整新方案。', '无关的新话题写 other。'] : []),
       plan,
       '只输出对应的字段，省略空字段。change 可附 next 数组，给出用户可能追加的要求，每条最多12字，不重复方案或声称已改好。',
-      '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+(timeline?'"samples":[{"index":1,"detail":"这一格的可见事实"},{"index":2,"detail":"另一格的可见事实"}],':hasPreview?'"observed":"仅change，当前事实",':'')+'"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
+      '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+(timeline?'"samples":[{"index":1,"detail":"这一格的可见事实"},{"index":2,"detail":"另一格的可见事实"}],':hasPreview?'"observed":"仅change，当前事实",':'')+(timeline&&last?.windows?'"scope":"local|smaller|larger|whole","phrase":"仅local填整数",':'')+'"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
     ].join('\n');
   }
-  function parseChange(text,sampleTimes,gesture) {
+  // Sample labels refer to the rendered clock (e.g. 56 frames), while the
+  // author works on a nominal clock (e.g. 2s). Use the worker's anchor math.
+  function performanceWindows(prompt,seconds,times){
+    if(!(seconds>=1&&seconds<=8)||times?.length!==12||!times.every((t,i)=>Number.isFinite(t)&&(!i||t>times[i-1])))return;
+    const frames=17*Math.ceil((Math.round(seconds*24)-5)/17)+5;
+    // The media preview seeks to duration minus 1 ms. Its two-decimal
+    // labels alone can fall on the other side of a frame boundary.
+    const seek=j=>(frames/24-.001)*j/11;
+    if(times[0]!==0||times.some((t,j)=>Math.abs(t-seek(j))>.01))return;
+    const rows=Array.from(String(prompt).split('【环境声音】')[0].matchAll(/(\d+(?:\.\d+)?)–(\d+(?:\.\d+)?)秒：/g));
+    if(!rows.length||rows.length>8||+rows.at(-1)[2]!==seconds||
+        rows.some((r,i)=>+r[1]!==+(rows[i-1]?.[2]||0)||+r[2]<=+r[1]))return;
+    const anchor=t=>{
+      const pos=t*(frames-1)/seconds,base=Math.floor(pos);
+      return pos-base===.5?base+base%2:Math.round(pos);
+    };
+    return rows.map((r,i)=>{
+      const lo=anchor(+r[1]),hi=anchor(+r[2]);
+      const samples=times.flatMap((_,j)=>{
+        const frame=Math.floor(seek(j)*24);
+        return frame>lo&&frame<hi?[j+1]:[];
+      });
+      return {phrase:i+1,lo,hi,samples};
+    });
+  }
+  function performanceChange(scope,plan){
+    if(scope?.kind==='local')return '只改第'+scope.phrase+'段，'+plan+'\n仅重拍有变化的动作拍。';
+    if(scope?.kind==='smaller'||scope?.kind==='larger')
+      return '只改整体动作幅度，'+(scope.kind==='smaller'?'收小':'放大')+'。保留原动作顺序和节奏。'+plan+
+        (scope.evidence?'\n成片取样观察（仅供核对动作，非新时间轴）：'+scope.evidence:'');
+    return plan;
+  }
+  function parseChange(text,sampleTimes,gesture,windows) {
     const raw = String(text || ''), start = raw.indexOf('{'), end = raw.lastIndexOf('}');
     if (start < 0 || end <= start) return null;
     let data; try {data = JSON.parse(raw.slice(start, end + 1));} catch {return null;}
@@ -1767,6 +1803,19 @@
       data.plan=gesture.parse(data.gesture,data.samples);
       if(!data.plan)return {answer:'discuss',reply:'还不能把方向和停顿可靠地对到一个动作段，原片已保留。'};
     }
+    let scope;
+    if(windows&&!gesture&&data.answer==='change'){
+      const ask={answer:'ask',question:'想改的是哪一下，还是整段动作的幅度？原片已保留。'};
+      if(data.scope==='local'){
+        const w=windows.find(row=>row.phrase===data.phrase);
+        if(windows.length<2||!w||w.hi-w.lo<4||w.hi-w.lo>72||data.samples?.length!==2||
+            !Array.isArray(data.samples)||!data.samples.some(s=>w.samples.includes(s?.index))||
+            !data.samples.every(s=>s?.index===1&&w.lo===0||s?.index===12&&w===windows.at(-1)||w.samples.includes(s?.index)))return ask;
+        scope={kind:'local',...w};
+      }else if(['smaller','larger','whole'].includes(data.scope))scope={kind:data.scope};
+      else return ask;
+    }
+    if(scope)delete data.observed;
     if(sampleTimes?.length===12&&Array.isArray(data.samples)){
       const rows=data.samples;
       delete data.observed;
@@ -1774,11 +1823,17 @@
         data.observed=rows.map(row=>sampleTimes[row.index-1].toFixed(2)+'秒，'+clip(row.detail,90).replace(/[。\s]+$/,'')).join('。')+'。';
       }
     }
+    if(scope?.kind==='local'&&!data.observed)return {answer:'ask',question:'没能从取样中确认这一处动作，请指出要改的时刻。原片已保留。'};
+    if(scope?.kind==='larger'||scope?.kind==='smaller'){
+      if(!data.observed)return {answer:'ask',question:'未能核对成片动作。请指出希望调整幅度的动作，原片已保留。'};
+      scope.evidence=data.observed;
+    }
     return {answer: ['agree', 'resume', 'explain', 'change', 'other', 'keep', 'ask', 'discuss'].includes(data.answer) ? data.answer : '', plan: clip(data.plan, 400),
+      ...(scope?{scope}:{}),
       ...(typeof data.observed==='string'?{observed:clip(data.observed,220)}:{}),
       ...(['discuss','explain'].includes(data.answer)&&typeof data.reply==='string'?{reply:clip(data.reply,400)}:{}),
       ...(data.answer==='ask'&&typeof data.question==='string'?{question:clip(data.question,160)}:{}),
       next: Array.isArray(data.next) ? data.next.map(item => clip(item, 24)).filter(item => item.length > 1).slice(0, 3) : []};
   }
-  return Object.freeze({characterDiagnosis, buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, delegatesCopy, compareMethods, imageProfile, drawingIntent, drawingCapability, editDrawing, shadeRim, shadeCenter, effectObservation, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, parseChange});
+  return Object.freeze({characterDiagnosis, buildQuestion, parseReading, describePage, describeLast, wantsRating, wantsDiagnosis, delegatesCopy, compareMethods, imageProfile, drawingIntent, drawingCapability, editDrawing, shadeRim, shadeCenter, effectObservation, buildRatingQuestion, ratingReply, readRating, timingEdit, cornerAlpha, versionEdit, restoreRegion, alternativePlan, iconSample, iconComparison, artworkCritique, iconProofSettings, buildChangeQuestion, performanceWindows, performanceChange, parseChange});
 });
