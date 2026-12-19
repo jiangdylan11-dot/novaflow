@@ -174,6 +174,26 @@ test('the existing pivot determines how the preceding step winds up',()=>{
   }
 });
 
+test('carry a turning entry into a headspin without prescribing another skill',()=>{
+  const single=breakingDirection(source+'，主打头转');
+  assert.match(single,/hips already turning.*first revolution without holding a headstand/);
+  assert.match(single,/Keep setup outside the spinning time/);
+  assert.doesNotMatch(single,/Thomas Flare|one shared transfer|wind the split legs/);
+  const join=breakingDirection(source+'，头转','动作的衔接性不够，起手有点生硬');
+  assert.match(join,/hips already turning.*tangential push.*same arc/);
+  assert.doesNotMatch(join,/Thomas Flare/);
+  const combo=breakingDirection(source+'，托马斯全旋接头转');
+  assert.match(combo,/Thomas Flare:.*Headspin:.*one shared transfer in the requested order/);
+  assert.match(combo,/Omit standalone landings/);
+  assert.doesNotMatch(breakingDirection(source+'，只做背转'),/holding a headstand/);
+  const prior=source+'，主打头转';
+  for (const edit of ['重点是惯性。衔接性。是不是托马斯不重要','要顺着惯性走，像不像托马斯无所谓']) {
+    assert.equal(breakingDirection(prior,edit),breakingDirection(prior,'改一下动作的衔接'));
+  }
+  assert.doesNotMatch(breakingDirection(prior,'只改金链的惯性'),/Repair only/);
+  assert.match(breakingDirection(source+'，是不是托马斯不重要但要做头转'),/Headspin:/);
+});
+
 test('protect the full spin window when a join edit explicitly forbids losing turns',()=>{
   const feedback='旋转和舞步要自然衔接，不能为了衔接把旋转时间和圈数减少了。';
   for(const move of ['头转','背转','单手倒立，下一段连续完成数圈高速完整旋转','双手倒立转']){

@@ -1,7 +1,7 @@
 // Technique notes describe contact and silhouette, never a routine.
 // The planner chooses phrasing and adapts the movement to the performer.
 const flare = 'Thomas Flare: describe one uninterrupted, fast, wide circle of both feet around the planted hands. Only the arms support the high hips from takeoff until the full return. The torso faces the audience. Both straight legs fly through a broad straddle in FRONT as the chest leans back, then the near hand lifts out of the sweeping leg’s path. Drive the shoulders forward over both hands as the legs pass BEHIND, still widely split. Lift the opposite hand to let the trailing leg sweep through and immediately reopen the V in front. Land only after that return. Keep the split wide and the orbit moving through every transfer.';
-const headspin = 'Headspin: show the crown (the top of the cap if worn) meeting the floor and taking the weight. Stack the hips vertically above this fixed crown with both feet high. The hands steady the entry, then lift clear for the spin. Keep the crown pressed into the very same point on the floor as the head, neck and torso turn together. Show the hands catching the exit before the feet land.';
+const headspin = 'Headspin: carry the preceding turn through the change of support. The crown (top of the cap if worn) takes the weight as the turning hips rise directly over it. The hands push and lift clear. Keep this fixed crown on one floor point as the head, shoulders, hips and high feet spin together. The hands catch after the final revolution.';
 const backspin = 'Backspin: lower over the bent supporting leg onto the outside of the hip. A scissoring leg sweep rolls the weight from that hip across the back onto the shoulder blades. Pull knees and arms in, lifting the pelvis and feet. Spin flat around the same patch of upper back. Open out to brake and roll through the side before taking weight on a foot.';
 const handspin = '1990: kick up into a tall handstand. The supporting arm stays straight, with shoulder, hips and ankles stacked almost vertically over one planted palm. The head stays off the floor beside that arm. The free arm stays attached at the shoulder and folds close to the ribs. Rotate around the palm with both feet above the hips until the catch.';
 const stackedSpin = '2000: plant one palm, then place the other directly on top of its back. Kick up into a vertical handstand with both feet high above the head. Both forearms converge to one shared pivot under the hips. Spin upside down over the stacked hands. Show that same single contact from takeoff through the final turning beat.';
@@ -9,7 +9,7 @@ const handspinChoice = 'Handstand spin: choose either a 1990 on one palm or a 20
 const spins = [headspin, backspin, handspin, stackedSpin, handspinChoice];
 
 function windup(cue) {
-  if (cue === headspin) return 'As the hands and crown take weight, wind the split legs against the shoulders. Unwind the hips with a tangential push from both hands, then release. Catch with the hands and arc one leg down into the next step.';
+  if (cue === headspin) return 'Let a tangential push from the hands redirect the moving hips upward over the crown. Keep turning as the hands lift. On a return to footwork let the catch guide one leg down along the same arc.';
   if (cue === backspin) return 'Curve the last step down onto the outer hip. Whip the long leg low across the floor, the trailing leg chasing it as the shoulder blades roll down. Tuck only once already turning. Unfold the leading foot under the body to carry the roll into footwork.';
   if ([handspin, stackedSpin, handspinChoice].includes(cue)) return 'Wind the shoulders against the stepping hip as the palm presses down BESIDE the foot still bearing weight. Write that shared ground contact FIRST. With the pivot already loaded sweep the trailing leg in a rising arc. Only now let the last toe leave and draw both feet over the turning pivot. After the final turn let one foot catch low and the other step through on the same arc.';
   if (cue === flare) return 'Sweep one long leg low off the last step and vault the hips over the planted arm so the other leg slices high in opposition. Carry the leading foot around into the first step out.';
@@ -21,15 +21,28 @@ function windup(cue) {
 
 function connectPowerMove(cues, repair = false) {
   if (!power.some(([,cue])=>cues.has(cue))) return '';
+  const linked = cues.size > 1;
+  // A skill's standalone landing and the next skill's setup describe
+  // the same transfer. Don't ask for a return to standing between them.
+  const join = linked
+    ? ' At each link describe one shared transfer in the requested order. Finish the first move on its moving support and use that momentum to load the next. Omit standalone landings, upright resets and repeated catches between moves. Respect any requested stop or reversal.'
+    : '';
+  const approach = cues.has(headspin)
+    ? ' When entering a headspin from steps, design a low sweeping arc from the last step. Show the hips already turning as the hands take weight. Tighten that same arc into the first revolution without holding a headstand. Keep setup outside the spinning time. Choose the footwork yourself.'
+    : '';
   // Extra setup detail can displace the main move in a short first take.
   const detailed = repair || cues.has(stackedSpin);
   const setup = detailed
     ? ' Put the visible wind-up in the preceding step and the release in the following step. Adapt these mechanics to the chosen direction and anatomy: '+[...cues].map(windup).filter(Boolean).join(' ')
     : '';
-  const exit = detailed
-    ? ' For a linked move or a requested freeze, transfer directly to its support instead of stepping out.'
-    : ' Avoid an unrelated jump or reset.';
-  return ' For a power move inside a dance, choreograph both joins as part of the groove. The last weighted step supplies the direction and torque of the entry. Show which joint yields, which contact takes the load next and when the previous contact lifts. Carry the same momentum across the phrase boundary.'+setup+' On exit, let the remaining rotation and the first foot taking weight drive the next dance accent before the body straightens.'+exit+' Respect fixed time windows and a requested freeze ending. Choose the actual steps for this performer.';
+  const continuous = linked || cues.has(headspin);
+  const transfer = continuous
+    ? ' Show which contact takes the load next and when the previous contact lifts.'
+    : ' Show which joint yields, which contact takes the load next and when the previous contact lifts. Carry the same momentum across the phrase boundary.';
+  const exit = (continuous ? ' When returning to steps,' : ' On exit,')+
+    ' let the remaining rotation and the first foot taking weight drive the next dance accent before the body straightens.'+
+    (detailed && !continuous ? ' For a linked move or a requested freeze, transfer directly to its support instead of stepping out.' : ' Avoid an unrelated jump or reset.');
+  return ' For a power move inside a dance, choreograph both joins as part of the groove. The last weighted step supplies the direction and torque of the entry.'+transfer+approach+setup+exit+join+' Respect fixed time windows and a requested freeze ending. Choose the actual steps for this performer.';
 }
 
 function spinDirection(cues, request) {
@@ -120,7 +133,9 @@ export function breakingDirection(source, feedback = '') {
     if (/(?:不要|别|不用|不许|不需要)(?:把.+?)?(?:改|换)|\b(?:do not|don't|never) replace\b/i.test(text)) continue;
     const part = text.split(/改成|换成|换为|改为|改用|instead use|\breplace .+? with\b/i).at(-1).split(/替换掉?|取代/)[0];
     if (excluded.test(part) || /文字|字幕|字样|写着|印着|名叫|叫做|标志|标语|光效|特效|\b(?:logo|caption|named)\b/i.test(text)) continue;
-    const clause = normalize(part, inDance);
+    // A comparison can name a skill without asking the dancer to add it.
+    // Keep any explicit move on either side of the aside.
+    const clause = normalize(part.replace(/(?:是不是|是否是?|像不像|算不算|用不用|做不做).{1,18}?(?:并不重要|不重要|不关键|无所谓|都可以)/g, ''), inDance);
     const found = [];
     for (const entry of techniques) {
       const [pattern, cue, needsDance] = entry;
@@ -138,7 +153,7 @@ export function breakingDirection(source, feedback = '') {
   const joinRequest = request.replace(/(?:不能|不要|不许|别|不得)[^，。！？；\n]{0,25}(?:圈数|转速|旋转时间)[^，。！？；\n]{0,5}(?:减少|缩短|变少|减慢|降低)|(?:保持|保留)?(?:旋转时间|转速|圈数)(?:和(?:旋转时间|转速|圈数))?(?:都)?(?:不变|不减|照旧|保持原样|不能减少)/g,'');
   // A note on how existing moves connect does not request a new trick.
   if (feedback && dance.test(source) &&
-      /衔接|接不[上回起]|接得.{0,4}(?:硬|突兀)|进招|入招|出招|起手式|脱节|过渡.{0,4}(?:硬|突兀|自然)|\b(?:transition|wind[- ]?up|link the steps|connect the spin)\b/i.test(request) &&
+      /衔接|接不[上回起]|接得.{0,4}(?:硬|突兀)|进招|入招|出招|起手式|脱节|过渡.{0,4}(?:硬|突兀|自然)|(?:动作|旋转|转身|入招|出招|舞步|带着|顺着|借着|重点是)的?惯性|\b(?:transition|wind[- ]?up|link the steps|connect the spin)\b/i.test(request) &&
       !/镜头|音效|音乐|配乐|不要改|不用改|取消|删除|去掉|别改|不改动|换成|改成|转速|圈数|多转|加个|加入|\b(?:music|camera|audio|remove|replace|add|speed)\b/i.test(joinRequest)) {
     const action = source.split(/【环境声音】|overall_soundscape/)[0];
     const existing = action.split(/[，。；！？,;.!?\n]/).filter(part=>!excluded.test(part))
