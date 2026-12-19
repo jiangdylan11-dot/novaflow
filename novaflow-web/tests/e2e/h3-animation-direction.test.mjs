@@ -301,7 +301,7 @@ test('the whole dance leads the shot and two rounds of variation keep the perfor
   const take=animation('做一段HIPHOP街舞动画','做一段HIPHOP街舞动画')
   const fields=xiaotaoVideoResponseFormat('first_last',true,take.compiled.characterStudy).schema.required
   assert.equal(fields[0],'performance')
-  assert.match(take.compiled.userText,/party rock.*hips take the landing.*answer late in opposition/)
+  assert.match(take.compiled.userText,/head-nodding bounce.*pelvis catch the downbeat.*shoulders swing a fraction late/)
   const reply={
     study:{portrait:'表演意图',silhouette:'上下身对比'},
     performance:line('The dancer in denim performs a buoyant Hip-hop combination.','穿牛仔衣的舞者表演一段有弹性的Hip-hop组合。'),
@@ -989,12 +989,12 @@ test('open character studies stay off the bilingual camera track and keep expres
   assert.ok(schema.required.includes('study'))
   assert.deepEqual(schema.properties.phrases.items.required,['endBeat','action','acting'])
   assert.match(take.compiled.userText,/six-step is floor footwork/)
-  assert.doesNotMatch(take.compiled.userText,/local contraction and release|muscle hits|party rock/)
-  assert.match(animation('做一段4秒12拍Popping').compiled.userText,/muscle hits.*snap and immediate release localized/)
-  assert.match(animation('做一段4秒12拍hiphop').compiled.userText,/party rock.*hips take the landing.*answer late in opposition/)
+  assert.doesNotMatch(take.compiled.userText,/local contraction and release|muscle hits|party rock|first second on mute/)
+  assert.match(animation('做一段4秒12拍Popping').compiled.userText,/mechanical illusion.*muscle hits.*separate hinges.*instant release/)
+  assert.match(animation('做一段4秒12拍hiphop').compiled.userText,/head-nodding bounce.*pelvis catch the downbeat.*shoulders swing a fraction late/)
   const listen=animation('两秒听音乐待机','',2)
   assert.ok(listen.compiled.characterStudy)
-  assert.doesNotMatch(listen.compiled.userText,/six-step|contraction|bounce or rock|muscle hits|party rock/)
+  assert.doesNotMatch(listen.compiled.userText,/six-step|contraction|bounce or rock|muscle hits|party rock|first second on mute/)
   const line=(en,zh)=>({en,zh})
   const pair={
     study:{portrait:'角色观察',mechanics:'动作定义',silhouette:'表演设计'},
