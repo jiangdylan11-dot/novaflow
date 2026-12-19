@@ -18,11 +18,13 @@ Foart AI Runtime
 - Python 3.12 + PyTorch 2.10（CUDA 13）+ ComfyUI 0.37；
 - 所有需要的插件（custom_nodes），安装时自动放进运行环境，
   包括 Qwen-Image-2.1 用的 GGUF 加载器、抠图、拆图、放大、H3 视频插件等；
-- H3 视频加速依赖（SageAttention、Triton）；
+- H3 原版常规视频的 MiniMaxH3TurboLoRA 低显存节点，以及 SageAttention、Triton；
 - 本地小桃的 GPU 运行组件（engine\llama\ollama-v0.40.13-cuda12），来自 Ollama v0.40.13 官方发行包，
   其中 NVIDIA CUDA 库和 Microsoft VC 运行库分别受各自许可约束。没有 NVIDIA 显卡的电脑自动用 CPU。
 
 模型不在安装包里，需要另外放入模型库路径下的 models 文件夹。
+使用 H3 原版时，请将 Foart 算力助手更新到 2.0.617 或后续兼容版本，并按所用模式配齐底模和加速文件。
+本包已带 Turbo 节点，已有其他实现的机器请避免重复加载同名节点。
 需要哪些文件、放在哪个子目录、各自用于什么功能，见同目录的 MODELS.txt。
 Qwen-Image-2.1 的三个文件是必需的：扩图、局部编辑、智能补图、角度调整、绘图都只用 2.1，
 缺少时这些功能会直接提示"缺少 Qwen-Image-2.1 所需的模型"。

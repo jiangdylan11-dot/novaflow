@@ -2,7 +2,7 @@
 param(
   [string] $RuntimeSourcePath = "",
   [string] $OutputRoot = "",
-  [string] $Version = "0.5.3",
+  [string] $Version = "0.5.4",
   [string] $CustomNodesSource = "",
   [string] $LamaCheckpoint = "",
   [string] $QwenComponentSourcePath = ""
@@ -328,9 +328,14 @@ Write-Host "Copying custom nodes from $CustomNodesSource..."
 & robocopy $CustomNodesSource $releaseCustomNodes /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ .git /XF *.pyc *.log | Out-Null
 if ($LASTEXITCODE -gt 7) { throw "Copying custom nodes failed with robocopy exit code $LASTEXITCODE" }
 $h3Nodes = Convert-ToFullPath (Join-Path $scriptRoot "..\ai-runtime-h3\nodes")
+$turboEntry = 'novaflow_h3_turbo\__init__.py'
+$turboHash = (Get-FileHash -LiteralPath (Join-Path $h3Nodes $turboEntry) -Algorithm SHA256 -ErrorAction Stop).Hash
 foreach ($node in Get-ChildItem -LiteralPath $h3Nodes -Directory) {
   & robocopy $node.FullName (Join-Path $releaseCustomNodes $node.Name) /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD __pycache__ /XF *.pyc | Out-Null
   if ($LASTEXITCODE -gt 7) { throw "Copying $($node.Name) failed with robocopy exit code $LASTEXITCODE" }
+}
+if ((Get-FileHash -LiteralPath (Join-Path $releaseCustomNodes $turboEntry) -Algorithm SHA256 -ErrorAction Stop).Hash -ne $turboHash) {
+  throw "H3 FL2VA Turbo node differs from the release source."
 }
 $bf16Loader = Join-Path $releaseCustomNodes "novaflow_qwen_bf16_loader"
 New-Item -ItemType Directory -Force -Path $bf16Loader | Out-Null
