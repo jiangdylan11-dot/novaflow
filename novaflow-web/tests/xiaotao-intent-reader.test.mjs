@@ -10,6 +10,26 @@ import {score,ruleReader,isRight} from './helpers/xiaotao-understanding-score.mj
 const source=name=>readFileSync(new URL('../renderer/'+name,import.meta.url),'utf8');
 const root={};root.window=root;createContext(root);runInContext(source('xiaotao-intent-reader.js'),root);runInContext(source('xiaotao-upload.js'),root);
 const reader=root.FoartXiaotaoIntent,upload=root.NovaFlowXiaotaoUpload;
+test('review uses native time and distinguishes local evidence from full amplitude requests',()=>{
+  const times=Array.from({length:12},(_,i)=>+(i*56/24/11).toFixed(2))
+  const windows=reader.performanceWindows('0–1秒：轻摇。1–2秒：收回。',2,times)
+  assert.equal(windows[1].lo,28)
+  assert.equal(windows[1].hi,55)
+  assert.equal(reader.performanceWindows('0–1秒：轻摇。1–2秒：收回。',2,times.map(t=>t*.75)),undefined)
+  const parse=(scope,indices,phrase=2)=>reader.parseChange(JSON.stringify({answer:'change',scope,phrase,
+    samples:indices.map(index=>({index,detail:'侧身'})),plan:'保持支撑。'}),times,null,windows)
+  assert.equal(parse('local',[10,12]).scope.phrase,2)
+  assert.equal(parse('local',[1,3],1).scope.phrase,1)
+  for(const rows of [[4,7],[2,3],[10,10],[1,12]])assert.equal(parse('local',rows).answer,'ask')
+  for(const kind of ['smaller','larger']){
+    const edit=parse(kind,[3,9])
+    assert.equal(edit.scope.kind,kind)
+    assert.ok(reader.performanceChange(edit.scope,edit.plan).startsWith('只改整体动作幅度，'+(kind==='smaller'?'收小':'放大')))
+    assert.match(reader.performanceChange(edit.scope,edit.plan),/成片取样观察.*侧身/)
+    assert.equal(parse(kind,[3,3]).answer,'ask')
+  }
+  assert.equal(parse(undefined,[4,5]).answer,'ask')
+})
 const P='一只小猫在草地上奔跑，阳光明媚';
 
 test('the question gives the brain what a colleague at the screen would know',()=>{

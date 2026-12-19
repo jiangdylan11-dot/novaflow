@@ -1276,6 +1276,32 @@
     if(!action || /<Picture|@|【|\[Shot|\d–\d/i.test(action))return null
     return {at:start+index,action,total:labels.length}
   }
+  // An approved movement correction may change a single count in a longer
+  // phrase. Compare the user's language (English may be retranslated). Only
+  // narrow when both complete tracks point to the same numbered interval.
+  function changedCount(before,after,target){
+    const count=countClause(before,'displayPrompt',1)?.total
+    if(!count)return
+    const [start,end]=before.actingCues[target].range.split('–').map(Number)
+    let changed
+    for(let n=1;n<=count;n++){
+      if((n-1)*before.durationSeconds/count<start-.001||n*before.durationSeconds/count>end+.001)continue
+      const a=countClause(before,'displayPrompt',n),b=countClause(after,'displayPrompt',n)
+      if(a?.total!==count||b?.total!==count)return
+      if(a.action===b.action)continue
+      if(changed)return
+      changed=n
+    }
+    if(!changed)return
+    const revision={...before}
+    for(const field of ['displayPrompt','modelPrompt']){
+      const a=countClause(before,field,changed),b=countClause(after,field,changed)
+      if(a?.total!==count||b?.total!==count||a.action===b.action)return
+      revision[field]=before[field].slice(0,a.at)+b.action+before[field].slice(a.at+a.action.length)
+      if(revision[field].length>12000)return
+    }
+    return {beat:changed,revision}
+  }
   function replacePhrase(previous, next, cues, index, unit, binding, keepActing) {
     const marker=cues[index].range+unit
     const stop=cues[index+1]?.range
@@ -1334,6 +1360,8 @@
     return /(?:旋转|头转|背转|倒立转).{0,20}(?:接不[上回]|衔接|过渡)/.test(text)?'both':''
   }
   function reconcilePerformance(intent, draft, owner) {
+    const amplitude=/^只改整体动作幅度，(?:放大|收小)。保留原动作顺序和节奏。/.test(intent.requirements)
+    const lostTiming={scopeError:'调幅稿没有保留原片的分段或拍号，原稿已保留。'}
     const beat=beatRevision(intent.requirements)
     const faceTarget=facePhrase(intent.requirements)
     const spin=spinRevision(intent.prompt,intent.requirements)
@@ -1357,7 +1385,7 @@
     if (!owner || !Array.isArray(cues) || !cues.length || cues.length > 8 ||
         cues.some(cue => !/^\d+(?:\.\d+)?–\d+(?:\.\d+)?$/.test(cue?.range) ||
           ![cue.en, cue.zh].every(line => typeof line === 'string' && !/[\r\n]/.test(line))) ||
-        !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return beat ? missedBeat : faceTarget>=0 ? missingFace : draft
+        !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return amplitude ? lostTiming : beat ? missedBeat : faceTarget>=0 ? missingFace : draft
     const key = text => JSON.stringify([owner, intent.h3Mode, intent.durationSeconds,
       intent.references.map(ref => [ref.key, ref.sourceId]), text.trim()])
     // A retry can carry a validation message after the actual source draft.
@@ -1369,7 +1397,19 @@
     if(faceTarget>=0 && (!matches || faceTarget>=cues.length))
       return missingFace
     const target=phraseRevision(intent.requirements)
-    if(spin && previous && intent.h3Mode==='first_last' && !beat && target<0){
+    if(amplitude){
+      if(!matches || previous.durationSeconds!==draft.durationSeconds)return lostTiming
+      accepted={...draft}
+      for(const field of ['displayPrompt','modelPrompt']){
+        const audio=field==='displayPrompt'?/\n+(?=【环境声音】|【背景音乐】)/:/\n+(?=overall_soundscape:|non_diegetic_music:)/i
+        const visual=text=>text.split(audio,1)[0]
+        const old=visual(previous[field]),next=visual(draft[field])
+        const labels=text=>Array.from(text.matchAll(/\d+(?:\.\d+)?–\d+(?:\.\d+)?(?:秒：|s:)|[（(](\d+)[）)]/g),m=>m[1]||m[0])
+        if(old===next || JSON.stringify(labels(old))!==JSON.stringify(labels(next)))return lostTiming
+        accepted[field]=next+previous[field].slice(old.length)
+        if(accepted[field].length>12000)return lostTiming
+      }
+    } else if(spin && previous && intent.h3Mode==='first_last' && !beat && target<0){
       retakePlans.set(accepted,{spinTransition:spin,previous,revision:accepted})
     } else if(beat){
       if(!matches || intent.durationSeconds!==previous.durationSeconds ||
@@ -1402,9 +1442,11 @@
         const actingCues=previous.actingCues.slice()
         actingCues[target]=keepActing || cues[target]
         accepted={...previous,displayPrompt,modelPrompt,actingCues}
-        if (intent.h3Mode==='first_last' && target>0 && target<cues.length-1 &&
+        if (intent.h3Mode==='first_last' && cues.length>1 &&
             previous.displayPrompt!==displayPrompt && previous.modelPrompt!==modelPrompt) {
-          retakePlans.set(accepted,{phrase:target+1,previous,revision:accepted})
+          const single=intent.requirements.endsWith('仅重拍有变化的动作拍。')&&changedCount(previous,accepted,target)
+          if(single)accepted=single.revision
+          retakePlans.set(accepted,{phrase:target+1,previous,revision:accepted,...(single?{beat:single.beat}:{})})
         }
       }
     } else if (facialRevision(intent.requirements) && matches) {

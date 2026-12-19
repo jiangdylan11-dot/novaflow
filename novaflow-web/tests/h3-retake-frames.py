@@ -70,6 +70,28 @@ class TestRetake(unittest.TestCase):
         self.assertNotIn('single strong accent at the midpoint',prompt)
         self.assertNotIn('Turn.',prompt)
 
+    def test_bounded_opening_and_ending(self):
+        a = api['read_json'](self.source.parent/'a')
+        a['modelPrompt'] += '\nMusic.'
+        a['displayPrompt'] += '\n音乐。'
+        for n,zh,en in [(1,'落地','Plant'),(3,'回身','Return')]:
+            b = dict(a,displayPrompt=a['displayPrompt'].replace(zh,'轻移'),
+                     modelPrompt=a['modelPrompt'].replace(en,'Glide'))
+            self.assertIn('Glide',api['local_action'](a,b,n)[2])
+            b['modelPrompt'] += ' More.'
+            with self.assertRaises(ValueError):
+                api['local_action'](a,b,n)
+
+    def test_all_counts_inside_a_resampled_phrase_are_needed(self):
+        a,b = [api['read_json'](self.source.parent/name) for name in ['a','b']]
+        for take in (a,b):
+            take['modelPrompt'] = take['modelPrompt'].replace('Turn. Arms','(5) Turn. (6) Arms')
+            take['displayPrompt'] = take['displayPrompt'].replace('转身。','（5）转身。（6）')
+        self.assertIn('(5) Turn. (6) Arms reach.',api['local_action'](a,b,2)[2])
+        b['modelPrompt'] = b['modelPrompt'].replace('(5)','')
+        with self.assertRaises(ValueError):
+            api['local_action'](a,b,2)
+
     def test_auto_spin_is_measured_and_cannot_shrink_to_fit(self):
         root = self.directory.parent
         plan = dict(h3Mode='first_last',durationSeconds=4,

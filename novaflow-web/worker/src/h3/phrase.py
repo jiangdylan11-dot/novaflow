@@ -1,4 +1,4 @@
-"""Prepare and verify one interior H3 phrase or one explicitly numbered beat. No service calls or generation.
+"""Prepare and verify one bounded H3 phrase or one explicitly numbered beat. No service calls or generation.
 
 Requires numpy, av, opencv-python and imageio-ffmpeg.
 prepare SOURCE.mp4 ORIGINAL.json REVISED.json PHRASE DIRECTORY [--beat N]
@@ -108,7 +108,7 @@ def local_action(old, new, number, beat=None):
     cues = old['actingCues']
     k = number - 1
     if beat is None:
-        require(0 < k < len(cues)-1, 'Choose a phrase between two other phrases')
+        require(len(cues)>1 and 0 <= k < len(cues), '原片缺少可单独修改的动作段')
     else:
         require(0 <= k < len(cues), '拍号对应段不存在')
     require(len(new['actingCues']) == len(cues), 'Phrase count changed')
@@ -124,13 +124,22 @@ def local_action(old, new, number, beat=None):
         return local_beat(old, new, k, beat)
 
     def bodies(field, unit):
-        left, right = (cues[n]['range']+unit for n in (k, k+1))
+        left = cues[k]['range']+unit
+        right = cues[k+1]['range']+unit if k+1 < len(cues) else None
         parts = []
         for plan in (old, new):
             text = plan[field]
-            require(text.count(left) == text.count(right) == 1, 'Ambiguous markers')
+            require(text.count(left) == 1 and (not right or text.count(right) == 1), 'Ambiguous markers')
             head, rest = text.split(left)
-            middle, tail = rest.split(right)
+            if right:
+                require(right in rest, 'Unordered markers')
+                middle, tail = rest.split(right)
+            else:
+                # Protect the loop contract, camera and both sound tracks.
+                suffix = re.search(r'，最终落定在|。结束时平滑|。镜头固定|, settling into the pose|\. The camera holds|\n',rest,re.I)
+                require(suffix is not None, '无法确认收尾动作边界')
+                middle, tail = rest[:suffix.start()], rest[suffix.start():]
+            require(middle.strip() and not re.search(r'\d–\d',middle),'动作段边界不清')
             parts.append((head, middle.strip(), tail))
         require(parts[0][::2] == parts[1][::2], 'Other phrases changed')
         return parts[0][1], parts[1][1]
@@ -143,7 +152,14 @@ def local_action(old, new, number, beat=None):
     zh = [s.strip() for s in re.split(r'[。！？]', cur) if s.strip()]
     original = [s.strip() for s in re.split(r'[。！？]', prev) if s.strip()]
     en = re.split(r'(?<=[.!?])\s+', after)
-    if len(zh) == len(en):
+    # A whole phrase render replaces every frame between its two anchors.
+    # Even unchanged counts have to be performed. Only a beat retake above
+    # has the narrower time window that permits a single count as its prompt.
+    counts = lambda s: re.findall(r'[（(](\d+)[）)]',s)
+    labels = counts(before)
+    if labels:
+        require(counts(after) == labels == counts(cur) == counts(prev), '原段拍号未保留')
+    elif len(zh) == len(en):
         changed = [e for i, e in enumerate(en) if i >= len(original) or original[i] != zh[i]]
         if changed:
             after = ' '.join(changed)
@@ -151,7 +167,7 @@ def local_action(old, new, number, beat=None):
     # A very short replacement loses the previous expression when only
     # the changed body verbs survive. Carry a standalone, sustained eye
     # expression, never a whole adjacent action or an explicit facial edit.
-    expression = str(cues[k-1].get('en','')).strip()
+    expression = str(cues[k-1].get('en','')).strip() if k else ''
     if (re.fullmatch(r'(?:\w+ )?(?:eyes?|gaze|eyelids?|brows?) (?:stay |remain |hold )?'
                      r'(?:narrow\w*|focus\w*|sharp\w*|soft\w*|lower\w*|squint\w*|steady)'
                      r'(?: [a-z-]+){0,6}\.?',expression,re.I) and
@@ -267,6 +283,25 @@ def native_frame(iterator, width, height):
     require(frame is not None and frame.width==width and frame.height==height and
             frame.format.name=='yuv420p','原片或重拍片段的尺寸、帧数或格式不符')
     return frame.to_ndarray()
+
+
+def audio_signature(path):
+    """Compare encoded packet bytes and presentation times across remuxing."""
+    h = hashlib.sha256()
+    packets = 0
+    with av.open(str(path)) as movie:
+        h.update(str(len(movie.streams.audio)).encode())
+        for stream in movie.streams.audio:
+            h.update(stream.codec_context.name.encode())
+        if movie.streams.audio:
+            for p in movie.demux(audio=list(range(len(movie.streams.audio)))):
+                if not p.size:
+                    continue
+                h.update(str((p.stream.index, p.pts*p.time_base if p.pts is not None else None,
+                              p.duration*p.time_base if p.duration is not None else None, p.size)).encode())
+                h.update(bytes(p))
+                packets += 1
+    return packets, h.digest()
 
 
 def seam(a, b, before, after):
@@ -466,7 +501,10 @@ def encode(source, directory, render, flat, result, preserve_motion=False, singl
             actual.update(native_frame(decoded,width,height))
         require(next(decoded,None) is None and expected.digest() == actual.digest(), 'Lossless check failed')
     require(changed > 0, '指定段落没有改变')
+    audio = audio_signature(source)
+    require(audio == audio_signature(result),'音轨内容或时间发生变化，已保留原片')
     return {'anchors':[lo, hi], 'retained':count-(hi-lo-1), 'total':count,
+            'audioPackets':audio[0],
             'changed':changed, 'seams':seams, **({'sampled':outputs.tolist()} if preserve_motion or single_accent else {})}
 
 

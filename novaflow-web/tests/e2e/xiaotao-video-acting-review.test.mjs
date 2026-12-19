@@ -50,6 +50,9 @@ test('review separates key colour drift from changes in foreground at matching t
   shift=10
   const moved=await f.run()
   const compared=f.describe(moved.motion,initial.motion)
+  assert.match(compared,/轮廓中心横移从0格到10格/)
+  assert.match(f.describe(initial.motion,moved.motion),/轮廓中心横移从10格到0格/)
+  assert.doesNotMatch(compared,/上沿起伏从/)
   assert.match(compared,/轮廓重合.*#6\(.*秒\)、#7\(/)
   assert.doesNotMatch(compared,/#5\(|#8\(/)
   assert.doesNotMatch(JSON.stringify(moved.motion),/mask/)
@@ -237,6 +240,38 @@ test('the approved coordinate survives an omitted translation in the actual reta
   const conflict=apply('Turn, then the right arm on screen right')
   assert.ok(!cue.matches(conflict,requirements))
   assert.doesNotMatch(conflict.modelPrompt,/screen left/)
+})
+
+for(const scope of ['smaller','larger','local'])test('video feedback binds the approved scope · '+scope,async()=>{
+  const job={action:'media',operation:{action:'generate_video',target:'video',prompt:'开始',seconds:3}}
+  let armed=0,drafts=0,question=''
+  const p=await probe({page:'video',genType:'first_last',frame:{width:384,height:384},visionVideo:true,prompt:timedGesture,plans:[job,job],
+    chatHandler:async payload=>{
+      if(payload.message.includes('【用户的回复】'))return {ok:true,data:{reply:'{"answer":"agree"}'}}
+      question=payload.message
+      return {ok:true,data:{reply:JSON.stringify({answer:'change',scope,phrase:3,plan:'让重心更稳，保持动作顺序。',
+        samples:[{index:10,detail:'身体侧倾'},{index:11,detail:'双脚站稳'}]})}}
+    }})
+  p.video.referenceSlots.push({key:'last_frame',sourceId:'f2',occupied:true,name:'last.png'})
+  Object.assign(p.video.h3,{seconds:3,steps:6,fps:24,profile:'h3_original'})
+  p.root.NovaFlowAiSequenceGeneration.setRequest=()=>{}
+  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({count:12,times:Array.from({length:12},(_,i)=>+(i*73/24/11).toFixed(2)),
+    dataUrl:'data:image/jpeg;base64,AAAA',sameSource:async()=>true})
+  p.root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow.phraseRevision=msg=>msg.startsWith('只改第3段，')?2:-1
+  p.root.NovaFlowWebRuntime={...p.root.NovaFlowWebRuntime,armH3Retake:r=>{armed++;return ()=>{}}}
+  await p.say('按当前提示词直接生成视频')
+  const offer=await p.say(scope==='local'?'收尾那一下太生硬，你看看怎么改？':scope==='smaller'?'整体幅度有点大，你看看怎么改？':'整体幅度有点小，你看看怎么改？')
+  assert.match(question,/local\|smaller\|larger\|whole/)
+  assert.match(offer.reply,scope==='local'?/其余画面和原声保留/:/重新生成整段视频/)
+  assert.equal(armed,0)
+  p.api().promptAssistantVideoDraft=async()=>{
+    drafts++
+    return {ok:true,draft:{displayPrompt:timedGesture.replace('回到','轻轻回到'),modelPrompt:'2–3s: Return softly.',h3Mode:'first_last',durationSeconds:3,textOnly:false,status:'preview-only',applyAvailable:false}}
+  }
+  const result=await p.say('按建议改一下')
+  assert.equal(drafts,1,result.error+result.reply)
+  assert.equal(armed,scope==='local'?1:0,result.error+result.reply)
+  assert.ok(result.ops.includes('generate_video'),result.error+result.reply)
 })
 
 for(const scenario of ['accepted','missing path','changed source'])test('one bound gesture retake after approval · '+scenario,async()=>{

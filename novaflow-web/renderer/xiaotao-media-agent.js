@@ -523,7 +523,7 @@
       top=Math.min(top,y);bottom=y;area++;
     }
     if(area<80||area>1550||bottom-top<7)return null;
-    return {height:bottom-top+1,width:right-left+1,center:Math.ceil((left+right)/2),mask,rgb:[frame[0],frame[1],frame[2]]};
+    return {height:bottom-top+1,width:right-left+1,top,center:Math.ceil((left+right)/2),mask,rgb:[frame[0],frame[1],frame[2]]};
   }
   function outlineOverlap(a,b){
     let shared=0,total=0;
@@ -542,8 +542,19 @@
       if(!Number.isFinite(x.time)||!Number.isFinite(y.time)||Math.abs(x.time-y.time)>.025)return '';
       if(outlineOverlap(x.box,y.box)<.70)changed.push('#'+x.label+'('+x.time+'秒)');
     }
-    if(!changed.length)return '';
-    return '两版相同时点的粗略前景轮廓重合不足七成（交集占并集）的取样有'+changed.join('、')+'。对照修改范围复查原动作、位置和取景，不能据此断定退步或其余帧未变。';
+    // A narrower side sway can still be a deeper dip. Compare excursions,
+    // not average pixel change (which also grows when the tempo increases).
+    const range=(track,key)=>{
+      const values=track.samples.map(s=>s.box[key]);
+      return Math.max(...values)-Math.min(...values);
+    };
+    const axes=[];
+    for(const [key,label] of [['center','轮廓中心横移'],['top','上沿起伏'],['width','宽度变化']]){
+      const before=range(b,key),after=range(a,key);
+      if(Math.abs(after-before)>=2)axes.push(label+'从'+before+'格到'+after+'格');
+    }
+    const amplitude=axes.length?'按相同时点的48格缩略图，改前到改后，'+axes.join('，')+'。分别核对方向和节奏，轮廓不能证明某一肢体或整体幅度已按要求改变。':'';
+    return amplitude+(changed.length?'两版相同时点的粗略前景轮廓重合不足七成（交集占并集）的取样有'+changed.join('、')+'。对照修改范围复查原动作、位置和取景，不能据此断定退步或其余帧未变。':'');
   }
   // The quietest colour interval may just be the loop settling. Find a
   // sustained outline distinct from both endpoints, using the in-between
