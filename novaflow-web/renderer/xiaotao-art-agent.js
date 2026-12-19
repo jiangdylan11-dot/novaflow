@@ -1343,7 +1343,7 @@
     const videoPage=()=>root.NovaFlowAiSequenceGeneration?.capture?.();
     // Compare the stable reference identities, never names or the current
     // prompt. Changing a model alone is not a change of the input artwork.
-    const videoInputs=new WeakMap(),videoDirections=new WeakMap();
+    const videoInputs=new WeakMap(),videoDirections=new WeakMap(),amplitudeSources=new WeakMap();
     function videoInputKey(){
       try{
         const page=videoPage();
@@ -1583,7 +1583,7 @@
       let videoSource,olderSource,detailSamples,previousHighlights,motion,previousMotion,profile,lightMap,priorLightMap,layerStats,canShade=false;
       const axisChanges=[];
       const inputKey=task?.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
-      let gesture,windows;
+      let gesture,windows,sourceMotion;
       const project=jobProject(),style=direction();
       const drawing=drawingInputs.get(task);
       let drawingCapability;
@@ -1618,6 +1618,7 @@
               if(!previous&&!videoRevisions.has(task))gesture=root.NovaFlowMediaAgent.gestureReview?.(issued,message,sampleTimes,preview.motion?.hold);
               if(!gesture)windows=reader.performanceWindows?.(issued,+video.h3.seconds,sampleTimes);
               if(gesture||windows)videoSource=preview.sameSource;
+              if(windows)sourceMotion=preview.motion;
             }
           }
           images.push({dataUrl:thumb,role:'attachment',source:1,name:'上次成片的'+videoSamples+'个时间点'});
@@ -1818,6 +1819,11 @@
       if(target.reviewPerformance&&parsed?.answer==='change'&&!parsed.scope)
         return {target,question:'需要重新核对修改范围。请指出要改的动作或整段的幅度，原片已保留。'};
       if(parsed?.answer==='change'&&parsed.scope){
+        if(sourceMotion&&['smaller','larger'].includes(parsed.scope.kind)){
+          amplitudeSources.set(parsed.scope,sourceMotion);
+          const marks=root.NovaFlowMediaAgent.motionLandmarks?.(sourceMotion);
+          if(marks)parsed.scope.evidence+=' '+marks;
+        }
         target.performanceEdit=parsed.scope;
         target.videoSource=videoSource;
         target.inputKey=inputKey;
@@ -4516,7 +4522,8 @@
               if(performanceEdit)performanceDraft=text;
               if(precise){
                 if(!text||!currentTake())fail('指定段落未通过核对，已保留原片。');
-                retakeRequest={before:issued,after:text,id:originalId,current:currentTake};
+                retakeRequest={before:issued,after:text,id:originalId,current:currentTake,
+                  ...(performanceEdit?.settleEarlier?{settleEarlier:true}:{})};
               }
               if(!text)return pictureFacts&&!brief.includes(pictureFacts.slice(0,20))?{...op,operation:{...op.operation,prompt:(brief+'\n画面实际内容：'+pictureFacts).slice(0,1500)}}:op;
               h3?.rememberDraft?.({mode:result.draft.h3Mode,durationSeconds:result.draft.durationSeconds,prompt:text,modelText:result.draft.modelPrompt});
@@ -5579,6 +5586,27 @@
             if(done&&intent?.ratedVideo&&generatedMedia?.action==='generate_video'&&priorTask?.surface==='video'&&state.activeTask?.surface==='video'&&
               priorTask.outputs.length===1&&state.activeTask.outputs.length===1){
               videoRevisions.set(state.activeTask,{before:priorTask.outputs[0].id,after:state.activeTask.outputs[0].id,sameSource:intent.ratedVideo,attempts:[...(videoRevisions.get(priorTask)?.attempts||[]),intent.approvedChange].filter(Boolean).slice(-3),approved:intent.approvedChange});
+              if(['smaller','larger'].includes(performanceEdit?.kind)){
+                const task=state.activeTask,id=task.outputs[0].id;
+                const current=()=>!retired&&!signal.aborted&&operation===serial&&selectionStillCurrent()&&
+                  state.activeTask===task&&task.outputs[0]?.id===id;
+                const media=root.NovaFlowMediaAgent,source=amplitudeSources.get(performanceEdit);
+                let review;
+                try{
+                  if(source&&id&&id!==priorTask.outputs[0].id&&current()){
+                    onStatus('正在对照原片的幅度和节奏…');
+                    const preview=await media.captureFeedbackPreview(id,current,{timeline:true,dense:true});
+                    if(preview?.motion&&await preview.sameSource?.()&&await intent.ratedVideo()&&current())
+                      review=media.reviewAmplitude(source,preview.motion,performanceEdit.kind);
+                  }
+                }catch{/* The candidate is still available if local preview decoding failed. */}
+                if(current()){
+                  const note=review?.reason||'没有取得可核对的前后画面，调幅效果待确认。';
+                  reply.content+='\n\n'+note;
+                  state.history.at(-1).content+='\n'+note;
+                  notify();
+                }
+              }
             }
             if(done&&!navigationOnly&&state.activeTask?.surface==='image'&&madeImages?.length){
               const prior=reviewEvidence.get(priorTask);

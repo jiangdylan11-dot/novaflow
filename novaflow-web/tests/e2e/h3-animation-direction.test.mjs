@@ -855,6 +855,10 @@ test('a single numbered accent preserves the other beats, expressions, timing an
   assert.equal(workflow.retakePlan(result).beat,11)
   assert.equal(workflow.retakePlan(result).phrase,3)
   const local={...edit.intent,requirements:'只改第3段，滚肩更有力。\n仅重拍有变化的动作拍。'}
+  const close=animation(previous.displayPrompt,'只改第3段，最后一拍更早收住，之前的节奏不变。\n仅重拍有变化的动作拍。')
+  assert.match(close.compiled.userText,/phrase ends in order: 1.333, 2.667, 4/)
+  assert.match(close.compiled.userText,/count number in its original phrase/)
+  assert.doesNotMatch(close.compiled.userText,/Fit 1 counts/)
   const last=workflow.reconcilePerformance(local,take(true),'count')
   assert.equal(workflow.retakePlan(last)?.beat,11)
   assert.equal(last.modelPrompt,result.modelPrompt)
@@ -863,8 +867,10 @@ test('a single numbered accent preserves the other beats, expressions, timing an
   newer.modelPrompt=newer.modelPrompt.replace('rock','overall_soundscape: rock')
   workflow.reconcilePerformance(first.intent,old,'scale')
   for(const size of ['收小','放大']){
-    const scaled=animation(old.displayPrompt,'只改整体动作幅度，'+size+'。保留原动作顺序和节奏。')
+    const scaled=animation(old.displayPrompt,'只改整体动作幅度，'+size+'。保留原动作顺序和节奏。保留原有节奏、先后顺序和镜头，表情不变。\n原片轮廓中心相对开场的主要偏移（全片进度，画面方位）：27%偏左、55%偏右。')
     assert.match(scaled.compiled.userText,/Rescale the whole performance/)
+    assert.match(scaled.compiled.userText,/row 1 near 1.08s: screen left then row 2 near 2.2s: screen right/)
+    assert.doesNotMatch(scaled.compiled.userText,/For an eyes-only edit/)
     const apply=draft=>workflow.reconcilePerformance(scaled.intent,draft,'scale')
     const full=apply(newer)
     assert.match(full.modelPrompt,/overall_soundscape: funk/)

@@ -411,13 +411,38 @@ def single_accent_frames(render, length, count, side):
     return np.r_[0:i+1, i+extra+1:length]
 
 
-def join(source, directory, render, flat, preserve_motion=False, single_accent=None, motion_indices=None):
+def settle_index(path, lo, hi):
+    """First frame that stays close to the locked endpoint on a flat background."""
+    with video(path) as reader:
+        require(int(reader.get(cv2.CAP_PROP_FRAME_COUNT)) == hi+1, '收势核对必须以原片末帧结束')
+        reader.set(cv2.CAP_PROP_POS_FRAMES, lo)
+        outlines = []
+        for _ in range(lo,hi+1):
+            frame = cv2.resize(read_frame(reader),(128,128),interpolation=cv2.INTER_AREA)
+            mask = np.max(np.abs(frame.astype('float32')-border(frame)),axis=2)>60
+            require(.01 < mask.mean() < .75, '无法可靠识别收尾轮廓，已保留原片')
+            outlines.append(mask)
+    for i in range(len(outlines)-2,-1,-1):
+        a,b = outlines[i],outlines[-1]
+        if np.count_nonzero(a & b) < .95*np.count_nonzero(a | b):
+            return lo+i+1
+    return lo
+
+
+def join(source, directory, render, flat, preserve_motion=False, single_accent=None, motion_indices=None,
+         settle_earlier=False):
     target = directory/'review.mp4'
     require(not target.exists(), 'Review already exists')
     # A late anchor mismatch must never leave a plausible review behind.
     with tempfile.TemporaryDirectory(dir=directory) as temp:
         result = Path(temp)/target.name
         metrics = encode(source, directory, render, flat, result, preserve_motion, single_accent, motion_indices)
+        if settle_earlier:
+            lo,hi = metrics['anchors']
+            before = settle_index(source,lo,hi)
+            after = settle_index(result,lo,hi)
+            require(after < before,'未检测到更早落定的收势，已保留原片')
+            metrics['settledFramesEarlier'] = before-after
         result.rename(target)
         return metrics
 
@@ -527,6 +552,7 @@ def main():
         splice.add_argument(name, type=Path)
     splice.add_argument('--match-flat', dest='flat', action='store_true')
     timing = splice.add_mutually_exclusive_group()
+    timing.add_argument('--settle-earlier', action='store_true')
     timing.add_argument('--preserve-motion', action='store_true')
     timing.add_argument('--single-accent', choices=['left','right'])
     args = vars(parser.parse_args())

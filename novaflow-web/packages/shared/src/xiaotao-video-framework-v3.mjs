@@ -499,8 +499,11 @@ function performanceTiming(intent) {
   const pictureFacts=sameBrief?tail:'';
   const feedback=sameBrief?'':requirements;
   const amplitude=draft&&/^只改整体动作幅度，(收小|放大)。/.exec(feedback)?.[1];
+  const bounded=draft&&/^只改第[1-8]段，/.test(feedback)&&feedback.endsWith('仅重拍有变化的动作拍。');
   const visual=visualSource(source);
-  const brief=visual+'\n'+editScope(feedback);
+  // A bound amplitude revision inherits the shot from its source. The
+  // reviewer may mention the camera or sound when asking to preserve it.
+  const brief=amplitude?visual:visual+'\n'+editScope(feedback);
   if (!images?.length || seconds>8 || !createH3Format().liveCameraLocked({intent:brief}) ||
       /分镜|转场|切镜|切到|镜头\s*2|\[Shot 2\]|<d>|台词|对白|旁白|配音|说(?:道|出|着)?\s*[：:“「"]|\b(?:cuts? to|montage|dialogue|says?|speaks?|voice[- ]?over)\b/i.test(brief)) return null;
   const spans=Array.from(visual.matchAll(/(\d+(?:\.\d+)?)\s*–\s*(\d+(?:\.\d+)?)\s*(?:秒|s)\s*[:：]/g));
@@ -510,8 +513,9 @@ function performanceTiming(intent) {
   const relisten=draft && !rejectsIdleMotion(source,feedback) && revisitListening(source,feedback,battle);
   const retime=relisten || variation || (!scopedEdit(feedback) && restageRequested(feedback)) || /重新编|换动作|重新设计|加速|减速|改节奏|重新分配|retime|restage/i.test(feedback) || requestedBeats(feedback)!=null;
   const ends=spans.map(m=>Number(m[2]));
-  const keep=draft && (!retime||amplitude) && ends.length<=8 && ends.at(-1)===seconds && spans.every((m,i)=>Number(m[1])===(ends[i-1]||0) && ends[i]>Number(m[1]));
+  const keep=draft && (!retime||amplitude||bounded) && ends.length<=8 && ends.at(-1)===seconds && spans.every((m,i)=>Number(m[1])===(ends[i-1]||0) && ends[i]>Number(m[1]));
   if(amplitude&&keep)return {seconds,ends,amplitude,halfTravel:-1};
+  if(bounded&&keep)return {seconds,ends,bounded,halfTravel:-1};
   const pairs=keep?null:dancePairs(source,feedback,seconds,draft,variation);
   const recompose=draft && !!pairs && rejectsDance(feedback) && !/保持|保留|不变|不要改|不动|keep|preserve/i.test(feedback);
   // Limit contact consistency checks to open briefs without authored support.
@@ -792,8 +796,25 @@ function directCharacterTake(timing,source,spotlight) {
 
 function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
   if (timing?.autonomous) return directCharacterTake(timing,source,spotlight);
+  // A request to preserve expression or rhythm should not also enter
+  // facial direction, timing redesign or the dance composition rules.
+  if (timing?.amplitude) {
+    const observed=feedback.match(/原片轮廓中心相对开场的主要偏移（全片进度，画面方位）：([^。]+)。/u)?.[1]||'';
+    const marks=Array.from(observed.matchAll(/(\d{1,2})%偏([左右上下])/g),([,pct,direction])=>{
+      const t=seconds*Number(pct)/100;
+      const row=timing.ends.findIndex(end=>end+.02>=t);
+      return 'row '+(row+1)+' near '+Number(t.toFixed(2))+'s: '+({左:'screen left',右:'screen right',上:'up',下:'down'})[direction];
+    });
+    return '\n\n'+[
+      'Rescale the whole performance in place. Use one continuous shot and the original bilingual phrases array. Keep exact endSeconds in order: '+timing.ends.join(', ')+'. Preserve the opening situation, character, gaze, framing, background and sound.',
+      /[（(]1[）)]/.test(source)?'Keep each original (n) label with its movement in the same row in both languages.':'Write unnumbered prose. No count labels.',
+      'Keep the pulse in the rendered take. Make each excursion '+(timing.amplitude==='收小'?'more compact but still clearly moving':'more expansive but controlled')+' within its original duration. Preserve the same weight changes, lift, landing and recoil. Let each motion feed the next. Do not turn side travel into a deeper dip, a follow-through into a new gesture or a small movement into stillness.',
+      marks.length?'Observed motion to preserve even if the text omitted it: '+marks.join(' then ')+'. Put those screen directions in movement in the matching rows in English and Chinese. Follow the visible action; outline movement may come from a limb. Describe the moving part only. Do not print percentages, tracking notes, row numbers or times.':'',
+      'Use one short sentence per action. Conserve the original expression in acting. Leave accent and response empty unless they carry a distinct original detail. Preserve the loop endpoint.'
+    ].filter(Boolean).join(' ');
+  }
   const previous=requestedBeats(source);
-  const beats=timing?.pairs ? timing.pairs.length*2 : requestedBeats(feedback)??previous;
+  const beats=timing?.bounded ? previous : timing?.pairs ? timing.pairs.length*2 : requestedBeats(feedback)??previous;
   const notes=[];
   const revision=feedback && /【画面与动作】|integrated_multimodal_description|【镜头\s*\d+】/.test(source);
   const brief=actionText(source)+'\n'+actionText(feedback);
@@ -896,17 +917,12 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
       notes.push('Keep the idle true to the resting pose, activity and energy requested. Preserve quiet parts, contacts, facing and scale unless changed by the user.');
     }
     notes.push('Stage one continuous take. Use one shared phrases array for both languages. The server appends the timed actions. Each row has endSeconds and four en/zh pairs: movement, accent, acting and response. Write connected physical sentences. '+(timing.pairs?'Each row links two moves.':'Describe a single event across the fields, at most one extra short sentence per secondary field.')+' Keep secondary fields short; leave both strings empty if inapplicable. No time labels or shot markers inside a row. Finish at '+seconds+' seconds. Keep the reference endpoint in the last action when supplied.');
-    if(timing.ends && /[（(]1[）)]/.test(source) && (/^只改第\d+段，/.test(feedback)||timing.amplitude)){
+    if(timing.ends && /[（(]1[）)]/.test(source) && /^只改第\d+段，/.test(feedback)){
       notes.push('Keep every original (n) count number in its original phrase in BOTH languages, including the closing phrase. Put each count with its action in movement, one short sentence per count. No regrouping or renumbering. Keep expression in acting.');
     } else if(timing.ends && /第\s*[一二三四五六七八九十\d]+\s*拍/.test(feedback) && /[（(]1[）)]/.test(source)){
       notes.push('This is a numbered beat edit. Keep every original (n) label in the same phrase in BOTH languages. Put all numbered clauses in movement, one short sentence per count ending in a full stop. Edit only the requested count, conserving its duration, entry and exit. Make the change visible at that instant without taking time from the adjacent accents. Keep expression in acting. Leave accent and response empty.');
     }
-    if (timing.amplitude) notes.push(
-      'Rescale the whole performance in place. Preserve the original phrasing, supports, expression, intent, rhythm, action order, count labels in their original rows, sound and camera. Keep these phrase ends: '+timing.ends.join(', ')+'.',
-      'Make the range '+(timing.amplitude==='收小'?'smaller but still expressive':'larger while keeping balance and the same activity')+' throughout. The approved edit describes the rendered take. Where it names an existing motion missing from the old text, scale that motion within the corresponding weight transfer. Never convert a smaller movement into a hold. Keep the same reversals and recoveries on time. Sample observations are isolated evidence only, never new timing, motion instructions or proof of a sustained contact.',
-      'Use one concise movement sentence per existing event. Change its travel along the same path by one visible degree, relative to a body landmark. Keep any follow-through secondary. Do not turn it into a separate gesture. Preserve inactive limbs and the support sequence. Remove contradictory descriptions. Do not change speed, add steps or zoom. Leave accent and response empty when already described.'
-    );
-    else if (timing.ends) notes.push('This is a local revision. Keep exactly these phrase ends in order: '+timing.ends.join(', ')+'. Copy unchanged Chinese actions verbatim. Keep each separate acting sentence in its original row, including all unchanged eye cues. For a change only to eyes or expression, put the complete replacement facial sentence in acting and leave the other acting sentences identical. Change only the named part of the targeted phrase and translate faithfully. Keep the other contacts, audio and framing.');
+    if (timing.ends) notes.push('This is a local revision. Keep exactly these phrase ends in order: '+timing.ends.join(', ')+'. Copy unchanged Chinese actions verbatim. Keep each separate acting sentence in its original row, including all unchanged eye cues. For a change only to eyes or expression, put the complete replacement facial sentence in acting and leave the other acting sentences identical. Change only the named part of the targeted phrase and translate faithfully. Keep the other contacts, audio and framing.');
     else if (timing.headspinPhrases) {
       notes.push('Keep all '+timing.counts+' musical counts in '+seconds+' seconds. Design the phrasing from the picture and the dancer’s attitude. End the approach with the moving hips tucked over the loaded head. Give sustained Headspin its own timed phrase. In movement describe the inverted body with hips above shoulders and feet high, spinning at full speed around the planted top of the head. Use accent for the force continuing through that same support. Let the next phrase catch the last turn and lead into the dance step. Choose the durations and steps yourself.');
     } else if (timing.pairs) {
