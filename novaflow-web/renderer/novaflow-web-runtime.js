@@ -2414,7 +2414,7 @@
   const retakeDrafts=new Map(),takeSettings=new Map();
   let armedRetake=null;
   foartSessionObservers.add(()=>{armedRetake=null;retakeDrafts.clear();takeSettings.clear();});
-  function armH3Retake({before,after,id,current}) {
+  function armH3Retake({before,after,id,current,settleEarlier}) {
     const plan=retakeDrafts.get(after);
     const bridge=root.NovaFlowAiSequenceAssetBridge;
     const identity=bridge?.videoResourceIdentity?.(id);
@@ -2423,7 +2423,7 @@
     if(armedRetake||!settings||settings.epoch!==computeNodeEpoch||!identity||!before||plan?.previous.displayPrompt!==before||
       plan.previous.modelPrompt!==settings.prompt||!current())
       throw new Error('局部重拍无法绑定原片和对应动作稿，未生成。');
-    const entry={plan,id,settings,bridge,used:false,current:()=>armedRetake===entry&&current()&&
+    const entry={plan:settleEarlier===true?{...plan,settleEarlier:true}:plan,id,settings,bridge,used:false,current:()=>armedRetake===entry&&current()&&
       settings.epoch===computeNodeEpoch&&bridge===root.NovaFlowAiSequenceAssetBridge&&bridge.videoResourceIdentity(id)===identity};
     armedRetake=entry;
     return ()=>{

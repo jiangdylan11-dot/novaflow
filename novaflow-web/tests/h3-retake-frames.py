@@ -194,6 +194,19 @@ class TestRetake(unittest.TestCase):
         self.assertEqual(spin['transfer'](plan,'exit',dict(risingAtExit=True)),'Rise on the beat.')
         self.assertEqual(spin['transfer'](plan,'exit',dict(risingAtExit=False)),'Roll onto one hip.')
 
+    def test_earlier_settle_requires_sustained_arrival(self):
+        frames = np.zeros((14,96,96,3), dtype=np.uint8)
+        frames[:,30:66,30:66] = [30,80,240]
+        for landing in (7,11):
+            path = self.source.parent/f'landing{landing}.mp4'
+            sequence = frames.copy()
+            sequence[:landing,30:66,66:80] = [30,80,240]
+            sequence[4] = frames[4]  # Crossing the mark is not a sustained landing.
+            clip(path,sequence)
+            self.assertEqual(api['settle_index'](path,2,13),landing)
+            with self.assertRaises(ValueError):
+                api['settle_index'](path,2,11)
+
     def test_numbered_beat(self):
         def make_plan(beat):
             ranges = ['0–1.333','1.333–2.667','2.667–4']

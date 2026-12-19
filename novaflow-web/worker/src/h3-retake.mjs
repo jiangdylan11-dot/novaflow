@@ -93,7 +93,8 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
     const input=entry ? join(dir,'review.mp4') : path;
     const render=join(folder,'segment.mp4');
     await writeFile(render,bytes,{flag:'wx'});
-    const metrics=JSON.parse(await execute(['join',input,folder,render,'--match-flat'],signal));
+    const metrics=JSON.parse(await execute(['join',input,folder,render,'--match-flat',
+      ...(p.settleEarlier===true?['--settle-earlier']:[])],signal));
     if (observation) {
       const [first,last]=observation.protected;
       const [lo,hi]=metrics.anchors;

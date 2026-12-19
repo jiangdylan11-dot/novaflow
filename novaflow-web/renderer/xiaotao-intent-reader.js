@@ -1748,6 +1748,7 @@
       talk ? '【之前的对话】\n' + talk : '【之前的对话】无',
       ...(timeline ? ['change 时先写 samples 数组，恰好两项。index 填图上序号 1 到 12，detail 只写这一格眼见的细节，不能写时间、推测、建议或全程结论。'] : hasPreview ? ['change 时先写 observed，只描述当前作品可见事实，不写期望或建议。plan 不重复 observed。'] : []),
       ...(timeline&&last?.windows?[
+        '仅在用户要求提前停稳、缩短收势余动且目标是最后一段时，额外输出布尔字段 settleEarlier 为 true。仅要求更有力、换姿势、加动作或更晚停下均不填。',
         '根据反馈的指向决定修改范围。只想让同一套动作整体更克制或更放开，分别填 smaller 或 larger。保留节奏、表情和动作顺序，具体说哪些支撑、活动范围和跟随要怎样变化。不要用慢放、加速、增删舞步或改镜头代替调幅。整套重编、跨段或声音变化填 whole。',
         '只针对某一下时填 local 和唯一的 phrase。必须按实际取样定位，两条观察都来自同一段内部；仅首段可用开场、末段可用最后一格作衔接对照。多次类似动作要核对用户说的是哪一次。不确定时用 ask，不得扩大修改。plan 只写改法，不写段号、帧号或取样编号。分段对应的取样序号为 '+JSON.stringify(last.windows.map(({phrase,samples})=>({phrase,samples}))),
       ]:[]),
@@ -1812,6 +1813,7 @@
             !Array.isArray(data.samples)||!data.samples.some(s=>w.samples.includes(s?.index))||
             !data.samples.every(s=>s?.index===1&&w.lo===0||s?.index===12&&w===windows.at(-1)||w.samples.includes(s?.index)))return ask;
         scope={kind:'local',...w};
+        if(data.settleEarlier===true&&w===windows.at(-1))scope.settleEarlier=true;
       }else if(['smaller','larger','whole'].includes(data.scope))scope={kind:data.scope};
       else return ask;
     }

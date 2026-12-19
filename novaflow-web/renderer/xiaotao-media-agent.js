@@ -509,6 +509,70 @@
   // backdrop. A bounding box cannot identify joints, steps or orientation.
   // Keep coarse masks local and only for the lifetime of a review.
   const outlines=new WeakMap();
+  // Keep measurements local. A subject's projection can move because of
+  // limbs, so these are evidence of timing, never a claim about balance.
+  const motionTracks=new WeakMap();
+  function motionTrack(rows,ratio){
+    if(rows.length!==23||!rows.every((r,i)=>r.box&&Number.isFinite(r.time)&&
+        (!i||r.time>rows[i-1].time)&&r.box.rgb.every((c,k)=>Math.abs(c-rows[0].box.rgb[k])<24)))return;
+    const span=a=>Math.max(...a)-Math.min(...a);
+    const points=rows.map(({box})=>{
+      let x=0,y=0,n=0;
+      for(let i=0;i<box.mask.length;i++)if(box.mask[i]){x+=i%48;y+=Math.floor(i/48);n++;}
+      return [x/n,y/n,box.width];
+    });
+    const axes=['横移','起伏','展开'].map((label,k)=>{
+      const values=points.map(p=>p[k]-points[0][k]);
+      return {label,values,range:span(values),noise:k===2?2:0.5};
+    });
+    return {axes,ratio,times:rows.map(r=>r.time)};
+  }
+  function motionLandmarks(report){
+    const track=motionTracks.get(report);
+    if(!track)return '';
+    const [x,y]=track.axes;
+    const axis=x.range>=y.range?x:y;
+    if(axis.range<1.5)return '';
+    const peaks=[];
+    for(let i=1;i<axis.values.length-1;i++){
+      const a=axis.values[i],sign=Math.sign(a);
+      if(Math.abs(a)<axis.range*.25||sign*(a-axis.values[i-1])<=0||sign*(a-axis.values[i+1])<0)continue;
+      const last=peaks.at(-1);
+      if(last&&last.sign===sign&&i-last.i<=3){
+        if(Math.abs(a)<=Math.abs(last.a))continue;
+        peaks.pop();
+      }
+      peaks.push({i,a,sign});
+    }
+    if(!peaks.length||peaks.length>8)return '';
+    return '原片轮廓中心相对开场的主要偏移（全片进度，画面方位）：'+peaks.map(({i,sign})=>
+      Math.round(100*i/22)+'%偏'+(axis===x?(sign<0?'左':'右'):(sign<0?'上':'下'))).join('、')+'。';
+  }
+  function reviewAmplitude(before,after,kind){
+    const a=motionTracks.get(before),b=motionTracks.get(after);
+    const uncertain=reason=>({verdict:'uncertain',reason});
+    if(!['smaller','larger'].includes(kind)||!a||!b||Math.abs(a.ratio-b.ratio)>.001||
+       a.times.some((t,i)=>Math.abs(t-b.times[i])>.025))return uncertain('缺少匹配的前后画面，无法确认调幅效果。');
+    const mismatch=[],drift=[],changed=[];
+    for(const [i,axis] of a.axes.entries()){
+      const next=b.axes[i],delta=next.range-axis.range;
+      if(Math.abs(delta)>=Math.max(axis.noise,axis.range*.15)){
+        const increase=delta>0;
+        (increase===(kind==='larger')?changed:mismatch).push(axis.label+(increase?'变大':'变小'));
+      }
+      // Compare paired excursions, not speed or the number of poses. A
+      // constant scale factor should leave the shape of the track intact.
+      if(i===2||axis.range<1.2)continue;
+      const dot=(x,y)=>x.reduce((s,v,j)=>s+v*y[j],0);
+      const x=axis.values,y=next.values;
+      const denom=Math.sqrt(dot(x,x)*dot(y,y));
+      if(next.range<axis.noise||!denom||dot(x,y)/denom<.70)drift.push(axis.label);
+    }
+    const issues=[...mismatch,...(drift.length?[drift.join('、')+'的时间或方向有偏移']:[])];
+    if(issues.length)return {verdict:'revise',reason:'前后对比发现'+issues.join('，')+'。建议先保留原版。'};
+    if(!changed.length)return uncertain('没有测到明确的幅度变化，建议对照原版。');
+    return {verdict:'consistent',reason:'取样中'+changed.join('、')+'，未发现明显的重心节奏偏移。还需核对具体动作。'};
+  }
   const contrasts=new WeakMap();
   function foregroundBox(frame){
     const mask=new Uint8Array(48*48);
@@ -806,6 +870,8 @@
         const report={axis:axisChange(rows),bands:bandEvidence(rows),...(overlay?{overlay}:{}),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
           cadence:cadenceEvidence(rows),end:difference(first,prev),tail:rows.at(-1).delta};
         report.silhouette=silhouetteEvidence(rows,report,ratio);
+        const track=motionTrack(rows,ratio);
+        if(track)motionTracks.set(report,track);
         const samples=rows.filter(r=>r.label);
         if(samples.length===12&&samples.every(r=>r.box))outlines.set(report,{ratio,samples});
         return report;
@@ -1469,5 +1535,5 @@
       '仅按本地采样作等权风险估计。未试听，旋律、编配、情绪与实际听感不计分。'].join('\n');
   }
 
-  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,gestureReview,motionRepairPlan,selectMotionWindows,motionReferenceWindows,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
+  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,motionLandmarks,reviewAmplitude,gestureReview,motionRepairPlan,selectMotionWindows,motionReferenceWindows,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
 })(typeof window!=='undefined'?window:globalThis);

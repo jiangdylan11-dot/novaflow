@@ -27,8 +27,32 @@ function fixture({abortAt=Infinity,remote=false,oversize=false,pixels}={}){
       remote?{objectUrl:'https://example.invalid/clip.mp4'}:{blob:new Blob(['source'])})})}
   }
   vm.runInNewContext(media,root)
-  return {video,times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,gesture:root.NovaFlowMediaAgent.gestureReview,run:(id='exact',acting=false)=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels,acting})}
+  return {api:root.NovaFlowMediaAgent,video,times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,gesture:root.NovaFlowMediaAgent.gestureReview,run:(id='exact',acting=false)=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels,acting})}
 }
+
+test('compare amplitude against the original excursion and direction at matching times',async()=>{
+  let dx=6,dy=2
+  const f=fixture({pixels:t=>{
+    const buf=new Uint8ClampedArray(48*48*4)
+    const left=16-Math.round(dx*Math.sin(Math.PI*t)),top=9+Math.round(dy*Math.sin(2*Math.PI*t))
+    for(let y=top;y<top+26;y++)for(let x=left;x<left+16;x++)buf[4*(y*48+x)]=220
+    return buf
+  }})
+  const sample=async()=>{f.video.t=0;return (await f.run()).motion}
+  const source=await sample(),check=f.api.reviewAmplitude
+  assert.match(f.api.motionLandmarks(source),/偏左.*偏右/)
+  assert.equal(check(source,source,'smaller').verdict,'uncertain')
+  dx=3;dy=1
+  const compact=await sample()
+  assert.equal(check(source,compact,'smaller').verdict,'consistent')
+  assert.equal(check(compact,source,'larger').verdict,'consistent')
+  dx=-3
+  assert.equal(check(source,await sample(),'smaller').verdict,'revise')
+  dx=3;dy=4
+  assert.match(check(source,await sample(),'smaller').reason,/起伏变大/)
+  f.video.duration=3
+  assert.equal(check(source,await sample(),'smaller').verdict,'uncertain')
+})
 
 test('review separates key colour drift from changes in foreground at matching times',async()=>{
   let blue=0,shift=0,complex=false
@@ -249,16 +273,25 @@ for(const scope of ['smaller','larger','local'])test('video feedback binds the a
     chatHandler:async payload=>{
       if(payload.message.includes('【用户的回复】'))return {ok:true,data:{reply:'{"answer":"agree"}'}}
       question=payload.message
-      return {ok:true,data:{reply:JSON.stringify({answer:'change',scope,phrase:3,plan:'让重心更稳，保持动作顺序。',
+      return {ok:true,data:{reply:JSON.stringify({answer:'change',scope,phrase:3,settleEarlier:scope==='local',plan:'让重心更稳，保持动作顺序。',
         samples:[{index:10,detail:'身体侧倾'},{index:11,detail:'双脚站稳'}]})}}
     }})
   p.video.referenceSlots.push({key:'last_frame',sourceId:'f2',occupied:true,name:'last.png'})
   Object.assign(p.video.h3,{seconds:3,steps:6,fps:24,profile:'h3_original'})
   p.root.NovaFlowAiSequenceGeneration.setRequest=()=>{}
-  p.root.NovaFlowMediaAgent.captureFeedbackPreview=async()=>({count:12,times:Array.from({length:12},(_,i)=>+(i*73/24/11).toFixed(2)),
+  const execute=p.root.NovaFlowFoartTools.execute
+  p.root.NovaFlowFoartTools.execute=async(...args)=>{
+    const receipt=await execute(...args)
+    if(drafts&&receipt.results?.[0]?.resources?.length)receipt.results[0].resources[0].id='r2'
+    return receipt
+  }
+  const media=p.root.NovaFlowMediaAgent
+  media.motionLandmarks=()=> '27%偏左、55%偏右'
+  media.reviewAmplitude=(a,b,kind)=>({reason:[a.id,b.id,kind].join('→')})
+  media.captureFeedbackPreview=async id=>({motion:{id},count:12,times:Array.from({length:12},(_,i)=>+(i*73/24/11).toFixed(2)),
     dataUrl:'data:image/jpeg;base64,AAAA',sameSource:async()=>true})
   p.root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow.phraseRevision=msg=>msg.startsWith('只改第3段，')?2:-1
-  p.root.NovaFlowWebRuntime={...p.root.NovaFlowWebRuntime,armH3Retake:r=>{armed++;return ()=>{}}}
+  p.root.NovaFlowWebRuntime={...p.root.NovaFlowWebRuntime,armH3Retake:r=>{assert.equal(r.settleEarlier,true);armed++;return ()=>{}}}
   await p.say('按当前提示词直接生成视频')
   const offer=await p.say(scope==='local'?'收尾那一下太生硬，你看看怎么改？':scope==='smaller'?'整体幅度有点大，你看看怎么改？':'整体幅度有点小，你看看怎么改？')
   assert.match(question,/local\|smaller\|larger\|whole/)
@@ -272,6 +305,7 @@ for(const scope of ['smaller','larger','local'])test('video feedback binds the a
   assert.equal(drafts,1,result.error+result.reply)
   assert.equal(armed,scope==='local'?1:0,result.error+result.reply)
   assert.ok(result.ops.includes('generate_video'),result.error+result.reply)
+  if(scope!=='local')assert.ok(result.reply.includes('r1→r2→'+scope),result.reply)
 })
 
 for(const scenario of ['accepted','missing path','changed source'])test('one bound gesture retake after approval · '+scenario,async()=>{
