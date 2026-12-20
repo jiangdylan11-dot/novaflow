@@ -500,7 +500,7 @@ function performanceTiming(intent) {
   const pictureFacts=sameBrief?tail:'';
   const feedback=sameBrief?'':requirements;
   const amplitude=draft&&/^只改整体动作幅度，(收小|放大)。/.exec(feedback)?.[1];
-  const bounded=draft&&/^只改第[1-8]段，/.test(feedback)&&feedback.endsWith('仅重拍有变化的动作拍。');
+  const bounded=draft&&/^只改第[1-8]段，/.test(feedback)&&feedback.endsWith('只改目标动作的描述，开头同步消除冲突，整段连续生成。');
   const visual=visualSource(source);
   // A bound amplitude revision inherits the shot from its source. The
   // reviewer may mention the camera or sound when asking to preserve it.
@@ -817,8 +817,9 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
   if (timing?.bounded && !/[（(]1[）)]/.test(source) && !isDance(actionText(source))) {
     const row=/^只改第([1-8])段，/.exec(feedback)?.[1];
     return '\n\n'+[
-      'Only row '+row+' will be rendered between its original boundary frames. Keep every other phrase, the opening description and audio unchanged. Return the full bilingual phrases array with exact endSeconds '+timing.ends.join(', ')+'.',
-      'Write the selected movement as a self-contained shot. Lead with the requested visible result and carry it through the original action, including the extremum. Distinguish maintaining a state from entering it late. Keep existing support and body timing. Do not add preparatory business.',
+      'Render one continuous full take. Revise the action in row '+row+' in context. Preserve the other rows, timing, character, setting and audio. Keep the opening focused on the situation. Remove any old action in the opening that conflicts with the edit. Return the full bilingual phrases array with exact endSeconds '+timing.ends.join(', ')+'.',
+      feedback.includes('同步理顺相邻表情的状态衔接。')?'In the following row, revise only acting to keep its intended outcome without assuming the old state. Keep its movement, accent and response unchanged.':'',
+      'Carry momentum from the preceding action into the edited movement and connect naturally to what follows. Lead with the requested visible result and carry it through the original action, including the extremum. Distinguish maintaining a state from entering it late. Keep existing support and body timing. Do not add preparatory business.',
       'For a gaze correction describe visible open eyes and the pupil path to the target while the head moves, unless the request explicitly needs closure. For a held object use the object identified by the user, even if the old text misnamed it. State its visible separation from a body landmark throughout the motion. Use positive spatial descriptions.',
       'Keep each field short. Put expression in acting. Leave accent and response empty unless essential. Never repeat the same movement in a second field.'
     ].join(' ');

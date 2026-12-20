@@ -266,14 +266,15 @@ test('the approved coordinate survives an omitted translation in the actual reta
   assert.doesNotMatch(conflict.modelPrompt,/screen left/)
 })
 
-for(const scope of ['smaller','larger','local'])test('video feedback binds the approved scope · '+scope,async()=>{
+for(const scenario of ['smaller','larger','local','retry'])test('video feedback binds the approved scope · '+scenario,async()=>{
+  const retry=scenario==='retry',scope=retry?'local':scenario
   const job={action:'media',operation:{action:'generate_video',target:'video',prompt:'开始',seconds:3}}
   let armed=0,drafts=0,question=''
   const p=await probe({page:'video',genType:'first_last',frame:{width:384,height:384},visionVideo:true,prompt:timedGesture,plans:[job,job],
     chatHandler:async payload=>{
       if(payload.message.includes('【用户的回复】'))return {ok:true,data:{reply:'{"answer":"agree"}'}}
       question=payload.message
-      return {ok:true,data:{reply:JSON.stringify({answer:'change',scope,phrase:3,settleEarlier:scope==='local',plan:'让重心更稳，保持动作顺序。',
+      return {ok:true,data:{reply:JSON.stringify({answer:'change',scope,phrase:3,settleEarlier:scope==='local'&&!retry,plan:'让重心更稳，保持动作顺序。',
         samples:[{index:10,detail:'身体侧倾'},{index:11,detail:'双脚站稳'}]})}}
     }})
   p.video.referenceSlots.push({key:'last_frame',sourceId:'f2',occupied:true,name:'last.png'})
@@ -292,22 +293,40 @@ for(const scope of ['smaller','larger','local'])test('video feedback binds the a
     dataUrl:'data:image/jpeg;base64,AAAA',sameSource:async()=>true})
   p.root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow.phraseRevision=msg=>msg.startsWith('只改第3段，')?2:-1
   p.root.NovaFlowWebRuntime={...p.root.NovaFlowWebRuntime,armH3Retake:r=>{
-    if(scope==='local')assert.equal(r.settleEarlier,true)
+    if(retry){
+      assert.equal(r.before,timedGesture)
+      assert.equal(r.after,timedGesture.replace('回到',armed?'从容回到':'轻轻回到'))
+      assert.equal(r.phraseCorrection,undefined)
+    }else if(scope==='local')assert.equal(r.settleEarlier,true)
     else assert.equal(r.amplitude,scope)
     armed++;return ()=>{}
   }}
   await p.say('按当前提示词直接生成视频')
   const offer=await p.say(scope==='local'?'收尾那一下太生硬，你看看怎么改？':scope==='smaller'?'整体幅度有点大，你看看怎么改？':'整体幅度有点小，你看看怎么改？')
   assert.match(question,/local\|smaller\|larger\|whole/)
-  assert.match(offer.reply,scope==='local'?/其余画面和原声保留/:/重新生成整段视频/)
+  assert.match(offer.reply,scope==='local'?/原提示词里修改第 3 段的动作，再重新生成整段视频/:/重新生成整段视频/)
   assert.equal(armed,0)
+  const sources=[]
+  if(retry){
+    p.root.NovaFlowXiaotaoResultCheck={}
+    media.captureH3TextDraft=async x=>{sources.push(x);return {request:x}}
+    media.reviewedRetake=async({submit})=>{
+      await submit()
+      return {receipt:await submit('收尾时头部仍然急停'),corrected:true}
+    }
+  }
   p.api().promptAssistantVideoDraft=async()=>{
     drafts++
-    return {ok:true,draft:{displayPrompt:timedGesture.replace('回到','轻轻回到'),modelPrompt:'2–3s: Return softly.',h3Mode:'first_last',durationSeconds:3,textOnly:false,status:'preview-only',applyAvailable:false}}
+    return {ok:true,draft:{displayPrompt:timedGesture.replace('回到',drafts===2?'从容回到':'轻轻回到'),modelPrompt:drafts===2?'2–3s: Ease back.':'2–3s: Return softly.',h3Mode:'first_last',durationSeconds:3,textOnly:false,status:'preview-only',applyAvailable:false}}
   }
   const result=await p.say('按建议改一下')
-  assert.equal(drafts,1,result.error+result.reply)
-  assert.equal(armed,1,result.error+result.reply)
+  assert.equal(drafts,retry?2:1,result.error+result.reply)
+  assert.equal(armed,retry?2:1,result.error+result.reply)
+  if(retry){
+    assert.deepEqual(sources.map(s=>s.sourcePrompt),[timedGesture,timedGesture])
+    assert.match(sources[1].requirements,/收尾时头部仍然急停/)
+    assert.match(result.reply,/整段生成一次/,result.error+result.reply)
+  }
   assert.ok(result.ops.includes('generate_video'),result.error+result.reply)
   if(scope!=='local')assert.ok(result.reply.includes('r1→r2→'+scope),result.reply)
 })

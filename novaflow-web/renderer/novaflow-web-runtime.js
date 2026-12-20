@@ -2359,7 +2359,7 @@
     const version=/^(\d+)\.(\d+)\.(\d+)$/.exec(worker?.worker_version||'');
     if(!version||+version[1]<2||(+version[1]===2&&+version[2]===0&&+version[3]<622)||
       computeNodeEpoch!==epoch||computeNode?.id!==id)
-      throw new Error('局部改稿需要连接自己的 Foart 2.0.622 或更新版本助手，原片已保留。');
+      throw new Error('调幅需要连接自己的 Foart 2.0.622 或更新版本助手，原片已保留。');
     return +version[1]>2||+version[2]>0||+version[3]>=625;
   }
   // Optional development-only cue in the multi-reference prompt. Strip it
@@ -2427,7 +2427,7 @@
   const retakeDrafts=new Map(),takeSettings=new Map();
   let armedRetake=null;
   foartSessionObservers.add(()=>{armedRetake=null;retakeDrafts.clear();takeSettings.clear();});
-  function armH3Retake({before,after,id,current,settleEarlier,amplitude,phraseCorrection,visualRange}) {
+  function armH3Retake({before,after,id,current,amplitude,phraseCorrection,visualRange}) {
     const plan=retakeDrafts.get(after);
     const bridge=root.NovaFlowAiSequenceAssetBridge;
     const identity=bridge?.videoResourceIdentity?.(id);
@@ -2435,19 +2435,10 @@
     const settings=takeSettings.get(resource?.promptId);
     if(armedRetake||!settings||settings.epoch!==computeNodeEpoch||!identity||!before||plan?.previous.displayPrompt!==before||
       plan.previous.modelPrompt!==settings.prompt||plan.amplitude!==amplitude||!current())
-      throw new Error('局部重拍无法绑定原片和对应动作稿，未生成。');
-    if(phraseCorrection&&(!Number.isInteger(plan.phrase)||plan.beat!==undefined||settleEarlier||amplitude))
-      throw new Error('纠正必须绑定原来的单段动作。');
-    // The editor republishes its bridge on render, including while waiting for
-    // the worker check. Pin the gallery row (or File), not the bridge wrapper.
-    const entry={plan:phraseCorrection?{...plan,phraseCorrection}:settleEarlier===true?{...plan,settleEarlier:true}:plan,id,settings,used:false,current:()=>armedRetake===entry&&current()&&
+      throw new Error('视频改稿无法绑定原片和对应动作稿，未生成。');
+    if(phraseCorrection||visualRange)throw new Error('反馈只接受完整动作稿，不能指定替换帧。');
+    const entry={plan,id,settings,used:false,current:()=>armedRetake===entry&&current()&&
       settings.epoch===computeNodeEpoch&&root.NovaFlowAiSequenceAssetBridge?.videoResourceIdentity?.(id)===identity};
-    if(visualRange){
-      if(!Array.isArray(visualRange)||visualRange.length!==2||!visualRange.every(Number.isSafeInteger)||
-        !Number.isInteger(plan.phrase)||plan.beat!==undefined||settleEarlier||amplitude)
-        throw new Error('画面定位需要绑定已确认的单段改稿。');
-      entry.plan={...entry.plan,visualRange:visualRange.slice()};
-    }
     armedRetake=entry;
     return ()=>{
       if(armedRetake===entry)armedRetake=null;
@@ -2499,12 +2490,9 @@
   }
   async function stageRetake(intent,entry) {
     const {settings,plan}=entry, o=intent.options;
-    if(!retakeDevelopment){
-      if(!retakeEnabled||plan.spinTransition!==undefined||plan.motionRepair)
-        throw new Error('当前版本不支持该实验性改稿，原片已保留。');
-      if(!await verifyFeedbackWorker()&&plan.visualRange)
-        throw new Error('按成片定位需要 Foart 2.0.625 或更新版本助手，原片已保留。');
-    }
+    // A phrase, beat or gesture is an address in the prompt only. The
+    // amplitude reviewer separately needs the source to compare full takes.
+    if(plan.amplitude&&!retakeDevelopment)await verifyFeedbackWorker();
     if(entry.used||!entry.current())
       throw new Error('原片、任务或算力节点已变化，未生成。请在原片所在的画板重新确认。');
     if(o?.prompt!==plan.revision.modelPrompt)
@@ -2515,6 +2503,13 @@
       ['profile','width','height','durationSeconds','fps','steps'].some(k=>o[k]!==settings[k]))
       throw new Error('重拍需要与原片一致的首尾帧、原版 H3、24 FPS、6 步和自定义尺寸，未生成。');
     entry.used=true;
+    if(!plan.amplitude){
+      if(!Array.isArray(o.images)||o.images.length!==2||o.images.some(n=>!n))
+        throw new Error('首尾帧缺失，未提交改稿。');
+      o.seed=settings.seed;
+      o.acceleration=settings.acceleration||'sage';
+      return;
+    }
     const asset=await resolveH3Take(root.NovaFlowAiSequenceAssetBridge,entry.id);
     const blob=asset?.blob||asset?.file||root.NovaFlowWebRuntime.fileForToken?.(asset?.localPath);
     if(asset?.resourceId!==entry.id||!(blob instanceof Blob)||blob.size>64*1024*1024)
@@ -2523,16 +2518,12 @@
     const sha256=Array.from(new Uint8Array(await root.crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
     if(!entry.current())throw new Error('原片已变化，未提交重拍。');
     const source='retake-'+root.crypto.randomUUID()+'.mp4';
-    for(const name of plan.amplitude?[]:o.images||[]){
-      const pos=pendingUploads.findIndex(r=>r.name===name&&r.kind==='image');
-      if(pos!==-1&&!uploads.get(name)?.artBinding){pendingUploads.splice(pos,1);uploads.delete(name);}
-    }
     entry.upload=source;
     uploads.set(source,{bytes,kind:'video',mimeType:'video/mp4',slot:'video',retake:entry});
     pendingUploads.push({name:source,kind:'video',bytes:bytes.byteLength});
     intent.options={mode:'phrase_retake',profile:o.profile,fps:o.fps,steps:o.steps,width:o.width,height:o.height,
       durationSeconds:o.durationSeconds,seed:settings.seed,acceleration:settings.acceleration||'sage',source,sha256,...plan,
-      ...(plan.amplitude?{images:o.images}: {})};
+      images:o.images};
   }
   // Contains only this page session's unfinished guarded H3 submission. In
   // particular, raw reference bytes are never persisted across login/reload.

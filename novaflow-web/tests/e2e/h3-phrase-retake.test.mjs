@@ -1,10 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {webcrypto as crypto,createHash} from 'node:crypto'
+import {webcrypto as crypto} from 'node:crypto'
 import vm from 'node:vm'
 import {prepareRetake} from '../../worker/src/h3-retake.mjs'
 import '../../renderer/ai-sequence-minimax-h3-prompt.workflow.js'
+import '../../renderer/ai-sequence-minimax-h3.workflow.js'
+import '../../renderer/xiaotao-intent-reader.js'
 
 // Exercise the real submission adapter without creating a paid task.
 const runtime=readFileSync(new URL('../../renderer/novaflow-web-runtime.js',import.meta.url),'utf8')
@@ -20,7 +22,7 @@ function adapter(revision=plan,workerVersion){
   const context={root,Blob,uploads,pendingUploads,computeNodeEpoch:1,foartSessionObservers:new Set(),foartSessionEpoch:1,
     H3_IDEMPOTENT_TASK_RELEASE_ENABLED:false,originOf:()=>'',intentFrom:i=>i,tasks:new Map(),taskOrigins:new Map(),
     control:async(method,url,body)=>{assert.equal(url,'/api/web/tasks');calls.push(body);return {task:{id:'t'+calls.length}}},
-    putReferences:async(id,refs)=>assert.equal(uploads.get(refs.find(r=>r.kind==='video').name).bytes.byteLength,source.size)}
+    putReferences:async(id,refs)=>{for(const ref of refs)assert.equal(uploads.get(ref.name).bytes.byteLength,ref.kind==='video'?source.size:1)}}
   if(workerVersion){
     root.location.hostname='foart.net'
     context.computeNode={id:'owned'}
@@ -32,78 +34,44 @@ function adapter(revision=plan,workerVersion){
     block('const retakeDevelopment=','// Contains only this page session'),
     block('async function submitPrompt(body','// The renderer calls these with'),
     '({armH3Retake,retakeDrafts,submitPrompt})'].join('\n'),context)
-  session.retakeDrafts.set('改稿',revision)
+  session.retakeDrafts.set(revision.revision.displayPrompt,revision)
   const send=options=>session.submitPrompt({prompt:{module:'NovaFlowAiSequenceMiniMaxH3Workflow',method:'buildWorkflow',options}})
-  const arm=(amplitude,phraseCorrection,visualRange)=>session.armH3Retake({visualRange,before:'原稿',after:'改稿',id:'old',current:()=>true,amplitude,phraseCorrection})
+  const arm=(amplitude,phraseCorrection,visualRange)=>session.armH3Retake({visualRange,before:revision.previous.displayPrompt,after:revision.revision.displayPrompt,id:'old',current:()=>true,amplitude,phraseCorrection})
   return {send,calls,arm,context}
 }
-test('released feedback binds the corrected phrase and refuses old nodes before submitting',async()=>{
-  for(const version of ['2.0.621','2.0.622']){
-    const {send,arm,calls}=adapter(plan,version)
+test('phrase edits render the complete revised prompt with both original images, on site and in development',async()=>{
+  for(const version of [undefined,'2.0.622','2.0.625']){
+    const {send,arm,calls,context}=adapter(plan,version)
+    assert.throws(arm,/无法绑定/)
+    await send({...original,acceleration:'off'})
+    const release=arm()
+    context.root.NovaFlowAiSequenceAssetBridge.resolveVideoResource=()=>assert.fail('no source video upload')
+    for(const name of original.images){
+      context.uploads.set(name,{bytes:new Uint8Array(1),kind:'image'})
+      context.pendingUploads.push({name,kind:'image',bytes:1})
+    }
+    await send({...original,seed:999,prompt:'after'})
+    assert.deepEqual({...calls[1].parameters},{...original,prompt:'after',acceleration:'off'})
+    assert.deepEqual(Array.from(calls[1].references,r=>r.name),original.images)
+    await assert.rejects(send({...original,prompt:'after'}),/未生成/)
+    release()
     await send(original)
-    const fix={kind:'redraw',lo:24,hi:48,action:'Raise one hand and keep the other still.'}
-    const release=arm(undefined,fix)
-    try{
-      const job=send({...original,prompt:'after'})
-      if(version==='2.0.621'){
-        await assert.rejects(job,/2\.0\.622/)
-        assert.equal(calls.length,1)
-      }else{
-        await job
-        assert.equal(calls[1].parameters.phraseCorrection,fix)
-        assert.equal(calls[1].parameters.seed,42)
-      }
-    }finally{release()}
+    assert.equal(calls[2].parameters.mode,'fl2v')
   }
 })
-test('site redraw may recreate the gallery bridge while the node is checked, but must preserve the actual take',async()=>{
+test('gallery wrapper may be replaced but the original video identity must be stable',async()=>{
   for(const changed of [false,true]){
-    const {send,arm,calls,context}=adapter(plan,'2.0.622')
+    const {send,arm,calls,context}=adapter(plan,'2.0.625')
     await send(original)
     const release=arm()
-    const control=context.control
-    context.control=async(...args)=>{
-      if(args[1]==='/api/web/workers'){
-        const bridge=context.root.NovaFlowAiSequenceAssetBridge
-        context.root.NovaFlowAiSequenceAssetBridge={...bridge,
-          ...(changed?{videoResourceIdentity:()=>({})}:{})}
-      }
-      return control(...args)
-    }
-    try{
-      const result=send({...original,prompt:'after'})
-      if(changed){
-        await assert.rejects(result,/原片/)
-        assert.equal(calls.length,1)
-      }else{
-        await result
-        assert.equal(calls[1].parameters.mode,'phrase_retake')
-        assert.equal(calls[1].parameters.sha256,createHash('sha256').update('original').digest('hex'))
-      }
-    }finally{release()}
+    context.root.NovaFlowAiSequenceAssetBridge={...context.root.NovaFlowAiSequenceAssetBridge,
+      ...(changed?{videoResourceIdentity:()=>({})}:{})}
+    const job=send({...original,prompt:'after'})
+    if(changed)await assert.rejects(job,/原片/)
+    else await job
+    assert.equal(calls.length,changed?1:2)
+    release()
   }
-})
-test('only a bound retake sends the exact prior video, original seed and both approved timelines',async()=>{
-  const {send,calls,arm}=adapter()
-  assert.throws(arm,/无法绑定/)
-  await send({...original,acceleration:'off'})
-  const release=arm()
-  await send({...original,seed:999,prompt:'after'})
-  const {parameters:p,references:refs}=calls[1]
-  assert.equal(p.mode,'phrase_retake')
-  assert.equal(p.seed,42)
-  assert.equal(p.acceleration,'off')
-  assert.equal(p.phrase,2)
-  assert.equal(p.previous,plan.previous)
-  assert.equal(p.revision,plan.revision)
-  assert.equal(p.sha256,createHash('sha256').update('original').digest('hex'))
-  assert.equal(refs.length,1)
-  assert.equal(refs[0].name,p.source)
-  assert.equal(refs[0].kind,'video')
-  await assert.rejects(send({...original,prompt:'after'}),/未生成/)
-  release()
-  await send(original)
-  assert.equal(calls[2].parameters.mode,'fl2v')
 })
 test('amplitude correction binds the approved direction, endpoints and original video',async()=>{
   const {send,calls,arm,context}=adapter({previous:plan.previous,revision:plan.revision,amplitude:'smaller'})
@@ -124,15 +92,16 @@ test('amplitude correction binds the approved direction, endpoints and original 
   await assert.rejects(prepareRetake({parameters:p,refs}),/仅支持本机开发环境/)
   await assert.rejects(prepareRetake({parameters:{...p,phrase:1},refs,allowMotionRepair:true}),/仅支持本机开发环境/)
 })
-test('an explicit beat stays attached to its original phrase on submission',async()=>{
+test('a beat targets prompt text and sends no frame replacement metadata',async()=>{
   const {send,calls,arm}=adapter({...plan,phrase:3,beat:11})
   await send(original)
   const release=arm()
   await send({...original,prompt:'after'})
   const {parameters}=calls[1]
-  assert.equal(parameters.mode,'phrase_retake')
-  assert.equal(parameters.phrase,3)
-  assert.equal(parameters.beat,11)
+  assert.equal(parameters.mode,'fl2v')
+  assert.equal(parameters.prompt,'after')
+  assert.equal(parameters.phrase,undefined)
+  assert.equal(parameters.beat,undefined)
   release()
 })
 test('changed dimensions, draft, source or node cannot silently trigger full rerender',async()=>{
@@ -178,24 +147,18 @@ test('a spin repair is tied to the actual take, with no caller supplied frame in
   const release=arm()
   await send({...original,prompt:'after'})
   const p=calls[1].parameters
-  assert.equal(p.spinTransition,'both')
-  assert.equal(p.phrase,undefined)
-  await assert.rejects(prepareRetake({parameters:p}),/本机开发/)
-  await assert.rejects(prepareRetake({parameters:{...p,phrase:1},allowMotionRepair:true}),/拍号/)
+  assert.equal(p.mode,'fl2v')
+  assert.equal(p.spinTransition,undefined)
+  assert.equal(p.prompt,'after')
   release()
 })
 
-test('confirmed visual range cannot be silently ignored by a pre-625 worker',async()=>{
-  for(const version of ['2.0.622','2.0.624','2.0.625']){
-    const {send,arm,calls}=adapter(plan,version)
-    await send(original)
-    const release=arm(undefined,undefined,[28,40])
-    try{
-      const job=send({...original,prompt:'after'})
-      if(version!=='2.0.625')await assert.rejects(job,/2\.0\.625/)
-      else {await job;assert.deepEqual(calls[1].parameters.visualRange,[28,40])}
-    }finally{release()}
-  }
+test('stale frame ranges and pixel correction payloads cannot be submitted',async()=>{
+  const {send,arm,calls}=adapter(plan,'2.0.625')
+  await send(original)
+  assert.throws(()=>arm(undefined,undefined,[28,40]),/不能指定替换帧/)
+  assert.throws(()=>arm(undefined,{kind:'restoreGaze'}),/不能指定替换帧/)
+  assert.equal(calls.length,1)
 })
 
 test('local correction reports a stable task-specific completion key even without a graph',async()=>{
@@ -211,4 +174,47 @@ test('local correction reports a stable task-specific completion key even withou
   }
   assert.deepEqual(calls.map(c=>c.prompt_id),['h3-local-edit-job-a','h3-local-edit-job-a','h3-local-edit-job-b'])
   assert.ok(calls.every(c=>c.outputs[0].kind==='video'))
+})
+
+test('a monkey gaze correction changes the requested wording and renders one original-length H3 graph',async()=>{
+  const h=globalThis.NovaFlowAiSequenceMiniMaxH3PromptWorkflow
+  const reader=globalThis.FoartXiaotaoIntent
+  const intent={prompt:'猴子扶杖待机',durationSeconds:2,h3Mode:'first_last',references:[{key:'first_frame',sourceId:'a'},{key:'last_frame',sourceId:'b'}]}
+  const take=(lead,first,transition,body,sound)=>({
+    durationSeconds:2,h3Mode:'first_last',
+    displayPrompt:'【画面与动作】\n【镜头 1】'+lead.zh+'0–1.1秒：扶杖轻蹲。'+first.zh+'1.1–2秒：'+body.zh+transition.zh+'\n【环境声音】'+sound,
+    modelPrompt:'integrated_multimodal_description: [Shot 1] '+lead.en+' 0–1.1s: Dip gently holding the staff. '+first.en+' 1.1–2s: '+body.en+' '+transition.en+'\noverall_soundscape: '+sound,
+    actingCues:[{range:'0–1.1',...first},{range:'1.1–2',...transition}]
+  })
+  const base=take({zh:'猴子闭眼笑。',en:'A monkey smiles with closed eyes.'},{zh:'闭眼。',en:'Eyes close.'},
+    {zh:'睁开双眼。',en:'The eyes reopen.'},{zh:'扶杖起身。',en:'Rise holding the staff.'},'Rustle.')
+  const candidate=take({zh:'猴子扶杖待机。',en:'The monkey idles with the staff.'},{zh:'睁眼看前面。',en:'Eyes stay open facing forward.'},
+    {zh:'保持目视前方。',en:'Keep looking forward.'},{zh:'跳走。',en:'Jump away.'},'Thunder.')
+  h.reconcilePerformance(intent,base,'monkey')
+  const feedback=reader.performanceChange({kind:'local',phrase:1,carryActing:true},'睁眼，保留扶杖起身。')
+  const revise=(draft,requirements)=>h.reconcilePerformance({...intent,prompt:base.displayPrompt,requirements},draft,'monkey')
+  const unchanged=revise(candidate,reader.performanceChange({kind:'local',phrase:1},'仅改起始表情。'))
+  assert.equal(unchanged.actingCues[1],base.actingCues[1])
+  const edited=revise(candidate,feedback)
+  assert.doesNotMatch(edited.displayPrompt,/跳走|闭眼|睁开双眼|Thunder/)
+  assert.match(edited.displayPrompt,/睁眼看前面。1.1–2秒：扶杖起身。保持目视前方。/)
+  const {send,calls,arm}=adapter(h.retakePlan(edited),'2.0.625')
+  const opts={...original,durationSeconds:2,height:512,seed:1837471703,prompt:base.modelPrompt}
+  await send(opts)
+  h.rememberDraft({mode:'first_last',durationSeconds:2,prompt:edited.displayPrompt,modelText:edited.modelPrompt})
+  const {modelText}=await h.compileForGeneration({mode:'first_last',durationSeconds:2,prompt:edited.displayPrompt})
+  const release=arm()
+  try {await send({...opts,prompt:modelText,seed:234})} finally {release()}
+  const p=calls[1].parameters
+  assert.equal(p.mode,'fl2v')
+  assert.equal(p.seed,1837471703)
+  assert.doesNotMatch(p.prompt,/closed eyes|Eyes close|reopen|Jump away|Thunder/)
+  assert.match(p.prompt,/Eyes stay open facing forward.*1.1–2s: Rise holding the staff. Keep looking forward./)
+  assert.match(p.prompt,/Rustle/)
+  const graph=globalThis.NovaFlowAiSequenceMiniMaxH3Workflow.buildWorkflow(p)
+  const nodes=Object.values(graph)
+  assert.equal(nodes.find(n=>n.class_type==='MiniMaxH3ImageToVideo').inputs.length,56)
+  assert.equal(nodes.find(n=>n.class_type==='RandomNoise').inputs.noise_seed,opts.seed)
+  assert.equal(nodes.find(n=>n.class_type==='BasicScheduler').inputs.steps,6)
+  assert.ok(nodes.some(n=>Object.values(n.inputs).includes(p.prompt)))
 })

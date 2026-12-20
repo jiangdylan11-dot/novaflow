@@ -204,8 +204,8 @@ function animation(prompt='做一段机械舞',requirements='',durationSeconds=4
 }
 test('local feedback holds a state across the existing gesture without changing first takes or amplitude edits',()=>{
   const source='【画面与动作】\n【镜头 1】镜头固定。0–1秒：扶杖下蹲。1–2秒：起身。'
-  const edit=animation(source,'只改第1段，睁眼看前面。\n仅重拍有变化的动作拍。',2)
-  assert.match(edit.compiled.userText,/Only row 1 will be rendered/)
+  const edit=animation(source,'只改第1段，睁眼看前面。\n只改目标动作的描述，开头同步消除冲突，整段连续生成。',2)
+  assert.match(edit.compiled.userText,/Render one continuous full take. Revise the action in row 1/)
   assert.match(edit.compiled.userText,/maintaining a state/)
   for(const other of [animation('做个2秒待机动画。','',2),animation(source,'只改整体动作幅度，收小。保留原动作顺序和节奏。',2)]){
     assert.doesNotMatch(other.compiled.userText,/Only row|maintaining a state/)
@@ -213,7 +213,7 @@ test('local feedback holds a state across the existing gesture without changing 
 })
 test('pulling a prop closer keeps a timed correction in the locked shot',()=>{
   const source='【画面与动作】\n【镜头 1】镜头固定。0–1.15秒：持杖手把竖立的木杖稍稍拉近。1.15–2秒：松手回落。'
-  for(const request of ['只改整体动作幅度，收小。保留原动作顺序和节奏。','只改第1段，睁眼看前面。\n仅重拍有变化的动作拍。']){
+  for(const request of ['只改整体动作幅度，收小。保留原动作顺序和节奏。','只改第1段，睁眼看前面。\n只改目标动作的描述，开头同步消除冲突，整段连续生成。']){
     const result=animation(source,request,2)
     assert.equal(result.compiled.timedPerformance,true)
     assert.match(result.compiled.userText,/木杖稍稍拉近/)
@@ -895,8 +895,8 @@ test('a single numbered accent preserves the other beats, expressions, timing an
   assert.equal(result.displayPrompt,previous.displayPrompt.replace('（11）回弹。','（11）滚肩。'))
   assert.equal(workflow.retakePlan(result).beat,11)
   assert.equal(workflow.retakePlan(result).phrase,3)
-  const local={...edit.intent,requirements:'只改第3段，滚肩更有力。\n仅重拍有变化的动作拍。'}
-  const close=animation(previous.displayPrompt,'只改第3段，最后一拍更早收住，之前的节奏不变。\n仅重拍有变化的动作拍。')
+  const local={...edit.intent,requirements:'只改第3段，滚肩更有力。\n只改目标动作的描述，开头同步消除冲突，整段连续生成。'}
+  const close=animation(previous.displayPrompt,'只改第3段，最后一拍更早收住，之前的节奏不变。\n只改目标动作的描述，开头同步消除冲突，整段连续生成。')
   assert.match(close.compiled.userText,/phrase ends in order: 1.333, 2.667, 4/)
   assert.match(close.compiled.userText,/count number in its original phrase/)
   assert.doesNotMatch(close.compiled.userText,/Fit 1 counts/)

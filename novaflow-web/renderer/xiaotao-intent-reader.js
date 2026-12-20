@@ -1750,6 +1750,8 @@
       ...(timeline&&last?.windows?[
         '仅在用户要求提前停稳、缩短收势余动且目标是最后一段时，额外输出布尔字段 settleEarlier 为 true。仅要求更有力、换姿势、加动作或更晚停下均不填。',
         '根据反馈的指向决定修改范围。只想让同一套动作整体更克制或更放开，分别填 smaller 或 larger。保留节奏、表情和动作顺序，具体说哪些支撑、活动范围和跟随要怎样变化。不要用慢放、加速、增删舞步或改镜头代替调幅。整套重编、跨段或声音变化填 whole。',
+        '原提示词的动作时间轴（仅用于定位文字，不是成片证据）：'+clip(last.actionText||'',1500),
+        '仅当修改表情或视线后，紧接的下一段表情仍预设被取消的旧状态时，额外填 carryActing:true，并在 plan 中说明如何保留下一段的表情结果，消除矛盾。不要改变下一段肢体动作。独立表情、不涉及下一段或用户要求逐字保留时不填。',
         '局部 plan 写清改动在动作中何时开始、保持到哪一刻，以及仍要保留的动作。要求持续的状态从动作起始就可见，不能改成结束时才发生。视线要写眼睛如何朝向目标，道具名称和位置以本次用户指认和画面为准。',
         '只改某一下时先选 local 和唯一的 phrase，再从该行选两个不同的 index 核对画面。重复动作要区分先后。不要跨行选图。看不清就 ask，不扩大修改。plan 只写改法，不写编号。每段允许的样本如下。\n'+
           last.windows.map(({phrase,samples},i,all)=>{
@@ -1796,7 +1798,7 @@
     });
   }
   function performanceChange(scope,plan){
-    if(scope?.kind==='local')return '只改第'+scope.phrase+'段，'+plan+'\n仅重拍有变化的动作拍。';
+    if(scope?.kind==='local')return '只改第'+scope.phrase+'段，'+plan+(scope.carryActing?'\n同步理顺相邻表情的状态衔接。':'')+'\n只改目标动作的描述，开头同步消除冲突，整段连续生成。';
     if(scope?.kind==='smaller'||scope?.kind==='larger')
       return '只改整体动作幅度，'+(scope.kind==='smaller'?'收小':'放大')+'。保留原动作顺序和节奏。'+plan+
         (scope.evidence?'\n成片取样观察（仅供核对动作，非新时间轴）：'+scope.evidence:'');
@@ -1817,10 +1819,11 @@
       const ask={answer:'ask',question:'想改的是哪一下，还是整段动作的幅度？原片已保留。'};
       if(data.scope==='local'){
         const w=windows.find(row=>row.phrase===data.phrase);
-        if(windows.length<2||!w||w.hi-w.lo<4||w.hi-w.lo>72||data.samples?.length!==2||
+        if(!w||w.hi-w.lo<4||data.samples?.length!==2||
             !Array.isArray(data.samples)||!data.samples.some(s=>w.samples.includes(s?.index))||
             !data.samples.every(s=>s?.index===1&&w.lo===0||s?.index===12&&w===windows.at(-1)||w.samples.includes(s?.index)))return ask;
         scope={kind:'local',...w};
+        if(data.carryActing===true&&w!==windows.at(-1))scope.carryActing=true;
         if(data.settleEarlier===true&&w===windows.at(-1))scope.settleEarlier=true;
       }else if(['smaller','larger','whole'].includes(data.scope))scope={kind:data.scope};
       else return ask;

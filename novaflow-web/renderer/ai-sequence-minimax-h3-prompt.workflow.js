@@ -1302,6 +1302,34 @@
     }
     return {beat:changed,revision}
   }
+  // The opener can mention the superseded action too. Keep reference
+  // alignment and the entire timeline outside the requested change intact.
+  function alignOpening(previous, revised, range, unit) {
+    const label=unit==='秒：'?'【镜头 1】':'[Shot 1]'
+    const marker=range+unit
+    const a=previous.indexOf(label), b=revised.indexOf(label)
+    const end=previous.indexOf(marker), next=revised.indexOf(marker)
+    if(a<0||b<0||end<=a||next<=b)return previous
+    const lead=revised.slice(b,next)
+    if(/[\r\n]/.test(lead))return previous
+    return previous.slice(0,a)+lead+previous.slice(end)
+  }
+  function alignNextActing(take, draft, index) {
+    const old=take.actingCues[index], next=draft.actingCues[index]
+    if(!old||!next)return false
+    for(const [lang,field,unit] of [['zh','displayPrompt','秒：'],['en','modelPrompt','s:']]){
+      const text=take[field], marker=old.range+unit, start=text.indexOf(marker)
+      const stop=take.actingCues[index+1]
+      const end=text.indexOf(stop?stop.range+unit:'\n',start+marker.length)
+      const row=text.slice(start,end<0?undefined:end)
+      const at=row.indexOf(old[lang])
+      if(start<0||!old[lang]||!next[lang]||old[lang]===next[lang]||at<0||at!==row.lastIndexOf(old[lang])||
+         /<Picture|@|【|\[Shot|\d–\d/i.test(next[lang])||!draft[field].includes(next[lang]))return false
+      take[field]=text.slice(0,start+at)+next[lang]+text.slice(start+at+old[lang].length)
+    }
+    take.actingCues[index]=next
+    return true
+  }
   function replacePhrase(previous, next, cues, index, unit, binding, keepActing) {
     const marker=cues[index].range+unit
     const stop=cues[index+1]?.range
@@ -1334,7 +1362,7 @@
       }
     }
     // Keep the approved coordinate in the movement sentence itself. The
-    // worker can omit unchanged sentences when extracting the local action.
+    // full take must still use the original screen direction.
     // Never infer a side here or silently replace a contradicting direction.
     if (binding) {
       const [,limb,side,part,screen]=binding
@@ -1445,10 +1473,20 @@
         const actingCues=previous.actingCues.slice()
         actingCues[target]=keepActing || cues[target]
         accepted={...previous,displayPrompt,modelPrompt,actingCues}
-        if (intent.h3Mode==='first_last' && cues.length>1 &&
+        if (intent.h3Mode==='first_last' &&
             previous.displayPrompt!==displayPrompt && previous.modelPrompt!==modelPrompt) {
-          const single=intent.requirements.endsWith('仅重拍有变化的动作拍。')&&changedCount(previous,accepted,target)
+          const focused=intent.requirements.endsWith('只改目标动作的描述，开头同步消除冲突，整段连续生成。')
+          const single=focused&&changedCount(previous,accepted,target)
           if(single)accepted=single.revision
+          const carry=focused&&intent.requirements.endsWith('\n同步理顺相邻表情的状态衔接。\n只改目标动作的描述，开头同步消除冲突，整段连续生成。')
+          if(carry&&(single||keepActing||!alignNextActing(accepted,draft,target+1)))
+            return {scopeError:'无法单独核对相邻表情的衔接，已保留原稿。'}
+          if(focused&&!single&&!countClause(previous,'modelPrompt',1)){
+            for(const [field,unit] of [['displayPrompt','秒：'],['modelPrompt','s:']]){
+              accepted[field]=alignOpening(accepted[field],draft[field],cues[0].range,unit)
+              if(accepted[field].length>12000)return {scopeError:'修改后的动作稿过长，原稿已保留。'}
+            }
+          }
           retakePlans.set(accepted,{phrase:target+1,previous,revision:accepted,...(single?{beat:single.beat}:{})})
         }
       }
