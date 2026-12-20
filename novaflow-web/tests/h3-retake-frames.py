@@ -82,6 +82,30 @@ class TestRetake(unittest.TestCase):
         self.assertIsNone(track(masks))
         self.assertFalse(accepts(None))
 
+    def test_subtle_reduction_preserves_the_gesture_and_timing(self):
+        wave = np.sin(np.linspace(0, 2*np.pi, 56))
+        detail = wave[:, None]*np.array([1, 2, 0, 3, 0])
+        sparse = detail[::3, :3]*.2
+
+        def accepts(reduced):
+            return amplitude['compare'](sparse, sparse*.6, 'smaller', quiet=(detail, reduced))[0]
+
+        self.assertTrue(accepts(detail*.6))
+        for invalid in (None, detail, detail*0, detail*-.6, np.roll(detail*.6, 14, axis=0),
+                        detail*[1, 1, 1, .6, 1], detail*[1.4, .6, 1, .6, 1]):
+            self.assertFalse(accepts(invalid))
+
+    def test_subpixel_reduction_requires_agreement_with_full_frame_review(self):
+        sparse = np.sin(np.linspace(0, 2*np.pi, 23))[:, None]*np.array([.12, .95, 0])
+        full = np.sin(np.linspace(0, 2*np.pi, 56))[:, None]*np.array([1, 2, 0, 3, 0])
+        check = amplitude['compare']
+        self.assertFalse(check(sparse, sparse*.77, 'smaller')[0])
+        self.assertTrue(check(sparse, sparse*.77, 'smaller', dense=(full, full*.77))[0])
+        for candidate in (full, full*[.6, 1, 1, .6, 1], np.roll(full*.77, 14, axis=0)):
+            self.assertFalse(check(sparse, sparse*.77, 'smaller', dense=(full, candidate))[0])
+        for candidate in (sparse*.98, -sparse*.77):
+            self.assertFalse(check(sparse, candidate, 'smaller', dense=(full, full*.77))[0])
+
     def test_amplitude_checks_timing_and_both_directions(self):
         check = amplitude['compare']
         x = np.sin(np.arange(23)*2*np.pi/22)*3
