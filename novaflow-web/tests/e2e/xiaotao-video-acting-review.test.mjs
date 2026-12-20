@@ -77,6 +77,12 @@ test('compare amplitude against the original excursion and direction at matching
   assert.equal(check(source,await sample(),'smaller').verdict,'revise')
   dx=3;dy=4
   assert.match(check(source,await sample(),'smaller').reason,/起伏变大/)
+  dx=0;dy=0
+  const subtle=await sample()
+  dx=0;dy=1
+  const comparison=check(subtle,await sample(),'smaller')
+  assert.equal(comparison.verdict,'uncertain')
+  assert.match(comparison.reason,/单看轮廓难以判断/)
   f.video.duration=3
   assert.equal(check(source,await sample(),'smaller').verdict,'uncertain')
 })
