@@ -20,7 +20,7 @@ function fixture({abortAt=Infinity,remote=false,oversize=false,pixels}={}){
   const root={
     Blob,setTimeout,clearTimeout,
     document:{createElement:name=>name==='video'?video:!pixels?canvas:{
-      ...canvas,getContext:()=>({...canvas.getContext(),getImageData:()=>({data:pixels(video.t||0)})})
+      ...canvas,getContext:()=>({...canvas.getContext(),canvas,getImageData:()=>({data:pixels(video.t||0)})})
     }},
     URL:{createObjectURL:()=>'blob:local',revokeObjectURL:url=>released.push(url)},
     NovaFlowAiSequenceAssetBridge:{resolveVideoResource:async()=>({resourceId:'exact',...(
@@ -29,6 +29,29 @@ function fixture({abortAt=Infinity,remote=false,oversize=false,pixels}={}){
   vm.runInNewContext(media,root)
   return {api:root.NovaFlowMediaAgent,video,times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,gesture:root.NovaFlowMediaAgent.gestureReview,run:(id='exact',acting=false)=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels,acting})}
 }
+
+test('a performance review keeps the planning samples and an expression check spans the next cue',async()=>{
+  const root={};vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
+  const r=root.FoartXiaotaoIntent
+  const times=Array.from({length:12},(_,i)=>+((56/24-.001)*i/11).toFixed(2))
+  const windows=r.performanceWindows('0–1.1秒：下蹲。1.1–2秒：起身。',2,times)
+  const scope=r.parseChange(JSON.stringify({answer:'change',scope:'enrich',component:'acting',plan:'回升时看向一边。',
+    samples:[{index:10,detail:'站稳'},{index:8,detail:'正在回升'}]}),times,null,windows).scope
+  assert.deepEqual(Array.from(scope.reviewAt),[35,45])
+  const pixels=new Uint8ClampedArray(128*128*4)
+  for(let i=20;i<110;i++)for(let j=24;j<96;j++)pixels[4*(i*128+j)]=212
+  const f=fixture({pixels:()=>pixels})
+  Object.assign(f.video,{duration:56/24,videoWidth:128,videoHeight:128})
+  const grab=phrase=>f.api.captureFeedbackPreview('exact',()=>true,{timeline:true,phrase})
+  const reaction=await grab(scope)
+  assert.deepEqual(Array.from(reaction.observation.ids),[29,33,40,44])
+  assert.equal(reaction.observation.actingOnly,true)
+  const carry=await grab({kind:'local',...windows[0],actingOnly:true,carryActing:true,continuationEnd:55})
+  assert.deepEqual(Array.from(carry.observation.ids).slice(-6),[31,32,33,34,35,36])
+  assert.equal(carry.observation.ids.length,8)
+  assert.ok(carry.frames.length<=16)
+  assert.equal((await grab({kind:'local',...windows[0]})).observation,undefined)
+})
 
 test('compare amplitude against the original excursion and direction at matching times',async()=>{
   let dx=6,dy=2
