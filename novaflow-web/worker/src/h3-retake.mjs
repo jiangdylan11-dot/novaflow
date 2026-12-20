@@ -16,8 +16,7 @@ const holdScript=fileURLToPath(new URL('./h3/eye_hold.py',import.meta.url));
 const run=promisify(execFile);
 const maxBytes=64*1024*1024;
 
-// Keep the first render identical to normal fl2v. Only a measured mismatch
-// may spend a second pass, and both passes are checked against the source.
+// One full fl2v render per user action. Review is advisory in the editor.
 async function prepareAmplitude({p,refs,taskDir,comfy,signal,path,work}) {
   const endpoints=refs.filter(ref=>ref.kind==='image');
   requireTake(Array.isArray(p.images) && p.images.length===2 && refs.length===endpoints.length+1 &&
@@ -32,8 +31,8 @@ async function prepareAmplitude({p,refs,taskDir,comfy,signal,path,work}) {
   const length=5+17*Math.ceil((24*p.durationSeconds-5)/17);
   const runReview=async stage=>JSON.parse(await execute([path,work,p.amplitude,String(p.width),String(p.height),
     String(length),stage],signal,amplitudeScript));
-  await runReview('source');
-  const images=[],renamed=new Map(),guides=[];
+  await runReview('validate');
+  const images=[],renamed=new Map();
   async function upload(file,ext) {
     signal?.throwIfAborted();
     const info=await lstat(file);
@@ -50,36 +49,12 @@ async function prepareAmplitude({p,refs,taskDir,comfy,signal,path,work}) {
   const options={mode:'fl2v',profile:p.profile,prompt:p.revision.modelPrompt,images:p.images.map(n=>renamed.get(n)),
     seed:p.seed,width:p.width,height:p.height,fps:24,steps:6,length,durationSeconds:p.durationSeconds,
     acceleration:p.acceleration==='off'?'off':'sage',outputPrefix:'video/retake-'+randomUUID()};
-  let attempt=0,attached=false;
-  return {options,images,guideGraph(graph) {
-    requireTake(!attached && guides.length && graph[5]?.class_type==='MiniMaxH3ImageToVideo' &&
-      graph[5].inputs.length===length && graph[9]?.class_type==='BasicGuider' && graph[3]?.class_type==='VAELoader',
-      '当前首尾帧工作流不支持姿态纠正。');
-    attached=true;
-    const guider=graph[9].inputs;
-    for(const [k,{image,frame}] of guides.entries()) {
-      requireTake(!graph[100+k]&&!graph[200+k],'工作流节点冲突。');
-      graph[100+k]={class_type:'LoadImage',inputs:{image}};
-      graph[200+k]={class_type:'MiniMaxH3AddGuide',inputs:{positive:guider.conditioning,
-        latent:['5',1],vae:['3',0],image:[String(100+k),0],frame_idx:frame}};
-      guider.conditioning=[String(200+k),0];
-    }
-  },async finish(bytes) {
+  return {options,images,async finish(bytes) {
     signal?.throwIfAborted();
-    requireTake((attempt===0||attempt===1&&attached)&&bytes?.length<=maxBytes,'调幅纠正次数或文件大小超限。');
-    const stage=++attempt===1?'candidate':'corrected';
-    await writeFile(join(work,stage+'.mp4'),bytes,{flag:'wx'});
-    const result=await runReview(stage);
-    if(attempt===1 && result.frames?.length) {
-      requireTake(result.frames.length<=24,'参考帧过多。');
-      for(const frame of result.frames) {
-        requireTake(Number.isInteger(frame)&&frame>0&&frame<length-1,'参考帧越界。');
-        guides.push({frame,image:await upload(join(work,frame+'.png'),'.png')});
-      }
-      return {retry:{...options,outputPrefix:'video/retake-'+randomUUID()},issues:result.reason};
-    }
-    requireTake(result.accepted===true,result.reason||'调幅未能保留原动作节奏。');
-    return {bytes:await readFile(join(work,'verified.mp4')),metrics:{attempt,amplitude:p.amplitude,...result.metrics}};
+    requireTake(bytes?.length>0 && bytes.length<=maxBytes,'视频文件为空或超限。');
+    await writeFile(join(work,'candidate.mp4'),bytes,{flag:'wx'});
+    const result=await runReview('deliver');
+    return {bytes:await readFile(join(work,'verified.mp4')),metrics:{attempt:1,amplitude:p.amplitude,...result.metrics}};
   }};
 }
 function requireTake(condition, reason) {

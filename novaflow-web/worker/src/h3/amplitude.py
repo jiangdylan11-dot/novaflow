@@ -464,6 +464,10 @@ def check(source, work, kind, width, height, length, stage):
         return {'reason': reason, 'frames': list(selected), 'origins': selected}
     if not passed:
         return {'accepted': False, 'reason': '自动纠正后仍未通过。'+reason}
+    return deliver(render, source, work, reason)
+
+
+def deliver(render, source, work, reason):
     output = work/'verified.mp4'
     subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-v', 'error', '-nostdin', '-n',
                     '-i', str(render), '-i', str(source), '-map', '0:v:0', '-map', '1:a?',
@@ -476,4 +480,17 @@ def check(source, work, kind, width, height, length, stage):
 if __name__ == '__main__':
     cv2.setNumThreads(1)
     src, folder, direction, w, h, count, attempt = sys.argv[1:]
-    print(json.dumps(check(Path(src), Path(folder), direction, int(w), int(h), int(count), attempt)))
+    source, work = Path(src), Path(folder)
+    if attempt in ('validate', 'deliver'):
+        # A lack of measurable body travel is not a file error. Expressions
+        # and small prop movements can occur inside a stationary silhouette.
+        clip = source if attempt == 'validate' else work/'candidate.mp4'
+        with video(clip) as reader:
+            for _ in range(int(count)):
+                ok, frame = reader.read()
+                require(ok and frame.shape[:2] == (int(h), int(w)), '视频帧数或尺寸与任务不符。')
+            require(not reader.read()[0], '视频帧数与任务不符。')
+        result = {'ready': True} if attempt == 'validate' else deliver(clip, source, work, '已保留原声')
+    else:
+        result = check(source, work, direction, int(w), int(h), int(count), attempt)
+    print(json.dumps(result))

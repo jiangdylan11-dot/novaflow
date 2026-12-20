@@ -353,18 +353,18 @@ for(const scenario of ['smaller','larger','local','retry','enrich','rejected dra
   const execute=p.root.NovaFlowFoartTools.execute
   p.root.NovaFlowFoartTools.execute=async(...args)=>{
     const receipt=await execute(...args)
-    if(drafts&&receipt.results?.[0]?.resources?.length)receipt.results[0].resources[0].id='r2'
+    if(drafts&&receipt.results?.[0]?.resources?.length)receipt.results[0].resources[0].id='r'+(drafts+1)
     return receipt
   }
   const media=p.root.NovaFlowMediaAgent
   media.motionLandmarks=()=> '27%偏左、55%偏右'
-  media.reviewAmplitude=(a,b,kind)=>({reason:[a.id,b.id,kind].join('→')})
+  media.reviewAmplitude=(a,b,kind)=>({verdict:'consistent',reason:[a.id,b.id,kind].join('→')})
   media.captureFeedbackPreview=async id=>({motion:{id},count:12,times:Array.from({length:12},(_,i)=>+(i*73/24/11).toFixed(2)),
     dataUrl:'data:image/jpeg;base64,AAAA',sameSource:async()=>true})
   p.root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow.phraseRevision=msg=>msg.startsWith('只改第3段，')?2:-1
   p.root.NovaFlowWebRuntime={...p.root.NovaFlowWebRuntime,armH3Retake:r=>{
     if(retry){
-      assert.equal(r.before,timedGesture)
+      assert.equal(r.before,armed?timedGesture.replace('回到','轻轻回到'):timedGesture)
       assert.equal(r.after,timedGesture.replace('回到',armed?'从容回到':'轻轻回到'))
       assert.equal(r.phraseCorrection,undefined)
     }else if(scope==='local')assert.equal(r.settleEarlier,true)
@@ -389,8 +389,7 @@ for(const scenario of ['smaller','larger','local','retry','enrich','rejected dra
     p.root.NovaFlowXiaotaoResultCheck={}
     media.captureH3TextDraft=async x=>{sources.push(x);return {request:x}}
     media.reviewedRetake=async({submit})=>{
-      await submit()
-      return {receipt:await submit('收尾时头部仍然急停'),corrected:true}
+      return {receipt:await submit(),review:{verdict:'fail',reason:'收尾时头部仍然急停。'}}
     }
   }
   p.api().promptAssistantVideoDraft=async()=>{
@@ -410,16 +409,32 @@ for(const scenario of ['smaller','larger','local','retry','enrich','rejected dra
     assert.match(again.reply,/生成后会核对成片/)
   }
   const result=await p.say('按建议改一下')
-  assert.equal(drafts,retry?2:1,result.error+result.reply)
-  assert.equal(armed,retry?2:1,result.error+result.reply)
+  assert.equal(drafts,1,result.error+result.reply)
+  assert.equal(armed,1,result.error+result.reply)
   if(retry){
-    assert.deepEqual(sources.map(s=>s.sourcePrompt),[timedGesture,timedGesture])
-    assert.match(sources[1].requirements,/收尾时头部仍然急停/)
-    assert.match(result.reply,/整段生成一次/,result.error+result.reply)
+    assert.deepEqual(sources.map(s=>s.sourcePrompt),[timedGesture])
+    assert.match(result.reply,/收尾时头部仍然急停/,result.error+result.reply)
   }
   assert.ok(result.ops.includes('generate_video'),result.error+result.reply)
   if(scope==='enrich')assert.match(sources[0].requirements,/保留原片节奏，丰富表演/)
   if(scope==='smaller'||scope==='larger')assert.ok(result.reply.includes('r1→r2→'+scope),result.reply)
+  if(scenario==='smaller'||scenario==='retry'||scenario==='enrich'){
+    const reply=p.c.state.messages.findLast(m=>m.role==='assistant')
+    assert.equal(reply.suggestions?.length,3,result.reply)
+    assert.match(reply.content,/点击后直接生成一版/)
+    const prompt=p.video.prompt
+    p.video.prompt='更换了原稿'
+    assert.equal(await p.c.runVideoChoice(reply,reply.suggestions[0]),false)
+    assert.equal(drafts,1)
+    p.video.prompt=prompt
+    const chosen=p.c.runVideoChoice(reply,reply.suggestions[0])
+    assert.equal(await p.c.runVideoChoice(reply,reply.suggestions[1]),false)
+    await chosen
+    assert.equal(drafts,2,p.c.state.error+' / '+p.c.state.status+' / '+p.c.state.messages.at(-1).content)
+    assert.equal(armed,2,p.c.state.error)
+    assert.equal(await p.c.runVideoChoice(reply,reply.suggestions[0]),false)
+    assert.equal(drafts,2)
+  }
 })
 
 for(const scenario of ['accepted','missing path','changed source'])test('one bound gesture retake after approval · '+scenario,async()=>{

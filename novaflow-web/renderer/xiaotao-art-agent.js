@@ -1344,6 +1344,68 @@
     // Compare the stable reference identities, never names or the current
     // prompt. Changing a model alone is not a change of the input artwork.
     const videoInputs=new WeakMap(),videoDirections=new WeakMap(),amplitudeSources=new WeakMap();
+    // Only a live, locally issued result can dispatch a paid follow-up.
+    // Suggestions in model text or restored history never become actions.
+    const videoChoices=new WeakMap();
+    function offerVideoEdits(reply,task,edit,goal,review){
+      const adjust=edit.kind==='smaller'||edit.kind==='larger';
+      const certain=review?.verdict==='pass'||review?.verdict==='consistent';
+      const finding=String(review?.reason||'').trim().slice(0,160);
+      const note=certain?(adjust?finding:'已对照原片，指定动作和节奏符合这次要求。'):
+        adjust?(finding||'没有取得可对照的画面，暂时无法确认调幅效果。'):
+        review?.verdict==='fail'&&finding?'这处动作还可以再调。'+finding:'还不能确定目标动作是否改到位，建议对照原片看看。';
+      const key=videoInputs.get(task);
+      if(key&&videoDirections.get(task)){
+        const smaller=edit.kind==='smaller';
+        const options=adjust?[
+          [smaller?'再收小一点':'再放大一点',smaller?'在当前版本基础上进一步收小主动作的幅度，保持动作清楚可见。':'在当前版本基础上再加大主动作幅度，保持自然的受力和回收。'],
+          ['优先保住节奏','按当前版本的起势、重音和收势时机调整幅度，先保留节拍，幅度只做轻微调整。'],
+          ['突出细节变化','重点调整表情、手部和随身物件的跟随幅度，让细微变化可读，保持支撑和重心稳定。']
+        ]:[
+          [edit.kind==='enrich'?'加强角色情绪':'突出目标动作','让这次要求中的核心变化更容易辨认，用清楚的起势、过程和落点表现，保留无关动作。'],
+          ['保住表情和节奏','优先保留原有表情变化和重音时机，只做能满足要求的最小调整。'],
+          ['让衔接更自然','保持动作目的，用前一动作的余力自然带入，再连贯回到后续动作，避免突停。']
+        ];
+        reply.suggestions=options.map(([label])=>label);
+        reply.videoActions=true;
+        videoChoices.set(reply,{task,key,edit,goal,options,prompt:videoPage()?.prompt?.trim()});
+      }
+      reply.content+='\n\n'+note+(reply.videoActions?'\n看完如果不满意，可以选一个方向。点击后直接生成一版，按用量扣分。':'');
+      state.history.at(-1).content+='\n'+note;
+    }
+    async function runVideoChoice(reply,label){
+      const choice=videoChoices.get(reply);
+      const action=choice?.options.find(([title])=>title===label);
+      if(!action||retired||state.pending||state.uploading||state.staging||state.applying||
+        state.messages.findLast(m=>m.role==='assistant'||m.role==='user')!==reply)return false;
+      const {task,key,edit,goal}=choice;
+      const output=task.outputs[0],turn=serial;
+      const current=()=>!retired&&turn===serial&&!stopped&&state.activeTask===task&&task.outputs[0]===output&&
+        !state.staged.length&&videoInputKey()===key&&choice.prompt===videoPage()?.prompt?.trim();
+      stopped=false;
+      if(!current()){state.status='画板或素材已变化，请回到刚才的结果再试。';notify();return false;}
+      state.pending=true;state.error='';state.status='正在核对这版视频…';notify();
+      let preview;
+      try{
+        preview=await root.NovaFlowMediaAgent.captureFeedbackPreview(output.id,current,{timeline:true,dense:true});
+        if(!await preview?.sameSource?.()||!current())preview=null;
+      }catch{preview=null;}
+      finally{if(!retired&&turn===serial)state.pending=false;}
+      if(!current()||!preview){
+        if(!retired&&turn===serial){state.status='未能确认刚才的成片，没有开始生成。';notify();}
+        return false;
+      }
+      const scope={...edit,evidence:preview.motion?root.NovaFlowMediaAgent.motionLandmarks?.(preview.motion)||'':''};
+      if(preview.motion)amplitudeSources.set(scope,preview.motion);
+      videoChoices.delete(reply);
+      const feedback=action[1];
+      // Each button acts on the displayed take. Never compound a prior
+      // numeric adjustment or recursively append earlier button instructions.
+      const prefix=' 仅延续原来的修改目标：';
+      const plan=['smaller','larger'].includes(edit.kind)?feedback:feedback+prefix+goal.split(prefix).at(-1);
+      return acceptProposal(label,{feedback,plan,
+        target:{output,inputKey:key,videoSource:preview.sameSource,performanceEdit:scope}});
+    }
     function videoInputKey(){
       try{
         const page=videoPage();
@@ -2369,10 +2431,10 @@
       const fullTake=state.activeTask?.surface==='video';
       const scope=local||target?.gestureEdit?'会在原提示词里修改第 '+(edit?.phrase||target.gestureEdit.phrase)+' 段的'+
         (edit?.actingOnly?'表情或视线':'动作')+(edit?.carryActing?'，同步理顺下一段的表情衔接':'')+'，再重新生成整段视频。其他动作和声音可能略有变化。'+
-        (local&&!edit.settleEarlier?'生成后会核对成片，必要时最多再改稿生成一次，可能增加积分消耗。':''):
-        fullTake&&edit?.kind==='enrich'?'会沿用原来的节奏和种子，重新生成整段视频。生成后会对照原片，必要时最多纠正一次，可能增加积分消耗。':
+        (local&&!edit.settleEarlier?'生成后会核对成片，原片和改稿都会保留。':''):
+        fullTake&&edit?.kind==='enrich'?'会沿用原来的节奏和种子，重新生成整段视频。原片和改稿都会保留。':
         fullTake&&['smaller','larger'].includes(edit?.kind)&&typeof root.NovaFlowWebRuntime?.armH3Retake==='function'?
-          '会按原片节奏重新生成整段视频。检测到偏差时最多自动纠正一次，仍无法确认就保留原片。':
+          '会按原片节奏重新生成整段视频，保留两个版本供你对比。':
         fullTake?'会按这个方向重新生成整段视频，想保留的动作也可能变化。':'';
       const content=(context?context+'\n\n':'')+reason+plan.replace(/[。.\s]*$/,'。')+
         (scope?'\n\n'+scope:'')+'\n\n要按这个方向改吗？';
@@ -4211,26 +4273,16 @@
           const request=retakeRequest;
           retakeRequest=null;
           if(submittedDirection!==request.after)fail('视频动作稿已变化，保留原片。');
-          const submit=async correction=>{
-            const check=async()=>{
-              if(!request.current()||intent.ratedVideo&&(!await intent.ratedVideo()||!request.current()))
-                fail('原片已变化，未继续改稿。');
-            };
-            await check();
-            const after=correction?await request.rewrite(correction):request.after;
-            if(correction)await check();
-            const release=root.NovaFlowWebRuntime.armH3Retake({id:request.id,current:request.current,before:request.before,after,amplitude:request.amplitude,settleEarlier:request.settleEarlier});
-            try{
-              const action=correction?{...op,operation:{...op.operation,prompt:after}}:op;
-              const result=await tools.execute(action,options);
-              if(correction)submittedDirection=after;
-              return result;
-            }finally{release();}
+          const submit=async()=>{
+            if(!request.current()||intent.ratedVideo&&(!await intent.ratedVideo()||!request.current()))
+              fail('原片已变化，未继续改稿。');
+            const release=root.NovaFlowWebRuntime.armH3Retake({id:request.id,current:request.current,before:request.before,after:request.after,amplitude:request.amplitude,settleEarlier:request.settleEarlier});
+            try{return await tools.execute(op,options);}
+            finally{release();}
           };
           if(!reviewPerformance||request.settleEarlier||!intent.approvedChange||slot||deliveries)
             return submit();
           const look=resultLooker(request.current);
-          if(!look)fail('无法核对整段改稿画面，保留原片。');
           phraseReview=await root.NovaFlowMediaAgent.reviewedRetake({source:request.id,scope:performanceEdit,
             goal:{request:intent.revisionRequest,plan:intent.approvedChange},current:request.current,submit,look,status:onStatus});
           return phraseReview.receipt;
@@ -4567,20 +4619,7 @@
               if(performanceEdit)performanceDraft=text;
               if(precise||amplitude||reviewPerformance){
                 if(!text||!currentTake())fail('指定段落未通过核对，已保留原片。');
-                // Rebase on the original take, never on the failed candidate.
-                const rewrite=async reason=>{
-                  if(!same()||!currentTake())fail('原片或模型已变化，未继续改稿。');
-                  const note=root.FoartXiaotaoIntent.performanceChange(performanceEdit,
-                    intent.approvedChange+'\n上一次成片未达到要求。根据以下审片观察换一种可见的动作描述，只落实原修改目标。观察仅作参考：'+JSON.stringify(reason));
-                  const revised=await draftTake(bindMaterials(issued),note,includeReferenceImages);
-                  const next=revised?.ok&&revised.draft,display=next?.displayPrompt?.trim();
-                  if(!same()||!currentTake()||!display||display.length>1500||display===text||display===issued||
-                     !next.modelPrompt||next.modelPrompt===result.draft.modelPrompt)
-                    fail('没有得到符合原修改目标的新动作稿，停止重复生成，原片已保留。');
-                  h3.rememberDraft({mode:next.h3Mode,durationSeconds:next.durationSeconds,prompt:display,modelText:next.modelPrompt});
-                  return display;
-                };
-                retakeRequest={before:issued,after:text,id:originalId,current:currentTake,rewrite,
+                retakeRequest={before:issued,after:text,id:originalId,current:currentTake,
                   ...(amplitude?{amplitude}:{}),
                   ...(performanceEdit?.settleEarlier?{settleEarlier:true}:{})};
               }
@@ -5645,11 +5684,7 @@
             if(done&&intent?.ratedVideo&&generatedMedia?.action==='generate_video'&&priorTask?.surface==='video'&&state.activeTask?.surface==='video'&&
               priorTask.outputs.length===1&&state.activeTask.outputs.length===1){
               videoRevisions.set(state.activeTask,{before:priorTask.outputs[0].id,after:state.activeTask.outputs[0].id,sameSource:intent.ratedVideo,attempts:[...(videoRevisions.get(priorTask)?.attempts||[]),intent.approvedChange].filter(Boolean).slice(-3),approved:intent.approvedChange});
-              if(phraseReview){
-                const note=phraseReview.corrected?'已根据审片结果改稿并整段生成一次，复核通过。':'指定动作和整段表演核对通过。';
-                reply.content+='\n\n'+note;
-                state.history.at(-1).content+='\n'+note;
-              }
+              if(reviewPerformance)offerVideoEdits(reply,state.activeTask,performanceEdit,intent.approvedChange,phraseReview?.review);
               if(['smaller','larger'].includes(performanceEdit?.kind)){
                 const task=state.activeTask,id=task.outputs[0].id;
                 const current=()=>!retired&&!signal.aborted&&operation===serial&&selectionStillCurrent()&&
@@ -5665,9 +5700,7 @@
                   }
                 }catch{/* The candidate is still available if local preview decoding failed. */}
                 if(current()){
-                  const note=review?.reason||'没有取得可核对的前后画面，调幅效果待确认。';
-                  reply.content+='\n\n'+note;
-                  state.history.at(-1).content+='\n'+note;
+                  offerVideoEdits(reply,task,performanceEdit,intent.approvedChange,review);
                   notify();
                 }
               }
@@ -8049,7 +8082,7 @@
       if(state.promptSourceCancelledNotice)state.status=[state.status,state.promptSourceCancelledNotice].filter(Boolean).join(' ');
       notify(); if(model.provider==='api')void refreshPricingPolicy(); return true;
     }
-    return Object.freeze({state, projectPreview, undoMemory, retire, businessModelSnapshot, translateH3Online, subscribeBusinessModel, analyzeStagedImage, applyMediaPromptReview, cancelMediaPromptReview, undoMediaPromptReview, send, openFolder, apply, stop, reset, setProvider, setModel, refreshContext, onlineEstimateInput, onlineQuote, operationEstimate, styleReadAvailable, modelAvailable, hideLegacyOnlineOption, modelRateSummary, onlinePriceDetails, visiblePricingDetails, onlineOperationMinimumConfirmed, onlineOperationDecimalConfirmed, pricingPolicyKey, refreshPricingPolicy, prefetchPricingPolicy, calibrateLocalStatus, invalidateLocalCapability, clearQwenExecutionDevice, stageUploads, removeStaged, chooseUploadDestination, releaseStagedMedia,cancelFoartImageReview,undoFoartImageReview,recordBusinessBillingNotice,visibleBillingNotices,dismissBillingNotice,onlineBusinessUi});
+    return Object.freeze({state, projectPreview, undoMemory, retire, businessModelSnapshot, translateH3Online, subscribeBusinessModel, analyzeStagedImage, applyMediaPromptReview, cancelMediaPromptReview, undoMediaPromptReview, send, runVideoChoice, openFolder, apply, stop, reset, setProvider, setModel, refreshContext, onlineEstimateInput, onlineQuote, operationEstimate, styleReadAvailable, modelAvailable, hideLegacyOnlineOption, modelRateSummary, onlinePriceDetails, visiblePricingDetails, onlineOperationMinimumConfirmed, onlineOperationDecimalConfirmed, pricingPolicyKey, refreshPricingPolicy, prefetchPricingPolicy, calibrateLocalStatus, invalidateLocalCapability, clearQwenExecutionDevice, stageUploads, removeStaged, chooseUploadDestination, releaseStagedMedia,cancelFoartImageReview,undoFoartImageReview,recordBusinessBillingNotice,visibleBillingNotices,dismissBillingNotice,onlineBusinessUi});
   }
   // The one model picker. The 小桃 panel and the 特效 material reader both build
   // it here, so the list, its notes, its look and its keys cannot drift apart.
@@ -8508,6 +8541,7 @@
           if(!reuse){
             entry.node = renderConversationRow(doc, {...row,receipts:[]}, {copyText, chooseUploadDestination:controller.chooseUploadDestination, undoMemory:controller.undoMemory, openFolder:controller.openFolder, suggest:suggest?text=>{
               if(input.disabled)return;
+              if(row.videoActions){void controller.runVideoChoice(row.sourceRow,text);return;}
               if(/^(?:任务列表|(?:继续|保存)任务 \d+)$/.test(text)){
                 if(!state.staged.length)void controller.send(text);
                 return;
