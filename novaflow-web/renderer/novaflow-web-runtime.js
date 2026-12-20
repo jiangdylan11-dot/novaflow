@@ -2360,7 +2360,7 @@
     if(!version||+version[1]<2||(+version[1]===2&&+version[2]===0&&+version[3]<622)||
       computeNodeEpoch!==epoch||computeNode?.id!==id)
       throw new Error('局部改稿需要连接自己的 Foart 2.0.622 或更新版本助手，原片已保留。');
-    return +version[1]>2||+version[2]>0||+version[3]>=624;
+    return +version[1]>2||+version[2]>0||+version[3]>=625;
   }
   // Optional development-only cue in the multi-reference prompt. Strip it
   // before submission so the paired controls get identical model text.
@@ -2503,7 +2503,7 @@
       if(!retakeEnabled||plan.spinTransition!==undefined||plan.motionRepair)
         throw new Error('当前版本不支持该实验性改稿，原片已保留。');
       if(!await verifyFeedbackWorker()&&plan.visualRange)
-        throw new Error('按成片定位需要 Foart 2.0.624 或更新版本助手，原片已保留。');
+        throw new Error('按成片定位需要 Foart 2.0.625 或更新版本助手，原片已保留。');
     }
     if(entry.used||!entry.current())
       throw new Error('原片、任务或算力节点已变化，未生成。请在原片所在的画板重新确认。');

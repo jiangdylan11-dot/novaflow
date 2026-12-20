@@ -185,15 +185,30 @@ test('a spin repair is tied to the actual take, with no caller supplied frame in
   release()
 })
 
-test('confirmed visual range cannot be silently ignored by a pre-624 worker',async()=>{
-  for(const version of ['2.0.622','2.0.624']){
+test('confirmed visual range cannot be silently ignored by a pre-625 worker',async()=>{
+  for(const version of ['2.0.622','2.0.624','2.0.625']){
     const {send,arm,calls}=adapter(plan,version)
     await send(original)
     const release=arm(undefined,undefined,[28,40])
     try{
       const job=send({...original,prompt:'after'})
-      if(version==='2.0.622')await assert.rejects(job,/2\.0\.624/)
+      if(version!=='2.0.625')await assert.rejects(job,/2\.0\.625/)
       else {await job;assert.deepEqual(calls[1].parameters.visualRange,[28,40])}
     }finally{release()}
   }
+})
+
+test('local correction reports a stable task-specific completion key even without a graph',async()=>{
+  const src=readFileSync(new URL('../../worker/src/worker-core.mjs',import.meta.url),'utf8')
+  const code=src.slice(src.indexOf('    let promptId=localCopy'),src.indexOf('    state.stats.completed',src.indexOf('    let promptId=localCopy')))
+  const calls=[]
+  for(const id of ['job-a','job-a','job-b']){
+    const sandbox={task:{id},localCopy:{bytes:new Uint8Array(45)},retake:{},checkCancelled(){},intent:null,
+      comfy:{systemStats:async()=>({})},join:(...xs)=>xs.join('/'),writeFile:async()=>{},stat:async()=>({size:45}),
+      outDir:'output',parameters:{durationSeconds:2},startedAt:0,state:{},seed:null,
+      callControl:async(method,path,{body})=>{calls.push(body)}}
+    await vm.runInNewContext('(async()=>{'+code+'})()',sandbox)
+  }
+  assert.deepEqual(calls.map(c=>c.prompt_id),['h3-local-edit-job-a','h3-local-edit-job-a','h3-local-edit-job-b'])
+  assert.ok(calls.every(c=>c.outputs[0].kind==='video'))
 })
