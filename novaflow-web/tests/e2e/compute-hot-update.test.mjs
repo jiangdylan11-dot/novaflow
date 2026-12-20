@@ -73,6 +73,24 @@ test('no update yet runs the installed copy', async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+test('reopening the assistant discovers a new release without restarting or repeatedly fetching', async t => {
+  const { dir, electronDir } = await fixture();
+  try {
+    boot(electronDir);
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const { updater, restarted } = await updateTo(electronDir, release('2.0.500', LAYER_MAIN));
+    serve(release('2.0.501', LAYER_MAIN));
+    await updater.checkOnShow();
+    assert.equal(updater.getState().state, 'idle');
+    now += 30000;
+    await updater.checkOnShow();
+    assert.equal(updater.getState().state, 'ready');
+    assert.equal(updater.getState().available, '2.0.501');
+    assert.equal(restarted(), 0);
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10 }); }
+});
+
 test('a signed newer update is staged, switched in only after the user clicks and no task runs, confirmed, and survives restarts', async () => {
   const { dir, electronDir, layers } = await fixture();
   boot(electronDir);

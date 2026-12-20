@@ -197,6 +197,7 @@ function show() {
     win.webContents.on('will-navigate', event => event.preventDefault());
   }
   win.show(); win.focus();
+  void updater?.checkOnShow();
 }
 // Only the packaged local control window can issue these operations.
 function handle(name, fn) {

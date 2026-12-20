@@ -19,7 +19,8 @@
       && value.policy?.enabled === true && (value.policy.owner_enabled === true || value.policy.sharing_enabled === true);
     const update = value.update || {};
     const updateNote = update.state === 'downloading' ? ' · 正在下载新版' : update.state === 'ready' ? ' · 新版 ' + update.available + ' 可更新'
-      : update.state === 'waiting' ? ' · 任务结束后更新' : update.state === 'restarting' ? ' · 正在切换新版' : update.state === 'reinstall' ? ' · 新版需重新安装' : '';
+      : update.state === 'waiting' ? (value.currentTaskId || value.operation ? ' · 任务结束后更新' : ' · 确认空闲中，约 1 分钟后自动重启')
+      : update.state === 'restarting' ? ' · 正在切换新版' : update.state === 'reinstall' ? ' · 新版需重新安装' : '';
     $('version').textContent = value.version ? 'v' + value.version + updateNote : '';
     // Only a click here switches to new code; downloading and checking happen on their own.
     $('applyUpdate').hidden = update.state !== 'ready';
