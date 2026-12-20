@@ -25,9 +25,10 @@ def outline(frame, size, background):
     return (x.mean(), y.mean(), np.ptp(x)+1)
 
 
-def read(path, shape, length, bg=None):
-    # Use the same preview instants as the renderer. Retain only downsampled
-    # silhouettes for guide selection, never a whole full-resolution movie.
+def read(path, shape, length, bg=None, previews=None):
+    # Use the renderer's sample times. Retain only thumbnails and silhouettes.
+    h, w = shape
+    size = (max(1, round(192*w/max(shape))), max(1, round(192*h/max(shape))))
     sample = {int((length-.024)*k/22) for k in range(23)}
     masks, track = [], []
     with video(path) as reader:
@@ -38,6 +39,9 @@ def read(path, shape, length, bg=None):
                 bg = frame[0, 0].astype(np.int16)
             if i in sample:
                 track.append(outline(frame, 48, bg))
+            if previews is not None:
+                preview = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+                previews.append(cv2.cvtColor(preview, cv2.COLOR_BGR2GRAY))
             small = cv2.resize(frame, (96, 96), interpolation=cv2.INTER_AREA)
             mask = np.max(np.abs(small-np.median(small[:4], axis=(0, 1))), axis=2) > 60
             require(mask.any(), '未取得连续的角色轮廓。')
@@ -155,7 +159,61 @@ def review_motion(ref, candidate, kind):
     return issues
 
 
-def compact_poses(masks):
+def lost_detail(before, after, mask):
+    """Check for sustained loss of interior patterns, allowing the subject to move.
+
+    The silhouette alone cannot distinguish two blinks from one long closure.
+    Only count detail that remained visible in the source during the same window.
+    """
+    window = 10
+    if len(before) < window:
+        return False
+    h, w = before[0].shape
+    inside = cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+    patches = []
+    for y in range(0, h-10, 5):
+        for x in range(0, w-10, 5):
+            if inside[y:y+11, x:x+11].all():
+                contrast = before[0][y:y+11, x:x+11].std()
+                if contrast > 32:
+                    patches.append((contrast, y, x))
+    missing = np.zeros(len(before)-window+1, dtype=int)
+    for _, y, x in sorted(patches, reverse=True)[:64]:
+        template = before[0][y:y+11, x:x+11]
+
+        def similarity(clip):
+            scores = [cv2.matchTemplate(frame[max(0, y-20):y+31, max(0, x-20):x+31],
+                                         template, cv2.TM_CCOEFF_NORMED).max() for frame in clip]
+            return np.convolve(scores, np.ones(window)/window, mode='valid')
+
+        old, new = similarity(before), similarity(after)
+        missing += (old > .70) & (new < .60) & (old-new > .18)
+        if missing.max() >= 2:
+            return True
+    return False
+
+
+def grounded_sway(points):
+    """Direction of a single held lean that returns over the same support."""
+    xy = points[:, :2]
+    if (len(points) > 56 or np.ptp(xy[:, 0]) < 2 or
+            np.ptp(xy[:, 1]) >= 1.5*np.ptp(xy[:, 0]) or
+            np.ptp(points[:, 4::2], axis=0).max() >= 2 or
+            np.ptp(points[:, 5::2], axis=0).max() > 2):
+        return None
+    far = xy[np.argmax(np.linalg.norm(xy, axis=1))]
+    direction = far/np.linalg.norm(far)
+    path = xy@direction
+    peak = path.max()
+    crest = np.flatnonzero(path >= .75*peak)
+    if (len(crest) < max(5, len(points)//4) or np.max(np.diff(crest), initial=0) > 2 or
+            np.min(path) < -.2*peak or abs(path[-1]) > .2*peak or
+            np.linalg.norm(xy-path[:, None]*direction, axis=1).max() > .3*peak):
+        return None
+    return direction
+
+
+def compact_poses(masks, direction=None):
     """Borrow only matching poses. The original frame is always eligible.
 
     Feature order is x/y centre, width, top, then bottom and horizontal
@@ -170,12 +228,13 @@ def compact_poses(masks):
     # At a held extreme all frames within three frames may be equally
     # deep. For a single grounded rise/dip, search its own incoming or
     # outgoing slope for a smaller pose. Keep the guide's time unchanged.
-    vertical = rel[0, :, 1]
-    peak = np.max(abs(vertical))
-    direction = np.sign(vertical[np.argmax(abs(vertical))])
-    excursion = vertical*direction
+    axis = np.array([0., 1.]) if direction is None else direction
+    perpendicular = np.array([axis[1], -axis[0]])
+    path = rel[0, :, :2]@axis
+    peak = np.max(abs(path))
+    excursion = path*np.sign(path[np.argmax(abs(path))])
     crest = np.flatnonzero(excursion >= peak*.75)
-    single = (n <= 56 and peak >= 2 and np.ptp(vertical) >= 1.5*np.ptp(rel[0, :, 0])
+    single = direction is not None or (n <= 56 and peak >= 2 and np.ptp(path) >= 1.5*np.ptp(rel[0, :, 0])
               and np.min(excursion) > -.6*peak and np.max(np.diff(crest), initial=0) <= 2
               and len(crest) >= 5 and quiet_track(masks[0]) is not None)
     # With a long, one-way plateau a nearby pose can be almost as deep as
@@ -205,14 +264,22 @@ def compact_poses(masks):
             if held:
                 incoming = i <= (crest[0]+crest[-1])/2
                 reach, limit = (n//3, .55) if sustained else (n//5, .70)
-                if abs(i-j) > reach or not (.24 <= d[1]/vertical[i] <= limit):
+                # A lean can change the face and silhouette independently.
+                # Never stretch a transient pose across the middle of the hold.
+                if direction is not None:
+                    reach, limit = 4, .50
+                extent = d[:2]@axis
+                if abs(i-j) > reach or not (.24 <= extent/path[i] <= limit):
                     return float('inf')
                 if (j > i if incoming else j < i) or np.min(excursion[min(i,j):max(i,j)+1]) < .1*peak:
                     return float('inf')
-                if overlap < .70 or abs(d[0]-rel[0, i, 0]) > 1.5 or abs(d[2]-rel[0, i, 2]) > 5:
+                drift = (d[:2]-rel[0, i, :2])@perpendicular
+                # Lateral travel also lowers the raw silhouette overlap.
+                min_overlap = .65 if direction is not None else .70
+                if overlap < min_overlap or abs(drift) > 1.5 or abs(d[2]-rel[0, i, 2]) > 5:
                     return float('inf')
                 target, distance = (.40, .004) if sustained else (.48, .012)
-                return delta@delta + 9*(d[1]-target*vertical[i])**2 + distance*(i-j)**2 + 2*(1-overlap)
+                return delta@delta + 9*(extent-target*path[i])**2 + distance*(i-j)**2 + 2*(1-overlap)
             if abs(i-j) > 3:
                 if n <= 56:
                     return float('inf')
@@ -251,8 +318,9 @@ def choose(masks, kind):
         return compact_poses(masks)
     # A fixed step can miss an entire dip and constrain the following rise.
     # Use the reversals of the upper outline for a grounded, short gesture.
-    if kind == 'smaller' and quiet_track(masks[0]) is not None:
-        compact = compact_poses(masks)
+    direction = grounded_sway(landmarks(masks[:1])[0]) if kind == 'smaller' else None
+    if kind == 'smaller' and (direction is not None or quiet_track(masks[0]) is not None):
+        compact = compact_poses(masks, direction)
         if len(compact) >= 3:
             return compact
 
@@ -344,7 +412,8 @@ def review_quiet(detail, candidate):
 
 def check(source, work, kind, width, height, length, stage):
     shape = (height, width)
-    original, before, bg = read(source, shape, length)
+    previews = [] if length <= 56 and kind == 'smaller' and stage != 'source' else None
+    original, before, bg = read(source, shape, length, previews=previews)
     subtle = np.ptp(original[:, :2], axis=0).max() < 1.2
     if subtle:
         detail = quiet_track(before) if length <= 56 and kind == 'larger' else None
@@ -352,13 +421,16 @@ def check(source, work, kind, width, height, length, stage):
     if stage == 'source':
         return {'ready': True}
     render = work/(stage+'.mp4')
-    track, after, _ = read(render, shape, length, bg)
+    revised = [] if previews and grounded_sway(landmarks(before[None])[0]) is not None else None
+    track, after, _ = read(render, shape, length, bg, revised)
     quiet = (detail, quiet_track(after)) if subtle else None
     passed, reason = compare(original, track, kind, quiet=quiet)
-    if length > 56:
+    if length > 56 or revised:
         issues = review_motion(*landmarks(np.stack((before, after))), kind)
         if issues:
             passed, reason = False, '、'.join(issues)
+    if passed and revised and lost_detail(previews, revised, before[0]):
+        passed, reason = False, '原片中持续可见的局部细节丢失'
     if not passed and stage == 'candidate':
         selected = choose(np.stack((before, after)), kind)
         for k, file in enumerate((source, render)):
