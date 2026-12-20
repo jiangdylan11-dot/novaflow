@@ -50,6 +50,10 @@ test('a performance review keeps the planning samples and an expression check sp
   assert.deepEqual(Array.from(carry.observation.ids).slice(-6),[31,32,33,34,35,36])
   assert.equal(carry.observation.ids.length,8)
   assert.ok(carry.frames.length<=16)
+  const single=await grab({kind:'local',lo:0,hi:28,actingOnly:true})
+  assert.deepEqual(Array.from(single.observation.ids),[4,12,16,24])
+  assert.ok(single.observation.ids.every(f=>single.focus.includes(f)))
+  assert.equal(single.transition.length,0)
   assert.equal((await grab({kind:'local',...windows[0]})).observation,undefined)
 })
 

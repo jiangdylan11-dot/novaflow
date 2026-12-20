@@ -1753,7 +1753,7 @@
         '保留原有节奏和表演基础，让角色更生动、有戏、有情绪时选 enrich。区分必须保持的运动和仍然自由的身体部位。先从原片找最空的一段，根据角色此刻的心情自主构思一个合情境的小反应。让观众读得出心情如何变化。新反应与主体错开起落，写明这一段内看得见的变化过程和释放，不能换个姿势就一直等到主体回位。支撑物只作支撑，不额外引入互动对象。缩小到预览尺寸，去掉形容词，若只剩原来的起伏、偏头或多笑一点就重新设计。把新表演放在 plan 第一句，后面简述不变项。换动作时分清旧动作和需要保留的部分，避免新旧同时演。',
         '原提示词的动作时间轴（仅用于定位文字，不是成片证据）：'+clip(last.actionText||'',1500),
         'local 必填 component。按本次用户真正要求改变的部分选择：只改视线、表情或面部状态填 acting；只改肢体、头部姿态或道具动作填 motion；两者都要改填 mixed。用来定位时刻或要求保留的动作不算改动。',
-        'acting 或 mixed 必填 nextCue。先读原稿下一段表情动词，倒推它要求的起始状态，再与修改后的状态比较。若下一段要进入的状态已经提前实现，填 continue，plan 用持续状态描述衔接，保留原来结果和节奏。后半段不变指保留实际表现，不必照抄有矛盾的动词。下一段表情独立、无下一段或明确要求逐字保留填 keep。',
+        'acting 或 mixed 先填 stateLink，按“本段改后结束状态 → 原稿下一段表情动词及它的终态”写一句事实，再据此填 nextCue。下一段动词要达到的状态若本段已实现，再执行该动词就得先反向变化，此时必须选 continue。即使用户说后半段不变，也应保留其终态和时机，plan 用持续状态衔接。只有下一段表情独立、无下一段或明确要求逐字保留才选 keep。',
         '局部 plan 忠实描述用户要求的可见结果。若用户纠正某个状态，不自行添加会削弱它的相反趋势、程度变化或短暂例外；保留原情绪时用不冲突的其他细节表现。只写新的正向状态，避免在方案里重复被取消的表现。写清改动在动作中何时开始、保持到哪一刻，以及仍要保留的动作。要求持续的状态从动作起始就可见，不能改成结束时才发生。视线要写眼睛如何朝向目标，道具名称和位置以本次用户指认和画面为准。',
         '只改某一下时先选 local 和唯一的 phrase，再从该行选两个不同的 index 核对画面。重复动作要区分先后。不要跨行选图。看不清就 ask，不扩大修改。plan 只写改法，不写编号。每段允许的样本如下。\n'+
           last.windows.map(({phrase,samples},i,all)=>{
@@ -1769,7 +1769,7 @@
       plan,
       '只输出对应的字段，省略空字段。change 可附 next 数组，给出用户可能追加的要求，每条最多12字，不重复方案或声称已改好。',
       '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+
-        (timeline&&last?.windows?'"scope":"local|smaller|larger|whole|enrich","phrase":"仅local填整数","component":"acting|motion|mixed","nextCue":"continue|keep",':'')+
+        (timeline&&last?.windows?'"scope":"local|smaller|larger|whole|enrich","phrase":"仅local填整数","component":"acting|motion|mixed","stateLink":"表情衔接依据","nextCue":"continue|keep",':'')+
         (timeline?'"samples":[{"index":1,"detail":"这一格的可见事实"},{"index":2,"detail":"另一格的可见事实"}],':hasPreview?'"observed":"仅change，当前事实",':'')+
         '"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
     ].join('\n');
