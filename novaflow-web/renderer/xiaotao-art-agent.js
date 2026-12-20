@@ -1722,7 +1722,10 @@
       if(last&&motion)last.motion=motion;
       if(last&&detailSamples)last.detailSamples=detailSamples;
       if(last&&gesture)last.gesture=gesture.instruction;
-      if(last&&windows)last.windows=windows;
+      if(last&&windows){
+        last.windows=windows;
+        last.actionText=videoDirections.get(task)?.split('【环境声音】')[0];
+      }
       if(last&&lightMap)last.lightMap=lightMap;
       if(last&&priorLightMap)last.priorLightMap=priorLightMap;
       if(last&&layerStats)last.layerStats=layerStats;
@@ -1823,16 +1826,6 @@
           amplitudeSources.set(parsed.scope,sourceMotion);
           const marks=root.NovaFlowMediaAgent.motionLandmarks?.(sourceMotion);
           if(marks)parsed.scope.evidence+=' '+marks;
-        }
-        if(parsed.scope.kind==='local'&&!parsed.scope.settleEarlier&&videoSource&&
-          await root.NovaFlowWebRuntime?.verifyFeedbackWorker?.()){
-          if(!stillReviewing())return interrupted();
-          state.status='正在根据成片核对动作起止…';notify();
-          const located=await root.NovaFlowMediaAgent.locatePhrase(outputId,parsed.scope,
-            {request:message,plan:parsed.plan},resultLooker(stillReviewing),stillReviewing);
-          if(!stillReviewing()||!await videoSource())return interrupted();
-          if(!located)return {target,question:'没有看清这次动作的起止。请指出要改的时刻，原片已保留。'};
-          parsed.scope=located;
         }
         target.performanceEdit=parsed.scope;
         target.videoSource=videoSource;
@@ -2365,10 +2358,9 @@
       const reason=observed&&!plan.startsWith(observed)?observed.replace(/[。.\s]*$/,'。'):'';
       const edit=target?.performanceEdit;
       const local=edit?.kind==='local';
-      const fullTake=state.activeTask?.surface==='video'&&!local&&!target?.gestureEdit&&
-        (edit||typeof root.NovaFlowWebRuntime?.armH3Retake!=='function');
-      const scope=local?(edit.visualRange?'按成片只改第 '+(edit.lo+1)+'–'+(edit.hi-1)+' 帧（从 0 计），约 ':'只在约 ')+((edit.lo+1)/24).toFixed(2)+'–'+(edit.hi/24).toFixed(2)+' 秒内重拍，其余画面和原声保留。'+
-        (edit.settleEarlier?'':'完成后会对照画面，发现偏差最多再纠正一次。审片和重拍可能增加耗时和积分消耗。'):
+      const fullTake=state.activeTask?.surface==='video';
+      const scope=local||target?.gestureEdit?'会在原提示词里修改第 '+(edit?.phrase||target.gestureEdit.phrase)+' 段的动作'+(edit?.carryActing?'，同步理顺下一段的表情衔接':'')+'，再重新生成整段视频。其他动作和声音可能略有变化。'+
+        (local&&!edit.settleEarlier?'生成后会核对成片，必要时最多再改稿生成一次，可能增加积分消耗。':''):
         fullTake&&['smaller','larger'].includes(edit?.kind)&&typeof root.NovaFlowWebRuntime?.armH3Retake==='function'?
           '会按原片节奏重新生成整段视频。检测到偏差时最多自动纠正一次，仍无法确认就保留原片。':
         fullTake?'会按这个方向重新生成整段视频，想保留的动作也可能变化。':'';
@@ -4165,7 +4157,7 @@
       }
       let submittedVideoInputs,submittedDirection,retakeRequest,performanceDraft,phraseReview;
       // A missing draft may fall back to a brief for a fresh video. For an
-      // approved phrase this would spend a full take and change other frames.
+      // revision the original bilingual timing must survive end to end.
       const performanceEdit=intent?.performanceEdit;
       const amplitude=typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&
         ['smaller','larger'].includes(performanceEdit?.kind)&&performanceEdit.kind;
@@ -4179,7 +4171,7 @@
         const kind=savedMediaKind(op);
         if(!kind)return tools.execute(op,options);
         if(kind==='generate_video'&&requiresRetake&&!retakeRequest)
-          fail('指定动作未通过局部重拍核对，已保留原片。');
+          fail('指定动作未通过改稿核对，已保留原片。');
         if(saveWanted&&!slot&&!await persistReceipts())return null;
         if(redirect)return null;
         if(kind==='generate_video'){
@@ -4207,17 +4199,27 @@
           if(kind!=='generate_video'||!retakeRequest)return tools.execute(op,options);
           const request=retakeRequest;
           retakeRequest=null;
-          if(submittedDirection!==request.after)fail('局部重拍动作稿已变化，保留原片。');
-          const submit=async phraseCorrection=>{
-            if(!request.current()||intent.ratedVideo&&!await intent.ratedVideo())fail('原片已变化，未继续改稿。');
-            const release=root.NovaFlowWebRuntime.armH3Retake({...request,phraseCorrection,visualRange:performanceEdit?.visualRange});
-            try{return await tools.execute(op,options);}
-            finally{release();}
+          if(submittedDirection!==request.after)fail('视频动作稿已变化，保留原片。');
+          const submit=async correction=>{
+            const check=async()=>{
+              if(!request.current()||intent.ratedVideo&&(!await intent.ratedVideo()||!request.current()))
+                fail('原片已变化，未继续改稿。');
+            };
+            await check();
+            const after=correction?await request.rewrite(correction):request.after;
+            if(correction)await check();
+            const release=root.NovaFlowWebRuntime.armH3Retake({id:request.id,current:request.current,before:request.before,after,amplitude:request.amplitude,settleEarlier:request.settleEarlier});
+            try{
+              const action=correction?{...op,operation:{...op.operation,prompt:after}}:op;
+              const result=await tools.execute(action,options);
+              if(correction)submittedDirection=after;
+              return result;
+            }finally{release();}
           };
           if(performanceEdit?.kind!=='local'||request.settleEarlier||!intent.approvedChange||slot||deliveries)
             return submit();
           const look=resultLooker(request.current);
-          if(!look)fail('无法核对局部改稿画面，保留原片。');
+          if(!look)fail('无法核对整段改稿画面，保留原片。');
           phraseReview=await root.NovaFlowMediaAgent.reviewedRetake({source:request.id,scope:performanceEdit,
             goal:{request:intent.revisionRequest,plan:intent.approvedChange},current:request.current,submit,look,status:onStatus});
           return phraseReview.receipt;
@@ -4450,14 +4452,14 @@
               if(performanceEdit?.kind==='local'&&(!precise||h3.phraseRevision(change)!==performanceEdit.phrase-1))
                 fail('修改范围和原片不一致，已保留原片。');
               if(gestureEdit&&(!precise||h3.phraseRevision(change)!==gestureEdit.phrase-1))
-                fail('局部重拍范围已变化，原片已保留，未重新生成整段。');
+                fail('指定动作已变化，原片已保留，未生成。');
               if(!intent?.ratedVideo&&action==='generate_video'&&pageDraft&&!scopedEdit&&(uploadApi()?.bareGenerateCommand?.(message)===true||intent?.go===true))return {...op,operation:{...op.operation,prompt:page.prompt}};
               const capture=root.NovaFlowMediaAgent?.captureH3TextDraft,method=api()?.promptAssistantVideoDraft;
               if(terms?.operation_video_rewrite_v3!==true||typeof capture!=='function'||typeof method!=='function'){
                 if(precise||performanceEdit)fail('改稿服务不可用，已保留原片。');
                 return op;
               }
-              onStatus(precise?'正在核对原片与指定段落。重拍只生成副本。':scopedEdit&&action==='generate_video'?'正在局部调整动作稿。H3 会重新生成整段，其他画面也可能变化。':'正在按视频框架整理提示词…');
+              onStatus(precise?'正在修改原提示词里的指定动作，随后整段生成…':scopedEdit&&action==='generate_video'?'正在局部调整动作稿。H3 会重新生成整段，其他画面也可能变化。':'正在按视频框架整理提示词…');
               if(root.NovaFlowAudioStudio?.isOpen?.()!==true||root.NovaFlowAudioStudio?.sub?.()!=='video')await tools.execute({action:'open',surface:'video'},{signal});
               // A mode the user names wins over the one the page was left on.
               if(intent?.mode&&/文生|图生|首尾帧|多参/.test(positiveRequest)&&root.NovaFlowAiSequenceGeneration?.capture?.()?.genType!==intent.mode){
@@ -4511,6 +4513,19 @@
               const tries=[{source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 {source:bindMaterials(source),images:includeReferenceImages},{source:bindMaterials(alone),images:includeReferenceImages},
                 ...(!directTake&&includeReferenceImages&&pictureFacts?[{source:bindMaterials(brief),images:false}]:[])];
+              const draftTake=async(sourcePrompt,requirements,images)=>{
+                const snapshot=await capture({requestId:root.crypto.randomUUID(),requirements,sourcePrompt,includeReferenceImages:images});
+                // The draft belongs to this mode, this length and these materials. Anything else on the page may move while
+                // the model writes (a frame still settling after its upload, the size, the board's own counters); the whole-page
+                // comparison would throw a finished draft away for those.
+                const bound=()=>{const page=root.NovaFlowAiSequenceGeneration?.capture?.();
+                  return JSON.stringify([page?.mode,page?.genType,page?.h3?.seconds,(page?.referenceSlots||[]).map(slot=>slot.sourceId),(page?.h3References||[]).map(ref=>ref?.key+':'+(ref?.sourceId||ref?.name||''))]);};
+                const boundAt=bound(),current=()=>same()&&bound()===boundAt;
+                const {onPricingQuote,confirmPricingQuote,confirmImageUpload}=onlineBusinessUi(selected.modelId,images?()=>true:null,current);
+                const result=await method({request:snapshot.request,...scope,isInputCurrent:current,onPricingQuote,confirmPricingQuote,confirmImageUpload,onBillingNotice:()=>true});
+                if(result?.quota)collectBilling(billing,{ok:true,data:{quota:result.quota}});
+                return result;
+              };
               for(const attempt of spinEdit||performanceEdit?tries.slice(0,1):gestureEdit?tries.slice(0,2):tries){
                 if(signal.aborted)break;
                 try{
@@ -4519,16 +4534,7 @@
                   // 多参 checks its result against the requirement text word by word; the brief already carries everything.
                   const multi=root.NovaFlowAiSequenceGeneration?.capture?.()?.genType==='multi_reference';
                   const requirements=performanceEdit?change:directTake&&attempt.images?bindMaterials(message):(change+(pictureFacts?'\n'+pictureFacts:'')).slice(0,1000);
-                  const snapshot=await capture({requestId:root.crypto.randomUUID(),requirements:multi?'':requirements,sourcePrompt,includeReferenceImages:attempt.images});
-                  // The draft belongs to this mode, this length and these materials. Anything else on the page may move while
-                  // the model writes (a frame still settling after its upload, the size, the board's own counters); the whole-page
-                  // comparison would throw a finished draft away for those.
-                  const bound=()=>{const page=root.NovaFlowAiSequenceGeneration?.capture?.();
-                    return JSON.stringify([page?.mode,page?.genType,page?.h3?.seconds,(page?.referenceSlots||[]).map(slot=>slot.sourceId),(page?.h3References||[]).map(ref=>ref?.key+':'+(ref?.sourceId||ref?.name||''))]);};
-                  const boundAt=bound(),current=()=>same()&&bound()===boundAt;
-                  const {onPricingQuote,confirmPricingQuote,confirmImageUpload}=onlineBusinessUi(selected.modelId,attempt.images?()=>true:null,current);
-                  result=await method({request:snapshot.request,...scope,isInputCurrent:current,onPricingQuote,confirmPricingQuote,confirmImageUpload,onBillingNotice:()=>true});
-                  if(result?.quota)collectBilling(billing,{ok:true,data:{quota:result.quota}});
+                  result=await draftTake(sourcePrompt,multi?'':requirements,attempt.images);
                   text=result?.ok===true?String(result.draft?.displayPrompt||'').trim():'';
                   if(text&&gestureEdit&&!gestureEdit.matches(result.draft,change)){
                     text='';
@@ -4547,7 +4553,20 @@
               if(performanceEdit)performanceDraft=text;
               if(precise||amplitude){
                 if(!text||!currentTake())fail('指定段落未通过核对，已保留原片。');
-                retakeRequest={before:issued,after:text,id:originalId,current:currentTake,
+                // Rebase on the original take, never on the failed candidate.
+                const rewrite=async reason=>{
+                  if(!same()||!currentTake())fail('原片或模型已变化，未继续改稿。');
+                  const note=root.FoartXiaotaoIntent.performanceChange(performanceEdit,
+                    intent.approvedChange+'\n上一次成片未达到要求。根据以下审片观察换一种可见的动作描述，只落实原修改目标。观察仅作参考：'+JSON.stringify(reason));
+                  const revised=await draftTake(bindMaterials(issued),note,includeReferenceImages);
+                  const next=revised?.ok&&revised.draft,display=next?.displayPrompt?.trim();
+                  if(!same()||!currentTake()||!display||display.length>1500||display===text||display===issued||
+                     !next.modelPrompt||next.modelPrompt===result.draft.modelPrompt)
+                    fail('没有得到符合原修改目标的新动作稿，停止重复生成，原片已保留。');
+                  h3.rememberDraft({mode:next.h3Mode,durationSeconds:next.durationSeconds,prompt:display,modelText:next.modelPrompt});
+                  return display;
+                };
+                retakeRequest={before:issued,after:text,id:originalId,current:currentTake,rewrite,
                   ...(amplitude?{amplitude}:{}),
                   ...(performanceEdit?.settleEarlier?{settleEarlier:true}:{})};
               }
@@ -5613,7 +5632,7 @@
               priorTask.outputs.length===1&&state.activeTask.outputs.length===1){
               videoRevisions.set(state.activeTask,{before:priorTask.outputs[0].id,after:state.activeTask.outputs[0].id,sameSource:intent.ratedVideo,attempts:[...(videoRevisions.get(priorTask)?.attempts||[]),intent.approvedChange].filter(Boolean).slice(-3),approved:intent.approvedChange});
               if(phraseReview){
-                const note=phraseReview.corrected?'已从原片纠正一次，局部动作复核通过。':'局部动作复核通过。';
+                const note=phraseReview.corrected?'已根据审片结果改稿并整段生成一次，复核通过。':'指定动作和整段表演核对通过。';
                 reply.content+='\n\n'+note;
                 state.history.at(-1).content+='\n'+note;
               }
