@@ -113,6 +113,18 @@ class TestRetake(unittest.TestCase):
         self.assertFalse(check(reference, reference*[1, 1, .5], 'smaller')[0])
         self.assertTrue(check(reference, reference*[1, .55, 1], 'smaller')[0])
 
+    def test_sustained_dip_does_not_anchor_near_full_extension(self):
+        masks = np.zeros((56, 96, 96), dtype=bool)
+        y = np.rint(np.interp(np.arange(56), [0, 6, 18, 34, 47, 55], [0, 0, 10, 10, 0, 0])).astype(int)
+        for mask, shift in zip(masks, y):
+            mask[16+shift:81, 28:68] = True
+        chosen = amplitude['choose'](np.stack([masks, masks]), 'smaller')
+        held = [(i,j) for i,(_,j) in chosen.items() if y[i] >= 8]
+        self.assertTrue(held)
+        for i,j in held:
+            self.assertLessEqual(y[j], y[i]*.55)
+            self.assertGreater(y[j], 0)
+
     def test_amplitude_guides_only_from_decoded_poses_and_no_failed_output(self):
         def movie(scale):
             frames = np.zeros((56, 96, 96, 3), np.uint8)

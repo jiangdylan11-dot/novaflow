@@ -372,6 +372,14 @@ for(const scenario of ['smaller','larger','local','retry','enrich','rejected dra
     armed++;return ()=>{}
   }}
   await p.say('按当前提示词直接生成视频')
+  if(scope==='smaller'){
+    const capture=media.captureFeedbackPreview
+    media.captureFeedbackPreview=async()=>''
+    const blocked=await p.say('待机整体幅度收小一半，节奏不变。')
+    assert.match(blocked.reply,/无法读取原片/)
+    assert.equal(armed,0)
+    media.captureFeedbackPreview=capture
+  }
   const offer=await p.say(scope==='enrich'?'更生动些，不要加大幅度。':scope==='local'?'收尾那一下太生硬，你看看怎么改？':scope==='smaller'?'整体幅度有点大，你看看怎么改？':'整体幅度有点小，你看看怎么改？')
   assert.match(question,/local\|smaller\|larger\|whole/)
   assert.match(offer.reply,scope==='local'?/原提示词里修改第 3 段的动作，再重新生成整段视频/:/重新生成整段视频/)
