@@ -195,6 +195,8 @@ test('a solo windmill rolls onto the shoulders before the hips drive repeated pa
   const first=breakingDirection(source+'，突出招牌动作风车');
   assert.match(first,/near shoulder takes weight ON THE FLOOR.*waist twists.*shoulder blades slide on the ground.*hips lead the twist/);
   assert.match(first,/wide V.*shoulder blades again.*until the last pass/);
+  assert.match(first,/End that phrase.*near shoulder.*Open the next phrase.*Accent the face-up slide/);
+  assert.doesNotMatch(first,/chest briefly face down/);
   for (const brief of ['风车接背转','侧风车','风车只转一圈','慢动作风车']) {
     assert.doesNotMatch(breakingDirection(source+'，'+brief),/Give the drop into the first roll its own moving phrase/,brief);
   }

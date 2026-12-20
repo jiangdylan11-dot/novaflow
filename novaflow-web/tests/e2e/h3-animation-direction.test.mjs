@@ -202,6 +202,50 @@ function animation(prompt='做一段机械舞',requirements='',durationSeconds=4
   return canonicalizeXiaotaoV3VideoIntent({mode:'video-rewrite',requestId:'animation-1218',h3Mode:'first_last',durationSeconds,prompt,requirements,references,
     images:references.map(({key})=>({key,dataUrl:frameUrl}))},{visionEnabled:true})
 }
+test('the battle can motivate a reaction or idle without prescribing dance steps',()=>{
+  for(const activity of ['看完对手的招数后冷淡轻蔑','刚赢下斗舞，开心庆祝','刚输掉斗舞，流露出沮丧','向对手发出挑战']){
+    const text='用这只角色做1秒循环动画，情景是街舞斗舞现场。'+activity+'，保留原图纯色背景。'
+    const {compiled:c}=animation(text,text,1)
+    if(activity.includes('对手')){
+      assert.equal(c.characterStudy,'reaction')
+      assert.match(c.userText,/two different physical interpretations/)
+    }else{
+      assert.equal(c.characterStudy,false)
+      assert.match(c.userText,/closest wrong interpretation/)
+    }
+    assert.ok(c.userText.includes(text))
+    assert.doesNotMatch(c.userText,/Follow the requested dance styles/)
+    assert.match(c.systemText,/observed color/)
+  }
+  const idle='用这只角色做斗舞现场的候场待机，听着音乐'
+  assert.equal(animation(idle,idle,1).compiled.characterStudy,'listen')
+  assert.equal(animation(idle+'，只动耳朵','',1).compiled.characterStudy,false)
+  const dance='在斗舞现场跳4秒12拍Breaking，主打风车'
+  const c=animation(dance,dance).compiled
+  assert.equal(c.characterStudy,'dance')
+  assert.match(c.userText,/Windmill: a shoulder roll/)
+  assert.match(c.userText,/actual contact and into the release/)
+})
+test('an open windmill can carry several counts over one roll without stealing the timeline from authored steps',async()=>{
+  const {canonicalizeXiaotaoV3VideoIntent:edge}=await import('../../supabase/functions/_art-shared/xiaotao-video-framework-v3.mjs')
+  const brief='4秒12拍Breaking斗舞，主打风车，起手和收招顺势衔接'
+  const first=animation(brief,brief)
+  const {compiled}=first
+  assert.match(compiled.userText,/Fit 12 counts into 4 seconds/)
+  assert.match(compiled.userText,/repeated rolls one uninterrupted phrase/)
+  assert.doesNotMatch(compiled.userText,/write consecutive parenthesized counts/)
+  assert.deepEqual(edge(first.intent,{visionEnabled:true}).compiled,compiled)
+  for(const suffix of ['按每一拍编号','慢动作','只转一圈','接背转','结束接肘定格']){
+    const text=brief+'，'+suffix
+    const {compiled:other}=animation(text,text)
+    assert.doesNotMatch(other.userText,/repeated rolls one uninterrupted phrase/,text)
+    if(suffix.includes('编号'))assert.match(other.userText,/write consecutive parenthesized counts/)
+  }
+  for(const move of ['侧风车','头转','托马斯','背转','空中托马斯']){
+    const text=brief.replace('风车',move)
+    assert.doesNotMatch(animation(text,text).compiled.userText,/repeated rolls one uninterrupted phrase/,move)
+  }
+})
 test('the Edge bundle input and development writer agree on idle, performance, replacement and amplitude',async()=>{
   const {canonicalizeXiaotaoV3VideoIntent:edge}=await import('../../supabase/functions/_art-shared/xiaotao-video-framework-v3.mjs')
   const source='【画面与动作】\n【镜头 1】镜头固定。0–1秒：扶杖下蹲。1–2秒：起身。'
@@ -278,6 +322,30 @@ function danceReply(){
   }
 }
 const readDance=({intent,intentHash},reply)=>inspectXiaotaoV3VideoReply({intent,intentHash,reply:JSON.stringify(reply)})
+test('a short reaction keeps alternatives out of H3 and leaves subsequent edits on the original clock',()=>{
+  const brief='做个1秒循环，角色看完对手表演后不以为意'
+  const take=animation(brief,brief,1)
+  assert.equal(take.compiled.characterStudy,'reaction')
+  const schema=xiaotaoVideoResponseFormat('first_last',true,'reaction').schema
+  assert.ok(schema.required.includes('performance') && schema.required.includes('study'))
+  assert.deepEqual(schema.properties.phrases.items.required,['endSeconds','action','acting'])
+  const line=(en,zh)=>({en,zh})
+  const pair={
+    study:{portrait:'帽檐遮眼',mechanics:'比较侧身和后退',silhouette:'放弃后退'},
+    performance:line('The performer dismisses the challenge.','表演者不屑地回应挑战。'),
+    style:line('3D CG','三维动画'),silhouette:line('A plain blue backdrop.','纯蓝背景。'),
+    phrases:[{endSeconds:0.4,action:line('The performer turns away.','表演者侧身避开。'),acting:line('','')},
+      {endSeconds:1,action:line('The performer turns back.','表演者转回原位。'),acting:line('','')}],
+    overall_soundscape:line('Soft cloth rustle.','轻微布料摩擦声。'),non_diegetic_music:line('A dry drum beat.','干脆的鼓点。')
+  }
+  const result=readDance(take,pair)
+  assert.doesNotMatch(result.displayPrompt+result.modelPrompt,/后退|study|portrait/)
+  assert.match(result.displayPrompt,/0–0.4秒：表演者侧身避开。/)
+  assert.equal(animation(result.displayPrompt,'只改第一段的表情',1).compiled.characterStudy,false)
+  for(const text of ['待机，观察对手','对手面前只动眼睛','表情保持不动','角色反应，0–1秒回头','特效粒子爆开时的反应']){
+    assert.notEqual(animation(text,text,1).compiled.characterStudy,'reaction',text)
+  }
+})
 test('paired acting lines become one bilingual shot with the original contacts, outfit, audio and timing',()=>{
   const take=animation()
   const line=(en,zh)=>({en,zh})

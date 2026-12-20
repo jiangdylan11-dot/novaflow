@@ -1642,7 +1642,7 @@
       const outputId=target.output?.id,evidence=reviewEvidence.get(task);
       const reviewed=target.output?.deliveryId&&evidence?.images.find(item=>item.id===outputId);
       let proofSize='',proofGrid=false,proofAssumed=false,videoSamples=0,sampleTimes,highlights,comparison,referenceName='';
-      let videoSource,olderSource,detailSamples,previousHighlights,motion,previousMotion,profile,lightMap,priorLightMap,layerStats,canShade=false;
+      let videoSource,olderSource,detailSamples,previousHighlights,motion,previousMotion,framing,profile,lightMap,priorLightMap,layerStats,canShade=false;
       const axisChanges=[];
       const inputKey=task?.surface==='video'&&!task.editorSource?(videoInputs.get(task)??videoInputKey()):'';
       let gesture,windows,sourceMotion;
@@ -1668,7 +1668,7 @@
           lightMap=preview.lightMap;
         if(/^data:image\/jpeg;base64,/i.test(thumb)&&thumb.length<500000){
           videoSamples=preview?.count===12?12:3;
-          if(videoSamples===12){detailSamples=preview.detailSamples;sampleTimes=preview.times;highlights=preview.highlights;motion=root.NovaFlowMediaAgent.motionText?.(preview.motion);axisChanges[0]=!!preview.motion?.axis;}
+          if(videoSamples===12){detailSamples=preview.detailSamples;sampleTimes=preview.times;highlights=preview.highlights;motion=root.NovaFlowMediaAgent.motionText?.(preview.motion);framing=preview.motion?.framing;axisChanges[0]=!!preview.motion?.axis;}
           // Propose only a single bound repair. A normal review, an editor
           // selection or a later revision must not silently arm another take.
           if(!rating&&(!previous||target.reviewPerformance)&&task===owner&&task.outputs?.length===1&&inputKey&&inputKey===videoInputKey()&&
@@ -1790,6 +1790,7 @@
       if(last&&target.image?.accepted?.length)last.constraints=[...(last.constraints||[]),...target.image.accepted];
       if(last&&task.editorSource?.composite)last.composite=true;
       if(last&&motion)last.motion=motion;
+      if(last&&framing)last.framing=framing;
       if(last&&detailSamples)last.detailSamples=detailSamples;
       if(last&&gesture)last.gesture=gesture.instruction;
       if(last&&windows){

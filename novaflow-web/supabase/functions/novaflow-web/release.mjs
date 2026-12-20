@@ -2,4 +2,4 @@
 // Source: packages/shared/src/release.mjs
 // Regenerate with: npm run sync:edge
 // Application release identifier; protocol and model versions remain independent.
-export const RELEASE_VERSION = "2.0.631";
+export const RELEASE_VERSION = "2.0.632";

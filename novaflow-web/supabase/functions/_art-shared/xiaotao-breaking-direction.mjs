@@ -60,7 +60,9 @@ function connectPowerMove(cues, repair = false, freshEntry = false) {
 const circle = 'Double leg circle: a straight-body circle on the floor supported only by the hands. Knees straight and ankles touching, both feet trace ONE path together. From front support with the feet behind, shift onto one hand and lift the other just long enough for both feet to sweep through that side. Lean the shoulders back as the hips swing forward into rear support, feet extended in front of the chest. Transfer onto the other hand and clear both feet past the opposite side into front support again. The hips and heels stay off the floor through the return. In Breaking this is floorwork, with no apparatus.';
 // On an isolated windmill, the shoulder drop can have its own moving phrase.
 // A linked entry instead shares the preceding move's last contact.
-const shoulderRoll = 'Windmill: a shoulder roll in a wide straddle. Give the drop into the first roll its own moving phrase before the fast repeats. From a low leg sweep the supporting arm folds until the near shoulder takes weight ON THE FLOOR. The waist twists, rolling the torso down flat on its upper back from one shoulder blade to the other. In this face-up passage both shoulder blades slide on the ground, both hands are free and the raised hips swing both straight legs far apart overhead. State the back contact explicitly in the timed text. Keep the torso down. On each pass the hips lead the twist at the waist, taking the chest briefly face down and pulling the next shoulder underneath. Push off only after the last roll.';
+// Making the prone instant a separate accent can turn a moving roll into
+// a belly-down hold. Anchor the phrase change to the actual change of support.
+const shoulderRoll = 'Windmill: a shoulder roll in a wide straddle. Give the drop into the first roll its own moving phrase. Choose a rhythmic approach that already drives a sideways sweep. End that phrase as the supporting arm folds and the near shoulder takes weight ON THE FLOOR. Open the next phrase on the face-up passage: the waist twists to roll across the upper back from one shoulder blade to the other, both shoulder blades slide on the ground as the chest turns skyward. Both hands are free, hips raised, straight legs sweeping far apart overhead. On each pass the hips lead the twist. The trailing heel draws the next shoulder under in one continuous sweep back onto the shoulder blades. Accent the face-up slide, keeping the turnover between accents. Carry this contact change into both timed tracks. Push off only after the last roll.';
 // Give the two opposed support shapes distinct time in a solo circle.
 // A single dense phrase tended to hold the opening support for the whole turn.
 function soloCircle(shape, pass) {
@@ -236,6 +238,14 @@ function requestedMoves(source, request) {
 const joinCue = /(?:入|进|出)招(?!牌)|起手式|衔接|wind[- ]?up|transition/i;
 const spinOverride = /慢动作|慢镜头|慢放|慢速|缓慢|慢慢|放慢|减速|慢一[点些]|不要快|匀速|原速|速度不变|半圈|[零一二三四五六七八九十两\d]+\s*(?:圈|周)|\b(?:slow(?:er|ly)?|slow[- ]mo(?:tion)?|half a turn|(?:one|two|three|four|\d+) (?:turns?|revolutions?|spins?))\b/i;
 const explicitEntry = /双手|双翅|不用手|无手|直接倒立|原地倒立|\b(?:both hands|hands?[- ]free|headstand)\b/i;
+
+// Keep the musical count, but let an uninterrupted roll span several
+// counts. An authored timeline, combo or requested numbering takes priority.
+export function useWindmillPhrases(brief) {
+  if (spinOverride.test(brief) || /逐拍|每拍|每一拍|编号|第.{1,4}拍|定格|停顿|\b(?:numbered|each (?:count|beat)|freeze|hold)\b/i.test(brief)) return false;
+  const {cues}=requestedMoves(brief,brief);
+  return cues.size===1 && cues.has(windmill);
+}
 
 export function useHeadspinPhrases(brief) {
   const request = brief.split(/\n上一稿被退回的原因：|\n图\d+：/)[0];

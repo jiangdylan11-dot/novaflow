@@ -30,6 +30,28 @@ function fixture({abortAt=Infinity,remote=false,oversize=false,pixels}={}){
   return {api:root.NovaFlowMediaAgent,video,times,labels,released,qualities,describe:root.NovaFlowMediaAgent.motionText,gesture:root.NovaFlowMediaAgent.gestureReview,run:(id='exact',acting=false)=>root.NovaFlowMediaAgent.captureFeedbackPreview(id,()=>times.length<abortAt,{timeline:true,dense:!!pixels,acting})}
 }
 
+test('plate evidence survives foreground segmentation loss and separates touching an edge from changing the backdrop',async()=>{
+  for(const mode of ['flash','crop','tail','clean']){
+    const t=fixture({pixels:time=>{
+      const pixels=new Uint8ClampedArray(48*48*4)
+      const changed=time>.95&&time<1.25
+      for(let y=0;y<48;y++)for(let x=0;x<48;x++){
+        const body=x>16&&x<31&&y<40&&(y>12||changed&&mode==='crop')
+        const tail=changed&&mode==='tail'&&x<17&&y===27
+        const flash=mode==='flash'&&changed&&x+y<75
+        pixels.set(body||tail?[20,20,20,255]:flash?[255,0,0,255]:[0,255,0,255],4*(x+y*48))
+      }
+      return pixels
+    }})
+    const {motion}=await t.run()
+    if(mode==='flash')assert.match(t.describe(motion),/三个角.*复核背景/)
+    else if(mode==='crop'){
+      assert.match(motion.framing,/上边.*复核是否裁切/)
+      assert.doesNotMatch(motion.framing,/复核背景/)
+    }else assert.equal(motion.framing,undefined)
+  }
+})
+
 test('a performance review keeps the planning samples and an expression check spans the next cue',async()=>{
   const root={};vm.runInNewContext(readFileSync(new URL('../../renderer/xiaotao-intent-reader.js',import.meta.url),'utf8'),root)
   const r=root.FoartXiaotaoIntent
@@ -600,6 +622,9 @@ test('only a complete bare single review can recover a missing works wrapper',()
   const review={seen:[[3,'画面左脚抬高'],[6,'画面右脚抬高']],diagnosis:'双脚交替抬高使待机变成走步。',verdict:'revise',canEdit:true,
     next:'减小脚下的移动，保留上身的轻晃。',check:'回放时核对脚底位置。'}
   const valid=read(review)
+  const advisory=read({...review,verdict:'keep',canEdit:false},{...report,last:{...report.last,framing:'约1秒 上边触及画面，请复核是否裁切。'}})
+  assert.match(advisory.reply,/画面提醒.*复核是否裁切/)
+  assert.equal(advisory.items[0].canEdit,false)
   assert.equal(valid.items[0].performance.verdict,'revise')
   assert.equal(valid.reply,read({works:[review]}).reply)
   assert.equal(read({...review,seen:[[3,'画面左脚抬高'],[7,'画面右脚抬高']]}).items[0].canEdit,false)
@@ -705,6 +730,8 @@ test('the critic follows listening intent over the music genre and judges the mo
   const ask=request=>root.FoartXiaotaoIntent.buildRatingQuestion({surface:'video',diagnostic:true,names:['首稿'],
     message:'请点评这段角色动画的表演是否符合原需求。',videoSamples:12,last:{request,detailSamples:{indices:[3,6]}}})
   const rest=ask('做个听 Hip-hop 的两秒游戏待机')
+  assert.doesNotMatch(ask('斗舞现场，刚输掉斗舞，流露出失落'),/vocabulary|development/)
+  assert.match(ask('斗舞现场，跳一段Breaking，来个风车'),/最易混淆的动作/)
   assert.match(rest,/松弛跟拍/)
   assert.doesNotMatch(rest,/vocabulary|development|Toprock/)
   const dance=ask('4秒舞蹈，十二拍Breaking')

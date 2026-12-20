@@ -1146,8 +1146,9 @@
       '。用它核对画面下缘的位置和宽窄变化，不把它当作脚或承重证明。seen 只描述中间大图确实可见的姿势，不能把前后的姿势安到这一格。'];
   }
   function danceReview(request){
-    return !/待机|\bidle\b/i.test(request)&&(wantsFloorwork(request)||
-      /街舞|斗舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(request));
+    const activity=request.replace(/(?:街舞斗舞|街舞|斗舞)(?:现场|场上|场边|场外|后台|结束后|前夕|(?=[^，。；\n]{0,6}手势))|(?:赢下|输掉|赢了|输了|结束了)(?:这场|一场)?(?:街舞)?斗舞/g,'');
+    return !/待机|\bidle\b/i.test(request)&&(wantsFloorwork(activity)||
+      /街舞|斗舞|跳舞|舞蹈|舞步|机械舞|霹雳舞|舞种|\b(?:dance|dancing|hip[ -]?hop|breaking|popp?ing|toprock)\b/i.test(activity));
   }
   function actingBrief(report,picks,holds){
     const {last,message}=report;
@@ -1172,11 +1173,11 @@
       ...outlineNotes(last.detailSamples,picks),
       ...(dance&&travel?[travel]:[]),
       '先填 seen，比较大图中同一部位与周围的相对位置，再回到下排顺着看。优先评价动作本身是否好看。哪个瞬间最有这个人的味道？前后的动作怎样衬托它？把最值得保留的一点和最影响观感的问题写入 diagnosis，说明画面根据。不凭衣着判断舞种，不猜遮挡后的表情。',
-      ...(dance?['先用一句话评整套舞是否好看、是否符合需求，写在 diagnosis 开头。依据是重心如何传递、节奏如何发展和角色怎样回应。招式和顺序可以自由变化，不用固定套路或某一帧作标准。分清有意的停顿与动作断掉。局部接触若只因取样看不清，放在 check 里复核，不据此要求改动作。']:[]),
+      ...(dance?['先用一句话评整套舞是否好看、是否符合需求，写在 diagnosis 开头。依据是重心如何传递、节奏如何发展和角色怎样回应。自由编排的招式和顺序可以自由变化。点名招式时，核对进入、接触位置变化和离开路径，比较最易混淆的动作。不能只凭张腿、倒立等单个姿势认定完成。分清有意的停顿与动作断掉。局部接触若只因取样看不清，放在 check 里复核，不据此要求改动作。']:[]),
       checkContacts?discipline+
         '用两张大图核对接触。沿角色最下缘从画面左到右，看最低的几个位置分别是何种颜色和形状、接到哪个身体部位，把观察记入 seen。非人形角色要区分前肢末端和后脚。接地外观不能证明真实受力。按画面写 development，再归纳 vocabulary。按时间看完整段。沿前后几组动作看重心和节奏怎样发展，最鲜明的瞬间如何蓄势、如何带出后面的反应。把这些观察与原需求对照，判断舞种、动作个性和衔接。用具体格号描述力度与回弹，避免用“多数时间”概括。能看到地板动作就评它跳得怎样，只点评有证据的动作。无法区分支撑时说看不清，不要说缺失，也不能强加地板动作。':
       dance?'先用日常语言填 vocabulary。想象去掉音乐和舞种名，观众看着脚和躯干会说他在干什么？再填 development，比较前后舞句中脚下路径、躯干的配合与重音姿势。对应的舞种特征和另一种可能的解释哪种更符合画面？不能用单次抬腿证明跳了什么舞，也不凭某格单脚离地就断定重心不稳。只按 #格号 定位取样。按角色的真实动作辨认舞种，比较动作方式，避免和其他舞种混淆。':
-        idle?'反复播放时能否自然地退到背景里，又能让人看出他正在听音乐？哪一处反应透露性格？找出具体动作，没有就明说。区分松弛跟拍和整身反复用力。小幅有个性的反应值得保留，幅度小本身不是问题。':'看动作意图、受力和表情能否让人看懂角色正在做什么。',
+        idle?'反复播放时能否自然地退到背景里，又能读出当前情境和性格？要求听拍时区分松弛跟拍和整身反复用力。小幅有个性的反应值得保留，幅度小本身不是问题。':'先从姿态变化和可见表情读出角色的意图，再和要求对照。指出哪处细节能区分两种相近的情绪，看不清时留给回放复核。',
       '只评可见部分。取样不能证明精准踩拍、音画同步、支撑稳不稳或逐帧流畅，不能凭它判定接缝跳动。',
       '原需求 '+clip(last.request,360),'本次问题 '+clip(message,400),
       ...(holds.text?['保留 '+holds.text]:[]),
@@ -1605,6 +1606,9 @@
       const {issue,check,edit,retry}=suggestions[i];
       lines.push('「'+clip(names[i],70)+'」'+(diagnostic?'':scores[i]===null?'证据不足，暂不给总分':scores[i]+' / 100'));
       const reading=readings[i];
+      if(i===0&&surface==='video'&&report.last?.framing&&!(reading&&focus&&backdropChange(report.last.detailSamples))){
+        lines.push('画面提醒　'+clip(report.last.framing,140));
+      }
       if(reading){
         const change=focus&&backdropChange(report.last.detailSamples);
         if(change)lines.push(change,'以下仅评角色表演。');

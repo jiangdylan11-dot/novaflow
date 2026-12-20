@@ -25,7 +25,7 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
     const dance=characterStudy==='dance'||characterStudy==='freestyle'||characterStudy==='rework';
     if(dance){
       properties.performance=bilingual('One sentence on the dancer, key outfit cues and the entire combination: dance style, musical energy and attitude. No list of body parts, specific poses, gestures or rendering details.');
-    }else if(!characterStudy){
+    }else if(!characterStudy||characterStudy==='reaction'){
       properties.performance=bilingual('One short sentence establishing the subject, situation, purpose and overall energy. Keep the original occasion in a revision unless changed by the user. Name the style of performance and requested count when relevant. Leave body mechanics, gestures and transitions to the timed phrases. No rendering details or shot labels.');
     }
     if(characterStudy){
@@ -42,8 +42,13 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
         fields.silhouette='像看完整支舞一样写出最鲜明的反差。前一瞬如何把它带出来，它怎样顺势发展出新的变化？';
       }
       if(characterStudy==='dance'){
-        fields.mechanics='用这个角色能跳出的动作说明舞种特点。每次落脚怎样接住重心、传递到肩胯，又带出下一步？';
-        fields.silhouette='前后两段各有什么鲜明的轮廓和节奏变化？角色怎样用自己的个性处理重拍？';
+        fields.mechanics='从这个角色的体型和活动范围出发，写清舞种的核心发力。哪个支点接住上一步的重量，怎样借势转入下一步？';
+        fields.silhouette='前后舞句怎样形成对比？从当前视角看，最容易被遮住或误认的动作靠什么轮廓变化辨认？在 action 中写出它。';
+      }
+      if(characterStudy==='reaction'){
+        fields.portrait='从图中判断角色原本的气质、这次想让谁读懂什么，以及可用的表演部位。';
+        fields.mechanics='在需求内比较两个观众能看出差异的演法。用不同的动作路径和时机，不靠换形容词。用户指定的动作必须保留。';
+        fields.silhouette='哪个演法容易读成另一种情绪？选更准确的一种，把关键变化完整写进 action，另一种不写进成片。';
       }
       properties.study={type:'object',additionalProperties:false,required:Object.keys(fields),
         properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}]))};
@@ -59,20 +64,20 @@ export function xiaotaoVideoResponseFormat(mode, timedPerformance = false, chara
       row.action=bilingual('Phrase the motion around the dancer’s pulse. Describe the changing effort, the visible support, the path of the free limbs and the rebound into the next movement. The central dance phrase happens down on the ground.');
     }else if(dance){
       properties.silhouette=bilingual('Name the setting only, leaving the dancer out.');
-      row.action=bilingual('Dance the whole phrase in order. Show the footwork, transfer of weight and counteraction of the upper body as one connected rhythm. Carry the last impulse into the next move.');
+      row.action=bilingual('Dance the whole phrase in order. Show the changing support, path of the free limbs and counteraction of the torso as one connected rhythm. Keep the signature contact visible. Carry the last impulse into the next move.');
     }else if(characterStudy==='listen'){
-      properties.support=bilingual('Keep the starting contacts and orientation as pictured. Identify the most distinctive outer contour and existing setting. No inferred directions.');
+      properties.support=bilingual('Identify the distinctive outer contour and existing setting. State which resting contacts stay planted through the entire loop, including the rebound. Keep the pictured orientation unless directed otherwise.');
       properties.performance=bilingual('One short sentence on the character, situation, rhythm and attitude. Reserve gestures and the ending for the timed actions.');
       row.action=bilingual('Play the feeling through a small rhythmic contrast in one flowing line. Include what carries on moving after the impulse softens. Keep the resting support. Avoid listing motionless parts.');
     }else{
-      properties.silhouette=bilingual('Look closely at Picture 1. One short sentence about ONE verified item defining the outer contour in motion. Prefer the outermost headwear or garment. Distinguish skin, eyelids, markings and fur from worn objects. Omit ambiguous details around the eyes. Empty for an uncostumed subject.');
+      properties.silhouette=bilingual('State the visible setting briefly. If Picture 1 has a solid key backdrop to preserve, name its actual flat color throughout. Keep at most one verified contour cue such as fitted headwear. Distinguish facial markings from accessories. Omit ambiguous details around the eyes. Never invent scenery from the occasion.');
     }
     const clock=characterStudy==='dance'||characterStudy==='floor'
       ? {endBeat:{type:'integer',description:'Cumulative last count of this phrase. Group the requested pulse around this dancer’s material. End exactly at the total count.'}}
       : {endSeconds:row.endSeconds};
     const phrase=characterStudy?{...clock,action:row.action,acting:row.acting}:row;
     properties.phrases={type:'array',items:{type:'object',additionalProperties:false,required:Object.keys(phrase),properties:phrase}};
-    properties.overall_soundscape=bilingual('One sentence of plausible sounds of this action and its surroundings. Match footfalls to the actual contact surface and footwear visible in the image. Use N/A for requested silence.');
+    properties.overall_soundscape=bilingual('One sentence of plausible sounds. Check every contact sound against the timed action. A planted stance stays quiet under the beat. Only a new foot landing makes a footfall. Keep percussion in the music. Respect the user’s audio directions. Use N/A for requested silence.');
     properties.non_diegetic_music=bilingual('A specific musical pulse and instrumentation serving the performance. Use N/A for requested silence.');
   }
   if(reference)properties.editPolicy={type:'object',additionalProperties:false,

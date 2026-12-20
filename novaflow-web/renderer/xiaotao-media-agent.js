@@ -838,6 +838,40 @@
     }
     return '前中后三段相邻取样平均色差分别为 '+means.join('%、')+'%。'+span+'色差不能判断节拍、停顿意图或表演好坏。';
   }
+  // foregroundBox intentionally refuses frames with a non-uniform border.
+  // Those are precisely the samples to keep for a separate framing check.
+  // A wing or tail at one edge is not evidence that the whole plate changed.
+  function plateEvidence(frame,rgb){
+    const changed=(x,y)=>{
+      const p=(y*48+x)*4;
+      return Math.max(Math.abs(frame[p]-rgb[0]),Math.abs(frame[p+1]-rgb[1]),Math.abs(frame[p+2]-rgb[2]))>=48;
+    };
+    let corners=0;
+    for(const x of [0,44])for(const y of [0,44]){
+      let pixels=0;
+      for(let j=0;j<4;j++)for(let i=0;i<4;i++)if(changed(x+i,y+j))pixels++;
+      if(pixels>=12)corners++;
+    }
+    if(corners>=3)return 'plate';
+    if(corners)return;
+    // Check for a solid, connected run touching the actual frame boundary,
+    // not a bounding box approaching a margin while dancing.
+    const runs=[0,0,0,0];
+    for(let i=4;i<44;i++){
+      const edge=[changed(i,0),changed(i,47),changed(0,i),changed(47,i)];
+      for(let k=0;k<4;k++){
+        runs[k]=edge[k]?runs[k]+1:0;
+        if(runs[k]>=3)return ['上','下','左','右'][k];
+      }
+    }
+  }
+  function framingNote(rows){
+    const colour=rows.find(r=>r.plate==='plate');
+    const edge=rows.find((r,i)=>r.plate&&r.plate!=='plate'&&r.plate===rows[i+1]?.plate);
+    const mark=r=>r.label?'#'+r.label:'约'+r.time+'秒';
+    return (colour?mark(colour)+' 至少三个角的颜色明显偏离开头的纯色底，请复核背景。':'')+
+      (edge?mark(edge)+' 起连续取样有前景色触及画面'+edge.plate+'边，请复核是否裁切，无法据此判定镜头推近。':'');
+  }
   function motionSampler(ratio){
     const canvas=root.document.createElement('canvas');
     canvas.width=canvas.height=48;
@@ -857,7 +891,8 @@
         if(frame.length!==48*48*4)throw Error();
         first??=frame;
         const axis=lightAxis(frame,ratio);
-        rows.push({time:time==null?null:+time.toFixed(3),axis,label,box:foregroundBox(frame),
+        const plate=rows[0]?.box&&Number.isFinite(time)?plateEvidence(frame,rows[0].box.rgb):undefined;
+        rows.push({time:time==null?null:+time.toFixed(3),axis,label,box:foregroundBox(frame),plate,
           bands:label&&axis!=null?lightBands(frame):null,delta:prev?difference(frame,prev):0});
         prev=frame;
       },
@@ -882,6 +917,8 @@
         const report={axis:axisChange(rows),bands:bandEvidence(rows),...(overlay?{overlay}:{}),count:rows.length,from:rows[i-1].time,to:rows[i].time,peak:peak.delta,
           cadence:cadenceEvidence(rows),end:difference(first,prev),tail:rows.at(-1).delta};
         report.silhouette=silhouetteEvidence(rows,report,ratio);
+        const framing=framingNote(rows);
+        if(framing)report.framing=framing;
         const track=motionTrack(rows,ratio);
         if(track)motionTracks.set(report,track);
         const samples=rows.filter(r=>r.label);
@@ -981,7 +1018,7 @@
     const v=m.overlay;
     const overlap=!v?'':!v.total?'对照同帧原素材，取样中未见达到阈值的像素变化。':
       '同帧合成前后差异面积最大在'+(v.label?' #'+v.label:'两次标记取样之间')+'（时间轴第 '+(v.frame+1)+' 帧，从 1 开始）。中心半宽半高区域有 '+v.middle+'% 的像素明显变化，外围为 '+v.outside+'%（任一色道差值至少 32/255）。变化面积不能当作遮挡率。';
-    return (prior?compareOutlines(m,prior):'')+overlap+(m.bands||'')+(m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
+    return (m.framing||'')+(prior?compareOutlines(m,prior):'')+overlap+(m.bands||'')+(m.axis||'')+'本地测了 '+m.count+' 个时点，'+(m.peak>0?'相邻画面变化最大在'+(when||'某一取样区间，')+'平均色差 '+m.peak+'%':'未测出明显画面变化')+
       '，末段 '+m.tail+'%，首尾 '+m.end+'%。变化可能来自动作、镜头或闪光，不能单独证明打击点或循环质量。'+(m.cadence||'')+(m.silhouette||'');
   }
   // A low hand and a planted foot can be the same height. Sample the
