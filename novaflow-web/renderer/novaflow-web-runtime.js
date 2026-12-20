@@ -2483,7 +2483,9 @@
         throw new Error('原视频已变化，请重新选择。');
     };
     assertCurrent();
-    const bytes=await fetchTaskOutput(task,file.name,{assertCurrent});
+    // A helper restart can change the tunnel long before the playback
+    // grant expires. Bind a review to the current endpoint, not the player.
+    const bytes=await fetchTaskOutput(task,file.name,{assertCurrent,freshDownload:true});
     assertCurrent();
     if(bytes.length!==file.bytes)throw new Error('视频文件不完整。');
     return {resourceId:id,resourceIdentity:identity,blob:new Blob([bytes],{type:mimeFor(file.name)})};
@@ -2728,8 +2730,9 @@
       return grant;
     }
     const cached = grants.get(task.id);
-    if (cached && op === 'download' && Date.parse(cached.expiresAt) - Date.now() > 60000) return cached;
+    if (cached && !options.freshDownload && op === 'download' && Date.parse(cached.expiresAt) - Date.now() > 60000) return cached;
     const res = await control('POST', '/api/web/tasks/' + task.id + '/grant', { op: op });
+    if (options.freshDownload) options.assertCurrent?.();
     if (op === 'download') grants.set(task.id, res.grant);
     return res.grant;
   }
@@ -2776,6 +2779,10 @@
       novaflow: {
         taskId: task.id,
         status: task.status,
+        ...(task.status==='failed' && /^局部重拍未通过，已保留原片。自动纠正后仍未通过。/.test(task.error_message||'')
+          ? {retakeMessage:/起伏没有明显变化|横移没有明显变化|没有测到明确的幅度变化/.test(task.error_message)
+              ? '已自动纠正一次，动作幅度变化仍不够明显。已保留原片。'
+              : '已自动纠正一次，动作或节奏仍未通过复核。已保留原片。'} : {}),
         progress: task.progress,
         note: task.progress_note,
         worker: task.assigned_worker_id,

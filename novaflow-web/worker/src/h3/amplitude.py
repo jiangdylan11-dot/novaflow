@@ -178,6 +178,10 @@ def compact_poses(masks):
     single = (n <= 56 and peak >= 2 and np.ptp(vertical) >= 1.5*np.ptp(rel[0, :, 0])
               and np.min(excursion) > -.6*peak and np.max(np.diff(crest), initial=0) <= 2
               and len(crest) >= 5 and quiet_track(masks[0]) is not None)
+    # With a long, one-way plateau a nearby pose can be almost as deep as
+    # the original. Search farther along the same slope, keeping the time
+    # of the guide and the original support. Leave countermovements alone.
+    sustained = single and len(crest) >= n//4 and excursion.min() > -.2*peak
     for i in instants:
         held = single and excursion[i] >= peak*.7
         goal = rel[0, i]*[.37, .46, .39, .5, .85, .64, .85, .64]
@@ -200,13 +204,15 @@ def compact_poses(masks):
             # and body profile if we borrow from a repeated pose.
             if held:
                 incoming = i <= (crest[0]+crest[-1])/2
-                if abs(i-j) > n//5 or not (.24 <= d[1]/vertical[i] <= .70):
+                reach, limit = (n//3, .55) if sustained else (n//5, .70)
+                if abs(i-j) > reach or not (.24 <= d[1]/vertical[i] <= limit):
                     return float('inf')
                 if (j > i if incoming else j < i) or np.min(excursion[min(i,j):max(i,j)+1]) < .1*peak:
                     return float('inf')
                 if overlap < .70 or abs(d[0]-rel[0, i, 0]) > 1.5 or abs(d[2]-rel[0, i, 2]) > 5:
                     return float('inf')
-                return delta@delta + 9*(d[1]-.48*vertical[i])**2 + .012*(i-j)**2 + 2*(1-overlap)
+                target, distance = (.40, .004) if sustained else (.48, .012)
+                return delta@delta + 9*(d[1]-target*vertical[i])**2 + distance*(i-j)**2 + 2*(1-overlap)
             if abs(i-j) > 3:
                 if n <= 56:
                     return float('inf')

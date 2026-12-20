@@ -59,6 +59,34 @@ test('invalid pose requests never silently become ordinary multi-reference gener
     assert.throws(()=>api.buildWorkflow({...prepare(request),...x}))
   }
 })
+test('feedback refreshes a still-valid playback grant after a helper restart',async()=>{
+  const id='t:output::a.mp4',identity={id,promptId:'t',filename:'a.mp4',sourceKind:'minimax_h3_output'}
+  const task={id:'t',status:'completed',output_manifest:{files:[{kind:'video',name:'a.mp4',bytes:3}]}}
+  const bridge={videoResourceIdentity:()=>identity},grants=new Map()
+  let endpoint='https://old.invalid',requests=0
+  const ctx={root:{location:{hostname:'foart.net'},NovaFlowAiSequenceAssetBridge:bridge},
+    H3_IDEMPOTENT_TASK_RELEASE_ENABLED:false,foartSessionObservers:new Set(),foartSessionEpoch:0,
+    tasks:new Map([['t',task]]),Blob,grants,QWEN_ROTATION_CANDIDATE_ID:/^candidate$/,
+    control:async(method,path,{op})=>{
+      assert.deepEqual([method,path,op],['POST','/api/web/tasks/t/grant','download'])
+      requests++
+      return {grant:{endpoint,token:'test',expiresAt:new Date(Date.now()+3600000).toISOString()}}
+    },
+    fetch:async url=>{
+      assert.equal(new URL(url).origin,endpoint)
+      return {ok:true,arrayBuffer:async()=>new Uint8Array([1,2,3]).buffer}
+    }}
+  const part=(from,to)=>runtime.slice(runtime.indexOf(from),runtime.indexOf(to,runtime.indexOf(from)))
+  const {read,play}=vm.runInNewContext([source,
+    part('async function grantFor(', '// --------------------------------------------------- ComfyUI shape'),
+    part('async function fetchTaskOutput(', '// ------------------------------------------------------------- submission'),
+    '({read:resolveH3Take,play:fetchTaskOutput})'].join('\n'),ctx)
+  await play(task,'a.mp4')
+  endpoint='https://new.invalid'
+  assert.equal((await read(bridge,id)).blob.size,3)
+  await play(task,'a.mp4')
+  assert.equal(requests,2)
+})
 test('review and retake only use an intact, current gallery output for the exact submitted task',async()=>{
   const id='t:output::a.mp4',identity={id,promptId:'t',filename:'a.mp4',sourceKind:'minimax_h3_output'}
   const bridge={videoResourceIdentity:()=>identity,resolveVideoResource:async()=>({file:'import'})}

@@ -1655,6 +1655,14 @@
           }
         }
       }
+      // Never silently turn feedback on a known H3 draft into an
+      // unreviewed generation if its video could not be read.
+      if(compare&&!rating&&task.surface==='video'&&task===owner&&videoDirections.has(task)&&
+         task.outputs?.length===1&&video?.genType==='first_last'&&videoSamples!==12&&
+         typeof root.NovaFlowWebRuntime?.armH3Retake==='function'){
+        if(!stillReviewing())return interrupted();
+        return {answer:'discuss',reply:'暂时无法读取原片核对动作，未提交修改。请确认算力助手已连接后再试。'};
+      }
       if(compare&&task.surface==='image'){
         const current=evidence?evidence.images.find(entry=>entry.id===outputId):bindWorkImage([target.output])[0];
         if(feedbackImage(current)){

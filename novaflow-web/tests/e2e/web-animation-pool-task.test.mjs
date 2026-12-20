@@ -172,6 +172,13 @@ check([view.job.state, view.job.message], ['error', '生成失败且未发现输
 view = panel();
 job({ status: { status_str: 'error' } }, view, 'error', 'p1');
 check([view.job.state, view.job.message], ['error', '生成失败且未发现输出文件（请检查工作流执行日志）'], 'desktop wording unchanged');
+const previousTask = tasks.get('anim-task-2');
+tasks.set('anim-task-2',{...previousTask,status:'failed',error_code:'worker_error',
+  error_message:'局部重拍未通过，已保留原片。自动纠正后仍未通过。原片主要动作的起伏没有明显变化'});
+view=panel();
+job(await history('anim-task-2'),view,'error','anim-task-2');
+check([view.job.state,view.job.message],['error','已自动纠正一次，动作幅度变化仍不够明显。已保留原片。']);
+tasks.set('anim-task-2',previousTask);
 
 // ---- the node: sampler steps from ComfyUI's websocket become the reported percentage
 const frame = (text) => {
