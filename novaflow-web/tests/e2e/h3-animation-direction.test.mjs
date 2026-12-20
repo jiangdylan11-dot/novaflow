@@ -745,6 +745,25 @@ test('a reaction carries motion across its accent unless a hold is requested',()
     assert.doesNotMatch(animation(text,'',3).compiled.userText,/Play through the accent/)
   }
 })
+test('idle first drafts separate emotional energy from travel without shrinking actual dance',()=>{
+  const quiet=/quiet resting loop/,waiting=/compact waiting groove/
+  for(const text of ['做个2秒的普通待机动画，生动一点','听音乐待机','扶木杖轻轻起伏，开头下蹲闭眼笑的2秒待机']){
+    const prompt=animation(text,'',2).compiled.userText
+    assert.match(prompt,quiet)
+    assert.doesNotMatch(prompt,waiting)
+    assert.match(prompt,/Explicit requests for a different amplitude/)
+  }
+  for(const text of ['2秒街舞斗舞等待上场的待机','做个斗舞待机，听着节拍']){
+    const prompt=animation(text,'',2).compiled.userText
+    assert.match(prompt,waiting)
+    assert.doesNotMatch(prompt,quiet)
+  }
+  for(const text of ['来一套4秒12拍的Hip-hop斗舞','做个4秒Breaking地板舞','举手打招呼','做个斗舞待机，只点头']){
+    const prompt=animation(text,'',4).compiled.userText
+    assert.doesNotMatch(prompt,quiet)
+    assert.doesNotMatch(prompt,waiting)
+  }
+})
 test('a relaxed listening idle can change balance without forcing steps on constrained poses',()=>{
   const cue=/ambient game idle/
   const {compiled}=animation('让角色听着音乐有点律动，做个2秒待机','',2)
