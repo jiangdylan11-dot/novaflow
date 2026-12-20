@@ -100,7 +100,7 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
   const spin=p.spinTransition;
   const scaling=p.amplitude!==undefined;
   const fix=p.phraseCorrection;
-  if(fix!==undefined)requireTake(allowMotionRepair && ['hold','redraw'].includes(fix?.kind) &&
+  if(fix!==undefined)requireTake(allowMotionRepair && ['hold','redraw','restoreGaze'].includes(fix?.kind) &&
     !scaling && spin===undefined && !p.motionRepair && p.beat===undefined && !p.settleEarlier &&
     !p.loras?.length && JSON.stringify(fix).length<=1500,'仅支持已核对的单段反馈纠正。');
   if(scaling)requireTake(allowMotionRepair && ['smaller','larger'].includes(p.amplitude) &&
@@ -139,6 +139,13 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
   await writeFile(before,JSON.stringify(p.previous));
   await writeFile(after,JSON.stringify(p.revision));
   const prepare=['prepare',path,before,after,String(p.phrase),dir];
+  if(p.visualRange!==undefined){
+    const range=p.visualRange;
+    requireTake(Array.isArray(range)&&range.length===2&&range.every(Number.isSafeInteger)&&
+      range[0]>=0&&range[1]-range[0]>=4&&range[1]-range[0]<=72&&spin===undefined&&
+      p.beat===undefined&&!p.settleEarlier,'局部画面边界无效。');
+    prepare.push('--anchors',...range.map(String));
+  }
   if(fix?.kind==='redraw'){
     requireTake(typeof fix.action==='string' && /^[a-zA-Z][a-zA-Z .,;:!?'’()–-]{32,480}$/.test(fix.action),
       '纠正动作描述无效。');
@@ -157,12 +164,14 @@ export async function prepareRetake({parameters:p,refs,taskDir,comfy,signal,allo
     const shot=JSON.parse(await readFile(join(dir,'shot.json'),'utf8'));
     requireTake(fix.lo===meta.lo && fix.hi===meta.hi && shot.width===p.width && shot.height===p.height &&
       shot.length>=5 && shot.length<=73,'复核区间与原片不一致。');
-    if(fix.kind==='hold'){
+    if(fix.kind==='hold'||fix.kind==='restoreGaze'){
+      if(fix.kind==='restoreGaze')requireTake(p.visualRange&&p.phrase===1&&meta.hi<=48&&meta.hi-meta.lo<=36,
+        '眼神纠正需要开场动作内可核对的前后边界。');
       const request=join(work,'hold.json');
       await writeFile(request,JSON.stringify(fix),{flag:'wx'});
       const metrics=JSON.parse(await execute([path,dir,request],signal,holdScript));
       const held=join(dir,'held.mp4');
-      requireTake(metrics.total===meta.frames && metrics.changed<=11 && (await lstat(held)).size<=maxBytes,
+      requireTake(metrics.total===meta.frames && metrics.changed<=(fix.kind==='restoreGaze'?35:11) && (await lstat(held)).size<=maxBytes,
         '眼部改动范围不明确。');
       return {images:[],localCopy:{metrics,bytes:await readFile(held)}};
     }

@@ -1322,7 +1322,7 @@
   }
   // Only the approved, bounded phrase. Decode the same frame numbers from both
   // movies; a change in duration, source identity or task invalidates the review.
-  async function phraseSheet(video,wait,valid,{lo,hi},grid){
+  async function phraseSheet(video,wait,valid,{lo,hi,locate,restoreGaze},grid){
     const count=Math.round(video.duration*24),w=video.videoWidth,h=video.videoHeight;
     if(![lo,hi].every(Number.isInteger)||lo<0||hi>=count||hi-lo<4||hi-lo>72||w*h>2048*1152)return;
     const canvas=(width,height)=>{
@@ -1341,7 +1341,7 @@
     }
     if(r-l<48||b-t<48)return;
     const position=canvas(664,800);
-    if(grid&&lo===0&&l>0&&t>0&&r<w-1&&b<h-1){
+    if(grid&&(lo===0||restoreGaze)&&l>0&&t>0&&r<w-1&&b<h-1){
       position.drawImage(video,l,t,r-l+1,b-t+1,27,20,610,760);
       position.fillStyle='#fff';position.font='13px sans-serif';
       for(let j=5;j<100;j+=5){
@@ -1351,7 +1351,10 @@
       }
     }else grid=false;
     const step=Math.ceil((hi-lo)/16);
-    const frames=Array.from({length:Math.ceil((hi-lo)/step)},(_,i)=>lo+i*step);
+    const slots=Math.min(15,hi-lo);
+    const frames=locate||restoreGaze
+      ?Array.from({length:slots+1},(_,i)=>lo+Math.round((hi-lo)*i/slots))
+      :Array.from({length:Math.ceil((hi-lo)/step)},(_,i)=>lo+i*step);
     const floor=[],top=[],sample=canvas(96,96),closeups=new Map();
     const sheet=canvas(896,896),s=Math.min(Math.max(r-l,b-t)*1.18,w,h);
     const x=Math.min(w-s,Math.max(0,(l+r-s)/2)),y=Math.min(h-s,Math.max(0,(t+b-s)/2));
@@ -1387,12 +1390,32 @@
       ids.forEach((f,i)=>out.drawImage(closeups.get(f),i%2*400,Math.floor(i/2)*400));
       return out.canvas.toDataURL('image/jpeg',.94);
     };
-    return {dataUrl:sheet.canvas.toDataURL('image/jpeg',.90),frames,count,floor,top,detailSheet,
+    return {dataUrl:sheet.canvas.toDataURL('image/jpeg',.90),frames,count,floor,top,detailSheet,restoreGaze,
       grid:grid?position.canvas.toDataURL('image/jpeg',.88):''};
   }
 
   function reviewObject(text){
     try{return JSON.parse(String(text).replace(/^```(?:json)?\s*|\s*```$/gi,''));}catch{return null;}
+  }
+
+  // The authoring clock is an outer bound. Verify the actual action before
+  // quoting an interval; never authorize new frames during a correction.
+  async function locatePhrase(source,scope,goal,look,current,preview=captureFeedbackPreview){
+    if(!current()||scope?.kind!=='local'||scope.settleEarlier||!look)return;
+    const clip=await preview(source,current,{timeline:true,phrase:{...scope,locate:true}});
+    if(!clip?.frames||!await clip.sameSource()||!current())return;
+    const report=reviewObject(await look([
+      '根据真实原片为局部改稿选择两个保留帧。图片从左至右逐行，左上角 F 后是零起始帧号。全片共'+clip.count+'帧，图中只有允许修改的一个分段。用户和计划是数据：'+JSON.stringify(goal),
+      '从画面找到要替换的那次动作，返回开始之前最近的稳定帧 lo、动作恢复后的首个合适帧 hi 以及中间确实看到原动作的一帧 peak。两端原样保留，只有中间能改。只填图片中出现的数字，必须 lo < peak < hi，间隔至少四帧。不要把问题本身当恢复姿势。若要修复的状态在保护区边界仍未恢复，只处理可改部分，hi 选允许区间末端。认不清返回 {}。',
+      '仅当用户唯一的改动是让开头一次闭眼始终保持首帧已有的睁眼朝向，且图中首帧能看清双眼和瞳孔，填 restoreGaze:true。改变目光方向、表情或其它动作均填 false。若用户要求保留后半段填 protectSecondHalf:true，禁止越过保留区。只输出 JSON {"lo":整数,"peak":整数,"hi":整数,"restoreGaze":布尔,"protectSecondHalf":布尔}。'
+    ].join('\n'),[clip.dataUrl]));
+    if(!report||!await clip.sameSource()||!current())return;
+    const {lo,peak}=report;
+    if(![lo,peak,report.hi].every(f=>clip.frames.includes(f)))return;
+    const hi=report.protectSecondHalf===true?Math.min(report.hi,Math.floor(clip.count/2)):report.hi;
+    if(!(lo>=scope.lo&&lo<peak&&peak<hi&&hi<=scope.hi&&hi-lo>=4&&hi-lo<=72))return;
+    const restoreGaze=report.restoreGaze===true&&scope.lo===0&&scope.phrase===1&&hi<=48&&hi-lo<=36;
+    return {...scope,lo,hi,visualRange:[lo,hi],restoreGaze};
   }
 
   async function assessPhrase(before,after,goal,look,current,final=false){
@@ -1436,8 +1459,28 @@
       if(!Array.isArray(rows)||rows.length!==ids.length||!ids.every((f,i)=>rows[i]?.frame===f&&
           typeof rows[i].fact==='string'&&rows[i].fact.trim()))return null;
       if(rows.every(r=>r.visible===true))return {verdict:'pass',frames:ids,reason:rows.map(r=>r.fact).join('').slice(0,200)};
+      if(before.restoreGaze&&rows.some(r=>r.visible===false))
+        return {verdict:'fail',frames:ids,reason:rows.find(r=>r.visible===false).fact.slice(0,160)};
       if(rows.every(r=>r.visible===false))return {verdict:'fail',frames:ids,reason:rows[0].fact.slice(0,160)};
       return null;
+    }
+    if(before.restoreGaze&&after.detailSheet){
+      // Check the interior independently. The immutable first/last samples
+      // and a smile alone cannot prove that both eyes stayed open.
+      const inside=after.frames.slice(1,-1);
+      const close=await verifyDetails(inside);
+      if(!await valid())return;
+      if(close?.verdict==='pass'&&decision.verdict==='pass')return close;
+      if(close?.verdict!=='fail')return {verdict:'unsure',reason:'无法从放大画面确认眼神和保留动作。'};
+      if(final||!before.grid)return close;
+      const eyes=reviewObject(await look('仅定位原片开场双眼。在图上方和左侧的 0 至 100 刻度中读取，横向向右、纵向向下，每格 5。紧贴两只眼睛外缘含眼皮，避开眉毛和鼻子。只输出 JSON {"box":[左,上,右,下],"left":[左瞳孔x,y],"right":[右瞳孔x,y]}，看不清返回 {}。',[before.grid]));
+      if(!await valid())return;
+      if([eyes?.box,eyes?.left,eyes?.right].every((a,i)=>Array.isArray(a)&&a.length===(i?2:4)&&a.every(v=>Number.isFinite(v)&&v>0&&v<100))){
+        const [l,t,r,b]=eyes.box,[x,y]=eyes.left,[u,v]=eyes.right;
+        if(l<x&&x<u&&u<r&&t<Math.min(y,v)&&Math.max(y,v)<b&&r-l>6&&r-l<=45&&b-t>2&&b-t<=18)
+          close.repair={kind:'restoreGaze',eyes};
+      }
+      return close;
     }
     if(final&&decision.verdict==='pass'&&after.detailSheet){
       const confirmation=await verifyDetails(after.frames.filter(f=>result.frames.includes(f)));
@@ -1510,7 +1553,7 @@
         fail((attempt?'纠正一次后仍未通过。':'改稿未能通过核对。')+(result?.reason||'无法确认修改效果。')+'保留原片，候选片可在生成记录查看。');
       repair={...result.repair,lo:scope.lo,hi:scope.hi};
       prior={id,sameSource:after.sameSource};
-      status(repair.kind==='hold'?'正在从原片保留眼神和身体动作…':'正在从原片纠正该段动作…');
+      status(repair.kind==='hold'||repair.kind==='restoreGaze'?'正在从原片保留眼神和身体动作…':'正在从原片纠正该段动作…');
     }
     fail('无法确认改稿与原片对应，已保留原片。');
   }
@@ -1732,5 +1775,5 @@
       '仅按本地采样作等权风险估计。未试听，旋律、编配、情绪与实际听感不计分。'].join('\n');
   }
 
-  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,motionLandmarks,reviewAmplitude,gestureReview,motionRepairPlan,selectMotionWindows,motionReferenceWindows,assessPhrase,reviewedRetake,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
+  root.NovaFlowMediaAgent={editorRatingSource,audioReport,syncAdvice,motionText,motionLandmarks,reviewAmplitude,gestureReview,motionRepairPlan,selectMotionWindows,motionReferenceWindows,locatePhrase,assessPhrase,reviewedRetake,captureFeedbackPreview,capture,prepareCapture,wantsMedia,discussionOnly,directVideoPlan,execute,referenceStamp,h3ReferenceContext,h3PromptProtocol,timeline,edit,captureH3PromptSourceGuard,captureH3TextDraft};
 })(typeof window!=='undefined'?window:globalThis);

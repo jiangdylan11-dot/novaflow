@@ -737,7 +737,7 @@ const REHEARSE_BATTLE=[
 function idleRange(battle) {
   const scale=battle
     ? 'Keep a compact waiting groove close to the resting height. Let the beat read through timing and attitude, with only a slight shift of balance. Save the big accents for the round.'
-    : 'This is a quiet resting loop. Keep the head and pelvis close to their starting height and the trunk close to its resting angle. Keep weight changes shallow and easy, planted supports and resting props steady.';
+    : 'This is a quiet resting loop. Keep the head and pelvis close to their starting height and the trunk close to its resting angle. Treat the resting silhouette as home throughout. Keep planted supports and resting props steady. In a light idle, show even a requested dip as a hint of knee give within a breath, with barely any height change. Describe that small physical motion directly in each cue. Avoid stacking drops of hips, shoulders and head or adding a separate upward bounce. Let expression, attention and overlapping detail carry the energy. When an expression changes briefly, finish that change inside the action that motivates it, leaving the next action visually independent.';
   return scale+' Choose a small, character-specific change that shows what the character feels. Give it clear timing and let a free detail respond a little later. Describe the short travel in both languages in each movement that drives the body. Check that the combined motions still read as waiting. Explicit requests for a different amplitude, contact or stillness take priority.';
 }
 
