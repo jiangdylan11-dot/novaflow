@@ -50,7 +50,7 @@ def read(path, shape, length, bg=None, previews=None):
     return np.array(track)-track[0], np.array(masks), bg
 
 
-def compare(original, candidate, kind, *, quiet=None):
+def compare(original, candidate, kind, *, quiet=None, dense=None):
     # Match reviewAmplitude in xiaotao-media-agent.js. Additional per-side
     # check prevents a larger left swing from hiding a lost right swing.
     changed, issues = [], []
@@ -71,12 +71,17 @@ def compare(original, candidate, kind, *, quiet=None):
     if issues:
         return False, '、'.join(issues)
     if quiet is not None:
-        return review_quiet(*quiet)
+        return review_quiet(*quiet, kind)
     span = np.ptp(original[:, :2], axis=0)
     primary = int(np.argmax(span))
     if span[primary] >= max(1.5, 1.5*span[1-primary]):
         label = ('横移', '起伏')[primary]
         if not any(change.startswith(label) for change in changed):
+            # A real reduction may be smaller than half a 48px sample.
+            # Require agreement over the complete motion on both scales.
+            if (dense is not None and kind == 'smaller' and
+                    np.ptp(candidate[:, primary]) <= .85*span[primary]):
+                return review_quiet(*dense, kind, required_axis=primary)
             return False, '原片主要动作的'+label+'没有明显变化'
     if not changed:
         return False, '没有测到明确的幅度变化'
@@ -231,6 +236,7 @@ def compact_poses(masks, direction=None):
     axis = np.array([0., 1.]) if direction is None else direction
     perpendicular = np.array([axis[1], -axis[0]])
     path = rel[0, :, :2]@axis
+    small = n <= 56 and np.linalg.norm(rel[0, :, :2], axis=1).max() < 2
     peak = np.max(abs(path))
     excursion = path*np.sign(path[np.argmax(abs(path))])
     crest = np.flatnonzero(excursion >= peak*.75)
@@ -280,6 +286,14 @@ def compact_poses(masks, direction=None):
                     return float('inf')
                 target, distance = (.40, .004) if sustained else (.48, .012)
                 return delta@delta + 9*(extent-target*path[i])**2 + distance*(i-j)**2 + 2*(1-overlap)
+            if np.any((rel[0, i, 4::2] > -2) & (d[4::2] < -2)):
+                return float('inf')
+            if small and abs(i-j) <= 4:
+                # A shallower nod must not introduce a larger lean, or vice versa.
+                # Half a silhouette cell allows for sampling noise at rest.
+                if overlap < .70 or np.any(abs(d[:2]) > np.maximum(.5, abs(rel[0, i, :2])*.85)):
+                    return float('inf')
+                return delta@delta + .02*(i-j)**2 + 2*(1-overlap)
             if abs(i-j) > 3:
                 if n <= 56:
                     return float('inf')
@@ -294,12 +308,12 @@ def compact_poses(masks, direction=None):
                     u = rel[k, j+offset, :2]-d[:2]
                     if np.linalg.norm(v) > .8 and u@v <= 0:
                         return float('inf')
-            if overlap < .68 or np.any((rel[0, i, 4::2] > -2) & (d[4::2] < -2)):
+            if overlap < .68:
                 return float('inf')
             return delta@delta + min(.04*(i-j)**2, .7) + 3*(1-overlap) + 16*max(0, .78-overlap)
 
         best = min(((k, j) for k in (0, 1) for j in range(1, n-1)), key=score)
-        if held and (not np.isfinite(score(best)) or best in chosen.values()):
+        if (held or small) and (not np.isfinite(score(best)) or best in chosen.values()):
             continue
         if n <= 56:
             # During a plateau both clips may be at full extension. Pinning
@@ -367,7 +381,7 @@ def choose(masks, kind):
     return chosen
 
 
-def quiet_track(masks):
+def quiet_track(masks, *, reduced=False):
     """Measure subtle movement against a stable base at native frame times.
 
     A small nod can move the upper outline while the centroid barely
@@ -381,13 +395,14 @@ def quiet_track(masks):
     if np.ptp(series[:, 4]) > 2:
         return None
     smooth = np.median(np.lib.stride_tricks.sliding_window_view(series, 3, axis=0), axis=-1)
-    if np.ptp(smooth[:, 3]) < 4 or np.ptp(smooth[:, :2], axis=0).max() < 1.5:
+    floor = .5 if reduced else 1.
+    if np.ptp(smooth[:, 3]) < 4*floor or np.ptp(smooth[:, :2], axis=0).max() < 1.5*floor:
         return None
     return smooth - smooth[0]
 
 
-def review_quiet(detail, candidate):
-    """Check a larger, grounded gesture when the sparse centre is inconclusive."""
+def review_quiet(detail, candidate, kind, *, required_axis=None):
+    """Compare the outline and body motion when sparse centre samples are inconclusive."""
     if candidate is None:
         return False, '无法确认原有支撑和起伏'
     gains = []
@@ -399,14 +414,20 @@ def review_quiet(detail, candidate):
         if a@b <= .70*np.linalg.norm(a)*np.linalg.norm(b):
             return False, '小幅动作的方向或时机改变'
         gain = np.linalg.norm(b)/np.linalg.norm(a)
+        if kind == 'smaller':
+            if gain < .25 or gain > 1.15:
+                return False, '小幅动作消失或反向放大'
+            if gain <= .85 and np.ptp(y) <= .85*np.ptp(x):
+                gains.append(axis)
+            continue
         if gain < .85:
             return False, '小幅动作收缩'
         # Require a sustained gain as well as a larger range. A single
         # higher tip, a wider elbow or a shift of origin cannot pass alone.
         if gain >= 1.20 and np.ptp(y) >= 1.20*np.ptp(x):
             gains.append(axis)
-    if 3 in gains and len(gains) >= 2:
-        return True, '上缘起伏和身体摆幅同步增大'
+    if 3 in gains and len(gains) >= 2 and (required_axis is None or required_axis in gains):
+        return True, '上缘起伏和身体摆幅同步' + ('减小' if kind == 'smaller' else '增大')
     return False, '没有测到明确的幅度变化'
 
 
@@ -415,17 +436,17 @@ def check(source, work, kind, width, height, length, stage):
     previews = [] if length <= 56 and kind == 'smaller' and stage != 'source' else None
     original, before, bg = read(source, shape, length, previews=previews)
     subtle = np.ptp(original[:, :2], axis=0).max() < 1.2
+    detail = quiet_track(before) if length <= 56 and (subtle or kind == 'smaller') else None
     if subtle:
-        detail = quiet_track(before) if length <= 56 and kind == 'larger' else None
         require(detail is not None, '原片运动范围过小，无法可靠核对节奏。')
     if stage == 'source':
         return {'ready': True}
     render = work/(stage+'.mp4')
     revised = [] if previews and grounded_sway(landmarks(before[None])[0]) is not None else None
     track, after, _ = read(render, shape, length, bg, revised)
-    quiet = (detail, quiet_track(after)) if subtle else None
-    passed, reason = compare(original, track, kind, quiet=quiet)
-    if length > 56 or revised:
+    dense = (detail, quiet_track(after, reduced=kind == 'smaller')) if detail is not None else None
+    passed, reason = compare(original, track, kind, quiet=dense if subtle else None, dense=dense)
+    if length > 56 or revised or (dense is not None and kind == 'smaller'):
         issues = review_motion(*landmarks(np.stack((before, after))), kind)
         if issues:
             passed, reason = False, '、'.join(issues)
