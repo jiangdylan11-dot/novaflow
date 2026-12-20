@@ -18,6 +18,44 @@ function harness(replies){
     }}
   return {run:()=>media.reviewedRetake(options),calls,seen,options,stop:()=>{live=false}}
 }
+function actingHarness(replies){
+  const h=harness(replies),{preview,look}=h.options
+  h.options.scope={kind:'enrich',lo:0,hi:55}
+  h.options.goal={request:'留住原来的起伏',plan:'新加侧看'}
+  h.options.preview=async id=>({...await preview(id),enrich:true,
+    observation:{image:'detail-'+id,ids:[4,6,8,10],actingOnly:true},detailSheet:()=>id})
+  h.options.look=(text,pics)=>{
+    if(text.includes('poses'))assert.doesNotMatch(text,/侧看|留住原来的起伏/)
+    return look(text,pics)
+  }
+  return h
+}
+const poses={poses:['闭眼','向右看','视线停留','回正']}
+const same={poses:['闭眼','睁眼','正面笑','正面笑']}
+const absent={...missed,issue:'reaction',frames:[6,8],reason:'眼睛始终朝前。'}
+test('observe before judging and bind close-ups to the actual decoded frames',async()=>{
+  const h=actingHarness([poses,{...pass,frames:[6,8,12],reason:'错把回正当成侧看'}])
+  const result=await h.run()
+  assert.equal(result.corrected,false)
+  assert.deepEqual(result.review.frames,[6,8])
+  assert.equal(result.review.reason,'F6 向右看。F8 视线停留')
+  assert.deepEqual(h.seen,[['detail-take1'],['original','take1']])
+})
+test('confirm a missing reaction before rewriting, then inspect the correction from scratch',async()=>{
+  const h=actingHarness([same,absent,absent,poses,{...pass,frames:[6,8]}])
+  assert.equal((await h.run()).corrected,true)
+  assert.deepEqual(h.calls,[undefined,absent.reason])
+  assert.deepEqual(h.seen,[['detail-take1'],['original','take1'],['detail-take1'],['detail-take2'],['original','take2']])
+})
+test('an incomplete observation, misplaced claim or disputed failure cannot spend a retry',async()=>{
+  for(const votes of [[{poses:['只有一格']}],[poses,{...pass,frames:[2,12]}],
+    [same,absent,{...absent,issue:'support'}],[same,absent,{...pass,frames:[6,8]}]]){
+    const h=actingHarness(votes)
+    await assert.rejects(h.run(),/保留原片/)
+    assert.equal(h.calls.length,1)
+  }
+})
+
 test('a verified edit does not spend another render',async()=>{
   const h=harness([pass])
   assert.equal((await h.run()).corrected,false)

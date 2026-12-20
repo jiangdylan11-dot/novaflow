@@ -1849,6 +1849,12 @@
       const rows=data.samples;
       delete data.observed;
       if(rows.length===2&&rows[0]?.index!==rows[1]?.index&&rows.every(row=>Number.isInteger(row?.index)&&row.index>=1&&row.index<=12&&Number.isFinite(sampleTimes[row.index-1])&&typeof row.detail==='string'&&row.detail.trim())){
+        // Bind the review to the two observations used to design the
+        // reaction. These are sampling hints, never edit boundaries.
+        if(scope?.kind==='enrich'){
+          scope.reviewAt=rows.map(row=>Math.floor((windows.at(-1).hi+1-.024)*(row.index-1)/11)).sort((a,b)=>a-b);
+          scope.actingOnly=data.component==='acting';
+        }
         data.observed=rows.map(row=>sampleTimes[row.index-1].toFixed(2)+'秒，'+clip(row.detail,90).replace(/[。\s]+$/,'')).join('。')+'。';
       }
     }
