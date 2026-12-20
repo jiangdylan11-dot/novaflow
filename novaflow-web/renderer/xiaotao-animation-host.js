@@ -88,6 +88,12 @@
   // generated before that POST and echoed in the owner's task list.
   function matchingTask(tasks,request){
     const p=request.parameters;
+    if(p.sourceVideo){
+      const matches=tasks.filter(t=>t.task_type==='renderer_workflow'&&t.model_id==='minimax-h3'&&
+        (!t.workflow||t.workflow.module===request.workflow.module&&t.workflow.method===request.workflow.method)&&
+        sameArgs(t.parameters,p));
+      return matches.length===1?matches[0].id:null;
+    }
     if(p.__args){
       const matches=tasks.filter(t=>t.task_type==='renderer_workflow'&&
         (!t.workflow||t.workflow.module===request.workflow.module&&t.workflow.method===request.workflow.method)&&
@@ -155,6 +161,16 @@
         }
       },
       request:makeRequest,
+      async preflight(request){
+        const workflow=request.workflow;
+        if(mode!=='shared'||!workflow?.module)return;
+        check();
+        const cap=await runtime.control('GET','/api/web/capabilities?workMethod='+encodeURIComponent(workflow.method)+
+          '&workModule='+encodeURIComponent(workflow.module));
+        check();
+        if(cap.workMethod===workflow.method&&cap.available_workers===0)
+          throw Object.assign(Error('当前没有支持这项处理的在线算力，保留进度，尚未下单。'),{recoverable:true});
+      },
       async locate(request){
         check();
         const result=await runtime.control('GET','/api/web/tasks?limit=100');

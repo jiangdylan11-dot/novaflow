@@ -5,6 +5,8 @@ import {runInNewContext} from 'node:vm';
 import {fileURLToPath} from 'node:url';
 import {createWorkflowHost} from '../../worker/src/comfy/workflow-host.mjs';
 import {withReferences} from '../../worker/src/worker-core.mjs';
+import {startLocalControlPlane} from '../../control-local/src/server.mjs';
+import {call} from '../helpers.mjs';
 import {priceTask} from '../../packages/shared/src/pricing.mjs';
 
 const root={Blob,File,TextDecoder,Uint8Array,NovaFlowWebRuntime:{control(){},fetchTaskOutput(){}},
@@ -261,4 +263,152 @@ test('a low score never resubmits a compute task whose charge could not be confi
   await W.run(f.env,job,tools);
   assert.equal(f.read().rows[0].status,'review');
   assert.equal(f.calls.length,0);assert.match(f.messages.at(-1),/费用/);
+});
+
+test('capacity check is authenticated, method-scoped and creates no task',async ctx=>{
+  const server=await startLocalControlPlane({port:0});
+  ctx.after(()=>server.server.close());
+  const path='/api/web/capabilities?workMethod=';
+  const get=(method,token)=>call(server.url,'GET',path+method,{token});
+  assert.equal((await get('defaultRmbgWorkflow')).status,401);
+  const {body}=await call(server.url,'POST','/dev/login',{body:{email:'work-capacity@novaflow.local',balance:0}});
+  const token=body.session.token;
+  assert.equal((await get('unknownWorkflow',token)).status,400);
+  const reply=await get('defaultRmbgWorkflow',token);
+  assert.equal(reply.body.available_workers,0);
+  assert.equal(reply.body.workMethod,'defaultRmbgWorkflow');
+  assert.equal((await call(server.url,'GET','/api/web/tasks',{token})).body.tasks.length,0);
+});
+
+test('a recoverable node outage preserves descendants and only sends when available',async()=>{
+  const f=fixture([{...node('n1'),tool:'subject_matte',params:{},deliver:false},node('n2',['n1'])]);
+  let probes=0,posts=0,request;
+  f.env.preflight=()=>{if(++probes===1)throw Object.assign(Error('offline'),{recoverable:true});};
+  f.env.submit=req=>{request=req;posts++;return 'id';};
+  f.env.query=id=>({...request,id,status:'completed',output_manifest:{files:[{name:'done.png'}]}});
+  f.env.fetchOutput=async()=>new Blob(['ready'],{type:'image/png'});
+  await f.plan();await f.run();
+  assert.equal(f.read().phase,'finished',f.messages.at(-1));
+  assert.equal(probes,2);assert.equal(posts,1);assert.deepEqual(f.events,['finish_art-5']);
+});
+
+test('a positive settlement overrides a contradictory unsent/retry flag, including on reopen',async()=>{
+  const f=fixture([node('n1')],{answers:[{error:'ambiguous',unsent:true,transient:true,cost:4}]});
+  await f.plan();await f.run();await f.reopen().handle('继续批量制作',[]);
+  assert.equal(f.calls.length,2);
+  assert.equal(f.read().meter.credits,5);
+  assert.equal(f.read().receipts.at(-1).unsent,false);
+  assert.match(W.report(f.read()),/4 积分/);
+  assert.equal(f.read().phase,'running');
+});
+
+test('repair a failed mask locally, even on a paid node, and use the corrected output downstream',async()=>{
+  let posts=0,repairs=0;
+  T.register({id:'mask_test',section:'抠图',input:'image',output:'image',usage:'test',compute:true,params:p=>p,
+    run({take}){posts++;take.id='node-1';take.free=false;take.credits=4;return T.one(new Blob(['v1']),'image.png');},
+    async inspectLocal(src,out){if(await T.first(out).text()==='v1')return 'spill';out.measurement='current result measured';},
+    async repairLocal(src,prev){assert.equal(await T.first(prev).text(),'v1');repairs++;
+      return {...T.one(new Blob(['v2']),'image.png'),comparison:new Blob(['both'])};}
+  });
+  const f=fixture([{...node('n1'),tool:'mask_test',params:{}},node('n2',['n1'])]);
+  const write=f.env.write;
+  f.env.write=(...args)=>{if(args[1].includes('v2'))throw Object.assign(Error('lost permission'),{pause:true});return write(...args);};
+  await f.plan();await f.run();
+  assert.equal(f.read().phase,'running');
+  f.env.write=write;await f.reopen().handle('继续批量制作',[]);
+  assert.equal(f.read().phase,'finished',f.messages.at(-1));
+  assert.equal(posts,1);assert.equal(repairs,1);
+  assert.equal(f.calls.length,3);
+  assert.match(f.calls[1].text,/current result measured/);
+  assert.equal(f.calls[1].pics.at(-2),'both');
+  assert.equal(f.calls[2].pics.at(-1),'v25');
+  assert.ok([...f.out.keys()].some(n=>n.includes('未通过/v1')));
+  assert.match(W.report(f.read()),/node-1 节点4 积分/);
+});
+
+test('mixed video timelines bind every source and refuse unrepresentable clips',()=>{
+  root.electronAPI={videoEditorExport(){}};
+  try{
+    const t=T.available(),sources=[{id:'s1',kind:'video'},{id:'s2',kind:'image'}];
+    const params={width:640,height:480,fps:24,format:'mp4',clips:[[0,0,1,1,0,0,true],[0,0,1,1,0,0,false]]};
+    const compile=(v={})=>W.compile([{...node('n1',['s1','s2']),tool:'video_edit',params:{...params,...v}}],sources,t);
+    assert.equal(compile()[0].kind,'video');
+    for(const v of [{width:101},{clips:[]},{format:'webm'},{outputPath:'x'}])assert.throws(()=>compile(v));
+  }finally{delete root.electronAPI;}
+});
+
+test('only expose drawing with an explicit local route; never accept a provider or graph from a document',()=>{
+  root.__NovaFlowArtGenerate={state:{provider:'local',localQwen21Variant:'turbo',seed:42,randomSeed:false}};
+  root.NovaFlowArtGenerateModels={capabilityFor:()=>({referenceLimit:2,engine:'qwen-2.1'})};
+  root.NovaFlowUiDesignGenerateWorkflow={};
+  try{
+    const t=T.available(),params={width:640,height:640,prompt:'夜航提灯'};
+    const base={...node('n1',[]),tool:'art_draw',params};
+    const row=W.compile([base],[],t)[0];
+    assert.equal(row.config.mode,'txt2img');
+    assert.equal(row.config.seed,42);
+    assert.throws(()=>W.compile([{...base,params:{...params,provider:'external'}}],[],t));
+    assert.throws(()=>W.compile([{...base,params:{...params,__args:[]}}],[],t));
+    assert.throws(()=>W.compile([node('n1',[])],[],t));
+    assert.throws(()=>W.compile([{...base,tool:'ui_design',params:{...params,preserveLayout:true}}],[],t));
+    root.__NovaFlowArtGenerate.state.provider='gpt';
+    assert.equal(T.available().has('art_draw'),false);
+    assert.equal(T.available().has('ui_design'),false);
+  }finally{delete root.__NovaFlowArtGenerate;delete root.NovaFlowArtGenerateModels;delete root.NovaFlowUiDesignGenerateWorkflow;}
+});
+
+test('a format-only plan inherits the unique output dimensions, a mismatched bitmap cannot be graded as a pass',async()=>{
+  root.NovaFlowProductionTools={image_format_convert:{encodeFile:async()=>({width:512,height:512,blob:new Blob(['encoded'],{type:'image/webp'})})}};
+  const row={...node('n2',['n1']),name:'背包小图',tool:'image_format_convert',params:{format:'webp',quality:90},goal:'256×256 WebP'};
+  const f=fixture([node('n1'),row]);
+  await f.send('按文档批量制作',[file('a.png'),file('brief.md','原画 512×512 PNG，另交付 256×256 WebP 小图')]);
+  assert.equal(f.read().rows[1].params.width,256);
+  assert.match(f.messages.at(-1),/256×256 WEBP/);
+  await f.run();
+  assert.notEqual(f.read().rows[0].status,'done');
+  assert.ok(f.read().rows[0].takes.some(t=>t.grade?.reason.includes('实际 32×32')));
+  assert.equal(f.calls.some(x=>x.text.startsWith('仅审核本项实际交付')),false);
+});
+
+test('effect restyle requires source video first and the complete original payload when looking up a lost operation',()=>{
+  root.NovaFlowAifxRestyleWorkflow={buildWorkflow(){},MAX_REFERENCE_IMAGES:4};
+  try{
+    const t=T.available(),sources=[{id:'s1',kind:'video'},{id:'s2',kind:'image'}];
+    const row={...node('n1',['s1','s2']),tool:'effect_restyle',params:{prompt:'按参考材质保留原运动'}};
+    assert.equal(W.compile([row],sources,t)[0].kind,'video');
+    assert.throws(()=>W.compile([{...row,inputs:['s2','s1']}],sources,t));
+    const request={task_type:'renderer_workflow',workflow:{module:'NovaFlowAifxRestyleWorkflow',method:'buildWorkflow'},
+      parameters:{sourceVideo:'unique.mp4',referenceImages:['a.png'],supplement:'keep',seed:55}};
+    const task={...request,id:'original',model_id:'minimax-h3'};
+    assert.equal(H.matchingTask([task],request),'original');
+    assert.equal(H.matchingTask([{...task,parameters:{...task.parameters,referenceImages:['b.png']}}],request),null);
+  }finally{delete root.NovaFlowAifxRestyleWorkflow;}
+});
+
+test('a constrained local result cannot trigger a fresh order, a new bill or a false pass',async()=>{
+  let runs=0;
+  T.register({id:'protected_mask_test',input:'image',output:'image',usage:'test',section:'test',compute:true,
+    params:p=>p,run({take}){
+      runs++;take.localOnly=true;
+      return {...T.one(new Blob(['protected']),'file.png'),constraint:'选区外有残留，已保护'};
+    }});
+  const f=fixture([node('n1',['s1'],'protected_mask_test'),node('n2',['n1']),node('n3')]);
+  await f.plan();await f.run();
+  assert.equal(runs,1);
+  assert.deepEqual(f.read().rows.map(r=>r.status),['review','failed','done']);
+  assert.equal(f.calls.length,2);
+  assert.match(f.messages.at(-1),/选区外有残留/);
+});
+
+test('server acknowledgement lost with unknown cost is written to the warehouse before pausing',async()=>{
+  let count=0;
+  const f=fixture([{...node('n1'),tool:'subject_matte',params:{}}]);
+  f.env.submit=()=>{count++;throw Error('timeout');};
+  f.env.locate=()=>null;
+  await f.plan();await f.run();
+  await f.reopen().handle('继续批量制作',[]);
+  assert.equal(count,1);
+  assert.equal(f.read().phase,'running');
+  const summary=[...f.out.entries()].find(([key])=>key.endsWith('清单与评分.txt'));
+  assert.match(summary[1],/创建结果未确认/);
 });

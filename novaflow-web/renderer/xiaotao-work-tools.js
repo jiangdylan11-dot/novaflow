@@ -114,10 +114,14 @@
       return image((await P.render(doc,match[0].id)).canvas);
     }});
   register({id:'image_format_convert',section:'工具',input:'image',output:'image',ready:()=>root.NovaFlowProductionTools?.image_format_convert?.encodeFile,
-    usage:'转格式、压缩。{format:png|webp|jpg,quality?:1~100,background?:#rrggbb}，JPG丢透明度',
-    params(p){fields(p,['format','quality','background']);return {format:pick(p.format,['webp','png','jpg']),quality:int(p.quality??93,1,100),...(p.background?{background:color(p.background)}:{})};},
+    usage:'转格式、压缩、等比居中缩放。{format:png|webp|jpg,quality?:1~100,width?,height?,background?:#rrggbb}，JPG丢透明度',
+    params(p){
+      fields(p,['format','quality','background','width','height']);
+      const size=p.width==null&&p.height==null?{}:{width:int(p.width,1,8192),height:int(p.height,1,8192)};
+      return {...size,format:pick(p.format,['webp','png','jpg']),quality:int(p.quality??93,1,100),...(p.background?{background:color(p.background)}:{})};},
     async run({inputs,params:p}){
-      const {blob,width,height}=await root.NovaFlowProductionTools.image_format_convert.encodeFile(fileOf(inputs[0]),p.format,p.quality,p.background);
+      const source=p.width?await registry.get('art_size').run({inputs,params:{width:p.width,height:p.height,fit:'contain'}}):inputs[0];
+      const {blob,width,height}=await root.NovaFlowProductionTools.image_format_convert.encodeFile(fileOf(source),p.format,p.quality,p.background);
       return one(blob,'image.'+p.format,width+'×'+height);
     }});
   register({id:'png_remove_black',section:'工具',input:'image',output:'image',ready:()=>root.NovaFlowBackgroundRemoval?.unmultBlackBackgroundDataUrl,
@@ -150,6 +154,59 @@
     async run({inputs}){
       return one(await root.NovaFlowSpineSkel.convertFile(fileOf(inputs[0])),'skeleton.json');
     }});
+  register({id:'spine_binary',section:'动画',input:'json|spine',output:'skel',
+    ready:()=>root.NovaFlowSpineBinary?.write&&root.NovaFlowSpineSkel?.convertFile,
+    usage:'把Spine骨架或前序工程转同版本 .skel 文件，图集不变 {}',params:p=>fields(p,[]),
+    async run({inputs:[source]}){
+      const files=source.files.filter(f=>/\.json$/i.test(f.name));
+      if(files.length!==1)fail('找不到唯一的骨架描述');
+      const doc=JSON.parse(await files[0].blob.text());
+      if(!doc?.skeleton?.spine||!doc.bones?.length)fail('缺少Spine版本或骨架');
+      const bytes=root.NovaFlowSpineBinary.write(doc);
+      const out=one(new root.Blob([bytes],{type:'application/octet-stream'}),'skeleton.skel');
+      // The shipped skel importer reads 3.x only. For 4.x inspect the
+      // serialized header, string table and bone/slot names independently.
+      if(doc.skeleton.spine.startsWith('4.')){
+        verifyBinary4(doc,bytes);
+        return {...out,structural:'已核对 Spine 4 二进制版本、骨骼和插槽，未验证动画观感。'};
+      }
+      const check=JSON.parse(await (await root.NovaFlowSpineSkel.convertFile(fileOf(out))).text());
+      for(const field of ['bones','slots'])if((doc[field]||[]).some((x,i)=>x.name!==check[field]?.[i]?.name))fail('回读后骨骼或插槽不匹配');
+      if(Object.keys(doc.animations||{}).some(k=>!Object.hasOwn(check.animations||{},k)))fail('回读后缺失动画');
+      return {...out,structural:'已回读 Spine 3 骨架、插槽与动画名称，未验证动画观感。'};
+    }});
+  function verifyBinary4(doc,bytes){
+    const decoder=new root.TextDecoder(),invalid=()=>fail('Spine 4 二进制结构与源工程不符');
+    let pos=8;
+    const read=n=>{if(n<0||pos+n>bytes.length)invalid();const start=pos;pos+=n;return bytes.subarray(start,pos);};
+    const byte=()=>read(1)[0];
+    const integer=()=>{
+      let value=0;
+      for(let shift=0;shift<35;shift+=7){
+        const b=byte();value+=(b&127)*2**shift;
+        if(!(b&128))return value;
+      }
+      invalid();
+    };
+    const string=()=>decoder.decode(read(Math.max(0,integer()-1)));
+    if(string()!==doc.skeleton.spine)invalid();
+    const at42=/^4\.2(?:\.|$)/.test(doc.skeleton.spine);
+    read(at42?20:16);
+    const extra=byte();
+    if(extra){read(4);string();string();}
+    for(let n=integer();n>0;n--)string();
+    if(integer()!==doc.bones.length)invalid();
+    for(const [i,b] of doc.bones.entries()){
+      if(string()!==b.name||i&&doc.bones[integer()]?.name!==b.parent)invalid();
+      read(32);integer();byte();
+      if(extra){read(4);if(at42){string();byte();}}
+    }
+    if(integer()!==(doc.slots||[]).length)invalid();
+    for(const slot of doc.slots||[]){
+      if(string()!==slot.name||doc.bones[integer()]?.name!==slot.bone)invalid();
+      read(8);integer();integer();if(at42&&extra)byte();
+    }
+  }
   register({id:'spine_version',section:'动画',input:'json',output:'json',ready:()=>root.NovaFlowSpineVersion?.fromSpine38,
     usage:'转换Spine骨架JSON版本，不重做图集。{version:"3.8"|"4.0"|"4.1"|"4.2"}',
     params(p){fields(p,['version']);return {version:pick(p.version,['3.8','4.0','4.1','4.2'])};},
@@ -168,30 +225,144 @@
       if(!out.pages||!out.text)fail('无法识别图集纹理页');
       return one(new root.Blob([out.text],{type:'text/plain'}),'skeleton.atlas');
     }});
-  // Use isolated material ids in the production panels. A tool without a
-  // byte-returning entry cannot be treated as a completed batch step.
-  for(const [id,input,usage] of [
-    ['png_compress','image','PNG无损压缩'],['jpg_compress','image','JPEG压缩'],
-    ['mp4_compress','video','压缩MP4'],['video_format_convert','video','按当前视频转换工具所选格式转码']
+  // Work on byte-returning APIs rather than opening a panel or clearing a
+  // user's queue. Each temporary file and output token belongs to this call.
+  const api=()=>root.electronAPI;
+  register({id:'png_lossless',section:'工具',input:'image',output:'image',ready:()=>api()?.compressSpineAtlasSafe,
+    usage:'PNG无损压缩，验证像素，变大时留原文件 {}',params:p=>fields(p,[]),
+    async run({inputs:[source]}){
+      if(!/\.png$/i.test(source.files[0].name))fail('无损压缩需要PNG');
+      const original=first(source);
+      const dataUrl=await new Promise((resolve,reject)=>{
+        const reader=new root.FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(original);
+      });
+      const r=await api().compressSpineAtlasSafe({dataUrl,compressionLevel:9});
+      if(!r.ok||!r.losslessVerified||!r.bytes?.length)fail(r.error||'PNG无损校验失败');
+      const packed=new root.Blob([new Uint8Array(r.bytes)],{type:'image/png'});
+      return one(packed.size<original.size?packed:original,'compressed.png');
+    }});
+  register({id:'atlas_webp',section:'工具',input:'spine|atlas|image+',output:'atlas_pack',ready:()=>api()?.convertSpineAtlasWebp,
+    usage:'Spine图集页转WebP并改写atlas。输入一个生成的工程，或atlas后附所有纹理页。{strength:0~100}',
+    validate(ids,seen){
+      const kind=seen.get(ids[0]).kind;
+      if(kind==='spine'&&ids.length===1)return;
+      if(kind!=='atlas'||ids.length<2||ids.slice(1).some(id=>seen.get(id).kind!=='image'))fail('图集需要描述和纹理页');
+    },
+    params(p){fields(p,['strength']);return {strength:int(p.strength??80,0,100)};},
+    async run({inputs,params,env}){
+      const all=inputs.flatMap(o=>o.files);
+      const atlases=[],images=[];
+      for(const f of all.filter(f=>/\.atlas$/i.test(f.name)))atlases.push({fileName:f.name,text:await f.blob.text()});
+      if(atlases.length!==1)fail('需要唯一的图集描述');
+      const pages=atlases[0].text.split(/\r?\n/).map(x=>x.trim()).filter(x=>/\.(png|jpe?g|webp)$/i.test(x));
+      if(!pages.length||new Set(pages).size!==pages.length)fail('图集页缺失或重复');
+      for(const name of pages){
+        const matches=all.filter(f=>f.name===name);
+        if(matches.length!==1)fail('缺失或重名的纹理页 '+B.clean(name));
+        images.push({fileName:name,bytes:new Uint8Array(await matches[0].blob.arrayBuffer()),alphaMode:'auto',outputFormat:'webp'});
+      }
+      if(inputs.length>1&&images.length!==inputs.length-1)fail('存在未被图集引用的素材');
+      const result=await api().convertSpineAtlasWebp({atlases,images,options:{preset:'compact',strength:params.strength},onProgress:()=>env.check()});
+      if(!result?.ok||result.images?.length!==pages.length||!result.atlas?.text)fail(result?.error||'图集转码未完成');
+      const files=[{name:result.atlas.fileName,blob:new root.Blob([result.atlas.text],{type:'text/plain'})}];
+      for(const f of result.images){
+        if(!pages.includes(f.sourceName)||!result.atlas.text.split(/\r?\n/).some(t=>t.trim()===f.fileName)||f.format!=='webp')fail('图集与纹理名不匹配');
+        const blob=new root.Blob([new Uint8Array(f.bytes)],{type:'image/webp'});
+        const original=await decode(all.find(v=>v.name===f.sourceName).blob),converted=await decode(blob);
+        if(original.width!==converted.width||original.height!==converted.height)fail('纹理尺寸发生改变');
+        checkImage(converted);files.push({name:f.fileName,blob});
+      }
+      if(inputs.length===1)files.push(...all.filter(f=>/\.json$/i.test(f.name)));
+      return {files,structural:'已回读 '+pages.length+' 页 WebP 并核对图集文件名、尺寸，仅技术检查。'+B.clean((result.warnings||[]).join(' '),180)};
+    }});
+  register({id:'png_compress',section:'工具',input:'image',output:'image',ready:()=>api()?.compressPngStrong,
+    usage:'PNG调色板压缩（有损，保留透明） {quality:1~100,colors:2~256}',preserve:[],
+    params(p){fields(p,['quality','colors']);return {quality:int(p.quality??90,1,100),colors:int(p.colors??256,2,256)};},
+    async run({inputs,params}){
+      const png=await encode(await decode(first(inputs[0])));
+      const r=await api().compressPngStrong({...params,bytes:new Uint8Array(await png.arrayBuffer())});
+      if(!r.ok||!r.bytes?.length)fail(r.error||'PNG压缩没有返回结果');
+      const blob=new root.Blob([new Uint8Array(r.bytes)],{type:'image/png'});
+      const original=first(inputs[0]);
+      return one(original.type==='image/png'&&original.size<=blob.size?original:blob,'optimized.png');
+    }});
+  const videoFormat=value=>pick(value||'mp4',['mp4','webm']);
+  async function wave(blob){
+    const c=new root.OfflineAudioContext(2,1,44100),decoded=await c.decodeAudioData(await blob.arrayBuffer());
+    let peak=0;
+    for(let i=0;i<decoded.numberOfChannels;i++)for(const s of decoded.getChannelData(i))peak=Math.max(peak,Math.abs(s));
+    return {...one(root.NovaFlowAudioTimeline.encodeWav(decoded),'track.wav'),peak,seconds:decoded.duration};
+  }
+  async function fileOperation(action,file,params,take){
+    const runtime=root.NovaFlowWebRuntime,inputPath=api().getPathForFile(file);
+    let out;
+    try{
+      out=await api()[action]({inputPath,...(action==='extractAudioTrack'?{file}:{}),fileName:file.name,jobId:'work-'+take.key,...params});
+      if(!out?.ok)fail(out?.error||'媒体工具没有返回文件');
+      if(action==='extractAudioTrack')return await wave(out.blob);
+      const blob=out.keptOriginal?file:runtime.videoOutputs.get(out.outPath)?.blob;
+      if(!blob?.size)fail('视频文件已失效');
+      return {...one(blob,'clip.'+(params.format||'mp4')),keptOriginal:!!out.keptOriginal};
+    }finally{
+      if(out?.outPath&&out.outPath!==inputPath)await api().videoResourceMediaRelease({key:out.outPath});
+      runtime.releaseBatchFile(inputPath,file);
+    }
+  }
+  for(const [id,action,usage,params] of [
+    ['mp4_compress','compressMp4','压缩MP4 {strength:0~100}，更大时保留原件',p=>{
+      fields(p,['strength']);return {strength:int(p.strength??32,0,100)};
+    }],
+    ['video_format_convert','convertVideoFormat','转码 {format:mp4|webm,scalePct:10~200}',p=>{
+      fields(p,['format','scalePct']);return {format:videoFormat(p.format),scalePct:int(p.scalePct??100,10,200)};
+    }],
+    ['audio_extract','extractAudioTrack','提取原片已有音轨转WAV {}',p=>fields(p,[])]
   ]){
-    const native=()=>root.NovaFlowProductionTools?.[id];
-    register({id,input,output:input,section:'工具',usage:usage+'，使用当前面板参数 {}',
-      ready:()=>native()?.files&&native()?.snapshot&&native()?.addFiles&&native()?.run,params:p=>fields(p,[]),
-      async run({inputs,env}){
-        const api=native(),file=fileOf(inputs[0]);
-        if(api.snapshot().busy)throw Object.assign(Error('工具正在使用，请稍后接续'),{recoverable:true});
-        const unique='batch-'+env.uuid();
-        file.__nfFoartMaterialId=unique;
-        await api.addFiles([file]);env.check();
-        const rows=api.snapshot().items.filter(x=>x.sourceMaterialId===unique);
-        if(rows.length!==1)fail('无法核对本次输入，未操作原有队列');
-        const target=rows[0].id;
-        await api.run([target]);env.check();
-        const out=(await api.files()).filter(x=>x.id===target);
-        if(out.length!==1||!out[0].blob?.size)fail('工具没有返回本次文件');
-        return one(out[0].blob,out[0].name);
+    register({id,input:'video',output:id==='audio_extract'?'audio':'video',section:id==='audio_extract'?'音频':'工具',usage,params,
+      ready:()=>root.NovaFlowWebRuntime?.releaseBatchFile&&api()?.[action]&&api().getPathForFile,
+      run({inputs,params,take}){
+        const file=fileOf(inputs[0]);
+        if(id==='mp4_compress'&&!/\.mp4$/i.test(file.name))fail('压缩工具需要 MP4，请先转码');
+        return fileOperation(action,file,params,take);
       }});
   }
+  async function exportMedia(action,payload){
+    const result=await api()[action]({...payload,detachedBatch:true});
+    if(!result?.ok||!result.blob?.size)fail(result?.error||'视频导出未返回文件');
+    if(result.filePath)await api().videoResourceMediaRelease({key:result.filePath});
+    return one(result.blob,'clip.'+result.format);
+  }
+  register({id:'video_dub',section:'视频',input:'video,audio',output:'video',ready:()=>api()?.videoEditorMux,
+    usage:'按画面长度用第二份音频替换原声 {format:mp4|webm}',params(p){fields(p,['format']);return {format:videoFormat(p.format)};},
+    run:({inputs:[v,a],params})=>withVideo(first(v),video=>exportMedia('videoEditorMux',{...params,
+      video:{blob:first(v),fileName:v.files[0].name,durationSec:video.duration},audio:first(a)}))});
+  register({id:'video_edit',section:'视频',input:'video|image+',output:'video',ready:()=>api()?.videoEditorExport,
+    usage:'剪辑/拼接/叠加静帧和视频，按输入顺序由底至顶。{width,height,fps,format:mp4|webm,clips:[[时间轴起点秒,源起点秒,输出时长秒,倍速,淡入秒,淡出秒,保留原音布尔,可选中心x,中心y,缩放],...]}，默认居中等比，webm无声',
+    preserve:['width','height','fps','format'],
+    params(p,n){
+      fields(p,['width','height','fps','format','clips']);
+      const format=videoFormat(p.format);
+      if(!Array.isArray(p.clips)||p.clips.length!==n||p.width%2||p.height%2)fail('需要偶数画布和每份素材的时间段');
+      const clips=p.clips.map(c=>{
+        if(!Array.isArray(c)||![7,10].includes(c.length))fail('剪辑参数数量不对');
+        const [start,offset,length,rate,fadeIn,fadeOut,audio,x,y,k]=c;
+        if(start+length>300||fadeIn+fadeOut>length||format==='webm'&&audio)fail('片段超过上限、淡化超长或WebM不支持保留原音');
+        return [num(start,0,300),num(offset,0,3600),num(length,.1,300),num(rate,.125,8),num(fadeIn,0,length),num(fadeOut,0,length),
+          pick(audio,[true,false]),...(c.length===10?[num(x,-4096,8192),num(y,-4096,8192),num(k,.01,8)]:[])];
+      });
+      return {width:int(p.width,16,4096),height:int(p.height,16,4096),fps:int(p.fps,1,60),format,clips};
+    },
+    async run({inputs,params}){
+      const {clips,...output}=params,layers=[];
+      for(const [i,input] of inputs.entries()){
+        const [start,offset,length,rate,fadeIn,fadeOut,audio,x,y,k]=clips[i],blob=first(input);
+        const ext=input.files[0].name.split('.').at(-1),still=kind(input.files[0].name)==='image';
+        const {width,height,duration}=still?await decode(blob):await withVideo(blob,v=>({width:v.videoWidth,height:v.videoHeight,duration:v.duration}));
+        if(still&&(audio||offset||rate!==1)||!still&&offset+length*rate>duration+.04)fail('片段与真实素材时长或静帧类型不符');
+        layers.push({source:{blob,fileName:'source_'+i+'.'+ext,width,height},start,offset,length,rate,fadeIn,fadeOut,audio,
+          video:true,image:still,transform:{centerX:x??output.width/2,centerY:y??output.height/2,scale:k??Math.min(output.width/width,output.height/height)}});
+      }
+      return exportMedia('videoEditorExport',{layers,output});
+    }});
   async function pack(project,w,h,seconds){
     const files=[];
     await project.write({pages:'png',write:(name,bytes)=>{files.push({name,blob:new root.Blob([bytes])});}});
@@ -384,13 +555,29 @@
     params(p){fields(p,['time']);return {time:num(p.time,0,86400)};},
     run:({inputs,params})=>withVideo(first(inputs[0]),async(_,frame)=>image(await frame(params.time)))});
   register({id:'sequence_spine',section:'动画',input:'video',output:'spine',ready:spineReady,
-    usage:'将已有短片转为Spine换帧动画，非骨骼拆分。{fps:4~24,removeBlack:布尔，仅黑底特效设true}',
-    params(p){fields(p,['fps','removeBlack']);return {fps:int(p.fps,4,24),removeBlack:pick(p.removeBlack,[true,false])};},
+    usage:'将已有短片转为Spine换帧动画，非骨骼拆分。{fps:4~24,removeBlack:布尔仅黑底特效，removeScreen?:布尔仅蓝绿幕，两者互斥}',
+    params(p){fields(p,['fps','removeBlack','removeScreen']);
+      if(p.removeBlack&&p.removeScreen)fail('不能同时去黑和色键抠像');
+      return {fps:int(p.fps,4,24),removeBlack:pick(p.removeBlack,[true,false]),removeScreen:pick(p.removeScreen??false,[false,true])};},
     run:({inputs,params:p,env})=>withVideo(first(inputs[0]),async(v,frame)=>{
       const count=Math.round(v.duration*p.fps);
       if(count<2||count>600||v.videoWidth*v.videoHeight*count>48000000)fail('序列尺寸或帧数超出单工程容量');
       const frames=[];
-      for(let i=0;i<count;i++){env.check();frames.push(picture(await frame(i*v.duration/count)));}
+      let screen;
+      for(let i=0;i<count;i++){
+        env.check();
+        const c=await frame(i*v.duration/count);
+        if(p.removeScreen){
+          const engine=root.NovaFlowGreenScreenMatting,g=c.getContext('2d'),data=g.getImageData(0,0,c.width,c.height);
+          const key=engine?.detectScreen(data);
+          if(!key||!['blue','green'].includes(key.kind)||!(key.confidence>=.85)||screen&&screen.kind!==key.kind)fail('幕布不稳定，未猜测抠图范围');
+          screen??=key;
+          const cut=engine.matte(data,{cleanEdges:true,screen});
+          if(!cut?.alpha?.some(a=>a<250))fail('无法分离幕布');
+          data.data.set(engine.decolorFrame(data,cut.alpha,{edgeDecolor:true,screen}).data);g.putImageData(data,0,0);
+        }
+        frames.push(picture(c));
+      }
       const output=p.removeBlack?root.FoartSetMakers.keyFrames(frames,false).frames:frames;
       const project=root.FoartSpineAssemble.create('Sequence');
       const keys=project.sequenceSlot('frames','root',output,{fps:p.fps,blend:p.removeBlack?'additive':'normal'});
@@ -419,5 +606,5 @@
       for(const a of [mixed.getChannelData(0),mixed.getChannelData(1)])for(const x of a)peak=Math.max(peak,Math.abs(x));
       return {...one(root.NovaFlowAudioTimeline.encodeWav(mixed),'mix.wav'),peak};
     }});
-  root.FoartWorkTools=Object.freeze({register,available,kind,decode,checkImage,encode,canvas,first,fileOf,fields,int,num,one,pack});
+  root.FoartWorkTools=Object.freeze({register,available,kind,decode,checkImage,encode,canvas,first,fileOf,fields,int,num,one,pack,withVideo});
 })(typeof window==='undefined'?globalThis:window);

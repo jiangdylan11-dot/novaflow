@@ -6453,8 +6453,10 @@
           if(!retired&&guard())collectBilling(billing,response);
           const cost=response?.data?.quota?.settled_credits;
           if(response?.ok===true&&response.data?.quota?.status==='settled'&&Number.isFinite(cost))return {ok:true,text:response.data.reply,cost};
-          const safe=!response?.billingUnknown&&(response?.providerSubmitted===false||response?.billingConfirmed===true&&cost===0&&response.retryable===true);
-          return {ok:false,unsent:safe,transient:safe&&response?.retryable===true,...(response?.billingConfirmed?{cost}:{}),
+          const settled=response?.data?.quota?.status==='settled'||response?.billingConfirmed===true;
+          const safe=!response?.billingUnknown&&(cost==null||cost===0)&&
+            (response?.providerSubmitted===false&&!settled||settled&&cost===0&&response?.retryable===true);
+          return {ok:false,unsent:safe,transient:safe&&response?.retryable===true,...(settled?{cost}:{}),
             error:response?.billingUnknown?'费用未确认，先查原订单。':response?.error||'模型结算结果未确认。'};
         }
       });

@@ -2046,6 +2046,17 @@ export function createControlPlane({ store, secrets, logger=()=>{}, companion=nu
     // ?worker=<id> narrows every count to one node, for a page that pinned its
     // work there: 「AI 已连接」 then speaks for that node, not for the pool.
     const workerId = UUID_RE.test(String(query && query.worker || '')) ? String(query.worker) : null;
+    // A generic image worker need not have the requested segmentation or
+    // upscale model. Probe only known adapters with the caller's own access.
+    if (query?.workMethod) {
+      if (!user) throw new HttpError(401, ERROR_CODE.UNAUTHORIZED, 'Sign in to check batch capacity');
+      const name = String(query.workModule || 'spine-split-runtime'), method = String(query.workMethod);
+      if (!isAllowedWorkflowCall(name, method)) throw bad('unknown batch method');
+      const model = workflowModelId(name, {}, method);
+      const count = await store.countCapableWorkers(model, workflowModule(name).minVramMb,
+        HEARTBEAT_TIMEOUT_SECONDS, workerId, canUsePremiumNodes(user.plan), user.id, canUseSharedCompute(user.plan));
+      return { ok: true, workMethod: method, available_workers: Number(count) || 0 };
+    }
     const entries = Object.entries(TASK_TYPE_REQUIREMENTS);
     const counts = await Promise.all(entries.map(([, value]) =>
       store.countCapableWorkers(value.modelId, value.minVramMb, HEARTBEAT_TIMEOUT_SECONDS, workerId,

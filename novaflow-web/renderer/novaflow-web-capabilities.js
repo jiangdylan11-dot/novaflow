@@ -711,6 +711,8 @@
     return token;
   };
   runtime.fileForToken = (token) => fileTokens.get(String(token)) || null;
+  // Release only the detached File which the batch itself registered.
+  runtime.releaseBatchFile = (token, file) => fileTokens.get(token) === file && fileTokens.delete(token);
 
   api.runtimeOpenOutputFolder = async () => root.NovaFlowWebWarehouse
     ? root.NovaFlowWebWarehouse.open() : fail('仓库组件未加载，请刷新网页后重试');
@@ -2557,7 +2559,7 @@
       const held = { tool: 'video-edit', token, blob, fileName, url };
       videoOutputs.set(token, held);
       for (const entry of cache.values()) if (entry && entry.path === token) { entry.blob = blob; entry.bytes = blob.size; }
-      const stored = await saveToWarehouse(blob, fileName);
+      const stored = manifest.detachedBatch===true ? null : await saveToWarehouse(blob, fileName);
       held.fileName = warehouseName(stored, fileName);
       report('done', 1, '视频合成完成');
       return { ok: true, jobId, filePath: token, path: token, blob, url, bytes: blob.size, fileName: held.fileName, warehouse: warehouseState(stored), format, mimeType, width, height, fps, duration };
@@ -2633,7 +2635,7 @@
       const held = { tool: 'video-mix', token, blob, fileName, url };
       videoOutputs.set(token, held);
       for (const entry of cache.values()) if (entry && entry.path === token) { entry.blob = blob; entry.bytes = blob.size; }
-      const stored = await saveToWarehouse(blob, fileName);
+      const stored = options.detachedBatch===true ? null : await saveToWarehouse(blob, fileName);
       held.fileName = warehouseName(stored, fileName);
       report('done', 1, '混合视频完成');
       return { ok: true, jobId, filePath: token, path: token, blob, url, bytes: blob.size, fileName: held.fileName, warehouse: warehouseState(stored), format, mimeType };

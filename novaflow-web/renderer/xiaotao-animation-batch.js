@@ -112,6 +112,10 @@
       let result;
       try{result=await env.ask(slot.request,text,pictures);}
       catch(e){result={error:e.message};}
+      if(job.kind==='work'){
+        const unsent=result.unsent===true&&!result.billingUnknown&&(result.cost==null||result.cost===0);
+        (job.receipts??=[]).push({id:slot.request,unsent,credits:Number.isFinite(result.cost)?result.cost:null});
+      }
       if(Number.isFinite(result.cost)){
         const meter=job.meter??={calls:0,credits:0};
         meter.calls++;meter.credits+=result.cost;
@@ -120,7 +124,7 @@
         slot.answer=result.text;slot.cost=result.cost;await env.save(job);return result.text;
       }
       slot.error=clean(result.error||'请求结果没有确认');
-      if(result.unsent===true)delete slot.request;
+      if(result.unsent===true&&!result.billingUnknown&&(result.cost==null||result.cost===0))delete slot.request;
       await env.save(job);
       if(!slot.request&&i<2&&result.transient){await env.wait(1200*(i+1));continue;}
       throw Error(slot.error+(slot.request?'。已记录，不会重复提交。':''));
@@ -177,6 +181,7 @@
     if(!take.id){
       let id;
       if(!take.creating){
+        if(job.kind==='work'&&env.preflight)await env.preflight(request);
         take.creating=true;await env.save(job);
         try{env.check();}catch(e){delete take.creating;await env.save(job);throw e;}
         try{id=await env.submit(request);}
@@ -206,6 +211,7 @@
         if(job.kind==='work'){
           // A new variant is only eligible after the original node reports
           // both costs as zero. A file alone is not a billing receipt.
+          take.credits=Number.isFinite(task.charged_credit_cost)?task.charged_credit_cost:null;
           take.free=task.charged_credit_cost===0&&task.estimated_credit_cost===0;
           await env.save(job);
         }
