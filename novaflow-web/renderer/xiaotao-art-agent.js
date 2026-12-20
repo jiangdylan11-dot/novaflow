@@ -2362,6 +2362,7 @@
       const scope=local||target?.gestureEdit?'会在原提示词里修改第 '+(edit?.phrase||target.gestureEdit.phrase)+' 段的'+
         (edit?.actingOnly?'表情或视线':'动作')+(edit?.carryActing?'，同步理顺下一段的表情衔接':'')+'，再重新生成整段视频。其他动作和声音可能略有变化。'+
         (local&&!edit.settleEarlier?'生成后会核对成片，必要时最多再改稿生成一次，可能增加积分消耗。':''):
+        fullTake&&edit?.kind==='enrich'?'会沿用原来的节奏和种子，重新生成整段视频。生成后会对照原片，必要时最多纠正一次，可能增加积分消耗。':
         fullTake&&['smaller','larger'].includes(edit?.kind)&&typeof root.NovaFlowWebRuntime?.armH3Retake==='function'?
           '会按原片节奏重新生成整段视频。检测到偏差时最多自动纠正一次，仍无法确认就保留原片。':
         fullTake?'会按这个方向重新生成整段视频，想保留的动作也可能变化。':'';
@@ -4162,7 +4163,8 @@
       const performanceEdit=intent?.performanceEdit;
       const amplitude=typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&
         ['smaller','larger'].includes(performanceEdit?.kind)&&performanceEdit.kind;
-      const requiresRetake=!!amplitude||performanceEdit?.kind==='local'||!!intent?.gestureEdit||(!performanceEdit&&
+      const reviewPerformance=['local','enrich'].includes(performanceEdit?.kind);
+      const requiresRetake=!!amplitude||reviewPerformance||!!intent?.gestureEdit||(!performanceEdit&&
         typeof root.NovaFlowWebRuntime?.armH3Retake==='function'&&
         (root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.phraseRevision?.(intent?.approvedChange||message)>=0||
         root.NovaFlowAiSequenceMiniMaxH3PromptWorkflow?.beatRevision?.(intent?.approvedChange||message)>0||
@@ -4217,7 +4219,7 @@
               return result;
             }finally{release();}
           };
-          if(performanceEdit?.kind!=='local'||request.settleEarlier||!intent.approvedChange||slot||deliveries)
+          if(!reviewPerformance||request.settleEarlier||!intent.approvedChange||slot||deliveries)
             return submit();
           const look=resultLooker(request.current);
           if(!look)fail('无法核对整段改稿画面，保留原片。');
@@ -4552,7 +4554,7 @@
               if(directTake&&!text)fail('视频动作稿未通过核对，未提交生成。'+draftIssue);
               if(performanceEdit&&(!text||!currentTake()))fail('改稿范围未通过核对，未提交生成。'+draftIssue);
               if(performanceEdit)performanceDraft=text;
-              if(precise||amplitude){
+              if(precise||amplitude||reviewPerformance){
                 if(!text||!currentTake())fail('指定段落未通过核对，已保留原片。');
                 // Rebase on the original take, never on the failed candidate.
                 const rewrite=async reason=>{

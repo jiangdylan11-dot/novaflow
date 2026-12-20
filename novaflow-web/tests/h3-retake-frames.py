@@ -71,6 +71,26 @@ class TestRetake(unittest.TestCase):
         self.assertFalse(check(source, np.roll(source*1.4, 5, axis=0), 'larger')[0])
         self.assertFalse(check(source, np.where(source < 0, source*2, source*.55), 'larger')[0])
 
+    def test_held_dip_can_borrow_a_shallower_pose_on_the_same_slope(self):
+        # A fixed local search misses all intermediate poses in the middle.
+        masks = np.zeros((56, 96, 96), dtype=bool)
+        y = np.interp(np.arange(56), [0, 6, 13, 32, 40, 55], [0, 0, 10, 10, 0, 0])
+        for mask, shift in zip(masks, np.rint(y).astype(int)):
+            mask[16+shift:81, 28:68] = True
+        chosen = amplitude['choose'](np.stack([masks, masks]), 'smaller')
+        held = [(i, j) for i, (_, j) in chosen.items() if 13 <= i <= 32]
+        self.assertTrue(held)
+        for i, j in held:
+            self.assertLessEqual(y[j], 7)
+            self.assertEqual(i < 23, j < 23)
+
+    def test_only_a_narrower_outline_does_not_mean_a_smaller_dip(self):
+        x = np.sin(np.arange(23)*np.pi/22)
+        reference = np.column_stack((x*.2, x*2, x*5))
+        check = amplitude['compare']
+        self.assertFalse(check(reference, reference*[1, 1, .5], 'smaller')[0])
+        self.assertTrue(check(reference, reference*[1, .55, 1], 'smaller')[0])
+
     def test_amplitude_guides_only_from_decoded_poses_and_no_failed_output(self):
         def movie(scale):
             frames = np.zeros((56, 96, 96, 3), np.uint8)

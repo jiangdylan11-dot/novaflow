@@ -500,6 +500,7 @@ function performanceTiming(intent) {
   const pictureFacts=sameBrief?tail:'';
   const feedback=sameBrief?'':requirements;
   const amplitude=draft&&/^只改整体动作幅度，(收小|放大)。/.exec(feedback)?.[1];
+  const enrich=draft&&feedback.startsWith('保留原片节奏，丰富表演。');
   const bounded=draft&&/^只改第[1-8]段，/.test(feedback)&&feedback.endsWith('只改目标动作的描述，开头同步消除冲突，整段连续生成。');
   const visual=visualSource(source);
   // A bound amplitude revision inherits the shot from its source. The
@@ -520,7 +521,8 @@ function performanceTiming(intent) {
   const relisten=draft && !rejectsIdleMotion(source,feedback) && revisitListening(source,feedback,battle);
   const retime=relisten || variation || (!scopedEdit(feedback) && restageRequested(feedback)) || /重新编|换动作|重新设计|加速|减速|改节奏|重新分配|retime|restage/i.test(feedback) || requestedBeats(feedback)!=null;
   const ends=spans.map(m=>Number(m[2]));
-  const keep=draft && (!retime||amplitude||bounded) && ends.length<=8 && ends.at(-1)===seconds && spans.every((m,i)=>Number(m[1])===(ends[i-1]||0) && ends[i]>Number(m[1]));
+  const keep=draft && (!retime||amplitude||bounded||enrich) && ends.length<=8 && ends.at(-1)===seconds && spans.every((m,i)=>Number(m[1])===(ends[i-1]||0) && ends[i]>Number(m[1]));
+  if(enrich&&keep)return {seconds,ends,enrich:true,halfTravel:-1};
   if(amplitude&&keep)return {seconds,ends,amplitude,halfTravel:-1};
   if(bounded&&keep)return {seconds,ends,bounded,halfTravel:-1};
   const pairs=keep?null:dancePairs(source,feedback,seconds,draft,variation);
@@ -814,6 +816,10 @@ function directCharacterTake(timing,source,spotlight) {
 
 function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
   if (timing?.autonomous) return directCharacterTake(timing,source,spotlight);
+  if (timing?.enrich) return '\n\n'+[
+    'Act out the approved new reaction as the main readable change while keeping the source rhythm underneath. Use the reference character and the same occasion in the opening. Keep the full bilingual phrases array with exact endSeconds '+timing.ends.join(', ')+'. Preserve any original numbered beats.',
+    'Make the new action the leading verb of its movement field. Show the change unfolding inside the source movement. Offset its onset or release from the main motion so the character continues acting through the quietest part. Describe a visible progression, not a new pose held until the return. Retain physical support, timing and scale. The expression should tell us why the character reacts. Only keep original details compatible with that action. State each event once. Do not add a second bounce, a camera move, or new props.'
+  ].join(' ');
   const faceOnly=timing?.bounded && feedback.includes('\n仅改表情和视线，沿用原肢体动作。\n');
   if (timing?.bounded && (faceOnly || (!/[（(]1[）)]/.test(source) && !isDance(actionText(source))))) {
     const row=/^只改第([1-8])段，/.exec(feedback)?.[1];
