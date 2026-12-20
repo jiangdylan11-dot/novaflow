@@ -125,6 +125,51 @@ class TestRetake(unittest.TestCase):
             self.assertLessEqual(y[j], y[i]*.55)
             self.assertGreater(y[j], 0)
 
+    def test_diagonal_lean_uses_local_shallower_poses_with_the_same_support(self):
+        masks = np.zeros((56, 96, 96), dtype=bool)
+        path = np.interp(np.arange(56), [0, 8, 20, 32, 45, 55], [0, 0, 1, 1, 0, 0])
+        for frame, t in zip(masks, path):
+            x, y = round(t*7), round(t*3)
+            frame[15+y:60+y, 28+x:64+x] = True
+            frame[55:80, 33:43] = frame[55:80, 55:65] = True
+        for clip in (masks, masks[:, :, ::-1]):
+            points = amplitude['landmarks'](clip[None])[0]
+            axis = amplitude['grounded_sway'](points)
+            self.assertIsNotNone(axis)
+            motion = points[:, :2]@axis
+            guides = amplitude['choose'](np.stack([clip, clip]), 'smaller')
+            self.assertTrue(any(0 < motion[j] < motion[i] for i, (_, j) in guides.items()))
+            for i, (_, j) in guides.items():
+                self.assertLessEqual(abs(i-j), 4)
+                self.assertLess(motion[j], motion.max()*.75)
+                self.assertEqual(i <= 26, j <= 26)
+            # Neither a separate movement nor a change in support can
+            # share the single-lean search.
+            for channel in (4, 5, 6, 7):
+                step = points.copy()
+                step[22:27, channel] -= 4
+                self.assertIsNone(amplitude['grounded_sway'](step))
+            points[22:27, :2] = 0
+            self.assertIsNone(amplitude['grounded_sway'](points))
+
+    def test_interior_detail_can_move_and_blink_but_not_disappear_for_a_hold(self):
+        frame = np.full((96, 96), 120, dtype=np.uint8)
+        rng = np.random.default_rng(17)
+        frame[35:55, 35:60] = rng.integers(0, 256, (20, 25), dtype=np.uint8)
+        source = [frame]*24
+        moved = np.roll(frame, 8, axis=1)
+        changed = [moved]*24
+        check = amplitude['lost_detail']
+        mask = np.ones_like(frame, dtype=bool)
+        self.assertFalse(check(source, changed, mask))
+        blank = np.full_like(frame, 120)
+        changed[8:10] = [blank]*2
+        self.assertFalse(check(source, changed, mask))
+        changed[8:20] = [blank]*12
+        self.assertTrue(check(source, changed, mask))
+        self.assertFalse(check(changed, changed, mask))
+        self.assertFalse(check(source, changed, ~mask))
+
     def test_amplitude_guides_only_from_decoded_poses_and_no_failed_output(self):
         def movie(scale):
             frames = np.zeros((56, 96, 96, 3), np.uint8)
