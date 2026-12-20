@@ -1,4 +1,3 @@
-// GENERATED COPY - source: packages/shared/src/xiaotao-video-framework-v3.mjs
 // Server-owned H3 draft contract with optional opening/closing images.
 // Each request receives an isolated H3 factory.
 import {createHash} from 'node:crypto';
@@ -215,7 +214,13 @@ export function inspectXiaotaoV3VideoReply({intent,intentHash,reply}={}) {
   // Live 2.0.602: 「右边的划船」 came back as hugging the candy cane and rocking; an action the user names is in the draft.
   // Live 2.0.605: these two checks sent back all four drafts and the raw brief went out (camera moved, brows drawn). They ask
   // once: a retry, which carries 上一稿被退回的原因, is not held to them, so a written draft always comes back.
-  const asked=/上一稿被退回的原因/.test(intent.prompt||'')?'':(/【画面与动作】|integrated_multimodal_description/.test(intent.prompt||'')?'':intent.prompt||'')+'\n'+(intent.requirements||'');
+  // The quoted critique describes a rejected take. Keep it in the writer's
+  // context, but never require the corrected clip to perform its mistakes.
+  const requirements=intent.requirements||'';
+  const approved=/^(?:只改第\d+段，|保留原片节奏，丰富表演。)/.test(requirements)
+    ?requirements.replace(/\n上一次成片未达到要求。根据以下审片观察换一种可见的动作描述，只落实原修改目标。观察仅作参考："(?:[^"\\\r\n]|\\.)*"(?=\n|$)/,'')
+    :requirements;
+  const asked=/上一稿被退回的原因/.test(intent.prompt||'')?'':(/【画面与动作】|integrated_multimodal_description/.test(intent.prompt||'')?'':intent.prompt||'')+'\n'+approved;
   const danced=isDance(actionText(display));
   // “Waiting to dance” names the upcoming activity, not a missing move.
   // Strip only that context so a later explicit dance cue still counts.
