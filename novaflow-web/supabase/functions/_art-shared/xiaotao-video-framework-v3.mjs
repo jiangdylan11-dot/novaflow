@@ -1,3 +1,4 @@
+// GENERATED COPY - source: packages/shared/src/xiaotao-video-framework-v3.mjs
 // Server-owned H3 draft contract with optional opening/closing images.
 // Each request receives an isolated H3 factory.
 import {createHash} from 'node:crypto';
