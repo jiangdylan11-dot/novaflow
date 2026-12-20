@@ -6448,7 +6448,13 @@
       state.status='';return folderSay(reply);
     }
     let animationBatch=null;
-    function animationBatchTurn(text){
+    root.FoartAnimationHost?.watchReload?.(()=>{
+      if(retired||state.pending||state.generating||state.applying||state.uploading||state.staging||
+        state.staged.length||folderJob||loopRunning())return 'stop';
+      const owner=api()?.captureFoartBillingOwner?.();
+      return !!(owner?.owner&&owner.current()&&state.provider==='api'&&!CHAT_MODELS[state.modelId]?.retired);
+    },token=>animationBatchTurn(null,token));
+    function animationBatchTurn(text,resumeToken){
       if(!root.FoartAnimationHost||!root.FoartAnimationBatch)return null;
       if(!animationBatch)animationBatch=root.FoartAnimationHost.create({
         model:()=>state.modelId,owner:()=>api()?.captureFoartBillingOwner?.(),retired:()=>retired,
@@ -6474,12 +6480,13 @@
           const cost=response?.data?.quota?.settled_credits;
           if(response?.ok===true&&response.data?.quota?.status==='settled'&&Number.isFinite(cost))return {ok:true,text:response.data.reply,cost};
           const settled=response?.data?.quota?.status==='settled'||response?.billingConfirmed===true;
-          const safe=!response?.billingUnknown&&(cost==null||cost===0)&&
-            (response?.providerSubmitted===false&&!settled||settled&&cost===0&&response?.retryable===true);
+          const safe=response?.providerSubmitted===false&&!response.billingUnknown&&(cost==null||cost===0)&&
+            (!settled||cost===0&&response.retryable===true);
           return {ok:false,unsent:safe,transient:safe&&response?.retryable===true,...(settled?{cost}:{}),
             error:response?.billingUnknown?'费用未确认，先查原订单。':response?.error||'模型结算结果未确认。'};
         }
       });
+      if(resumeToken)return animationBatch.resume(resumeToken);
       return animationBatch.handle(text,state.staged.filter(item=>item.status==='ready'));
     }
     // 整套动画特效的回合（foart-set-turn.js）。对话怎么走在那个模块里；这里把桃子的手交给它：

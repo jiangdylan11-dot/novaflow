@@ -316,7 +316,7 @@
     const selected = db ? await transaction('settings', 'readonly', store => store.get('directory')) : directory;
     return selected && await selected.queryPermission({mode:'readwrite'}) === 'granted' ? selected : null;
   }
-  async function saveFolder({ path = [], files = [], expectedDirectory } = {}) {
+  async function saveFolder({ path = [], files = [], expectedDirectory, preserveExisting = false } = {}) {
     await ready;
     try {
       return await enqueue(async () => {
@@ -332,6 +332,22 @@
         let target = directory;
         for (const part of path) target = await target.getDirectoryHandle(folderPart(part), { create: true });
         for (const file of files) {
+          // Recovery may see a file whose close succeeded before the receipt
+          // was persisted. Compare inside the directory queue, before opening
+          // a writable stream, using the same normalized name as the writer.
+          if (preserveExisting) {
+            let prior;
+            try { prior = await (await target.getFileHandle(folderPart(file.name))).getFile(); }
+            catch (error) { if (error.name !== 'NotFoundError') throw error; }
+            if (prior) {
+              const proposed = file.bytes instanceof root.Blob ? file.bytes : new root.Blob([file.bytes]);
+              if (prior.size !== proposed.size) return { ok: false, reason: 'conflict' };
+              const hash = async blob => new Uint8Array(await root.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+              const a = await hash(prior), b = await hash(proposed);
+              if (!a.every((v, i) => v === b[i])) return { ok: false, reason: 'conflict' };
+              continue;
+            }
+          }
           const handle = await target.getFileHandle(folderPart(file.name), { create: true });
           const stream = await handle.createWritable();
           try { await stream.write(file.bytes instanceof root.Blob ? file.bytes : new root.Blob([file.bytes])); await stream.close(); }

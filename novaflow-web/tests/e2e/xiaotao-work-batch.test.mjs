@@ -186,6 +186,74 @@ test('ambiguous review charge stops at saved request, never charges again even a
   assert.ok([...f.out.keys()].some(k=>k.includes('/待评分/')));
 });
 
+test('reloading cannot start a plan or resume an unrelated, stale, or explicitly paused order',async()=>{
+  const f=fixture([node('n1')]),put=f.env.write;
+  f.env.arm=async job=>{job.resumeToken=f.env.uuid();await f.env.save(job);};
+  await f.plan();
+  await f.reopen().resume('stale');
+  assert.equal(f.read().phase,'confirm');
+  f.env.write=async(...args)=>{
+    if(args[2]==='out.png')throw Object.assign(Error('reload'),{pause:true,permanent:true});
+    return put(...args);
+  };
+  await f.run();
+  const token=f.read().resumeToken;
+  f.env.write=put;
+  await f.reopen().resume('wrong');
+  assert.equal(f.read().phase,'running');
+  await f.reopen().handle('暂停批量制作',[]);
+  await f.reopen().resume(token);
+  assert.equal(f.read().phase,'running');
+  await f.reopen().handle('继续批量制作',[]);
+  assert.equal(f.read().phase,'finished');
+  assert.equal(f.calls.length,2);
+  assert.equal(f.events.length,1);
+});
+
+test('a receipt that contradicts a retry flag never causes a second submission',async()=>{
+  for(const flags of [{providerSubmitted:true},{billingUnknown:true}]){
+    const f=fixture([node('n1')],{answers:[{error:'lost',cost:0,transient:true,unsent:true,...flags}]});
+    await f.plan();await f.run();
+    await f.reopen().handle('继续批量制作',[]);
+    assert.equal(f.calls.length,2);
+    assert.equal(f.read().receipts.at(-1).unsent,false);
+  }
+});
+
+test('a high score cannot excuse losing protected material or an unresolved defect',()=>{
+  for(const flags of [{resolved:false},{preserved:false}]){
+    assert.equal(W.reviewData(JSON.stringify({...approved,...flags}),80).grade.pass,false);
+  }
+});
+
+test('only a reload of the same running tab can auto-resume, including after an offline wait',()=>{
+  let token='saved',type='navigate',poll,online;
+  const calls=[];
+  const context={
+    performance:{getEntriesByType:()=>[{type}]},navigator:{onLine:false},
+    sessionStorage:{getItem:()=>token},setTimeout:f=>{poll=f;},
+    addEventListener:(e,f)=>{if(e==='online')online=f;}
+  };
+  runInNewContext(readFileSync(new URL('../../renderer/xiaotao-animation-host.js',import.meta.url),'utf8'),context);
+  const watch=()=>context.FoartAnimationHost.watchReload(()=>true,t=>calls.push(t));
+  watch();assert.equal(poll,undefined);
+  type='reload';watch();poll();assert.deepEqual(calls,[]);
+  context.navigator.onLine=true;online();assert.deepEqual(calls,['saved']);
+  watch();token='another batch';poll();assert.deepEqual(calls,['saved']);
+});
+
+test('re-encoding identical pixels cannot buy a new visual verdict',async()=>{
+  const make=root.document.createElement;
+  root.document.createElement=()=>({...make(),getContext:()=>({drawImage(){},getImageData:()=>({data:new Uint8Array(32*32*4).fill(255)})})});
+  try{
+    const f=fixture([node('n1')],{answers:[reject('n1',9),approved]});
+    await f.plan();await f.run();
+    assert.equal(f.calls.length,2);
+    assert.equal(f.read().rows[0].status,'review');
+    assert.match(f.read().receipt,/解码画面完全相同/);
+  }finally{root.document.createElement=make;}
+});
+
 test('ask for a real ambiguity once, answer updates the plan, stale or implicit confirmation cannot execute',async()=>{
   const f=fixture([],{plan:{question:'哪个是主角？'},answers:[{rows:[node('n1')]}]});
   await f.plan();assert.equal(f.messages.at(-1),'哪个是主角？');

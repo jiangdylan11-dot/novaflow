@@ -205,6 +205,8 @@ test('no repeat on lost create, already-billed failure, unknown settlement, or a
   for(const options of [
     {submit:()=>{throw Error('timeout');}},
     {query:id=>({id,status:'failed',charged_credit_cost:0.1,estimated_credit_cost:0.1})},
+    {query:id=>({id,status:'failed',credit_settled:false,charged_credit_cost:0,estimated_credit_cost:0})},
+    {query:id=>({id,status:'failed',charged_credit_cost:0,estimated_credit_cost:0})},
     {query:id=>({id,status:'failed',error_code:'h3_result_unknown',charged_credit_cost:0,estimated_credit_cost:0})},
     {ask:async({source})=>source?{ok:true,text:JSON.stringify({source,total:1,actions:actions(source,1,1)})}:{ok:false,error:'费用未确认'}}
   ]){
@@ -213,9 +215,22 @@ test('no repeat on lost create, already-billed failure, unknown settlement, or a
     if(options.ask)assert.ok([...t.output.keys()].some(k=>k.includes('待评分')));
   }
 });
+test('a delayed zero settlement is read from the original task before requeue',async()=>{
+  const ids=[];
+  const t=fixture({query:id=>{
+    ids.push(id);
+    return {id,status:ids.length<=2?'failed':'completed',credit_settled:ids.length>1,
+      charged_credit_cost:0,estimated_credit_cost:0};
+  }});
+  await t.plan();await t.send('开始制作');
+  assert.equal(t.submissions.length,2);
+  assert.equal(ids[0],ids[1]);
+  assert.notEqual(ids[1],ids[2]);
+  assert.equal(t.job().phase,'finished');
+});
 test('only confirmed free failed renders can requeue, one repeated binary does not buy another grade',async()=>{
   let seen=0;
-  const t=fixture({query:id=>!seen++?{id,status:'failed',charged_credit_cost:0,estimated_credit_cost:0}:{id,status:'completed',credit_settled:true,charged_credit_cost:0,estimated_credit_cost:0},
+  const t=fixture({query:id=>!seen++?{id,status:'failed',credit_settled:true,charged_credit_cost:0,estimated_credit_cost:0}:{id,status:'completed',credit_settled:true,charged_credit_cost:0,estimated_credit_cost:0},
     grades:[{score:40,pass:false,reason:'动作遗漏',repair:'Do the action.'}]});
   t.env.digest=async()=>'equal';
   await t.plan();await t.send('开始制作');

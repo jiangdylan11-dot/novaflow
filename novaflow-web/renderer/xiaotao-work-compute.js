@@ -41,14 +41,14 @@
       }
     }
     if(!correct){
-      output.measurement='已解码当前实际 PNG，透明度 26~229 区域 '+edges+' 像素中，与原幕布 RGB 各通道差不超过 45 的有 '+spill+' 像素。此项仅筛查幕布残色。';
+      output.measurement=(output.beforeSpill!=null?'修边前同口径残色 '+output.beforeSpill+' 像素。':'')+'已解码当前实际 PNG，透明度 26~229 区域 '+edges+' 像素中，与原幕布 RGB 各通道差不超过 45 的有 '+spill+' 像素。此项仅筛查幕布残色。';
       return spill>Math.max(30,edges*.03)?'半透明区域中有 '+spill+' 个像素仍接近原幕布色，边缘需要净化。':'';
     }
     const subjectMask={width:c.width,height:c.height,data:alpha};
     const clean=engine.decolorFrame(raw,alpha,{edgeDecolor:true,screen,subjectMask});
     for(let i=0;i<im.data.length;i+=4){
       if(im.data[i+3]===0||im.data[i+3]>=230)continue;
-      for(let j=0;j<4;j++)im.data[i+j]=clean.data[i+j];
+      for(let j=0;j<3;j++)im.data[i+j]=clean.data[i+j];
     }
     // Inspect the same high-spill locations in both versions. A small
     // full-image preview alone cannot resolve one-pixel outlines.
@@ -61,7 +61,7 @@
       side,side,i*240,top,240,240));
     sample(0);
     g.putImageData(im,0,0);sample(240);
-    return {...one(await encode(c),'image.png'),comparison:await encode(page)};
+    return {...one(await encode(c),'image.png'),comparison:await encode(page),beforeSpill:spill};
   }
   function adapter({id,section='美工',input='image',output='image',usage,params=none,method,args,mask=false,matte=false,
     module='spine-split-runtime',enabled=ready,capture,validate,prepare,selection=false}){

@@ -228,6 +228,14 @@ try {
   check({ ...kept }, { ok: true, folder: '甜入心境_动画特效_1202_0130/icon_clear' });
   check((await readdir(join(dir, '甜入心境_动画特效_1202_0130', 'icon_clear'))).sort(), ['icon_clear.atlas', 'icon_clear.json']);
   check(await readFile(join(dir, '甜入心境_动画特效_1202_0130', 'icon_clear', 'icon_clear.json'), 'utf8'), '{"a":1}');
+  const recover = text => later.saveFolder({ path: ['批次','成品','v1'], files: [{name:'a.png',bytes:new Blob([text])}], preserveExisting:true });
+  check((await recover('original')).ok,true);
+  const closed=writes;
+  check((await recover('original')).ok,true);
+  check((await recover('modified')).reason,'conflict');
+  check((await recover('new')).reason,'conflict');
+  check(writes,closed);
+  check(await readFile(join(dir,'批次','成品','v1','a.png'),'utf8'),'original');
   granted = false;
   check((await later.saveFolder({ path: ['x'], files: [] })).reason, 'permission');
   granted = true; await later.disconnect();

@@ -6,6 +6,34 @@
   const pause=message=>Object.assign(Error(message),{pause:true,permanent:true});
   const uuid=()=>root.crypto.randomUUID();
   const seed=()=>root.crypto.getRandomValues(new Uint32Array(1))[0];
+  // The marker is scoped to one tab. It contains no account, file or prompt
+  // data. Only a running order in that account's locked journal can match it.
+  const resumeKey='foart.work.running.v1';
+  let leaving=false;
+  root.addEventListener?.('pagehide',()=>{leaving=true;});
+  root.addEventListener?.('pageshow',()=>{leaving=false;});
+  function marker(){
+    try{return root.sessionStorage?.getItem(resumeKey)||'';}catch{return '';}
+  }
+  function forget(token){
+    try{if(token&&marker()===token)root.sessionStorage.removeItem(resumeKey);}catch{}
+  }
+  function watchReload(ready,resume){
+    const token=marker();
+    if(!token||root.performance?.getEntriesByType?.('navigation')?.[0]?.type!=='reload')return;
+    let polls=0;
+    const poll=()=>{
+      if(leaving||marker()!==token)return;
+      const status=ready();
+      if(status==='stop')return;
+      // An offline minute must not consume the startup budget before
+      // authentication and the node have had a chance to reconnect.
+      if(root.navigator.onLine===false){root.addEventListener('online',poll,{once:true});return;}
+      if(!status){if(++polls<120)root.setTimeout(poll,500);return;}
+      void resume(token);
+    };
+    root.setTimeout(poll,500);
+  }
   function openStore(){
     return new Promise((resolve,reject)=>{
       const request=root.indexedDB.open('foart-animation-batches',1);
@@ -137,6 +165,21 @@
     }
     return {
       ...store,check,save,model,uuid,seed,document:documentText,settings,thumb,preview:host.thumb,progress:host.progress,
+      async online(){
+        if(root.navigator?.onLine!==false)return;
+        host.progress('网络已断开，进度已保留，联网后会核对原任务。');
+        while(root.navigator.onLine===false){
+          check();await new Promise(resolve=>root.setTimeout(resolve,750));
+        }
+        check();host.progress('网络已恢复，正在核对本批进度…');
+      },
+      async arm(job){
+        check();
+        const token=job.resumeToken=uuid();
+        await save(job);check();
+        try{root.sessionStorage?.setItem(resumeKey,token);}catch{/* manual resume still works */}
+        ticket.disarm=()=>{if(!leaving)forget(token);};
+      },
       duration:(seconds,fps)=>root.NovaFlowAiSequenceMiniMaxH3Workflow.normalizeDuration({seconds,fps}).actualDuration,
       say:text=>{if(current())host.say(text);},
       wait:ms=>new Promise(resolve=>root.setTimeout(resolve,ms)),
@@ -154,7 +197,9 @@
       },
       async write(job,path,name,blob){
         check();
-        const result=await warehouse.saveFolder({path,files:[{name,bytes:blob}],expectedDirectory:job.directory});
+        const result=await warehouse.saveFolder({path,files:[{name,bytes:blob}],expectedDirectory:job.directory,
+          preserveExisting:job.kind==='work'&&path.length>1});
+        if(result?.reason==='conflict')throw pause('同名文件内容不同，保留已有文件，请核对 '+path.join('/')+'/'+name+'。');
         if(!result?.ok){
           if(result?.reason==='error')throw Object.assign(Error(result.error||'仓库写入失败'),{pause:true});
           throw pause('仓库授权或文件夹已变化，请恢复原目录后回复「'+(job.kind==='work'?'继续批量制作':'继续批量动画')+'」。');
@@ -239,12 +284,13 @@
         try{
           const env=environment(host,ticket,binding,records(db,binding.owner+(ticket.work?':work':'')));
           env.check();return await work(env);
-        }finally{db.close();}
+        }finally{ticket.disarm?.();db.close();}
       });
     }};
     const animation=root.FoartAnimationBatch.create(shared),batch=root.FoartWorkBatch?.create(shared);
     if(!batch)return animation;
     return {
+      resume:token=>marker()===token&&batch.resume(token),
       handle(text,items){
         const result=batch.handle(text,items);
         if(result!==null){animation.reset();return result;}
@@ -254,5 +300,5 @@
       stop(){return batch.stop()||animation.stop();}
     };
   }
-  root.FoartAnimationHost=Object.freeze({create,makeRequest,documentText,matchingTask});
+  root.FoartAnimationHost=Object.freeze({create,makeRequest,documentText,matchingTask,watchReload});
 })(typeof window==='undefined'?globalThis:window);

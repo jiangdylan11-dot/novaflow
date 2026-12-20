@@ -105,6 +105,7 @@
     if(slot.request)throw Error(slot.error||'这次模型请求的结果未确认，已拦住重复调用。');
     if(text.length>12000)throw Error('单轮需求超出模型输入上限，请按角色拆分文档，未截断执行。');
     for(let i=0;i<3;i++){
+      if(job.kind==='work')await env.online?.();
       env.check();
       slot.request=env.uuid();
       await env.save(job);
@@ -112,19 +113,19 @@
       let result;
       try{result=await env.ask(slot.request,text,pictures);}
       catch(e){result={error:e.message};}
+      const unsent=result.unsent===true&&result.providerSubmitted!==true&&!result.billingUnknown&&(result.cost==null||result.cost===0);
       if(job.kind==='work'){
-        const unsent=result.unsent===true&&!result.billingUnknown&&(result.cost==null||result.cost===0);
         (job.receipts??=[]).push({id:slot.request,unsent,credits:Number.isFinite(result.cost)?result.cost:null});
       }
       if(Number.isFinite(result.cost)){
         const meter=job.meter??={calls:0,credits:0};
         meter.calls++;meter.credits+=result.cost;
       }
-      if(result.ok && typeof result.text==='string'){
+      if(result.ok&&!result.billingUnknown&&typeof result.text==='string'){
         slot.answer=result.text;slot.cost=result.cost;await env.save(job);return result.text;
       }
       slot.error=clean(result.error||'请求结果没有确认');
-      if(result.unsent===true&&!result.billingUnknown&&(result.cost==null||result.cost===0))delete slot.request;
+      if(unsent)delete slot.request;
       await env.save(job);
       if(!slot.request&&i<2&&result.transient){await env.wait(1200*(i+1));continue;}
       throw Error(slot.error+(slot.request?'。已记录，不会重复提交。':''));
@@ -162,6 +163,7 @@
       try{return await operation();}
       catch(e){
         if(e.permanent)throw e;
+        if(env.online&&root.navigator?.onLine===false){await env.online();continue;}
         if(n>=3)throw Object.assign(e,{recoverable:true});
         await env.wait(1000*Math.pow(2,n));
       }
@@ -181,6 +183,7 @@
     if(!take.id){
       let id;
       if(!take.creating){
+        if(job.kind==='work')await env.online?.();
         if(job.kind==='work'&&env.preflight)await env.preflight(request);
         take.creating=true;await env.save(job);
         try{env.check();}catch(e){delete take.creating;await env.save(job);throw e;}
@@ -205,6 +208,7 @@
     const item=job.rows?.find(r=>r.takes?.some(t=>t.key===take.key));
     const prefix=item?item.ordinal+'/'+job.rows.length+' '+item.name+' · ':'';
     const show=state=>env.progress?.(prefix+state);
+    let settlementChecks=0;
     while(true){
       const task=await retry(env,()=>env.query(take.id));
       if(!task||task.id!==take.id)throw Error('算力回执与当前任务不匹配。');
@@ -223,7 +227,12 @@
         return blob;
       }
       if(['failed','expired','cancelled'].includes(task.status)){
-        if(task.error_code==='h3_result_unknown'||task.status!=='failed'||task.charged_credit_cost!==0||task.estimated_credit_cost!==0)
+        if(task.status==='failed'&&task.error_code!=='h3_result_unknown'&&task.credit_settled===false&&
+          task.estimated_credit_cost===0&&task.charged_credit_cost===0&&settlementChecks<3){
+          show('正在核对原任务是否已结算，未重复下单…');
+          await env.wait(1000*2**settlementChecks++);continue;
+        }
+        if(task.error_code==='h3_result_unknown'||task.status!=='failed'||task.credit_settled!==true||task.charged_credit_cost!==0||task.estimated_credit_cost!==0)
           throw Error('任务已停止或费用、结果未确认，未补发。');
         take.error=clean(task.error_message||task.error_code||'节点制作失败');
         take.failed=true;await env.save(job);return null;
