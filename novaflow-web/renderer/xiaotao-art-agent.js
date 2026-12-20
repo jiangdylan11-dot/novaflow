@@ -2359,7 +2359,8 @@
       const edit=target?.performanceEdit;
       const local=edit?.kind==='local';
       const fullTake=state.activeTask?.surface==='video';
-      const scope=local||target?.gestureEdit?'会在原提示词里修改第 '+(edit?.phrase||target.gestureEdit.phrase)+' 段的动作'+(edit?.carryActing?'，同步理顺下一段的表情衔接':'')+'，再重新生成整段视频。其他动作和声音可能略有变化。'+
+      const scope=local||target?.gestureEdit?'会在原提示词里修改第 '+(edit?.phrase||target.gestureEdit.phrase)+' 段的'+
+        (edit?.actingOnly?'表情或视线':'动作')+(edit?.carryActing?'，同步理顺下一段的表情衔接':'')+'，再重新生成整段视频。其他动作和声音可能略有变化。'+
         (local&&!edit.settleEarlier?'生成后会核对成片，必要时最多再改稿生成一次，可能增加积分消耗。':''):
         fullTake&&['smaller','larger'].includes(edit?.kind)&&typeof root.NovaFlowWebRuntime?.armH3Retake==='function'?
           '会按原片节奏重新生成整段视频。检测到偏差时最多自动纠正一次，仍无法确认就保留原片。':

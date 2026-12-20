@@ -195,7 +195,25 @@ test('a monkey gaze correction changes the requested wording and renders one ori
   const revise=(draft,requirements)=>h.reconcilePerformance({...intent,prompt:base.displayPrompt,requirements},draft,'monkey')
   const unchanged=revise(candidate,reader.performanceChange({kind:'local',phrase:1},'仅改起始表情。'))
   assert.equal(unchanged.actingCues[1],base.actingCues[1])
-  const edited=revise(candidate,feedback)
+  // The reviewer knows the next cue is a continuation. It need not emit
+  // the optional carryActing flag used by older clients.
+  const times=Array.from({length:12},(_,i)=>i*.2)
+  const windows=[{phrase:1,lo:0,hi:30,samples:[2,3]},{phrase:2,lo:30,hi:55,samples:[9,10]}]
+  const edit=nextCue=>reader.parseChange(JSON.stringify({
+    answer:'change',scope:'local',component:'acting',phrase:1,nextCue,plan:'笑着看前面。',
+    samples:[{index:2,detail:'笑。'},{index:3,detail:'闭眼。'}]
+  }),times,null,windows).scope
+  const altered={...candidate,displayPrompt:candidate.displayPrompt.replace('扶杖轻蹲。','挥手。'),
+    modelPrompt:candidate.modelPrompt.replace('Dip gently holding the staff.','Wave.')}
+  const change=state=>reader.performanceChange(edit(state),'笑着看前面。')
+  assert.equal(revise(altered,change('keep')).actingCues[1],base.actingCues[1])
+  const incomplete={...altered,actingCues:[altered.actingCues[0],{range:'1.1–2',en:'',zh:''}]}
+  assert.ok(revise(incomplete,change('continue')).scopeError)
+  assert.ok(revise({...altered,modelPrompt:altered.modelPrompt.replace('Eyes stay open facing forward.','')},change('continue')).scopeError)
+  const edited=revise(altered,change('continue'))
+  assert.deepEqual(edited,revise(candidate,feedback))
+  assert.match(edited.modelPrompt,/Dip gently holding the staff\./)
+  assert.match(edited.displayPrompt,/扶杖轻蹲。/)
   assert.doesNotMatch(edited.displayPrompt,/跳走|闭眼|睁开双眼|Thunder/)
   assert.match(edited.displayPrompt,/睁眼看前面。1.1–2秒：扶杖起身。保持目视前方。/)
   const {send,calls,arm}=adapter(h.retakePlan(edited),'2.0.625')

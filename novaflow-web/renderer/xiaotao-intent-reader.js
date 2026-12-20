@@ -1751,8 +1751,9 @@
         '仅在用户要求提前停稳、缩短收势余动且目标是最后一段时，额外输出布尔字段 settleEarlier 为 true。仅要求更有力、换姿势、加动作或更晚停下均不填。',
         '根据反馈的指向决定修改范围。只想让同一套动作整体更克制或更放开，分别填 smaller 或 larger。保留节奏、表情和动作顺序，具体说哪些支撑、活动范围和跟随要怎样变化。不要用慢放、加速、增删舞步或改镜头代替调幅。整套重编、跨段或声音变化填 whole。',
         '原提示词的动作时间轴（仅用于定位文字，不是成片证据）：'+clip(last.actionText||'',1500),
-        '仅当修改表情或视线后，紧接的下一段表情仍预设被取消的旧状态时，额外填 carryActing:true，并在 plan 中说明如何保留下一段的表情结果，消除矛盾。不要改变下一段肢体动作。独立表情、不涉及下一段或用户要求逐字保留时不填。',
-        '局部 plan 写清改动在动作中何时开始、保持到哪一刻，以及仍要保留的动作。要求持续的状态从动作起始就可见，不能改成结束时才发生。视线要写眼睛如何朝向目标，道具名称和位置以本次用户指认和画面为准。',
+        'local 必填 component。按本次用户真正要求改变的部分选择：只改视线、表情或面部状态填 acting；只改肢体、头部姿态或道具动作填 motion；两者都要改填 mixed。用来定位时刻或要求保留的动作不算改动。',
+        'acting 或 mixed 必填 nextCue。先读原稿下一段表情动词，倒推它要求的起始状态，再与修改后的状态比较。若下一段要进入的状态已经提前实现，填 continue，plan 用持续状态描述衔接，保留原来结果和节奏。后半段不变指保留实际表现，不必照抄有矛盾的动词。下一段表情独立、无下一段或明确要求逐字保留填 keep。',
+        '局部 plan 忠实描述用户要求的可见结果。若用户纠正某个状态，不自行添加会削弱它的相反趋势、程度变化或短暂例外；保留原情绪时用不冲突的其他细节表现。只写新的正向状态，避免在方案里重复被取消的表现。写清改动在动作中何时开始、保持到哪一刻，以及仍要保留的动作。要求持续的状态从动作起始就可见，不能改成结束时才发生。视线要写眼睛如何朝向目标，道具名称和位置以本次用户指认和画面为准。',
         '只改某一下时先选 local 和唯一的 phrase，再从该行选两个不同的 index 核对画面。重复动作要区分先后。不要跨行选图。看不清就 ask，不扩大修改。plan 只写改法，不写编号。每段允许的样本如下。\n'+
           last.windows.map(({phrase,samples},i,all)=>{
             const ids=[...(i===0?[1]:[]),...samples,...(i===all.length-1?[12]:[])];
@@ -1767,7 +1768,7 @@
       plan,
       '只输出对应的字段，省略空字段。change 可附 next 数组，给出用户可能追加的要求，每条最多12字，不重复方案或声称已改好。',
       '{"answer":"change|ask|keep|discuss' + (previous ? (previous.question?'|other':'|agree|other') : '') + '",'+
-        (timeline&&last?.windows?'"scope":"local|smaller|larger|whole","phrase":"仅local填整数",':'')+
+        (timeline&&last?.windows?'"scope":"local|smaller|larger|whole","phrase":"仅local填整数","component":"acting|motion|mixed","nextCue":"continue|keep",':'')+
         (timeline?'"samples":[{"index":1,"detail":"这一格的可见事实"},{"index":2,"detail":"另一格的可见事实"}],':hasPreview?'"observed":"仅change，当前事实",':'')+
         '"question":"仅ask","plan":"仅change","reply":"仅discuss"}',
     ].join('\n');
@@ -1798,7 +1799,11 @@
     });
   }
   function performanceChange(scope,plan){
-    if(scope?.kind==='local')return '只改第'+scope.phrase+'段，'+plan+(scope.carryActing?'\n同步理顺相邻表情的状态衔接。':'')+'\n只改目标动作的描述，开头同步消除冲突，整段连续生成。';
+    if(scope?.kind==='local'){
+      const field=scope.actingOnly?'\n仅改表情和视线，沿用原肢体动作。':'';
+      const link=scope.carryActing?'\n同步理顺相邻表情的状态衔接。':'';
+      return '只改第'+scope.phrase+'段，'+plan+field+link+'\n只改目标动作的描述，开头同步消除冲突，整段连续生成。';
+    }
     if(scope?.kind==='smaller'||scope?.kind==='larger')
       return '只改整体动作幅度，'+(scope.kind==='smaller'?'收小':'放大')+'。保留原动作顺序和节奏。'+plan+
         (scope.evidence?'\n成片取样观察（仅供核对动作，非新时间轴）：'+scope.evidence:'');
@@ -1823,7 +1828,14 @@
             !Array.isArray(data.samples)||!data.samples.some(s=>w.samples.includes(s?.index))||
             !data.samples.every(s=>s?.index===1&&w.lo===0||s?.index===12&&w===windows.at(-1)||w.samples.includes(s?.index)))return ask;
         scope={kind:'local',...w};
-        if(data.carryActing===true&&w!==windows.at(-1))scope.carryActing=true;
+        if(data.component==='acting')scope.actingOnly=true;
+        if(w!==windows.at(-1)){
+          if(scope.actingOnly||data.component==='mixed'){
+            if(data.nextCue==='continue')scope.carryActing=true;
+            else if(data.nextCue!=='keep')return {answer:'ask',question:'下一段要延续修改后的表情，还是保留原来的表情变化？'};
+          }else if(data.carryActing===true)scope.carryActing=true;
+          if(scope.carryActing)scope.continuationEnd=windows[windows.indexOf(w)+1].hi;
+        }
         if(data.settleEarlier===true&&w===windows.at(-1))scope.settleEarlier=true;
       }else if(['smaller','larger','whole'].includes(data.scope))scope={kind:data.scope};
       else return ask;
