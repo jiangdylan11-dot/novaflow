@@ -2360,7 +2360,7 @@
     if(!version||+version[1]<2||(+version[1]===2&&+version[2]===0&&+version[3]<622)||
       computeNodeEpoch!==epoch||computeNode?.id!==id)
       throw new Error('调幅需要连接自己的 Foart 2.0.622 或更新版本助手，原片已保留。');
-    return +version[1]>2||+version[2]>0||+version[3]>=625;
+    return +version[1]>2||+version[2]>0||+version[3]>=631;
   }
   // Optional development-only cue in the multi-reference prompt. Strip it
   // before submission so the paired controls get identical model text.
@@ -2492,9 +2492,9 @@
   }
   async function stageRetake(intent,entry) {
     const {settings,plan}=entry, o=intent.options;
-    // A phrase, beat or gesture is an address in the prompt only. The
-    // amplitude reviewer separately needs the source to compare full takes.
-    if(plan.amplitude&&!retakeDevelopment)await verifyFeedbackWorker();
+    // Pre-631 assistants can reject subtle shots or spend a second render.
+    // Keep these nodes on normal single-pass fl2v until they support audio-only remux.
+    const keepAudio=plan.amplitude && await verifyFeedbackWorker();
     if(entry.used||!entry.current())
       throw new Error('原片、任务或算力节点已变化，未生成。请在原片所在的画板重新确认。');
     if(o?.prompt!==plan.revision.modelPrompt)
@@ -2505,7 +2505,7 @@
       ['profile','width','height','durationSeconds','fps','steps'].some(k=>o[k]!==settings[k]))
       throw new Error('重拍需要与原片一致的首尾帧、原版 H3、24 FPS、6 步和自定义尺寸，未生成。');
     entry.used=true;
-    if(!plan.amplitude){
+    if(!keepAudio){
       if(!Array.isArray(o.images)||o.images.length!==2||o.images.some(n=>!n))
         throw new Error('首尾帧缺失，未提交改稿。');
       o.seed=settings.seed;

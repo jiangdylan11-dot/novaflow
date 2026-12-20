@@ -1326,14 +1326,14 @@ export function createWorker(options) {
       activeTask.comfy = comfy; activeTask.promptId = promptId;
       if (activeTask.controller.signal.aborted || localTasks?.get(task.id)?.status === 'cancelled') await comfy.cancelPrompt(promptId);
       checkCancelled(task.id);
-      const retryStatus=amplitudeRepair?'正在依据原片纠正幅度和节奏':'正在更换动作参考';
+      const retryStatus='正在更换动作参考';
       await reportProgress(task.id, TASK_STATE.PROCESSING, retry?55:12, retry?retryStatus:'queued in ComfyUI', promptId);
 
       // A cancel from the page reaches this render through the task's cancel watch (claimAndRun).
       return comfy.waitForPrompt(promptId, {
         signal: activeTask.controller.signal,
         onProgress: async (pct, note) => {
-          await reportProgress(task.id, TASK_STATE.PROCESSING, amplitudeRepair || motionRepair || parameters.spinTransition==='both' ? Math.min(98,(retry?55:12)+Math.round(pct*.42)):pct, note, promptId);
+          await reportProgress(task.id, TASK_STATE.PROCESSING, motionRepair || parameters.spinTransition==='both' ? Math.min(98,(retry?55:12)+Math.round(pct*.42)):pct, note, promptId);
         }
       });
     };
@@ -1354,12 +1354,11 @@ export function createWorker(options) {
       if (retake && !localCopy) {
         checkCancelled(task.id);
         let verified=await retake.finish(bytes);
-        if(feedbackRepair && verified.retry){
+        if(!amplitudeRepair && feedbackRepair && verified.retry){
           checkCancelled(task.id);
           log(spinRepair?'H3 preparing protected exit':'H3 changing motion references',{taskId:task.id,issues:verified.issues});
           const host=await workflowHost(runtime);
           const next=await host.buildGraph({module:intent.module,method:intent.method,options:verified.retry});
-          if(amplitudeRepair)retake.guideGraph(next);
           assertGraphLoadsTaskInputs(next,retake.images);
           assertSupportedDrawingGraph(intent,next,task);
           await loraCatalog.validateGraph(next,parameters);

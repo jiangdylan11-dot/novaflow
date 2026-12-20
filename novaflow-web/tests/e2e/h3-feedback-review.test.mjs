@@ -18,6 +18,13 @@ function harness(replies){
     }}
   return {run:()=>media.reviewedRetake(options),calls,seen,options,stop:()=>{live=false}}
 }
+async function delivered(h,verdict){
+  const result=await h.run()
+  assert.equal(result.receipt.results[0].resources[0].id,'take1')
+  assert.deepEqual(h.calls,[undefined])
+  if(verdict)assert.equal(result.review.verdict,verdict)
+  return result.review
+}
 function actingHarness(replies){
   const h=harness(replies),{preview,look}=h.options
   h.options.scope={kind:'enrich',lo:0,hi:55}
@@ -36,46 +43,51 @@ const absent={...missed,issue:'reaction',frames:[6,8],reason:'眼睛始终朝前
 test('observe before judging and bind close-ups to the actual decoded frames',async()=>{
   const h=actingHarness([poses,{...pass,frames:[6,8,12],reason:'错把回正当成侧看'}])
   const result=await h.run()
-  assert.equal(result.corrected,false)
+  assert.equal(result.review.verdict,'pass')
   assert.deepEqual(result.review.frames,[6,8])
   assert.equal(result.review.reason,'F6 向右看。F8 视线停留')
   assert.deepEqual(h.seen,[['detail-take1'],['original','take1']])
 })
-test('confirm a missing reaction before rewriting, then inspect the correction from scratch',async()=>{
+test('confirm a missing reaction for advice without another render',async()=>{
   const h=actingHarness([same,absent,absent,poses,{...pass,frames:[6,8]}])
-  assert.equal((await h.run()).corrected,true)
-  assert.deepEqual(h.calls,[undefined,absent.reason])
-  assert.deepEqual(h.seen,[['detail-take1'],['original','take1'],['detail-take1'],['detail-take2'],['original','take2']])
+  await delivered(h,'fail')
+  assert.deepEqual(h.calls,[undefined])
+  assert.deepEqual(h.seen,[['detail-take1'],['original','take1'],['detail-take1']])
 })
 test('an incomplete observation, misplaced claim or disputed failure cannot spend a retry',async()=>{
   for(const votes of [[{poses:['只有一格']}],[poses,{...pass,frames:[2,12]}],
     [same,absent,{...absent,issue:'support'}],[same,absent,{...pass,frames:[6,8]}]]){
     const h=actingHarness(votes)
-    await assert.rejects(h.run(),/保留原片/)
+    await delivered(h,'unsure')
     assert.equal(h.calls.length,1)
   }
 })
 
 test('a verified edit does not spend another render',async()=>{
   const h=harness([pass])
-  assert.equal((await h.run()).corrected,false)
+  await delivered(h,'pass')
   assert.deepEqual(h.calls,[undefined])
 })
-test('review sends only the observed discrepancy for a fresh prompt and compares both full takes with the original',async()=>{
+test('a missed change returns the generated video together with the review',async()=>{
   const h=harness([missed,pass])
-  assert.equal((await h.run()).corrected,true)
-  assert.deepEqual(h.calls,[undefined,missed.reason])
-  assert.deepEqual(h.seen,[['original','take1'],['original','take2']])
+  await delivered(h,'fail')
+  assert.deepEqual(h.calls,[undefined])
+  assert.deepEqual(h.seen,[['original','take1']])
 })
-test('a failed retry cannot recurse or return the rejected receipt',async()=>{
-  const h=harness([missed,missed])
-  await assert.rejects(h.run(),/纠正一次后仍未通过/)
-  assert.equal(h.calls.length,2)
+test('preview and review failures still deliver the only take, render errors still propagate',async()=>{
+  for(const field of ['preview','look']){
+    const h=harness([])
+    h.options[field]=async()=>{throw Error('offline')}
+    await delivered(h,'unsure')
+  }
+  const h=harness([])
+  h.options.submit=async()=>{throw Error('render error')}
+  await assert.rejects(h.run(),/render error/)
 })
 test('out-of-range, uncertain and unrelated evidence cannot accept or trigger another render',async()=>{
   for(const response of [{...pass,frames:[0,14]},{...missed,frames:[4,99]},{...missed,verdict:'unsure'}]){
     const h=harness([response])
-    await assert.rejects(h.run(),/保留原片/)
+    await delivered(h,'unsure')
     assert.equal(h.calls.length,1)
   }
 })
@@ -89,21 +101,21 @@ test('an unexpected jump needs review even when the object position passes',asyn
   const h=harness([pass])
   const preview=h.options.preview
   h.options.preview=async id=>({...await preview(id),floor:id==='original'?[84,84,84,84,84,84,84,84]:[84,84,82,76,78,84,84,84]})
-  await assert.rejects(h.run(),/支撑动作/)
+  assert.match((await delivered(h)).reason,/支撑动作/)
   assert.equal(h.calls.length,1)
 })
 test('a little timing drift within the same travel envelope does not indicate a new action',async()=>{
   const h=harness([pass])
   const preview=h.options.preview
   h.options.preview=async id=>({...await preview(id),top:id==='original'?[11,11,11,11,15,15,15,15]:[11,15,15,15,15,15,15,15]})
-  assert.equal((await h.run()).corrected,false)
+  await delivered(h,'pass')
 })
 
 test('a conflicting detail check blocks acceptance without another render',async()=>{
   const h=harness([pass,missed])
   const preview=h.options.preview
   h.options.preview=async id=>({...await preview(id),detailSheet:ids=>id+':'+ids.join()})
-  await assert.rejects(h.run(),/未取得一致结论/)
+  assert.match((await delivered(h)).reason,/未取得一致结论/)
   assert.equal(h.calls.length,1)
   assert.match(h.seen.at(-1)[0],/^original:/)
   assert.match(h.seen.at(-1)[1],/^take1:/)
@@ -116,14 +128,14 @@ test('continued expression checks both sides of the transition even with ample e
     const h=harness([early,detail])
     const preview=h.options.preview
     h.options.preview=async id=>({...await preview(id),frames:[0,2,4,6,8,10,12,14,17,20],transition:[17,20],detailSheet:ids=>id+':'+ids.join()})
-    if(detail===proof)assert.equal((await h.run()).corrected,false)
-    else await assert.rejects(h.run(),/未能同时核实/)
+    if(detail===proof)await delivered(h,'pass')
+    else assert.match((await delivered(h)).reason,/未能同时核实/)
     assert.deepEqual(h.seen.at(-1),['original:2,12,17,20','take1:2,12,17,20'])
     assert.equal(h.calls.length,1)
   }
 })
 
-test('only independently corroborated transition failures can retry a disputed facial edit',async()=>{
+test('only independently corroborated transition failures are shown as failures',async()=>{
   const detail={...missed,frames:[4,12,17,20]}
   const check={verdict:'fail',frames:[17,20],reason:'衔接时两帧只看得到闭合的眼睑。'}
   for(const answer of [check,{...check,frames:[12,17]},pass]){
@@ -131,17 +143,17 @@ test('only independently corroborated transition failures can retry a disputed f
     const preview=h.options.preview
     h.options.preview=async id=>({...await preview(id),frames:[0,2,4,6,8,10,12,14,17,20],transition:[17,20],detailSheet:ids=>id+':'+ids.join()})
     if(answer===check){
-      assert.equal((await h.run()).corrected,true)
-      assert.deepEqual(h.calls,[undefined,check.reason])
+      await delivered(h,'fail')
+      assert.deepEqual(h.calls,[undefined])
     }else{
-      await assert.rejects(h.run(),/未取得一致结论/)
+      assert.match((await delivered(h)).reason,/未取得一致结论/)
       assert.equal(h.calls.length,1)
     }
     assert.deepEqual(h.seen[2],['take1:8,12,17,20'])
   }
 })
 
-test('a local expression without a carry still needs matching close-up evidence before one retry',async()=>{
+test('a local expression without a carry still needs matching close-up evidence for advice',async()=>{
   const face={poses:['睁眼','闭眼','闭眼','闭眼']}
   const yes={poses:['睁眼','睁眼','睁眼','睁眼']}
   for(const detail of [missed,pass,{...missed,frames:[8,10]}]){
@@ -150,10 +162,10 @@ test('a local expression without a carry still needs matching close-up evidence 
     h.options.preview=async id=>({...await preview(id),observation:{ids:[4,6,8,10],image:'face-'+id,actingOnly:true},
       detailSheet:()=>assert.fail('expected the same labelled close-ups')})
     if(detail===missed){
-      assert.equal((await h.run()).corrected,true)
-      assert.deepEqual(h.calls,[undefined,missed.reason])
+      await delivered(h,'fail')
+      assert.deepEqual(h.calls,[undefined])
     }else{
-      await assert.rejects(h.run(),/未取得一致结论/)
+      assert.match((await delivered(h)).reason,/未取得一致结论/)
       assert.equal(h.calls.length,1)
     }
     assert.deepEqual(h.seen.slice(0,3),[['face-take1'],['original','take1'],['face-original','face-take1']])

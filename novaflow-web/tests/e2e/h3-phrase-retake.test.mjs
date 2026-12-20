@@ -73,8 +73,20 @@ test('gallery wrapper may be replaced but the original video identity must be st
     release()
   }
 })
-test('amplitude correction binds the approved direction, endpoints and original video',async()=>{
-  const {send,calls,arm,context}=adapter({previous:plan.previous,revision:plan.revision,amplitude:'smaller'})
+for(const version of ['2.0.622','2.0.630'])test('older assistants bypass auto-retake for amplitude · '+version,async()=>{
+  const {send,calls,arm,context}=adapter({previous:plan.previous,revision:plan.revision,amplitude:'smaller'},version)
+  await send(original)
+  const release=arm('smaller')
+  context.root.NovaFlowAiSequenceAssetBridge.resolveVideoResource=()=>assert.fail('legacy assistant must not receive a retake')
+  await send({...original,seed:999,prompt:'after'})
+  release()
+  assert.equal(calls.length,2)
+  assert.equal(calls[1].parameters.mode,'fl2v')
+  assert.equal(calls[1].parameters.seed,42)
+  assert.equal(calls[1].parameters.amplitude,undefined)
+})
+for(const version of [undefined,'2.0.631'])test('amplitude binds the endpoints and original audio · '+version,async()=>{
+  const {send,calls,arm,context}=adapter({previous:plan.previous,revision:plan.revision,amplitude:'smaller'},version)
   await send(original)
   assert.throws(()=>arm('larger'),/无法绑定/)
   const release=arm('smaller')

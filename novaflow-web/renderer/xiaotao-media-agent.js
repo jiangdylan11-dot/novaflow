@@ -569,7 +569,7 @@
       if(next.range<axis.noise||!denom||dot(x,y)/denom<.70)drift.push(axis.label);
     }
     const issues=[...mismatch,...(drift.length?[drift.join('、')+'的时间或方向有偏移']:[])];
-    if(issues.length)return {verdict:'revise',reason:'前后对比发现'+issues.join('，')+'。建议先保留原版。'};
+    if(issues.length)return {verdict:'revise',reason:'前后对比发现'+issues.join('，')+'。建议对照原片看看。'};
     const [x,y]=a.axes,main=x.range>=y.range?0:1;
     const axis=a.axes[main],next=b.axes[main];
     // Width can change with a turn or a prop. Do not let it certify a
@@ -1544,7 +1544,7 @@
     }
     if(detail.verdict!==decision.verdict){
       // A small feature in the overview can be unreadable. Never promote
-      // a disputed take. Only corroborated errors can spend the single retry.
+      // a disputed take to a confirmed match.
       if(final||decision.verdict!=='pass'||detail.verdict!=='fail'||!transition.every(f=>detail.frames.includes(f))||transition.length<2)
         return conflict;
       const checkIds=[...new Set([focus[Math.floor(focus.length/2)],focus.at(-1),...transition])];
@@ -1572,34 +1572,33 @@
     return {...decision,reason:decision.reason+' '+detail.reason.slice(0,150)};
   }
 
+  // The submission is the user action. Reviewing the resulting file can
+  // inform a later choice but must never reject it or start a new render.
   async function reviewedRetake({source,scope,goal,current,submit,look,status,preview=captureFeedbackPreview}){
-    const ensure=()=>{if(!current())fail('原片、项目或参数已变化，停止纠正。');};
+    const ensure=()=>{if(!current())fail('原片、项目或参数已变化，停止核对。');};
     const capture=id=>preview(id,current,{timeline:true,phrase:scope});
     ensure();
-    const before=await capture(source);
-    if(!before?.frames||!await before.sameSource?.())fail('无法核对原片，未生成改稿。');
-    let repair,prior;
-    for(let attempt=0;attempt<2;attempt++){
-      if(!await before.sameSource()||prior&&!await prior.sameSource())break;
-      ensure();
-      const receipt=await submit(repair);
-      ensure();
-      const clips=receipt?.results?.find(r=>r.action==='generate_video')?.resources;
-      const id=clips?.length===1&&clips[0].id;
-      if(!id||id===source||id===prior?.id)break;
-      status(attempt?'正在复核纠正后的动作…':'正在对照反馈和修改前后的画面…');
-      const after=await capture(id);
-      if(!after?.frames)break;
-      const result=await assessPhrase(before,after,goal,look,current,attempt===1);
-      ensure();
-      if(result?.verdict==='pass')return {receipt,corrected:!!attempt,review:result};
-      if(result?.verdict!=='fail'||attempt)
-        fail((attempt?'纠正一次后仍未通过。':'改稿未能通过核对。')+(result?.reason||'无法确认修改效果。')+'保留原片，候选片可在生成记录查看。');
-      repair=result.reason;
-      prior={id,sameSource:after.sameSource};
-      status('正在根据成片调整原提示词，重新生成整段视频…');
+    let before;
+    try{before=await capture(source);}catch{/* A missing preview cannot invalidate an otherwise bound source. */}
+    ensure();
+    if(before?.sameSource&&!await before.sameSource())fail('原片已变化，未提交改稿。');
+    ensure();
+    const receipt=await submit();
+    ensure();
+    const clips=receipt?.results?.find(r=>r.action==='generate_video')?.resources;
+    const id=clips?.length===1&&clips[0].id;
+    if(!id||id===source)fail('未取得本次改稿的视频文件。');
+    const uncertain={verdict:'unsure',reason:'暂时无法确认动作变化，请对照原片查看。'};
+    let review;
+    if(before?.frames&&look){
+      status('视频已生成，正在对照修改前后的画面…');
+      try{
+        const after=await capture(id);
+        if(after?.frames)review=await assessPhrase(before,after,goal,look,current);
+      }catch{/* Review is optional, including when the visual service is unavailable. */}
     }
-    fail('无法确认改稿与原片对应，已保留原片。');
+    ensure();
+    return {receipt,review:review||uncertain};
   }
 
   async function captureFeedbackPreview(id,current,{timeline=false,measureHighlights=false,editorSource,dense=false,acting=false,batchBlob,phrase}={}){
