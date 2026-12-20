@@ -9,7 +9,8 @@ const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 
 const UPDATE_BASE = 'https://foart.net/assistant-update/';
-const FIRST_CHECK_MS = 60 * 1000;
+const FIRST_CHECK_MS = 5 * 1000;
+const SHOW_CHECK_INTERVAL_MS = 30 * 1000;
 const CHECK_EVERY_MS = 3 * 60 * 60 * 1000;
 const IDLE_POLL_MS = 30 * 1000;
 const CONFIRM_AFTER_MS = 10 * 60 * 1000;
@@ -62,9 +63,17 @@ function createUpdater({ log = () => {}, isIdle = () => false, restart = async (
 
   // Keeps checking after something is staged: a newer release replaces the staged copy, so one click
   // always lands on the newest verified version. Staging never switches anything.
+  let lastCheck = -Infinity;
+  function checkOnShow() {
+    if (Date.now() - lastCheck < SHOW_CHECK_INTERVAL_MS) return checking || Promise.resolve();
+    return check();
+  }
   function check() {
     if (!boot || status.state === 'waiting' || status.state === 'restarting') return Promise.resolve();
-    if (!checking) checking = runCheck().finally(() => { checking = null; });
+    if (!checking) {
+      lastCheck = Date.now();
+      checking = runCheck().finally(() => { checking = null; });
+    }
     return checking;
   }
   async function runCheck() {
@@ -116,7 +125,7 @@ function createUpdater({ log = () => {}, isIdle = () => false, restart = async (
   function start() {
     if (!boot) return;
     timers.push(setTimeout(() => boot.confirm(), CONFIRM_AFTER_MS));
-    timers.push(setTimeout(() => void check(), FIRST_CHECK_MS));
+    timers.push(setTimeout(() => void checkOnShow(), FIRST_CHECK_MS));
     timers.push(setInterval(() => void check(), CHECK_EVERY_MS + Math.floor(Math.random() * 10 * 60 * 1000)));
     for (const timer of timers) timer.unref?.();
   }
@@ -135,7 +144,7 @@ function createUpdater({ log = () => {}, isIdle = () => false, restart = async (
     log('已确认更新到 ' + staged + '，当前任务结束后切换');
     waitForIdle();
   }
-  return { start, stop, check, apply, confirm: () => boot?.confirm(), getState: () => status };
+  return { start, stop, check, checkOnShow, apply, confirm: () => boot?.confirm(), getState: () => status };
 }
 
 module.exports = { createUpdater, UPDATE_BASE };
