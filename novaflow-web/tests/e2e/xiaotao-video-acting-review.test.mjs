@@ -54,6 +54,49 @@ test('compare amplitude against the original excursion and direction at matching
   assert.equal(check(source,await sample(),'smaller').verdict,'uncertain')
 })
 
+test('performance retries require matching motion evidence in the overview and detail',async()=>{
+  const {api}=fixture()
+  const sheet={frames:[0,4,8,12,16,20,24],focus:[4,8,12,16,20],count:25,enrich:true,
+    sameSource:async()=>true,detailSheet:ids=>ids,dataUrl:'overview'}
+  async function review(issue,frames){
+    const votes=[{issue:'reaction',frames:[8,12,16,20],reason:'全景'},{issue,frames,reason:'细节'}]
+    const candidate={...sheet,detailSheet:ids=>{
+      assert.deepEqual(Array.from(ids),[4,8,16,20])
+      return ids
+    }}
+    return api.assessPhrase(sheet,candidate,{plan:'保持原来的动作和节奏，增加一个小反应。'},
+      async()=>JSON.stringify({verdict:'fail',...votes.shift()}),()=>true)
+  }
+  assert.equal((await review('support',[8,16])).verdict,'unsure')
+  assert.equal((await review(undefined,[8,16])).verdict,'unsure')
+  assert.equal((await review('costume',[8,16])).verdict,'unsure')
+  assert.equal((await review('reaction',[4,8])).verdict,'unsure')
+  const retry=await review('reaction',[8,16])
+  assert.equal(retry.verdict,'fail')
+  assert.equal(retry.reason,'细节')
+})
+
+test('a narrower shape alone cannot certify a smaller vertical bounce',async()=>{
+  let height=6,spread=4
+  const f=fixture({pixels:t=>{
+    const buf=new Uint8ClampedArray(48*48*4)
+    const top=10+Math.round(height*Math.sin(Math.PI*t))
+    const width=7+Math.round(spread*Math.abs(Math.sin(Math.PI*t)))
+    for(let y=top;y<top+20;y++)for(let x=24-width;x<24+width;x++)buf[4*(y*48+x)]=220
+    return buf
+  }})
+  const sample=async()=>{f.video.t=0;return (await f.run()).motion}
+  const before=await sample()
+  spread=1
+  const widthOnly=f.api.reviewAmplitude(before,await sample(),'smaller')
+  assert.equal(widthOnly.verdict,'uncertain')
+  assert.match(widthOnly.reason,/主要方向/)
+  height=3
+  const scaled=f.api.reviewAmplitude(before,await sample(),'smaller')
+  assert.equal(scaled.verdict,'consistent')
+  assert.match(scaled.reason,/约为原片的50%/)
+})
+
 test('review separates key colour drift from changes in foreground at matching times',async()=>{
   let blue=0,shift=0,complex=false
   const f=fixture({pixels:t=>{
@@ -266,8 +309,8 @@ test('the approved coordinate survives an omitted translation in the actual reta
   assert.doesNotMatch(conflict.modelPrompt,/screen left/)
 })
 
-for(const scenario of ['smaller','larger','local','retry'])test('video feedback binds the approved scope · '+scenario,async()=>{
-  const retry=scenario==='retry',scope=retry?'local':scenario
+for(const scenario of ['smaller','larger','local','retry','enrich'])test('video feedback binds the approved scope · '+scenario,async()=>{
+  const retry=scenario==='retry'||scenario==='enrich',scope=scenario==='retry'?'local':scenario
   const job={action:'media',operation:{action:'generate_video',target:'video',prompt:'开始',seconds:3}}
   let armed=0,drafts=0,question=''
   const p=await probe({page:'video',genType:'first_last',frame:{width:384,height:384},visionVideo:true,prompt:timedGesture,plans:[job,job],
@@ -302,7 +345,7 @@ for(const scenario of ['smaller','larger','local','retry'])test('video feedback 
     armed++;return ()=>{}
   }}
   await p.say('按当前提示词直接生成视频')
-  const offer=await p.say(scope==='local'?'收尾那一下太生硬，你看看怎么改？':scope==='smaller'?'整体幅度有点大，你看看怎么改？':'整体幅度有点小，你看看怎么改？')
+  const offer=await p.say(scope==='enrich'?'更生动些，不要加大幅度。':scope==='local'?'收尾那一下太生硬，你看看怎么改？':scope==='smaller'?'整体幅度有点大，你看看怎么改？':'整体幅度有点小，你看看怎么改？')
   assert.match(question,/local\|smaller\|larger\|whole/)
   assert.match(offer.reply,scope==='local'?/原提示词里修改第 3 段的动作，再重新生成整段视频/:/重新生成整段视频/)
   assert.equal(armed,0)
@@ -328,7 +371,8 @@ for(const scenario of ['smaller','larger','local','retry'])test('video feedback 
     assert.match(result.reply,/整段生成一次/,result.error+result.reply)
   }
   assert.ok(result.ops.includes('generate_video'),result.error+result.reply)
-  if(scope!=='local')assert.ok(result.reply.includes('r1→r2→'+scope),result.reply)
+  if(scope==='enrich')assert.match(sources[0].requirements,/保留原片节奏，丰富表演/)
+  if(scope==='smaller'||scope==='larger')assert.ok(result.reply.includes('r1→r2→'+scope),result.reply)
 })
 
 for(const scenario of ['accepted','missing path','changed source'])test('one bound gesture retake after approval · '+scenario,async()=>{

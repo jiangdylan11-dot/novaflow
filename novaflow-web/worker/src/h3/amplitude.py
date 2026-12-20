@@ -68,6 +68,12 @@ def compare(original, candidate, kind, *, quiet=None):
         return False, '、'.join(issues)
     if quiet is not None:
         return review_quiet(*quiet)
+    span = np.ptp(original[:, :2], axis=0)
+    primary = int(np.argmax(span))
+    if span[primary] >= max(1.5, 1.5*span[1-primary]):
+        label = ('横移', '起伏')[primary]
+        if not any(change.startswith(label) for change in changed):
+            return False, '原片主要动作的'+label+'没有明显变化'
     if not changed:
         return False, '没有测到明确的幅度变化'
     return True, '、'.join(changed)
@@ -161,13 +167,25 @@ def compact_poses(masks):
     n = len(masks[0])
     instants = turns(rel[0]*[1., 1., .19, .32, .9, .4, .9, .4], min(24, n//4))
     chosen = {}
+    # At a held extreme all frames within three frames may be equally
+    # deep. For a single grounded rise/dip, search its own incoming or
+    # outgoing slope for a smaller pose. Keep the guide's time unchanged.
+    vertical = rel[0, :, 1]
+    peak = np.max(abs(vertical))
+    direction = np.sign(vertical[np.argmax(abs(vertical))])
+    excursion = vertical*direction
+    crest = np.flatnonzero(excursion >= peak*.75)
+    single = (n <= 56 and peak >= 2 and np.ptp(vertical) >= 1.5*np.ptp(rel[0, :, 0])
+              and np.min(excursion) > -.6*peak and np.max(np.diff(crest), initial=0) <= 2
+              and len(crest) >= 5 and quiet_track(masks[0]) is not None)
     for i in instants:
+        held = single and excursion[i] >= peak*.7
         goal = rel[0, i]*[.37, .46, .39, .5, .85, .64, .85, .64]
 
         def score(pair):
             k, j = pair
             d = rel[k, j]
-            if np.any(d[:2]*rel[0, i, :2] < -.08):
+            if not held and np.any(d[:2]*rel[0, i, :2] < -.08):
                 return float('inf')
             if np.any((rel[0, i, 4::2] <= -2) & (d[4::2] > -2)):
                 return float('inf')
@@ -176,10 +194,19 @@ def compact_poses(masks):
             delta = (d-goal)*weights
             if np.any(abs(d[5::2]-rel[0, i, 5::2]) > 2):
                 return float('inf')
-            if np.any((d[2:4]*rel[0, i, 2:4] < -2)):
+            if d[3]*rel[0, i, 3] < -2 or (not held and d[2]*rel[0, i, 2] < -2):
                 return float('inf')
             # Keep the same extremity by requiring similar lower contour
             # and body profile if we borrow from a repeated pose.
+            if held:
+                incoming = i <= (crest[0]+crest[-1])/2
+                if abs(i-j) > n//5 or not (.24 <= d[1]/vertical[i] <= .70):
+                    return float('inf')
+                if (j > i if incoming else j < i) or np.min(excursion[min(i,j):max(i,j)+1]) < .1*peak:
+                    return float('inf')
+                if overlap < .70 or abs(d[0]-rel[0, i, 0]) > 1.5 or abs(d[2]-rel[0, i, 2]) > 5:
+                    return float('inf')
+                return delta@delta + 9*(d[1]-.48*vertical[i])**2 + .012*(i-j)**2 + 2*(1-overlap)
             if abs(i-j) > 3:
                 if n <= 56:
                     return float('inf')
@@ -199,6 +226,8 @@ def compact_poses(masks):
             return delta@delta + min(.04*(i-j)**2, .7) + 3*(1-overlap) + 16*max(0, .78-overlap)
 
         best = min(((k, j) for k in (0, 1) for j in range(1, n-1)), key=score)
+        if held and (not np.isfinite(score(best)) or best in chosen.values()):
+            continue
         if n <= 56:
             # During a plateau both clips may be at full extension. Pinning
             # those frames reproduces the very excursion we need to reduce.

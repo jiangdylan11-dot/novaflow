@@ -1389,7 +1389,8 @@
   }
   function reconcilePerformance(intent, draft, owner) {
     const amplitude=/^只改整体动作幅度，(?:放大|收小)。保留原动作顺序和节奏。/.test(intent.requirements)
-    const lostTiming={scopeError:'调幅稿没有保留原片的分段或拍号，原稿已保留。'}
+    const enrich=intent.h3Mode==='first_last'&&intent.requirements?.startsWith('保留原片节奏，丰富表演。')
+    const lostTiming={scopeError:'改稿没有保留原片的分段或拍号，原稿已保留。'}
     const beat=beatRevision(intent.requirements)
     const faceTarget=facePhrase(intent.requirements)
     const spin=spinRevision(intent.prompt,intent.requirements)
@@ -1413,7 +1414,7 @@
     if (!owner || !Array.isArray(cues) || !cues.length || cues.length > 8 ||
         cues.some(cue => !/^\d+(?:\.\d+)?–\d+(?:\.\d+)?$/.test(cue?.range) ||
           ![cue.en, cue.zh].every(line => typeof line === 'string' && !/[\r\n]/.test(line))) ||
-        !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return amplitude ? lostTiming : beat ? missedBeat : faceTarget>=0 ? missingFace : draft
+        !intent.references?.length || intent.references.some(ref => !ref.sourceId)) return amplitude || enrich ? lostTiming : beat ? missedBeat : faceTarget>=0 ? missingFace : draft
     const key = text => JSON.stringify([owner, intent.h3Mode, intent.durationSeconds,
       intent.references.map(ref => [ref.key, ref.sourceId]), text.trim()])
     // A retry can carry a validation message after the actual source draft.
@@ -1428,7 +1429,7 @@
     const focused=intent.h3Mode==='first_last'&&intent.requirements?.endsWith('只改目标动作的描述，开头同步消除冲突，整段连续生成。')
     const faceOnly=focused&&intent.requirements.includes('\n仅改表情和视线，沿用原肢体动作。\n')
     if(faceOnly&&(!matches||!cues[target]))return missingFace
-    if(amplitude){
+    if(amplitude||enrich){
       if(!matches || previous.durationSeconds!==draft.durationSeconds)return lostTiming
       accepted={...draft}
       for(const field of ['displayPrompt','modelPrompt']){
@@ -1441,7 +1442,7 @@
         if(accepted[field].length>12000)return lostTiming
       }
       if(intent.h3Mode==='first_last')retakePlans.set(accepted,{
-        amplitude:intent.requirements.startsWith('只改整体动作幅度，收小。')?'smaller':'larger',previous,revision:accepted
+        ...(!enrich?{amplitude:intent.requirements.startsWith('只改整体动作幅度，收小。')?'smaller':'larger'}:{}),previous,revision:accepted
       })
     } else if(spin && previous && intent.h3Mode==='first_last' && !beat && target<0){
       retakePlans.set(accepted,{spinTransition:spin,previous,revision:accepted})

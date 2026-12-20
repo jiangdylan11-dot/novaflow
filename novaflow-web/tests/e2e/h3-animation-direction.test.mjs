@@ -202,6 +202,21 @@ function animation(prompt='做一段机械舞',requirements='',durationSeconds=4
   return canonicalizeXiaotaoV3VideoIntent({mode:'video-rewrite',requestId:'animation-1218',h3Mode:'first_last',durationSeconds,prompt,requirements,references,
     images:references.map(({key})=>({key,dataUrl:frameUrl}))},{visionEnabled:true})
 }
+test('the Edge bundle input and development writer agree on idle, performance, replacement and amplitude',async()=>{
+  const {canonicalizeXiaotaoV3VideoIntent:edge}=await import('../../supabase/functions/_art-shared/xiaotao-video-framework-v3.mjs')
+  const source='【画面与动作】\n【镜头 1】镜头固定。0–1秒：扶杖下蹲。1–2秒：起身。'
+  for(const requirements of ['','保留原片节奏，丰富表演。保持起伏节奏，表演再生动些。','只改第1段，空手挥手。\n只改目标动作的描述，开头同步消除冲突，整段连续生成。','只改整体动作幅度，收小。保留原动作顺序和节奏。幅度减半。']){
+    const prompt=requirements?source:'做个2秒循环待机动画。'
+    const local=animation(prompt,requirements,2)
+    const references=['first_frame','last_frame'].map(key=>({key,kind:'image',sourceId:key}))
+    const remote=edge({mode:'video-rewrite',requestId:'animation-1218',h3Mode:'first_last',durationSeconds:2,prompt,requirements,references,
+      images:references.map(({key})=>({key,dataUrl:frameUrl}))},{visionEnabled:true})
+    assert.deepEqual(remote.compiled.input,local.compiled.input)
+    assert.equal(remote.intentHash,local.intentHash)
+    assert.equal(local.compiled.userText.includes('Act out the approved new reaction'),requirements.includes('丰富表演'))
+    assert.equal(local.compiled.userText.includes('Rescale the whole performance'),requirements.includes('减半'))
+  }
+})
 test('local feedback holds a state across the existing gesture without changing first takes or amplitude edits',()=>{
   const source='【画面与动作】\n【镜头 1】镜头固定。0–1秒：扶杖下蹲。1–2秒：起身。'
   const edit=animation(source,'只改第1段，睁眼看前面。\n只改目标动作的描述，开头同步消除冲突，整段连续生成。',2)
