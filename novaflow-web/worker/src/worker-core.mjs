@@ -1089,16 +1089,33 @@ export function createWorker(options) {
   }
 
   async function reportProgress(taskId, status, progress, note, promptId) {
+    const task = activeTask;
+    if (task?.id !== taskId) return;
+    // A cancel probe may already be sending the previous phase. Keep both producers
+    // on one per-task queue so that the server sees the same order as the worker.
+    const send = () => activeTask === task
+      ? sendProgress(task, status, progress, note, promptId)
+      : undefined;
+    const pending = task.progressTail ? task.progressTail.then(send, send) : send();
+    task.progressTail = pending;
+    try { await pending; }
+    finally { if (task.progressTail === pending) task.progressTail = null; }
+  }
+
+  async function sendProgress(task, status, progress, note, promptId) {
+    const taskId = task.id;
     if (localTasks?.get(taskId)?.status === 'cancelled') await stopCancelledTask(taskId);
     checkCancelled(taskId);
+    // A lost reply can mean the server has already moved on. Probe the new phase,
+    // unless the server explicitly refused this kind of report.
+    task.lastReport = [status, progress, note, promptId];
     try {
       await callControl('POST', '/api/worker/tasks/' + taskId + '/progress', {
         token: state.workerToken,
         body: { status, progress, note, prompt_id: promptId }
       });
-      // The cancel watch repeats the last accepted report; a scope that refuses plain reports is never repeated.
-      if (activeTask?.id === taskId) activeTask.lastReport = [status, progress, note, promptId];
     } catch (error) {
+      if (error?.status >= 400 && error.status < 500) task.lastReport = null;
       const message = String(error?.message || error);
       log('progress report failed', { taskId, error: message });
       if (/already cancelled/i.test(message)) {
@@ -1887,13 +1904,12 @@ export function createWorker(options) {
     emit();
     // 中止 on the page only cancels the task in the control plane; this node learns it from the answer to a
     // progress report. Many jobs (拆图, 抠图, AI 助手, model loading) report nothing for minutes, so the last
-    // accepted report is repeated every few seconds for every task. Without it a cancelled job ran to its end
+    // report is repeated every few seconds for every task. Without it a cancelled job ran to its end
     // and every new task waited in 排队中 behind it.
     const watched = activeTask;
     const cancelWatch = local ? null : setInterval(() => {
-      if (activeTask !== watched || watched.controller.signal.aborted || !watched.lastReport || watched.probing) return;
-      watched.probing = true;
-      reportProgress(task.id, ...watched.lastReport).catch(() => {}).finally(() => { watched.probing = false; });
+      if (activeTask !== watched || watched.controller.signal.aborted || !watched.lastReport || watched.progressTail) return;
+      reportProgress(task.id, ...watched.lastReport).catch(() => {});
     }, CANCEL_WATCH_MS);
     try {
       await runTask(task);

@@ -18,7 +18,7 @@ test('empty queue revisits within a five-second budget with the standard two-sec
   assert.ok(emptyClaimDelayMs(30000,2000)+2000<=5000);
 });
 
-async function fixture({pollIntervalMs=20,timeoutMs=2500,rotation=false,assistantStatus={localModels:[]}}={}) {
+async function fixture({pollIntervalMs=20,timeoutMs=2500,rotation=false,assistantStatus={localModels:[]},onProgress}={}) {
   const dir=await mkdtemp(join(tmpdir(),'foart-idle-claim-'));
   const originalFetch=globalThis.fetch,claims=[];
   const started=deferred(),finish=deferred();let nextTask=null,claimOverride=null;
@@ -30,6 +30,7 @@ async function fixture({pollIntervalMs=20,timeoutMs=2500,rotation=false,assistan
       return reply({});
     }
     if(url.port==='19092') {
+      if(url.pathname.endsWith('/progress') && onProgress) return onProgress(JSON.parse(init.body));
       if(url.pathname==='/api/worker/register')return reply({workerToken:'fixture',grantKey:'fixture',policy,worker:{}});
       if(url.pathname==='/api/worker/heartbeat')return reply({policy,worker:{}});
       if(url.pathname==='/api/worker/claim') {claims.push(performance.now());if(claimOverride)return claimOverride();const task=nextTask;nextTask=null;return reply({task});}
@@ -52,6 +53,37 @@ async function fixture({pollIntervalMs=20,timeoutMs=2500,rotation=false,assistan
       nextTask={id,task_type:'prompt_assistant',model_id:'qwen3.5-9b-heretic',parameters:{action:'art-agent-chat',model_id:'qwen3.5-9b-heretic'},references:[{name:'request.json'}]};},
     async cleanup(){finish.resolve();await worker.stop().catch(()=>{});globalThis.fetch=originalFetch;await rm(dir,{recursive:true,force:true});}};
 }
+
+for(const lostAck of [false,true]) test('cancel watch never repeats upload during processing, lost ack: '+lostAck,async t=>{
+  let tick;
+  const interval=globalThis.setInterval;
+  t.mock.method(globalThis,'setInterval',(fn,ms,...args)=>{
+    if(ms===3000){tick=fn;return {unref(){}};}
+    return interval(fn,ms,...args);
+  });
+  const reports=[],ack=deferred();
+  const f=await fixture({pollIntervalMs:60000,onProgress:async body=>{
+    reports.push(body.status);
+    if(reports.length===2){
+      await ack.promise;
+      if(lostAck)throw Error('response lost');
+    }
+    return reply({ok:true});
+  }});
+  let running;
+  try {
+    await f.offerTask();
+    running=f.worker.claimAndRun();
+    await f.until(()=>reports.length>=2);
+    tick();
+    await pause(0);
+    ack.resolve();
+    await f.started.promise;
+    tick();
+    await pause(0);
+    assert.deepEqual(reports,['uploading','processing','processing']);
+  } finally {ack.resolve();f.finish.resolve();await running;await f.cleanup();}
+});
 
 test('idle cloud claims back off, pause suppresses them, and resume restores the first interval',async()=>{
   const f=await fixture();
