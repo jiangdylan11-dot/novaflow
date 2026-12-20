@@ -732,6 +732,15 @@ const REHEARSE_BATTLE=[
   'Give the closing phrase as much physical detail as the opening. Unless the user asks for a hold, keep dancing through the last count. For a loop the final accent itself lands in the opening shape with energy for the next beat. Save the frame match for the renderer. Keep acting for expression, without a second ending. In the music describe the same pulse over the requested duration.'
 ].join(' ');
 
+// A lively expression doesn't imply a large displacement. Specify the scale
+// in the actual motion fields, including for idles outside the music route.
+function idleRange(battle) {
+  const scale=battle
+    ? 'Keep a compact waiting groove close to the resting height. Let the beat read through timing and attitude, with only a slight shift of balance. Save the big accents for the round.'
+    : 'This is a quiet resting loop. Keep the head and pelvis close to their starting height and the trunk close to its resting angle. Keep weight changes shallow and easy, planted supports and resting props steady.';
+  return scale+' Choose a small, character-specific change that shows what the character feels. Give it clear timing and let a free detail respond a little later. Describe the short travel in both languages in each movement that drives the body. Check that the combined motions still read as waiting. Explicit requests for a different amplitude, contact or stillness take priority.';
+}
+
 function directCharacterTake(timing,source,spotlight) {
   const {seconds,counts,autonomous}=timing;
   const variation=timing.redesign && !timing.recompose && !timing.expandDance && !timing.interpretDance
@@ -790,9 +799,11 @@ function directCharacterTake(timing,source,spotlight) {
       'Fit '+counts+' counts into '+seconds+' seconds. A phrase can span multiple counts. Choose phrase lengths from the movement and music. Use cumulative endBeat for timing, ending at '+counts+'. The renderer adds seconds. In action demonstrate the movement in plain English without reciting beat numbers. Make the accents visible through contrasting paths, levels, spacing or suspension. Spend the available time dancing.',
       'Play the whole solo in your head. If the back half only mirrors the first or winds down early, rediscover the idea from a new direction unless repetition was requested. Let each landing propel the next idea. The last phrase deserves a dance idea as strong as the first. Reach the opening shape through that action instead of spending a phrase resetting.');
   }else if(timing.battle){
+    if(!timing.relisten)brief.push(idleRange(true));
     brief.push('Open the shot with this character in a battle-ready hip-hop idle, feeling the beat while watching a rival out of frame and waiting for their turn. Use the reference to choose a personal way of showing confidence, attention and anticipation. Rebuild any passive listening take around this situation. Let a relaxed, unmistakable hip-hop groove continue under the attitude throughout. Design the pulse, changing emphasis and delayed follow-through to fit this body. Keep it small enough to wait in place, feet on their marks, original facing and framing, original cast and scenery. Save traveling steps and show moves for the actual round. Keep the expression engaged through the loop. Carry the rhythm through the seam. Describe audible details and a beat that fit this situation, respecting explicit sound constraints.');
   }else{
     if(timing.relisten)brief.push('The last performance failed to convey enjoyment. Keep the original identity, resting support, framing and sound. Rethink how the character physically enjoys the beat. The old acting and timing are editable, including any long pause or attempt to hide the pleasure.');
+    if(!timing.relisten)brief.push(idleRange(false));
     brief.push('This is an ambient game idle lasting '+seconds+' seconds. Protect the relaxed support and facing. Let the rhythm breathe. Pitch the entire shot as this character visibly enjoying music with a continuous, easy groove. Find a repeating pulse the viewer could tap along to on mute. Design it from the picture. Keep the feet at their resting marks. Make the pulse clear at game size without turning the idle into a dance. Let one part start the next impulse while another is still releasing the last. Show the quality of pleasure in the face or bearing and let a loose detail show a delayed response to the beat. Keep the rhythm alive through the last instant and into the first. A single reaction followed by a long hold loses the music. Choose natural endSeconds. Respect any more specific direction.');
   }
   brief.push('Only the bilingual fields reach the animator. Translate the best idea in study into actual visible movement. Keep the English brief and vivid. Let one action flow through the body and into a believable secondary reaction of the design. Put a revealing change of visible expression or bearing in acting where it belongs. Empty beats need no commentary. The sound of a contact must fit the surface and actual body part. Never assume footwear. Keep visible clothing, surroundings and contacts faithful to the picture. Use natural, faithful Chinese.',
@@ -929,6 +940,7 @@ function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
       }
     }
     if (idleAction.test(action) && !preserveAction && (!revision || reviseAction)) {
+      if(!revision)notes.push(idleRange(battleIdle(action)));
       notes.push('Keep the idle true to the resting pose, activity and energy requested. Preserve quiet parts, contacts, facing and scale unless changed by the user.');
     }
     notes.push('Stage one continuous take. Use one shared phrases array for both languages. The server appends the timed actions. Each row has endSeconds and four en/zh pairs: movement, accent, acting and response. Write connected physical sentences. '+(timing.pairs?'Each row links two moves.':'Describe a single event across the fields, at most one extra short sentence per secondary field.')+' Keep secondary fields short; leave both strings empty if inapplicable. No time labels or shot markers inside a row. Finish at '+seconds+' seconds. Keep the reference endpoint in the last action when supplied.');

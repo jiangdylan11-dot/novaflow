@@ -2437,8 +2437,10 @@
       throw new Error('局部重拍无法绑定原片和对应动作稿，未生成。');
     if(phraseCorrection&&(!Number.isInteger(plan.phrase)||plan.beat!==undefined||settleEarlier||amplitude))
       throw new Error('纠正必须绑定原来的单段动作。');
-    const entry={plan:phraseCorrection?{...plan,phraseCorrection}:settleEarlier===true?{...plan,settleEarlier:true}:plan,id,settings,bridge,used:false,current:()=>armedRetake===entry&&current()&&
-      settings.epoch===computeNodeEpoch&&bridge===root.NovaFlowAiSequenceAssetBridge&&bridge.videoResourceIdentity(id)===identity};
+    // The editor republishes its bridge on render, including while waiting for
+    // the worker check. Pin the gallery row (or File), not the bridge wrapper.
+    const entry={plan:phraseCorrection?{...plan,phraseCorrection}:settleEarlier===true?{...plan,settleEarlier:true}:plan,id,settings,used:false,current:()=>armedRetake===entry&&current()&&
+      settings.epoch===computeNodeEpoch&&root.NovaFlowAiSequenceAssetBridge?.videoResourceIdentity?.(id)===identity};
     armedRetake=entry;
     return ()=>{
       if(armedRetake===entry)armedRetake=null;
@@ -2495,13 +2497,17 @@
         throw new Error('当前版本不支持该实验性改稿，原片已保留。');
       await verifyFeedbackWorker();
     }
-    if(entry.used||!entry.current()||o?.prompt!==plan.revision.modelPrompt||o.mode!=='fl2v'||
+    if(entry.used||!entry.current())
+      throw new Error('原片、任务或算力节点已变化，未生成。请在原片所在的画板重新确认。');
+    if(o?.prompt!==plan.revision.modelPrompt)
+      throw new Error('当前提示词与已确认的改稿不一致，未生成。已保留原片。');
+    if(o.mode!=='fl2v'||
       o.loras?.length||settings.loras?.length||o.profile!=='h3_original'||o.fps!==24||o.steps!==6||
       !Number.isInteger(o.width)||!Number.isInteger(o.height)||
       ['profile','width','height','durationSeconds','fps','steps'].some(k=>o[k]!==settings[k]))
       throw new Error('重拍需要与原片一致的首尾帧、原版 H3、24 FPS、6 步和自定义尺寸，未生成。');
     entry.used=true;
-    const asset=await resolveH3Take(entry.bridge,entry.id);
+    const asset=await resolveH3Take(root.NovaFlowAiSequenceAssetBridge,entry.id);
     const blob=asset?.blob||asset?.file||root.NovaFlowWebRuntime.fileForToken?.(asset?.localPath);
     if(asset?.resourceId!==entry.id||!(blob instanceof Blob)||blob.size>64*1024*1024)
       throw new Error('找不到原片或文件过大，未重拍。');

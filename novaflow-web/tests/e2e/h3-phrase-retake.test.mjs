@@ -56,6 +56,33 @@ test('released feedback binds the corrected phrase and refuses old nodes before 
     }finally{release()}
   }
 })
+test('site redraw may recreate the gallery bridge while the node is checked, but must preserve the actual take',async()=>{
+  for(const changed of [false,true]){
+    const {send,arm,calls,context}=adapter(plan,'2.0.622')
+    await send(original)
+    const release=arm()
+    const control=context.control
+    context.control=async(...args)=>{
+      if(args[1]==='/api/web/workers'){
+        const bridge=context.root.NovaFlowAiSequenceAssetBridge
+        context.root.NovaFlowAiSequenceAssetBridge={...bridge,
+          ...(changed?{videoResourceIdentity:()=>({})}:{})}
+      }
+      return control(...args)
+    }
+    try{
+      const result=send({...original,prompt:'after'})
+      if(changed){
+        await assert.rejects(result,/原片/)
+        assert.equal(calls.length,1)
+      }else{
+        await result
+        assert.equal(calls[1].parameters.mode,'phrase_retake')
+        assert.equal(calls[1].parameters.sha256,createHash('sha256').update('original').digest('hex'))
+      }
+    }finally{release()}
+  }
+})
 test('only a bound retake sends the exact prior video, original seed and both approved timelines',async()=>{
   const {send,calls,arm}=adapter()
   assert.throws(arm,/无法绑定/)
