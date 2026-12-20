@@ -202,12 +202,16 @@
     // Only poll/transfer the exact task returned for this attempt. The app
     // might simultaneously publish unrelated videos into the resource panel.
     const started=Date.now();
+    const item=job.rows?.find(r=>r.takes?.some(t=>t.key===take.key));
+    const prefix=item?item.ordinal+'/'+job.rows.length+' '+item.name+' · ':'';
+    const show=state=>env.progress?.(prefix+state);
     while(true){
       const task=await retry(env,()=>env.query(take.id));
-      if(!task||task.id!==take.id)throw Error('视频回执与当前任务不匹配。');
+      if(!task||task.id!==take.id)throw Error('算力回执与当前任务不匹配。');
       if(task.parameters?.images&&JSON.stringify(task.parameters.images)!==JSON.stringify(request.parameters.images))
         throw Error('这条回执的原图与清单不符，未继续。');
       if(task.status==='completed'){
+        show('节点已完成，正在取回原文件…');
         if(job.kind==='work'){
           // A new variant is only eligible after the original node reports
           // both costs as zero. A file alone is not a billing receipt.
@@ -227,6 +231,7 @@
         take.failed=true;await env.save(job);return null;
       }
       if(!take.uploaded){
+        if(request.references.length)show('正在上传原任务所需素材…');
         for(const file of request.references){
           if(take.sent?.includes(file.name))continue;
           await retry(env,()=>env.upload(take.id,file.name,job,row));
@@ -234,6 +239,10 @@
         }
         take.uploaded=true;await env.save(job);
       }
+      const elapsed=Math.floor((Date.now()-started)/1000);
+      const waiting=['created','queued'].includes(task.status);
+      const percent=Number.isFinite(task.progress)&&task.progress>0&&task.progress<100?' '+Math.floor(task.progress)+'%':'';
+      show((waiting?'已提交，等待节点':'节点处理中'+percent)+' · 本次已等 '+elapsed+' 秒');
       if(Date.now()-started>60*60*1000)throw Object.assign(Error('原任务仍在运行，稍后再查。'),{recoverable:true});
       await env.wait(2400);
     }
