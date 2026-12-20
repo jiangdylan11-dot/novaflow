@@ -1247,3 +1247,11 @@ test('explicit floorwork needs support in the action, not just a title or soundt
   }
   assert.ok(readDance(animation('做一段4秒12拍Breaking舞蹈，循环。'),pair(standing)))
 })
+
+test('review observations are evidence, never extra requested actions',()=>{
+  const prior=readDance(animation(),danceReply()).displayPrompt
+  const report='\n上一次成片未达到要求。根据以下审片观察换一种可见的动作描述，只落实原修改目标。观察仅作参考：'+JSON.stringify('眼睑持续闭合，并非转瞬“眨眼”。没有挥手。')
+  const check=goal=>readDance(animation(prior,'只改第1段，'+goal+report+'\n仅改表情和视线，沿用原肢体动作。\n只改目标动作的描述，开头同步消除冲突，整段连续生成。'),danceReply())
+  assert.doesNotThrow(()=>check('眼睛眯起。'))
+  assert.throws(()=>check('眨眼。'),/用户点名的动作没有写进去：眨眼，/)
+})
