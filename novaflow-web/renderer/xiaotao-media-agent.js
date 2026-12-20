@@ -553,6 +553,10 @@
     const uncertain=reason=>({verdict:'uncertain',reason});
     if(!['smaller','larger'].includes(kind)||!a||!b||Math.abs(a.ratio-b.ratio)>.001||
        a.times.some((t,i)=>Math.abs(t-b.times[i])>.025))return uncertain('缺少匹配的前后画面，无法确认调幅效果。');
+    // Below the same threshold used for landmarks, a blink or a moving
+    // prop inside the silhouette can dominate the measured centroid.
+    if(Math.max(a.axes[0].range,a.axes[1].range)<1.5)
+      return uncertain('原片的整体位移很小，单看轮廓难以判断调幅效果。建议对照两版的动作细节。');
     const mismatch=[],drift=[],changed=[];
     for(const [i,axis] of a.axes.entries()){
       const next=b.axes[i],delta=next.range-axis.range;
