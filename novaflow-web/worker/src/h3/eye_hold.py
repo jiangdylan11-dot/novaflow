@@ -69,18 +69,51 @@ def advance(prev, gray, mask, matrix):
     return pose
 
 
+def eye_similarity(gray, pose, bounds, reference):
+    """Compare each eye to its own opening appearance, allowing small tracking drift."""
+    x, y, r, b = bounds
+    transform = pose @ np.array([[1, 0, x], [0, 1, y], [0, 0, 1]])
+    patch = cv2.warpAffine(gray, transform[:2], (round(r-x), round(b-y)),
+                           flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+    if reference is None:
+        return patch
+    scores = []
+    for eye, opening in zip(np.array_split(patch, 2, axis=1), np.array_split(reference, 2, axis=1)):
+        h, w = eye.shape
+        template = opening[int(h*.21):int(h*.8), int(w*.23):int(w*.78)]
+        if min(template.shape) < 5 or template.std() < 12:
+            return None
+        scores.append(float(cv2.matchTemplate(eye, template, cv2.TM_CCOEFF_NORMED).max()))
+    return np.array(scores)
+
+
+def closing_sample(scores, lo, hi):
+    """Reuse a real intermediate only when the original closure continues into the anchor."""
+    if hi-lo < 6 or any(scores.get(i) is None for i in range(lo, hi+1)):
+        return None
+    if min(scores[lo]) < .85 or max(scores[hi]) > .55:
+        return None
+    for i in range(lo+1, min(lo+5, hi-2)):
+        mid = scores[i]
+        if (min(mid) >= .56 and max(mid) <= .88 and
+                np.all(scores[i-1] - mid > .04) and np.all(mid - scores[i+1] > .12) and
+                all(max(scores[j]) <= .60 for j in range(i+1, hi+1))):
+            return i
+    return None
+
+
 def restore(source, target, observation, lo, hi, *, tracked=False):
     require(type(lo) is int and type(hi) is int and 0 <= lo < hi <= (48 if tracked else 36) and 3 <= hi-lo <= (36 if tracked else 12),
             '仅支持开场附近有前后锚点的短暂闭眼')
     require(not target.exists(), '不能覆盖已有文件')
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         verified = Path(folder)/'verified.mp4'
-        metrics = _render(source, verified, observation, lo, hi)
+        metrics = _render(source, verified, observation, lo, hi, tracked)
         os.link(verified, target)
         return metrics
 
 
-def _render(source, target, observation, lo, hi):
+def _render(source, target, observation, lo, hi, tracked):
     with av.open(str(source)) as movie:
         stream = movie.streams.video[0]
         require(stream.average_rate == 24, '只支持 24 帧原片')
@@ -96,9 +129,13 @@ def _render(source, target, observation, lo, hi):
         expected = hashlib.sha256()
         changed = 0
         frames = movie.decode(video=0)
+        pending = None
+        scores, samples = {}, {}
+        transition = tracked and hi-lo >= 6
         with subprocess.Popen(cmd, stdin=subprocess.PIPE) as encoder:
             for i in range(count):
-                raw = media['native_frame'](frames,width,height)
+                raw = pending if pending is not None else media['native_frame'](frames,width,height)
+                pending = None
                 if i < hi:
                     gray = raw[:height].copy()
                     if not i:
@@ -115,6 +152,26 @@ def _render(source, target, observation, lo, hi):
                     else:
                         matrix = advance(previous, gray, surround, matrix)
                     previous = gray
+                    if transition:
+                        if not i:
+                            reference = eye_similarity(gray, matrix, rect, None)
+                        if i >= lo:
+                            scores[i] = eye_similarity(gray, matrix, rect, reference)
+                            if lo < i <= lo+4 and scores[i] is not None and max(scores[i]) <= .88:
+                                samples[i] = (raw, matrix)
+                        if i == hi-1 and samples:
+                            # Read the protected anchor once and emit it untouched on the next iteration.
+                            pending = media['native_frame'](frames,width,height)
+                            try:
+                                end = advance(gray, pending[:height], surround, matrix)
+                                scores[hi] = eye_similarity(pending[:height], end, rect, reference)
+                            except (ValueError, cv2.error):
+                                pass  # A questionable anchor cannot authorize an eyelid transition.
+                            sample = closing_sample(scores, lo, hi)
+                            if sample is not None:
+                                donor, donor_pose = samples[sample]
+                                matrix = matrix @ np.linalg.inv(donor_pose)
+                                mask = cv2.warpAffine(mask, donor_pose[:2], (width, height))
                 if lo < i < hi:
                     raw = raw.copy()
                     for size, scale, src, dest in [

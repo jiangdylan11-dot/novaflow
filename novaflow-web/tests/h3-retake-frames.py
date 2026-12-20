@@ -24,6 +24,28 @@ def clip(path, frames):
 
 
 class TestRetake(unittest.TestCase):
+    def test_gaze_transition_requires_two_eyes_and_a_closed_anchor(self):
+        tool = runpy.run_path(str(Path(__file__).resolve().parents[1]/'worker/src/h3/eye_hold.py'))
+        choose = tool['closing_sample']
+        scores = {i: np.array([v, v]) for i, v in enumerate([.97, .92, .72, .4, .3, .28, .32, .29])}
+        self.assertEqual(choose(scores, 0, 7), 2)
+        # No substitution on an open anchor, a wink, a hard cut, a second
+        # blink, uncertain tracking or a very short approved interval.
+        for i, pair in [(7, [.93, .97]), (2, [.92, .68]), (2, [.33, .32]),
+                        (5, [.97, .93]), (6, None)]:
+            with self.subTest(frame=i, pair=pair):
+                self.assertIsNone(choose({**scores, i: None if pair is None else np.array(pair)}, 0, 7))
+        self.assertIsNone(choose(scores, 0, 5))
+
+    def test_unreadable_eye_patch_cannot_supply_a_transition(self):
+        tool = runpy.run_path(str(Path(__file__).resolve().parents[1]/'worker/src/h3/eye_hold.py'))
+        similarity = tool['eye_similarity']
+        gray = np.full((96, 96), 128, dtype=np.uint8)
+        args = gray, np.eye(3), (15, 20, 70, 41)
+        self.assertIsNone(similarity(*args, similarity(*args, None)))
+        gray[:] = np.random.default_rng(17).integers(0, 256, gray.shape, dtype=np.uint8)
+        np.testing.assert_allclose(similarity(*args, similarity(*args, None)), [1, 1], atol=1e-5)
+
     def test_diagnostic_blink_window_does_not_span_other_movements(self):
         tool = runpy.run_path(str(Path(__file__).resolve().parents[1]/'tools/h3-eye-hold.py'))
         window = tool['blink_window']
