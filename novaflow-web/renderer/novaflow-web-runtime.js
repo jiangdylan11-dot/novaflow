@@ -2351,7 +2351,7 @@
   const retakeEnabled=retakeDevelopment||(!H3_IDEMPOTENT_TASK_RELEASE_ENABLED&&
     ['foart.net','www.foart.net'].includes(root.location?.hostname));
   async function verifyFeedbackWorker(){
-    if(retakeDevelopment)return;
+    if(retakeDevelopment)return true;
     const id=computeNode?.id,epoch=computeNodeEpoch;
     if(!id)throw new Error('请先选择自己的 Foart 算力节点，原片已保留。');
     const response=await control('GET','/api/web/workers');
@@ -2360,6 +2360,7 @@
     if(!version||+version[1]<2||(+version[1]===2&&+version[2]===0&&+version[3]<622)||
       computeNodeEpoch!==epoch||computeNode?.id!==id)
       throw new Error('局部改稿需要连接自己的 Foart 2.0.622 或更新版本助手，原片已保留。');
+    return +version[1]>2||+version[2]>0||+version[3]>=624;
   }
   // Optional development-only cue in the multi-reference prompt. Strip it
   // before submission so the paired controls get identical model text.
@@ -2426,7 +2427,7 @@
   const retakeDrafts=new Map(),takeSettings=new Map();
   let armedRetake=null;
   foartSessionObservers.add(()=>{armedRetake=null;retakeDrafts.clear();takeSettings.clear();});
-  function armH3Retake({before,after,id,current,settleEarlier,amplitude,phraseCorrection}) {
+  function armH3Retake({before,after,id,current,settleEarlier,amplitude,phraseCorrection,visualRange}) {
     const plan=retakeDrafts.get(after);
     const bridge=root.NovaFlowAiSequenceAssetBridge;
     const identity=bridge?.videoResourceIdentity?.(id);
@@ -2441,6 +2442,12 @@
     // the worker check. Pin the gallery row (or File), not the bridge wrapper.
     const entry={plan:phraseCorrection?{...plan,phraseCorrection}:settleEarlier===true?{...plan,settleEarlier:true}:plan,id,settings,used:false,current:()=>armedRetake===entry&&current()&&
       settings.epoch===computeNodeEpoch&&root.NovaFlowAiSequenceAssetBridge?.videoResourceIdentity?.(id)===identity};
+    if(visualRange){
+      if(!Array.isArray(visualRange)||visualRange.length!==2||!visualRange.every(Number.isSafeInteger)||
+        !Number.isInteger(plan.phrase)||plan.beat!==undefined||settleEarlier||amplitude)
+        throw new Error('画面定位需要绑定已确认的单段改稿。');
+      entry.plan={...entry.plan,visualRange:visualRange.slice()};
+    }
     armedRetake=entry;
     return ()=>{
       if(armedRetake===entry)armedRetake=null;
@@ -2495,7 +2502,8 @@
     if(!retakeDevelopment){
       if(!retakeEnabled||plan.spinTransition!==undefined||plan.motionRepair)
         throw new Error('当前版本不支持该实验性改稿，原片已保留。');
-      await verifyFeedbackWorker();
+      if(!await verifyFeedbackWorker()&&plan.visualRange)
+        throw new Error('按成片定位需要 Foart 2.0.624 或更新版本助手，原片已保留。');
     }
     if(entry.used||!entry.current())
       throw new Error('原片、任务或算力节点已变化，未生成。请在原片所在的画板重新确认。');

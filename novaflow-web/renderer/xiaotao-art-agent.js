@@ -1824,6 +1824,16 @@
           const marks=root.NovaFlowMediaAgent.motionLandmarks?.(sourceMotion);
           if(marks)parsed.scope.evidence+=' '+marks;
         }
+        if(parsed.scope.kind==='local'&&!parsed.scope.settleEarlier&&videoSource&&
+          await root.NovaFlowWebRuntime?.verifyFeedbackWorker?.()){
+          if(!stillReviewing())return interrupted();
+          state.status='正在根据成片核对动作起止…';notify();
+          const located=await root.NovaFlowMediaAgent.locatePhrase(outputId,parsed.scope,
+            {request:message,plan:parsed.plan},resultLooker(stillReviewing),stillReviewing);
+          if(!stillReviewing()||!await videoSource())return interrupted();
+          if(!located)return {target,question:'没有看清这次动作的起止。请指出要改的时刻，原片已保留。'};
+          parsed.scope=located;
+        }
         target.performanceEdit=parsed.scope;
         target.videoSource=videoSource;
         target.inputKey=inputKey;
@@ -2357,7 +2367,7 @@
       const local=edit?.kind==='local';
       const fullTake=state.activeTask?.surface==='video'&&!local&&!target?.gestureEdit&&
         (edit||typeof root.NovaFlowWebRuntime?.armH3Retake!=='function');
-      const scope=local?'只在约 '+((edit.lo+1)/24).toFixed(2)+'–'+(edit.hi/24).toFixed(2)+' 秒内重拍，其余画面和原声保留。'+
+      const scope=local?(edit.visualRange?'按成片只改第 '+(edit.lo+1)+'–'+(edit.hi-1)+' 帧（从 0 计），约 ':'只在约 ')+((edit.lo+1)/24).toFixed(2)+'–'+(edit.hi/24).toFixed(2)+' 秒内重拍，其余画面和原声保留。'+
         (edit.settleEarlier?'':'完成后会对照画面，发现偏差最多再纠正一次。审片和重拍可能增加耗时和积分消耗。'):
         fullTake&&['smaller','larger'].includes(edit?.kind)&&typeof root.NovaFlowWebRuntime?.armH3Retake==='function'?
           '会按原片节奏重新生成整段视频。检测到偏差时最多自动纠正一次，仍无法确认就保留原片。':
@@ -4200,7 +4210,7 @@
           if(submittedDirection!==request.after)fail('局部重拍动作稿已变化，保留原片。');
           const submit=async phraseCorrection=>{
             if(!request.current()||intent.ratedVideo&&!await intent.ratedVideo())fail('原片已变化，未继续改稿。');
-            const release=root.NovaFlowWebRuntime.armH3Retake({...request,phraseCorrection});
+            const release=root.NovaFlowWebRuntime.armH3Retake({...request,phraseCorrection,visualRange:performanceEdit?.visualRange});
             try{return await tools.execute(op,options);}
             finally{release();}
           };

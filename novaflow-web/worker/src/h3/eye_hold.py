@@ -69,8 +69,8 @@ def advance(prev, gray, mask, matrix):
     return pose
 
 
-def restore(source, target, observation, lo, hi):
-    require(type(lo) is int and type(hi) is int and 0 <= lo < hi <= 36 and 3 <= hi-lo <= 12,
+def restore(source, target, observation, lo, hi, *, tracked=False):
+    require(type(lo) is int and type(hi) is int and 0 <= lo < hi <= (48 if tracked else 36) and 3 <= hi-lo <= (36 if tracked else 12),
             '仅支持开场附近有前后锚点的短暂闭眼')
     require(not target.exists(), '不能覆盖已有文件')
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
@@ -149,7 +149,12 @@ if __name__ == '__main__':
     import sys
     source, folder, request = map(Path, sys.argv[1:])
     selection = json.loads(request.read_text('utf8'))
-    lo, hi = blink_window(selection)
     shot = json.loads((folder/'source.json').read_text('utf8'))
-    require(shot['lo'] == 0 and hi <= shot['hi'], '眼部修订越过保护区')
-    print(json.dumps(restore(source, folder/'held.mp4', selection['eyes'], lo, hi)))
+    tracked = selection.get('kind') == 'restoreGaze'
+    if tracked:
+        lo, hi = shot['lo'], shot['hi']
+        require([lo, hi] == [selection['lo'], selection['hi']], '未确认的眼部边界')
+    else:
+        lo, hi = blink_window(selection)
+        require(shot['lo'] == 0 and hi <= shot['hi'], '眼部修订越过保护区')
+    print(json.dumps(restore(source, folder/'held.mp4', selection['eyes'], lo, hi, tracked=tracked)))

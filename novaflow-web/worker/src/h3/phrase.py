@@ -178,7 +178,7 @@ def local_action(old, new, number, beat=None):
     return (*map(float, cues[k]['range'].split('–')), after)
 
 
-def prepare(source, original, revision, number, directory, beat=None, correction=None):
+def prepare(source, original, revision, number, directory, beat=None, correction=None, anchors=None):
     old = read_json(original)
     start, end, action = local_action(old, read_json(revision), number, beat)
     if correction is not None:
@@ -189,6 +189,12 @@ def prepare(source, original, revision, number, directory, beat=None, correction
     require(1 <= duration <= 10, '原片时长或帧数与动作稿不一致')
     count = 17*math.ceil((round(duration*24)-5)/17)+5
     lo, hi = [round(t*(count-1)/duration) for t in (start, end)]
+    if anchors is not None:
+        # Visual inspection may narrow an approved phrase, never rewrite its clock.
+        left, right = anchors
+        require(beat is None and lo <= left < right <= hi and 4 <= right-left <= 72,
+                '成片定位越过原动作分段')
+        lo, hi = left, right
     prepare_frames(source, directory, action, count, lo, hi)
 
 
@@ -543,6 +549,7 @@ def main():
     prep = commands.add_parser('prepare')
     prep.add_argument('--beat', type=int)
     prep.add_argument('--correction')
+    prep.add_argument('--anchors', nargs=2, type=int)
     transition = commands.add_parser('prepare-transition')
     transition.add_argument('source', type=Path)
     transition.add_argument('first', type=int)

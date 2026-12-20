@@ -750,6 +750,8 @@ test('idle first drafts separate emotional energy from travel without shrinking 
   for(const text of ['做个2秒的普通待机动画，生动一点','听音乐待机','扶木杖轻轻起伏，开头下蹲闭眼笑的2秒待机']){
     const prompt=animation(text,'',2).compiled.userText
     assert.match(prompt,quiet)
+      assert.match(prompt,/barely any height change/)
+      assert.match(prompt,/expression, attention and overlapping detail/)
     assert.doesNotMatch(prompt,waiting)
     assert.match(prompt,/Explicit requests for a different amplitude/)
   }

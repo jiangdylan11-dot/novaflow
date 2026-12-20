@@ -74,3 +74,28 @@ test('a corrected take cannot pass when the cited closeups contradict a full fra
   assert.equal(h.calls.length,2)
   assert.deepEqual(h.seen.at(-1),['4,6'])
 })
+
+test('visual bounds stay inside the approved phrase and preserve the requested second half',async()=>{
+  const original={...scope,hi:30}
+  const frames=Array.from({length:16},(_,i)=>2*i)
+  const report={lo:8,peak:20,hi:30,restoreGaze:true,protectSecondHalf:true}
+  const locate=(changes={},active=true)=>media.locatePhrase('source',original,{request:'保持后半段'},
+    async()=>JSON.stringify({...report,...changes}),()=>true,
+    async()=>({frames,count:56,sameSource:async()=>active}))
+  const action=await locate()
+  assert.deepEqual(action.visualRange,[8,28])
+  assert.equal(action.restoreGaze,true)
+  assert.equal(original.hi,30)
+  for(const change of [{lo:7},{hi:32},{peak:30},{peak:8},{lo:26,peak:28}])
+    assert.equal(await locate(change),undefined)
+  assert.equal(await locate({},false),undefined)
+})
+test('a long opening gaze uses verified tracking once, then checks interior frames again',async()=>{
+  const details=visible=>({observations:[4,6,10,12].map(frame=>({frame,visible,fact:'可辨'}))})
+  const h=harness([hold,details(false),eyes,pass,details(true)])
+  const preview=h.options.preview
+  h.options.preview=async id=>({...await preview(id),frames:[2,4,6,8,10,12,14],restoreGaze:true,detailSheet:ids=>ids.join()})
+  h.options.scope={...scope,lo:2,hi:14}
+  assert.equal((await h.run()).corrected,true)
+  assert.deepEqual(h.calls,[undefined,{kind:'restoreGaze',eyes,lo:2,hi:14}])
+})

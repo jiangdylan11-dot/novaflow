@@ -34,7 +34,7 @@ function adapter(revision=plan,workerVersion){
     '({armH3Retake,retakeDrafts,submitPrompt})'].join('\n'),context)
   session.retakeDrafts.set('改稿',revision)
   const send=options=>session.submitPrompt({prompt:{module:'NovaFlowAiSequenceMiniMaxH3Workflow',method:'buildWorkflow',options}})
-  const arm=(amplitude,phraseCorrection)=>session.armH3Retake({before:'原稿',after:'改稿',id:'old',current:()=>true,amplitude,phraseCorrection})
+  const arm=(amplitude,phraseCorrection,visualRange)=>session.armH3Retake({visualRange,before:'原稿',after:'改稿',id:'old',current:()=>true,amplitude,phraseCorrection})
   return {send,calls,arm,context}
 }
 test('released feedback binds the corrected phrase and refuses old nodes before submitting',async()=>{
@@ -183,4 +183,17 @@ test('a spin repair is tied to the actual take, with no caller supplied frame in
   await assert.rejects(prepareRetake({parameters:p}),/本机开发/)
   await assert.rejects(prepareRetake({parameters:{...p,phrase:1},allowMotionRepair:true}),/拍号/)
   release()
+})
+
+test('confirmed visual range cannot be silently ignored by a pre-624 worker',async()=>{
+  for(const version of ['2.0.622','2.0.624']){
+    const {send,arm,calls}=adapter(plan,version)
+    await send(original)
+    const release=arm(undefined,undefined,[28,40])
+    try{
+      const job=send({...original,prompt:'after'})
+      if(version==='2.0.622')await assert.rejects(job,/2\.0\.624/)
+      else {await job;assert.deepEqual(calls[1].parameters.visualRange,[28,40])}
+    }finally{release()}
+  }
 })
