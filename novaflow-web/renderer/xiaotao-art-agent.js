@@ -4546,6 +4546,9 @@
                   }
                   if(text)break;
                   draftIssue=String(result?.draftIssue||'');
+                  if(performanceEdit&&result?.errorCode==='video-edit-scope'){
+                    draftIssue='请在原片上重新提出修改，桃子会重新核对原动作和时间段。';
+                  }
                   root.console?.warn?.('[Foart tools] video draft not accepted:',String(result?.error||draftIssue||'no text'));
                 }catch(error){root.console?.warn?.('[Foart tools] video draft failed:',String(error?.message||error));}
               }
@@ -6122,7 +6125,14 @@
               (projectChargeRisk?'上次请求可能已产生费用，未自动重发。发送“继续”会重新请求模型，可能另计费。':'发送“继续”可重试。'),turnCharge(billing));
           }else state.error=turnFailureText(plainFoartError(error),turnCharge(billing));
           // A correction that did not get made still stands: "再试" after it retries the corrected task, not the old one.
-          if(!revision&&intent?.revision&&priorTask&&intent.surface===priorTask.surface)state.activeTask={...priorTask,...(intent.mode?{mode:intent.mode}:{}),...(Number.isFinite(intent.seconds)?{seconds:intent.seconds}:{}),revisions:[...(priorTask.revisions||[]),message].slice(-8)};state.status=signal.aborted?'已停止等待；请按工具当前状态确认未结束任务':pendingIntent?.retryProject?'已保留本轮要求，等待重试':'工具操作未全部完成';
+          // A rejected video edit has no accepted output. Keep the exact task
+          // object: the input identity and submitted draft are keyed by it.
+          // Copying it here silently disabled review on the next feedback turn.
+          if(!revision&&intent?.revision&&priorTask&&intent.surface===priorTask.surface&&
+             !(priorTask.surface==='video'&&videoDirections.has(priorTask))){
+            state.activeTask={...priorTask,...(intent.mode?{mode:intent.mode}:{}),...(Number.isFinite(intent.seconds)?{seconds:intent.seconds}:{}),revisions:[...(priorTask.revisions||[]),message].slice(-8)};
+          }
+          state.status=signal.aborted?'已停止等待；请按工具当前状态确认未结束任务':pendingIntent?.retryProject?'已保留本轮要求，等待重试':'工具操作未全部完成';
           const resumable=!revision&&(awaitingPlan||preparingPicture||pictureFailed)&&!signal.aborted&&!retired&&state.provider==='api'&&
             (pictureFailed||saveWanted||intent?.checkpoint||receipts.some(r=>r.phase==='completed'||r.phase==='applied'&&r.action!=='open'));
           if(resumable){

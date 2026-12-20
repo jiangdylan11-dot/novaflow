@@ -336,11 +336,11 @@ test('the approved coordinate survives an omitted translation in the actual reta
   assert.doesNotMatch(conflict.modelPrompt,/screen left/)
 })
 
-for(const scenario of ['smaller','larger','local','retry','enrich'])test('video feedback binds the approved scope · '+scenario,async()=>{
-  const retry=scenario==='retry'||scenario==='enrich',scope=scenario==='retry'?'local':scenario
+for(const scenario of ['smaller','larger','local','retry','enrich','rejected draft'])test('video feedback binds the approved scope · '+scenario,async()=>{
+  const rejected=scenario==='rejected draft',retry=rejected||scenario==='retry'||scenario==='enrich',scope=scenario==='retry'||rejected?'local':scenario
   const job={action:'media',operation:{action:'generate_video',target:'video',prompt:'开始',seconds:3}}
   let armed=0,drafts=0,question=''
-  const p=await probe({page:'video',genType:'first_last',frame:{width:384,height:384},visionVideo:true,prompt:timedGesture,plans:[job,job],
+  const p=await probe({page:'video',genType:'first_last',frame:{width:384,height:384},visionVideo:true,prompt:timedGesture,plans:[job,job,job],
     chatHandler:async payload=>{
       if(payload.message.includes('【用户的回复】'))return {ok:true,data:{reply:'{"answer":"agree"}'}}
       question=payload.message
@@ -388,6 +388,18 @@ for(const scenario of ['smaller','larger','local','retry','enrich'])test('video 
   p.api().promptAssistantVideoDraft=async()=>{
     drafts++
     return {ok:true,draft:{displayPrompt:timedGesture.replace('回到',drafts===2?'从容回到':'轻轻回到'),modelPrompt:drafts===2?'2–3s: Ease back.':'2–3s: Return softly.',h3Mode:'first_last',durationSeconds:3,textOnly:false,status:'preview-only',applyAvailable:false}}
+  }
+  if(rejected){
+    const accept=p.api().promptAssistantVideoDraft
+    p.api().promptAssistantVideoDraft=async()=>({ok:false,errorCode:'video-edit-scope',error:'改稿没有保留原片的分段或拍号，原稿已保留。'})
+    const blocked=await p.say('按建议改一下')
+    assert.equal(armed,0)
+    assert.match(blocked.error+blocked.reply,/改稿范围未通过.*原动作和时间段/)
+    p.api().promptAssistantVideoDraft=accept
+    sources.length=0
+    const again=await p.say('收尾那一下太生硬，你看看怎么改？')
+    assert.match(again.reply,/原提示词里修改第 3 段的动作/)
+    assert.match(again.reply,/生成后会核对成片/)
   }
   const result=await p.say('按建议改一下')
   assert.equal(drafts,retry?2:1,result.error+result.reply)
