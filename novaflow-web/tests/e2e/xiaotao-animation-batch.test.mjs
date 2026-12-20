@@ -37,7 +37,7 @@ function fixture({counts=[1],grades,ask,query,submit,onWrite}={}){
       return {ok:true,text:JSON.stringify(grades?.[scored++]||{score:89,pass:true,reason:'角色与运动匹配'})};
     },
     request:H.makeRequest,submit:async req=>{submissions.push(req);return submit?submit(req):'task-'+submissions.length;},
-    query:async id=>query?query(id):{id,status:uploads.some(a=>a.id===id)?'completed':'running'},
+    query:async id=>query?query(id):{id,status:uploads.some(a=>a.id===id)?'completed':'running',credit_settled:true,estimated_credit_cost:0,charged_credit_cost:0},
     upload:async(id,name,job,row)=>uploads.push({id,name,source:row.source}),
     download:async t=>new Blob([t.id],{type:'video/mp4'}),loadBlob:async(j,t)=>blobs.get(t.key),
     saveBlob:async(j,t,b)=>blobs.set(t.key,b),dropBlob:async(j,t)=>blobs.delete(t.key),
@@ -129,6 +129,17 @@ test('a later image can be clarified after reload without paying again for earli
   await next.handle('继续',[]);assert.equal(t.submissions.length,0);
   assert.equal(next.handle('先看别的',[]),null);assert.equal(next.handle('开始制作',[]),null);
 });
+test('a completed file and pending zero or paid receipt never authorize another render',async()=>{
+  for(const billing of [{},{credit_settled:false},{credit_settled:true,charged_credit_cost:3},{credit_settled:true,estimated_credit_cost:1}]){
+    const t=fixture({query:id=>({id,status:'completed',estimated_credit_cost:0,charged_credit_cost:0,...billing}),
+      grades:[{score:32,pass:false,reason:'动作不符',repair:'Keep the sword still.'}]});
+    await t.plan();await t.send('开始制作');
+    assert.equal(t.submissions.length,1);
+    assert.equal(t.job().rows[0].status,'review');
+    assert.match(t.events.at(-1),/未自动重拍/);
+    assert.ok([...t.output.keys()].some(k=>k.endsWith('v1.mp4')));
+  }
+});
 test('quality repair uses feedback, files do not overwrite and a second miss never loops',async()=>{
   const miss={score:57,pass:false,reason:'武器脱离手掌',repair:'Keep the staff firmly in the hand throughout.'};
   for(const grades of [[miss],[miss,miss]]){
@@ -204,7 +215,7 @@ test('no repeat on lost create, already-billed failure, unknown settlement, or a
 });
 test('only confirmed free failed renders can requeue, one repeated binary does not buy another grade',async()=>{
   let seen=0;
-  const t=fixture({query:id=>!seen++?{id,status:'failed',charged_credit_cost:0,estimated_credit_cost:0}:{id,status:'completed'},
+  const t=fixture({query:id=>!seen++?{id,status:'failed',charged_credit_cost:0,estimated_credit_cost:0}:{id,status:'completed',credit_settled:true,charged_credit_cost:0,estimated_credit_cost:0},
     grades:[{score:40,pass:false,reason:'动作遗漏',repair:'Do the action.'}]});
   t.env.digest=async()=>'equal';
   await t.plan();await t.send('开始制作');

@@ -403,7 +403,7 @@
       if(!take||take.failed||take.finalized){
         const rejected=row.takes.find(t=>t.grade&&!t.grade.pass);
         const local=rejected?.localFix&&tools.get(row.tool).repairLocal;
-        if(rejected&&!local&&row.compute&&!rejected.free){
+        if(rejected&&!local&&row.compute&&!rejected.settledFree){
           row.status='review';row.issue=rejected.localOnly?rejected.grade.reason:'节点费用没有确认为零，保留首稿，不自动重复下单。';break;
         }
         const adjustable=editable(job,row).some(r=>Object.keys(r.params).length);

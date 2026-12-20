@@ -259,10 +259,10 @@ test('reject corrective attempts to change the approved delivery format or dimen
   assert.equal(f.read().rows[0].takes.length,1);
 });
 
-test('a low score never resubmits a compute task whose charge could not be confirmed',async()=>{
+for(const free of [true,false])test('a low score cannot resubmit a legacy take without settlement, cached free='+free,async()=>{
   const f=fixture([{...node('n1'),tool:'art_split',params:{}}]);
   const job={rows:[{...node('n1'),tool:'art_split',params:{},compute:true,kind:'layers',status:'working',
-    takes:[{finalized:true,grade:{pass:false,score:25,reason:'bad'},free:false}]}],sources:[{id:'s1',name:'in.png'}],settings:{pass:80}};
+    takes:[{finalized:true,grade:{pass:false,score:25,reason:'bad'},free}]}],sources:[{id:'s1',name:'in.png'}],settings:{pass:80}};
   await W.run(f.env,job,tools);
   assert.equal(f.read().rows[0].status,'review');
   assert.equal(f.calls.length,0);assert.match(f.messages.at(-1),/费用/);
@@ -379,11 +379,18 @@ test('effect restyle requires source video first and the complete original paylo
     const t=T.available(),sources=[{id:'s1',kind:'video'},{id:'s2',kind:'image'}];
     const row={...node('n1',['s1','s2']),tool:'effect_restyle',params:{prompt:'按参考材质保留原运动'}};
     assert.equal(W.compile([row],sources,t)[0].kind,'video');
+    const params=extra=>W.compile([{...row,params:{...row.params,...extra}}],sources,t)[0].params;
+    assert.equal(params({}).strength,undefined);
+    assert.equal(params({strength:0}).strength,0);
+    assert.equal(params({tint:'#12FFaB'}).tint,'#12ffab');
+    for(const invalid of [{tint:'blue'},{tint:['#112233']},{strength:-1},{strength:101},{strength:1.5},{steps:300}])
+      assert.throws(()=>params(invalid));
     assert.throws(()=>W.compile([{...row,inputs:['s2','s1']}],sources,t));
     const request={task_type:'renderer_workflow',workflow:{module:'NovaFlowAifxRestyleWorkflow',method:'buildWorkflow'},
       parameters:{sourceVideo:'unique.mp4',referenceImages:['a.png'],supplement:'keep',seed:55}};
     const task={...request,id:'original',model_id:'minimax-h3'};
     assert.equal(H.matchingTask([task],request),'original');
+    assert.equal(H.matchingTask([{...task,parameters:{...task.parameters,strength:12}}],request),null);
     assert.equal(H.matchingTask([{...task,parameters:{...task.parameters,referenceImages:['b.png']}}],request),null);
   }finally{delete root.NovaFlowAifxRestyleWorkflow;}
 });

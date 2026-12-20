@@ -172,15 +172,25 @@
   adapter({id:'effect_restyle',section:'特效',input:'video|image+',output:'video',
     module:'NovaFlowAifxRestyleWorkflow',method:'buildWorkflow',
     enabled:()=>ready()&&root.NovaFlowAifxRestyleWorkflow?.buildWorkflow,
-    usage:'AI特效变换材质风格。第一份必须是特效短片，可附参考图。{prompt:材质和保留要求}',
+    usage:'AI特效变换材质。首份特效短片，可附参考图。{prompt:英文材质和保留要求,strength?:0~100整数,tint?:#RRGGBB目标色}。强度低更能保留原轮廓和时序，高更换材质。无参考图默认50，保形可用20配目标色。',
     validate(ids,seen){
       if(seen.get(ids[0]).kind!=='video'||ids.slice(1).some(id=>seen.get(id).kind!=='image')||
         ids.length>1+root.NovaFlowAifxRestyleWorkflow.MAX_REFERENCE_IMAGES)bad('需要一份特效短片，后跟可选风格参考图');
     },
-    params(p){fields(p,['prompt']);return {prompt:intent(p.prompt)};},
+    params(p){
+      fields(p,['prompt','strength','tint']);
+      const result={prompt:intent(p.prompt)};
+      if(p.strength!==undefined)result.strength=int(p.strength,0,100);
+      if(p.tint!==undefined){
+        if(typeof p.tint!=='string'||!/^#[0-9a-f]{6}$/i.test(p.tint))bad('特效目标色需要 #RRGGBB');
+        result.tint=p.tint.toLowerCase();
+      }
+      return result;
+    },
     args:([sourceVideo,...referenceImages],prefix,p,take,src)=>({sourceVideo,referenceImages,
       width:src.width,height:src.height,durationSec:num(src.seconds,.1,30),seed:take.seed,
-      filenamePrefix:prefix,supplement:p.prompt})});
+      filenamePrefix:prefix,supplement:p.prompt,
+      ...(p.strength!==undefined?{strength:p.strength}:{}),...(p.tint?{tint:p.tint}:{})})});
 
   // A completion may invent pixels hidden from view. It must not discard
   // visible, selected pixels in the process. Work in original coordinates.

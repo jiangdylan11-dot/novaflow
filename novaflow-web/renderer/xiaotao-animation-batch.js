@@ -212,13 +212,11 @@
         throw Error('这条回执的原图与清单不符，未继续。');
       if(task.status==='completed'){
         show('节点已完成，正在取回原文件…');
-        if(job.kind==='work'){
-          // A new variant is only eligible after the original node reports
-          // both costs as zero. A file alone is not a billing receipt.
-          take.credits=Number.isFinite(task.charged_credit_cost)?task.charged_credit_cost:null;
-          take.free=task.charged_credit_cost===0&&task.estimated_credit_cost===0;
-          await env.save(job);
-        }
+        // The public task can already show a completed file and zeroes
+        // while the settlement is still pending. Neither authorizes a retake.
+        take.credits=task.credit_settled===true&&Number.isFinite(task.charged_credit_cost)?task.charged_credit_cost:null;
+        take.settledFree=take.credits===0&&task.estimated_credit_cost===0;
+        await env.save(job);
         const blob=await retry(env,()=>env.download(task));
         if(!blob?.size)throw Error('原任务文件为空，等待取回。');
         await env.saveBlob(job,take,blob);
@@ -257,6 +255,9 @@
       if(row.takes.filter(t=>t.failed).length>=3){row.status='failed';row.issue=take.error;break;}
       if(grades.length>=2&&take?.finalized){row.status='review';break;}
       if(!take||take.failed||take.finalized){
+        if(grades.length&&!grades.at(-1).settledFree){
+          row.status='review';row.issue='节点尚未确认零费用结算，未自动重拍。';break;
+        }
         if(take?.failed)await env.wait(2000*row.takes.length);
         const previous=grades.at(-1)?.grade;
         const repair=previous?.repair|| (previous ? row.motion+' Make the requested movement clearly visible over the full shot while preserving the original subject.' : row.motion);
@@ -304,7 +305,7 @@
     const pending=job.rows.filter(r=>!isFinal(r));
     return '共 '+job.rows.length+' 条，合格入库 '+n('done')+'，未达标 '+n('review')+'，制作失败 '+n('failed')+'，待处理 '+pending.length+'。'
       +'\n仓库 / '+job.folder+' / 清单与评分.txt'+costs(job)
-      +'\n'+job.rows.filter(r=>r.takes.some(t=>t.grade)).map(r=>r.ordinal+'. '+r.name+' '+r.takes.filter(t=>t.grade).map(t=>t.grade.score).join(' → ')+' 分'+(r.status==='review'?'（未通过） '+clean(r.takes.at(-1).grade.reason,65):'')).join('\n')
+      +'\n'+job.rows.filter(r=>r.takes.some(t=>t.grade)).map(r=>r.ordinal+'. '+r.name+' '+r.takes.filter(t=>t.grade).map(t=>t.grade.score).join(' → ')+' 分'+(r.status==='review'?'（未通过） '+clean(r.takes.filter(t=>t.grade).at(-1).grade.reason,65)+' '+(r.issue||''):'')).join('\n')
       +(pending.length?'\n'+pending.slice(0,3).map(r=>r.ordinal+'. '+r.name+' '+(r.issue||'等待继续')).join('\n')+'\n回复「继续批量动画」核对进度。':'');
   }
   async function run(env,job) {
