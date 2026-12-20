@@ -158,7 +158,7 @@
     ready:()=>root.NovaFlowSpineBinary?.write&&root.NovaFlowSpineSkel?.convertFile,
     usage:'把Spine骨架或前序工程转同版本 .skel 文件，图集不变 {}',params:p=>fields(p,[]),
     async run({inputs:[source]}){
-      const files=source.files.filter(f=>/\.json$/i.test(f.name));
+      const files=source.files.filter(f=>/\.json$/i.test(f.name)&&f.name!=='particle-source.json');
       if(files.length!==1)fail('找不到唯一的骨架描述');
       const doc=JSON.parse(await files[0].blob.text());
       if(!doc?.skeleton?.spine||!doc.bones?.length)fail('缺少Spine版本或骨架');
@@ -213,6 +213,8 @@
     async run({inputs,params}){
       const v=root.NovaFlowSpineVersion,src=JSON.parse(await first(inputs[0]).text());
       if(!src?.bones?.length||!src.skeleton?.spine)fail('不是带版本号的Spine骨架');
+      if(src.skeleton.spine===params.version||src.skeleton.spine.startsWith(params.version+'.'))
+        return one(first(inputs[0]),'skeleton.json');
       const out=v.fromSpine38(v.toSpine38(src),params.version);
       if(!out.skeleton.spine.startsWith(params.version)||out.bones.length!==src.bones.length||
         Object.keys(src.animations||{}).some(k=>!Object.hasOwn(out.animations||{},k)))fail('转换丢失动画或骨架');
@@ -378,8 +380,28 @@
       files.push({name:name+'.png',blob});
       pictures.set(name,picture(await decode(blob)));
     }
+    return inspectSpine(files,json,pictures,w,h,seconds);
+  }
+  function readableSpine(json){
+    return json.skeleton?.spine?.startsWith('3.8')?root.NovaFlowSpineVersion.fromSpine38(json,'4.2'):json;
+  }
+  // FoartSpineCheck blends onto transparent black. ImageData and PNG consume
+  // straight alpha. Preserve the light of additive overlaps on a dark plate.
+  function straightFrame(pixels){
+    for(let i=0;i<pixels.length;i+=4){
+      const a=Math.max(pixels[i+3],pixels[i],pixels[i+1],pixels[i+2]);
+      if(!a||a===255&&pixels[i+3]===255)continue;
+      pixels[i+3]=a;
+      for(let k=i;k<i+3;k++)pixels[k]=pixels[k]*255/a;
+    }
+    return pixels;
+  }
+  async function inspectSpine(files,source,pictures,w,h,seconds,particleSpan=0){
+    const particles=particleSpan>0;
+    const json=readableSpine(source);
     const player=root.FoartSpineCheck.player(json,pictures),anim=player.animations()[0];
     if(!anim||!player.duration(anim))fail('导出的工程没有有效动作');
+    seconds??=player.duration(anim);
     // A single viewport for all samples keeps displacement visible. Include
     // transformed attachment bounds so a stronger revision can't clip the top.
     let extentX=w*1.26,extentY=h*1.26;
@@ -405,15 +427,15 @@
     const c=canvas(width*cols,height*(8/cols)),g=c.getContext('2d');
     const detailFrame=canvas(width,height);
     let largest=0;
-    const bounds=[];
+    const bounds=[],sampled=[];
     // Measure each slot's contribution after compositing. A perfectly valid
     // skeleton can still hide an entire input behind another opaque slot.
-    const layers=json.slots.length>1?json.slots.map(slot=>({
+    const layers=!particles&&json.slots.length>1?json.slots.map(slot=>({
       slot,visible:0,player:root.FoartSpineCheck.player({...json,slots:[slot]},pictures)
     })):[];
     const viewport={width,height,originX:width/2,originY:height/2,scale:k};
     for(const [i,time] of times.entries()){
-      const rgba=player.render(anim,time,viewport);
+      const rgba=straightFrame(player.render(anim,time,viewport));
       const remaining=new Float32Array(width*height).fill(1);
       for(let j=layers.length-1;j>=0;j--){
         const layer=layers[j],pixels=layer.player.render(anim,time,viewport);
@@ -427,12 +449,21 @@
       }
       const frame=new root.ImageData(rgba,width,height);
       g.putImageData(frame,(i%cols)*width,Math.floor(i/cols)*height);
-      let top=height,bottom=-1,left=width,right=-1;
+      let top=height,bottom=-1,left=width,right=-1,coverage=0;
       for(let j=3;j<rgba.length;j+=4)if(rgba[j]>24){
+        coverage+=rgba[j]/255;
         const x=(j>>2)%width,y=Math.floor((j>>2)/width);
         top=Math.min(top,y);bottom=Math.max(bottom,y);left=Math.min(left,x);right=Math.max(right,x);
       }
-      const area=bottom<0?0:(right-left+1)*(bottom-top+1);
+      const area=particles?coverage:bottom<0?0:(right-left+1)*(bottom-top+1);
+      if(particles){
+        const live=player.layers(anim,time);
+        const mean=f=>live.length?Math.round(live.reduce((n,l)=>n+f(l),0)/live.length):0;
+        const distance=({matrix:m,picture:p})=>Math.hypot(m[0]*p.width/2+m[1]*p.height/2+m[2],m[3]*p.width/2+m[4]*p.height/2+m[5]);
+        sampled.push([+time.toFixed(3),live.length,mean(distance),
+          mean(({matrix:m})=>Math.hypot(m[0],m[3])*particleSpan),
+          mean(l=>l.rgba[3]*100),Math.round(coverage)]);
+      }
       if(area>largest){largest=area;detailFrame.getContext('2d').putImageData(frame,0,0);}
       bounds.push(bottom<0?[time,null]:[Number(time.toFixed(3)),top,bottom,right-left+1,bottom-top+1]);
     }
@@ -441,9 +472,75 @@
     files.push({name:'preview.png',blob:preview});
     const visible=layers.map(l=>Math.round(100*l.visible));
     const issue=visible.some(n=>n<10)?'逐插槽渲染发现素材被遮挡。按输入顺序，各层在八帧中最大可见比例为 '+visible.join('%、')+'%，应检查位置、缩放和前后关系。':'';
-    return {files,preview,issue,hero:await encode(detailFrame),detail:'Spine '+json.skeleton.spine+' · '+anim+' · '+seconds+' 秒。已读回骨骼JSON、图集与纹理，插槽数 '+json.slots.length+'，各层最大可见百分比 '+JSON.stringify(visible)+'。预览按时间顺序 8 帧，实际渲染像素范围[秒,顶,底,宽,高]，向下为正 '+JSON.stringify(bounds)};
+    const metrics=particles?'全体散布范围与单粒大小分别判断。按导出工程采样[秒,粒数,中心距发射点平均距离px,单粒平均去边长径px,平均不透明度%,预览加权可见面积] '+JSON.stringify(sampled)+'。':'';
+    return {files,preview,issue,hero:await encode(detailFrame),textures:[...pictures.keys()],detail:'Spine '+source.skeleton.spine+' · '+anim+' · '+seconds+' 秒。已读回骨骼JSON、图集与纹理，插槽数 '+json.slots.length+(layers.length?'，各层最大可见百分比 '+JSON.stringify(visible):'')+'。预览按时间顺序 8 帧，实际渲染像素范围[秒,顶,底,宽,高]，向下为正 '+JSON.stringify(bounds)+'。'+metrics};
   }
   const spineReady=()=>root.FoartSpineAssemble?.create&&root.FoartSpineCheck?.player&&root.NovaFlowSequenceAtlas?.createWriter;
+  // Use the editor's native particle exporter on a detached system. No
+  // access to the live canvas, its sprites, defaults or download actions.
+  register({id:'particle_spine',section:'粒子',input:'image',output:'spine',
+    ready:()=>spineReady()&&root.NovaFlowSpineVersion?.fromSpine38,
+    usage:'透明单粒贴图→可编辑粒子配置和Spine3.8工程。{mode:burst或stream,count:2~80(持续模式为每秒数量),seconds:0.2~5,life?:寿命秒,speed:最快像素每秒,minSpeed?:最慢像素每秒(接近最快则成环),start:初始可见直径px,end:结束直径px,spread?:发射角宽默认360,angle?:朝向度,gravity?:向下加速度,spin?:度每秒,blend?:normal或add,loop?:布尔}',
+    params(p){
+      fields(p,['mode','count','seconds','life','speed','minSpeed','start','end','spread','angle','gravity','spin','blend','loop']);
+      const mode=pick(p.mode,['burst','stream']),seconds=num(p.seconds,.2,5),count=int(p.count,2,80);
+      const loop=pick(p.loop??false,[true,false]);
+      if(mode==='stream'&&Math.ceil(seconds*count)>150)fail('单个粒子系统数量过大');
+      const life=num(p.life??(mode==='burst'?seconds:seconds/2),.1,seconds);
+      if(mode==='stream'&&!loop&&life>=seconds)fail('持续发射需保留粒子消散时间');
+      return {mode,count,seconds,life,loop,spread:num(p.spread??360,0,360),angle:num(p.angle??0,-360,360),
+        speed:num(p.speed,0,1800),minSpeed:num(p.minSpeed??p.speed*.15,0,p.speed),start:num(p.start,1,640),end:num(p.end,0,640),
+        gravity:num(p.gravity??0,-2000,2000),spin:num(p.spin??0,-1080,1080),blend:pick(p.blend??'normal',['normal','add'])};
+    },
+    async run({inputs,params:p,env}){
+      const c=await decode(first(inputs[0]));
+      checkImage(c);
+      if(Math.max(c.width,c.height)>1024)fail('请将粒子贴图缩至1024以内');
+      const pixels=picture(c);
+      if(!pixels.rgba.some((v,i)=>i%4===3&&v<20))fail('粒子需要已抠好的透明贴图，未把整张底图当成粒子。');
+      // Convert visible diameter to the exporter's full-texture size. An
+      // image can contain a small, bright sprite inside very wide padding.
+      // Use the same alpha cutoff as the rendered preview. Equal-area discs
+      // over-enlarge thin sprites with long tips and a sparse interior.
+      let left=c.width,right=-1,top=c.height,bottom=-1;
+      for(let j=3;j<pixels.rgba.length;j+=4)if(pixels.rgba[j]>24){
+        const x=(j>>2)%c.width,y=Math.floor((j>>2)/c.width);
+        left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+      }
+      if(right<left)fail('粒子贴图没有可辨认的主体');
+      const span=Math.max(right-left+1,bottom-top+1),longEdge=Math.max(c.width,c.height);
+      const sizeScale=Math.min(8,longEdge/span);
+      const nativeSize=x=>Math.round(Math.min(2048,x*sizeScale)*100)/100;
+      const sprite={id:'',name:'Particle',dataUrl:c.toDataURL('image/png'),path:'',weight:1,mode:'single'};
+      const system={id:'1',systemName:'Particle',enabled:true,systemX:0,systemY:0,systemScale:1,systemRotationDeg:0,
+        emissionAngleEnabled:true,emissionAngleDeg:p.spread,emissionOffsetDeg:p.angle,
+        mode:p.mode,burstCount:p.count,rate:p.count,loopIntervalSec:p.seconds,loopAnimation:p.loop,loopDurationSec:p.seconds,
+        streamLoopEnabled:p.loop,streamDurationSec:p.loop?p.seconds:p.seconds-p.life,lifetimeMin:p.life*.85,lifetimeMax:p.life,
+        speedMin:p.minSpeed,speedMax:p.speed,gravityEnabled:p.gravity!==0,gravityX:0,gravityY:p.gravity,
+        sizeStart:nativeSize(p.start),sizeEnd:nativeSize(p.end),useSizeCurve:false,opacityStart:1,opacityEnd:0,useOpacityCurve:false,
+        particleSpinDegPerSec:p.spin,rotationMode:'fixed',shape:{type:'point',x:0,y:0},sprites:[sprite],spritePlayback:'single',
+        blendMode:p.blend,colorStart:'#ffffff',colorEnd:'#ffffff'};
+      const native=await import('./assets/particle-spine-export.js');
+      env.check();
+      const output=await native.exportSpinePackage([system],'3.8',{exportName:'Particle'});
+      const json=JSON.parse(output.json);
+      if(!json.skeleton?.spine?.startsWith('3.8')||!json.slots?.length)fail('粒子工程为空或版本不符');
+      const files=[];
+      // Always supply the atlas and the untrimmed source image, irrespective
+      // of the interactive export dialog's current packing preferences.
+      const writer=root.NovaFlowSequenceAtlas.createWriter({baseName:'Emitter',version:'3.8',packed:true,skel:false,
+        write:async(name,bytes)=>files.push({name,blob:new root.Blob([bytes])})});
+      await writer.addRgba(pixels.rgba,c.width,c.height,'Particle');
+      await writer.finish(output.json);
+      const skeleton=files.find(f=>f.name==='Emitter.json');
+      const atlas=files.find(f=>f.name==='Emitter.atlas');
+      if(!skeleton||!atlas||!files.some(f=>f.name==='Emitter.png')||!/^Particle\r?$/m.test(await atlas.blob.text()))fail('粒子图集未包含指定贴图');
+      files.push({name:'Particle.png',blob:await (await root.fetch(sprite.dataUrl)).blob()},
+        {name:'particle-source.json',blob:new root.Blob([JSON.stringify(system)],{type:'application/json'})});
+      const out=await inspectSpine(files,JSON.parse(await skeleton.blob.text()),new Map([['Particle',pixels]]),p.start,p.start,null,span);
+      out.measurement='贴图包含透明边，原图 '+c.width+'×'+c.height+'，起始有效直径约 '+Math.round(nativeSize(p.start)*span/longEdge)+' 像素，速度 '+p.minSpeed+'~'+p.speed+' 像素/秒。';
+      return out;
+    }});
   register({id:'spine_motion',section:'动画',input:'image+',output:'spine',ready:spineReady,
     usage:'一至多张图各作一根骨骼与插槽，交付可编辑Spine工程及预览。整图只能做物体运动，不能做关节表演。{seconds:0.2~15,tracks:[每图一组关键帧[[时间秒,相对画面中心x像素,y向上像素,旋转度,缩放x倍,缩放y倍],...]]}。每组从0到seconds，循环首尾相同。并排必须各有不同的初始位置',
     recover({params,layout}){
@@ -554,12 +651,13 @@
   register({id:'video_frame',section:'视频',input:'video',output:'image',usage:'截取指定帧做静帧海报 {time:秒}',
     params(p){fields(p,['time']);return {time:num(p.time,0,86400)};},
     run:({inputs,params})=>withVideo(first(inputs[0]),async(_,frame)=>image(await frame(params.time)))});
-  register({id:'sequence_spine',section:'动画',input:'video',output:'spine',ready:spineReady,
-    usage:'将已有短片转为Spine换帧动画，非骨骼拆分。{fps:4~24,removeBlack:布尔仅黑底特效，removeScreen?:布尔仅蓝绿幕，两者互斥}',
-    params(p){fields(p,['fps','removeBlack','removeScreen']);
+  function sequenceParams(p){
+      fields(p,['fps','removeBlack','removeScreen']);
       if(p.removeBlack&&p.removeScreen)fail('不能同时去黑和色键抠像');
-      return {fps:int(p.fps,4,24),removeBlack:pick(p.removeBlack,[true,false]),removeScreen:pick(p.removeScreen??false,[false,true])};},
-    run:({inputs,params:p,env})=>withVideo(first(inputs[0]),async(v,frame)=>{
+      return {fps:int(p.fps,4,24),removeBlack:pick(p.removeBlack??false,[true,false]),removeScreen:pick(p.removeScreen??false,[false,true])};
+  }
+  async function sampleClip({inputs,params:p,env},consume){
+    return withVideo(first(inputs[0]),async(v,frame)=>{
       const count=Math.round(v.duration*p.fps);
       if(count<2||count>600||v.videoWidth*v.videoHeight*count>48000000)fail('序列尺寸或帧数超出单工程容量');
       const frames=[];
@@ -576,14 +674,214 @@
           if(!cut?.alpha?.some(a=>a<250))fail('无法分离幕布');
           data.data.set(engine.decolorFrame(data,cut.alpha,{edgeDecolor:true,screen}).data);g.putImageData(data,0,0);
         }
-        frames.push(picture(c));
+        // Keep full frame coordinates for both exports. Cropping to the
+        // visible region would lose registration when placed back in a scene.
+        if(p.removeBlack){
+          const client=root.NovaFlowAifxRestyleClient;
+          if(!client?.keyFrameToRgba)fail('特效抠黑工具未就绪');
+          frames.push(picture(client.keyFrameToRgba(c,{})));
+        }else frames.push(picture(c));
       }
-      const output=p.removeBlack?root.FoartSetMakers.keyFrames(frames,false).frames:frames;
+      return consume(frames);
+    });
+  }
+  async function sequenceProject(output,p){
+      const count=output.length;
       const project=root.FoartSpineAssemble.create('Sequence');
       const keys=project.sequenceSlot('frames','root',output,{fps:p.fps,blend:p.removeBlack?'additive':'normal'});
       project.attach('play','frames',[...keys,[count/p.fps,keys[0][1]]]);
       return pack(project,output[0].width,output[0].height,count/p.fps);
-    })});
+  }
+  register({id:'sequence_spine',section:'动画',input:'video',output:'spine',ready:spineReady,
+    usage:'将已有短片转为Spine换帧动画，非骨骼拆分。{fps:4~24,removeBlack?:布尔仅黑底特效，removeScreen?:布尔仅蓝绿幕，两者互斥}',
+    params:sequenceParams,run:ctx=>sampleClip(ctx,frames=>sequenceProject(frames,ctx.params))});
+  async function sequenceFiles(frames,fps,env){
+    const {width:w,height:h}=frames[0],files=[];
+    const scale=Math.min(1,300/Math.max(w,h)),a=Math.ceil(w*scale),b=Math.ceil(h*scale);
+    const sheet=canvas(a*4,b*2),g=sheet.getContext('2d'),c=canvas(w,h),ctx=c.getContext('2d',{willReadFrequently:true});
+    let visible=0,transparent=0;
+    const alphaAreas=[];
+    for(const [i,f] of frames.entries()){
+      env.check();
+      if(f.width!==w||f.height!==h)fail('序列中含尺寸不一致的帧');
+      ctx.putImageData(new root.ImageData(new Uint8ClampedArray(f.rgba),w,h),0,0);
+      const blob=await encode(c);
+      // Inspect the actual encoded PNG. Compare premultiplied colour so that
+      // invisible RGB and browser rounding at low alpha don't count as damage.
+      const im=await root.createImageBitmap(blob);
+      try{
+        if(im.width!==w||im.height!==h)fail('PNG 回读尺寸与渲染不一致');
+        ctx.clearRect(0,0,w,h);ctx.drawImage(im,0,0);
+      }finally{im.close();}
+      const decoded=ctx.getImageData(0,0,w,h).data;
+      let coverage=0,hasContent=false,hasClear=false;
+      for(let j=3;j<decoded.length;j+=4){
+        const alpha=decoded[j];
+        if(alpha!==f.rgba[j])fail('PNG 第 '+(i+1)+' 帧透明度与渲染不一致');
+        for(let q=j-3;q<j;q++)if(Math.abs(decoded[q]-f.rgba[q])*alpha>510)
+          fail('PNG 第 '+(i+1)+' 帧颜色与渲染不一致');
+        coverage+=alpha/255;if(alpha>8)hasContent=true;
+        if(!alpha)hasClear=true;
+      }
+      if(hasContent)visible++;
+      if(hasClear)transparent++;
+      if(i===frames.length-1||i%Math.ceil(frames.length/16)===0)alphaAreas.push([i+1,Math.round(coverage*10)/10]);
+      files.push({name:'frame_'+String(i+1).padStart(4,'0')+'.png',blob});
+      for(let k=0;k<8;k++)if(Math.round(k*(frames.length-1)/7)===i){
+        g.drawImage(c,(k%4)*a,Math.floor(k/4)*b,a,b);
+      }
+    }
+    return {files,preview:await encode(sheet),fps,frameSize:w+'×'+h,issue:visible?'':'整组序列全透明',
+      detail:'实际逐文件解码核对 '+frames.length+' 帧 PNG，全部 '+w+'×'+h+'，按 '+fps+' fps 等间隔渲染，透明度与颜色均与渲染一致。含全透明像素的帧数 '+transparent+'，含可见像素的帧数 '+visible+'。按顺序抽样[帧号,透明度加权面积] '+JSON.stringify(alphaAreas)};
+  }
+  register({id:'video_sequence',section:'动画',input:'video',output:'sequence',
+    usage:'短片输出逐帧等尺寸PNG序列 {fps:4~24,removeBlack?:黑底特效抠黑,removeScreen?:蓝绿幕抠图}两者互斥',
+    ready:()=>root.FoartSetMakers?.pictureOf,params:sequenceParams,
+    run:ctx=>sampleClip(ctx,frames=>sequenceFiles(frames,ctx.params.fps,ctx.env))});
+  const frameParams=p=>({width:int(p.width,16,2048),height:int(p.height,16,2048),fps:int(p.fps,4,30)});
+  register({id:'spine_sequence',section:'动画',input:'spine',output:'sequence',ready:spineReady,reviewWithSource:true,
+    usage:'从前序生成的Spine或粒子工程渲染一整段透明PNG帧。{fps:4~30,width:宽,height:高}，按所有帧共同边界等比居中，不裁切',
+    params(p){return frameParams(fields(p,['width','height','fps']));},
+    async run({inputs:[src],params,env}){
+      const skeleton=src.files.find(f=>f.name.endsWith('.json')&&f.name!=='particle-source.json');
+      if(!skeleton||!src.textures?.length)fail('缺少可复核的源纹理或骨架，未重建动画');
+      const json=readableSpine(JSON.parse(await skeleton.blob.text())),pics=new Map();
+      for(const name of src.textures){
+        env.check();
+        const file=src.files.find(f=>f.name===name+'.png');
+        if(!file)fail('缺少工程源图 '+name);
+        pics.set(name,picture(await decode(file.blob)));
+      }
+      return renderFrames(root.FoartSpineCheck.player(json,pics),params,env);
+    }});
+  async function renderFrames(player,{fps,width,height,animation:anim=player.animations()[0]},env){
+      const duration=player.duration(anim),count=Math.round(duration*fps);
+      if(!(count>=2&&count<=600&&width*height*count<=48000000))fail('序列长度或像素量超出容量');
+      let left=Infinity,right=-Infinity,top=-Infinity,bottom=Infinity;
+      for(let i=0;i<count;i++){
+        env.check();
+        for(const {matrix:m,picture:pic} of player.layers(anim,duration*i/count)){
+          for(const x of [0,pic.width])for(const y of [0,pic.height]){
+            const u=m[0]*x+m[1]*y+m[2],v=m[3]*x+m[4]*y+m[5];
+            left=Math.min(left,u);right=Math.max(right,u);bottom=Math.min(bottom,v);top=Math.max(top,v);
+          }
+        }
+      }
+      if(!(right>left&&top>bottom))fail('工程没有可渲染的可见部分');
+      const scale=Math.min((width-2)/(right-left),(height-2)/(top-bottom));
+      const view={width,height,scale,originX:(width-(left+right)*scale)/2,originY:(height+(top+bottom)*scale)/2};
+      const frames=[];
+      for(let i=0;i<count;i++){
+        env.check();
+        frames.push({width,height,rgba:straightFrame(player.render(anim,duration*i/count,view))});
+        if(i%8===7)await env.wait(0);
+      }
+      return sequenceFiles(frames,fps,env);
+  }
+  // Read the files selected for this order only. Atlas paths are data, never
+  // filesystem/URL lookups or output filenames.
+  const atlasAPI=()=>root.NovaFlowAifxSpineProject;
+  function atlasInputs(ids,seen,withJson){
+    const kinds=ids.map(id=>seen.get(id).kind);
+    if(kinds.filter(k=>k==='atlas').length!==1||kinds.filter(k=>k==='json').length!==Number(withJson)||
+      !kinds.includes('image'))fail('需要'+(withJson?'骨架JSON、':'')+'唯一的 atlas 和对应纹理页');
+  }
+  async function atlasPictures(inputs,env){
+    const files=inputs.flatMap(x=>x.files),atlas=files.find(f=>kind(f.name)==='atlas');
+    if(!atlas||atlas.blob.size>4000000)fail('图集描述过大或缺失');
+    const pages=atlasAPI().parseAtlas(await atlas.blob.text());
+    const images=files.filter(f=>kind(f.name)==='image');
+    const project={regions:new Map(),pixels:new Map()};
+    if(!pages.length||pages.length!==images.length)fail('纹理页与图集描述数量不符');
+    let budget=48000000;
+    for(const page of pages){
+      env.check();
+      const matches=images.filter(f=>f.name.toLowerCase()===page.name.toLowerCase());
+      if(matches.length!==1||project.pixels.has(page.name))fail('需要唯一的纹理页 '+page.name);
+      const pic=picture(await decode(matches[0].blob));
+      if((budget-=pic.width*pic.height)<0||page.width&&page.width!==pic.width||page.height&&page.height!==pic.height)
+        fail('纹理页过大或与图集声明尺寸不一致');
+      project.pixels.set(page.name,pic);
+      for(const r of page.regions){
+        const {x,y,width:w,height:h,origW,origH,offX,offY,degrees:d}=r;
+        const fits=[x,y,w,h,origW,origH,offX,offY].every(v=>Number.isInteger(v)&&v>=0&&v<=8192)&&
+          w>0&&h>0&&w+offX<=origW&&h+offY<=origH&&origW*origH<=16777216&&[0,90].includes(d)&&
+          x+(d?h:w)<=pic.width&&y+(d?w:h)<=pic.height;
+        if(!fits||project.regions.has(r.name))fail('图集区域越界、重复或旋转方式不支持 '+r.name);
+        project.regions.set(r.name,r);
+      }
+    }
+    return project;
+  }
+  const named=v=>typeof v==='string'&&v.trim()&&v.length<=180?v:fail('请指定工程内的确切名称');
+  register({id:'atlas_region',section:'工具',input:'atlas|image+',output:'image',
+    ready:()=>atlasAPI()?.regionRgba&&root.FoartSetMakers?.pictureOf,
+    usage:'从已有图集提取原尺寸透明PNG，输入atlas和所有纹理页。{region:原区域全名}，恢复裁边、旋转及预乘颜色',
+    validate:(ids,seen)=>atlasInputs(ids,seen,false),preserve:['region'],
+    params(p){fields(p,['region']);return {region:named(p.region)};},
+    async run({inputs,params,env}){
+      const src=await atlasPictures(inputs,env);
+      const {rgba,width,height}=await atlasAPI().regionRgba(src,params.region);
+      const c=canvas(width,height);
+      c.getContext('2d').putImageData(new root.ImageData(new Uint8ClampedArray(rgba),width,height),0,0);
+      return image(c);
+    }});
+  register({id:'spine_render',section:'动画',input:'json|atlas|image+',output:'sequence',
+    ready:()=>spineReady()&&atlasAPI()?.regionRgba&&root.FoartSetMakers?.pictureOf,
+    usage:'读取用户上传的Spine骨架JSON、atlas及所有纹理页，渲染指定动作透明PNG序列。只支持单皮肤普通图片、线性或阶跃骨骼、换帧。{animation:动作全名,width:宽,height:高,fps:4~30}',
+    validate:(ids,seen)=>atlasInputs(ids,seen,true),preserve:['animation','width','height','fps'],
+    params(p){fields(p,['animation','width','height','fps']);return {...frameParams(p),animation:named(p.animation)};},
+    async run({inputs,params,env}){
+      const source=inputs.flatMap(i=>i.files).find(f=>kind(f.name)==='json')?.blob;
+      if(!source||source.size>8000000)fail('骨架缺失或过大');
+      const json=readableSpine(JSON.parse(await source.text()));
+      const clip=Object.hasOwn(json.animations||{},params.animation)&&json.animations[params.animation];
+      if(!clip)fail('工程没有指定动作 '+params.animation);
+      const skins=Array.isArray(json.skins)?json.skins.map(s=>s.attachments):Object.values(json.skins||{});
+      const unsupported=()=>fail('当前批量渲染器不能忠实还原该工程，请用原生 Spine 预览');
+      if(skins.length!==1||!json.slots?.length||json.slots.length>300||!json.bones?.length||json.bones.length>600||
+        ['ik','transform','path','physics'].some(k=>json[k]?.length)||Object.keys(clip).some(k=>!['slots','bones','events'].includes(k))||
+        json.bones.some(b=>b.shearX||b.shearY||b.inherit&&b.inherit!=='normal'||b.transform&&b.transform!=='normal')||
+        json.slots.some(s=>s.dark||s.blend&&!['normal','additive'].includes(s.blend)))unsupported();
+      for(const [group,allowed] of [[clip.bones,['translate','scale','rotate']],[clip.slots,['rgba','attachment']]]){
+        for(const track of Object.values(group||{}))for(const [name,keys] of Object.entries(track))
+          if(!allowed.includes(name)||!Array.isArray(keys)||keys.some(k=>k.curve&&k.curve!=='stepped'&&k.curve!=='linear'))unsupported();
+      }
+      const src=await atlasPictures(inputs,env),pics=new Map();
+      let budget=48000000;
+      for(const slot of json.slots){
+        const regions=skins[0]?.[slot.name];
+        for(const key of [slot.attachment,...(clip.slots?.[slot.name]?.attachment||[]).map(k=>k.name)]){
+          if(!key)continue;
+          env.check();
+          const a=regions&&Object.hasOwn(regions,key)&&regions[key];
+          if(!a||a.type&&a.type!=='region'||a.sequence||a.color&&a.color!=='ffffffff')unsupported();
+          const name=a.path||key,r=src.regions.get(name);
+          if(!r)fail('图集缺少动作引用的区域 '+name);
+          if(pics.has(name))continue;
+          if((budget-=r.origW*r.origH)<0)fail('原尺寸纹理总量过大');
+          pics.set(name,await atlasAPI().regionRgba(src,name));
+        }
+      }
+      return renderFrames(root.FoartSpineCheck.player(json,pics),params,env);
+    }});
+  register({id:'frames_spine',section:'动画',input:'sequence|image+',output:'spine',ready:spineReady,
+    usage:'一套PNG序列或多张同尺寸图片按序装入Spine换帧动画。{fps:4~24,additive?:布尔}',
+    validate(ids,seen){
+      if(ids.length===1?seen.get(ids[0]).kind!=='sequence':ids.some(id=>seen.get(id).kind!=='image'))fail('请给一个序列或多张同尺寸图');
+    },
+    params(p){fields(p,['fps','additive']);return {fps:int(p.fps,4,24),additive:pick(p.additive??false,[true,false])};},
+    async run({inputs,params:p,env}){
+      const frames=[],files=inputs.flatMap(x=>x.files);
+      if(files.length<2||files.length>600)fail('需要2至600帧');
+      for(const f of files){
+        env.check();
+        const c=await decode(f.blob);
+        if(c.width*c.height*files.length>48000000||frames.length&&(frames[0].width!==c.width||frames[0].height!==c.height))fail('序列过大或帧尺寸不同');
+        frames.push(picture(c));
+      }
+      return sequenceProject(frames,{fps:p.fps,removeBlack:p.additive});
+    }});
   register({id:'project_preview',section:'动画',input:'spine',output:'image',includedInParent:true,usage:'从上一步工程提取八帧预览图 {}',params:p=>fields(p,[]),
     run:({inputs})=>one(inputs[0].preview,'preview.png')});
   register({id:'audio_mix',section:'音频',input:'audio+',output:'audio',ready:()=>root.NovaFlowAudioTimeline?.encodeWav&&root.OfflineAudioContext,

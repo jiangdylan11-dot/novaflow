@@ -12,7 +12,8 @@ import {priceTask} from '../../packages/shared/src/pricing.mjs';
 const root={Blob,File,TextDecoder,Uint8Array,NovaFlowWebRuntime:{control(){},fetchTaskOutput(){}},
   createImageBitmap:async()=>({width:32,height:32,close(){}}),
   document:{createElement:()=>({
-    getContext:()=>({drawImage(){},getImageData:()=>({data:[0,0,0,255]})}),
+    getContext:()=>({drawImage(){},fillRect(){},fillText(){},getImageData:()=>({data:[0,0,0,255]})}),
+    toDataURL:()=> 'contact-sheet',
     toBlob:f=>f(new Blob(['thumb'],{type:'image/png'}))
   })}};
 for(const name of ['animation-batch','work-tools','work-compute','work-batch','animation-host']){
@@ -29,6 +30,8 @@ for(const id of ['join_files','finish_art','noop_art']){
       return T.one(new Blob([...data,id==='noop_art'?'':String(params.value)],{type:'image/png'}),'out.png');
     }});
 }
+T.register({...T.available().get('finish_art'),id:'locked_export',preserve:['value']});
+T.register({...T.available().get('locked_export'),id:'paired_export',reviewWithSource:true});
 const tools=T.available();
 const file=(name,data=name)=>({file:new File([data],name),name,kind:name.endsWith('.png')?'image':'tool'});
 const doc=file('需求.md','不可改动其他已交付内容，合格线85分');
@@ -63,6 +66,7 @@ test('read-only text and single-purpose video keep their entrances; document plu
   assert.equal(W.wants('只规划批量制作',files),false);
   assert.equal(W.wants('请按文档批量制作动画',files),false);
   assert.equal(W.wants('批量制作动画再做特效',[...files,file('c.wav')]),true);
+  assert.equal(W.wants('批量制作粒子动画并输出序列帧',files),true);
   assert.equal(W.wants('按文档要求执行',[file('a.png'),file('动作.md')]),true);
 });
 
@@ -95,12 +99,59 @@ test('arbitrary fan-in and fan-out, preserve approved sibling, only revise the p
   assert.match(f.messages.at(-1),/交付 2\/2/);
 });
 
+test('review of a derived file sees approved input and a retake sees the rejected draft as well',async()=>{
+  const f=fixture([node('n1'),node('n2',['n1'])],{answers:[approved,reject('n2',9),approved]});
+  await f.plan();await f.run();
+  assert.equal(f.read().rows[1].status,'done');
+  assert.match(f.calls[1].text,/审核范围 n1 image.*后续成品.*n2/);
+  assert.doesNotMatch(f.calls[2].text,/以下后续成品/);
+  assert.deepEqual([...f.calls[2].pics],['a.png5','a.png55']);
+  assert.deepEqual([...f.calls[3].pics],['a.png5','a.png55','a.png59']);
+  assert.match(f.calls[3].text,/未通过的旧稿/);
+});
+
 test('unchanged rework reuses score, unapproved input is blocked and independent branch survives',async()=>{
   const f=fixture([node('n1',['s1'],'noop_art'),node('n2',['n1']),node('n3',['s1'],'finish_art',9)],{answers:[reject('n1',9),approved]});
   await f.plan();await f.run();
   assert.deepEqual(f.read().rows.map(r=>r.status),['review','failed','done']);
   assert.equal(f.calls.length,3);
   assert.match(f.read().receipt,/沿用原评分/);
+});
+
+test('a rejected export with only protected settings does not buy a futile repair or change the approved parent',async()=>{
+  const f=fixture([node('n1'),node('n2',['n1'],'locked_export')],{answers:[approved,reject('n2',9)]});
+  await f.plan();await f.run();
+  assert.deepEqual(f.read().rows.map(r=>r.status),['done','review']);
+  assert.match(f.calls[2].text,/可改步骤 \[\]/);
+  assert.equal(f.calls.length,3);
+  assert.equal(f.read().rows[1].takes.length,1);
+});
+
+test('an immutable rendition is judged with the source before approval and only the accepted revision is delivered',async()=>{
+  const f=fixture([node('n1'),node('n2',['n1'],'paired_export',7)],{answers:[reject('n1',9),approved]});
+  await f.plan();await f.run();
+  assert.deepEqual(f.read().rows.map(r=>r.status),['done','done']);
+  assert.equal(f.calls.length,3);
+  assert.deepEqual([...f.calls[1].pics],['thumb','a.png5','a.png57']);
+  assert.deepEqual([...f.calls[2].pics],['a.png5','a.png9','a.png97']);
+  assert.equal(f.events.length,4);
+  assert.match(f.read().rows[1].takes[0].grade.reason,/联合审核/);
+  assert.ok([...f.out.values()].includes('a.png97'));
+  assert.ok(![...f.out.values()].includes('a.png57'));
+});
+
+test('a different file on local regeneration cannot inherit a joint approval',async()=>{
+  const f=fixture([node('n1'),node('n2',['s1'],'finish_art',3),node('n3',['n1'],'paired_export',7)]);
+  const load=f.env.loadBlob;
+  f.env.loadBlob=async(j,t)=>{
+    const out=await load(j,t);
+    return j.rows[0].status==='done'&&t.key===j.rows[0].takes[0].key
+      ?T.one(new Blob(['changed'],{type:'image/png'}),'out.png'):out;
+  };
+  await f.plan();await f.run();
+  assert.deepEqual(f.read().rows.map(r=>r.status),['done','done','review']);
+  assert.match(f.read().rows[2].takes[0].grade.reason,/未沿用评分/);
+  assert.equal(f.calls.length,3);
 });
 
 test('temporary local failure and four failed writes resume by themselves without rerunning review',async()=>{
@@ -383,6 +434,11 @@ test('effect restyle requires source video first and the complete original paylo
     assert.equal(params({}).strength,undefined);
     assert.equal(params({strength:0}).strength,0);
     assert.equal(params({tint:'#12FFaB'}).tint,'#12ffab');
+    assert.throws(()=>params({lockMotion:true}));
+    assert.throws(()=>params({silhouette:' '.repeat(5)}));
+    const motion={...row,inputs:['s1'],params:{prompt:'silver',lockMotion:true}};
+    assert.equal(W.compile([motion],sources.slice(0,1),t)[0].params.lockMotion,true);
+    assert.throws(()=>W.compile([{...motion,params:{prompt:'silver',lockMotion:'on'}}],sources.slice(0,1),t));
     for(const invalid of [{tint:'blue'},{tint:['#112233']},{strength:-1},{strength:101},{strength:1.5},{steps:300}])
       assert.throws(()=>params(invalid));
     assert.throws(()=>W.compile([{...row,inputs:['s2','s1']}],sources,t));
@@ -393,6 +449,76 @@ test('effect restyle requires source video first and the complete original paylo
     assert.equal(H.matchingTask([{...task,parameters:{...task.parameters,strength:12}}],request),null);
     assert.equal(H.matchingTask([{...task,parameters:{...task.parameters,referenceImages:['b.png']}}],request),null);
   }finally{delete root.NovaFlowAifxRestyleWorkflow;}
+});
+
+test('an existing Spine project needs unambiguous attachments and supported tracks',async()=>{
+  root.FoartSpineAssemble={create(){}};
+  root.FoartSpineCheck={player(){}};
+  root.NovaFlowSequenceAtlas={createWriter(){}};
+  root.NovaFlowAifxSpineProject={regionRgba(){},parseAtlas(){return [{name:'a.png',regions:[]}];}};
+  root.FoartSetMakers={pictureOf(){return {width:32,height:32};}};
+  try{
+    const t=T.available(),p={animation:'idle',width:256,height:256,fps:10};
+    const input=['json','atlas','image'].map((kind,i)=>({kind,id:'s'+i}));
+    const step={...node('n1',['s0','s1','s2'],'spine_render'),params:p};
+    assert.equal(W.compile([step],input,t)[0].kind,'sequence');
+    assert.throws(()=>W.compile([{...step,inputs:['s0','s2']}],input,t),/atlas/);
+    assert.throws(()=>t.get('atlas_region').params({region:'a',path:'b'}));
+    const clip={slots:[{name:'one',bone:'root',attachment:'a'}],bones:[{name:'root'}],
+      skins:[{attachments:{one:{a:{type:'mesh'}}}}],animations:{idle:{}}};
+    const run=(name='a.png')=>t.get('spine_render').run({env:{check(){}},params:p,inputs:[
+      T.one(new Blob([JSON.stringify(clip)]),'a.json'),T.one(new Blob(['x']),'a.atlas'),T.one(new Blob(['x']),name)]});
+    await assert.rejects(run('wrong.png'),/纹理页/);
+    await assert.rejects(run(),/忠实还原/);
+    clip.animations={walk:{}};
+    await assert.rejects(run(),/指定动作/);
+  }finally{
+    for(const k of ['FoartSpineAssemble','FoartSpineCheck','NovaFlowSequenceAtlas','NovaFlowAifxSpineProject','FoartSetMakers'])delete root[k];
+  }
+});
+
+test('dimensions for PNG frames never resize a separate original-size PNG',async()=>{
+  root.FoartSetMakers={pictureOf(){}};
+  root.fetch=async()=>({blob:async()=>new Blob(['sample'])});
+  try{
+    const rows=[{...node('n1',['s2'],'video_sequence'),params:{fps:10}},node('n2')];
+    const f=fixture(rows);
+    f.env.frames=async()=>({seconds:1,dataUrl:'data:image/png;base64,AA=='});
+    await f.send('按文档批量制作',[file('a.png'),file('b.mp4'),file('brief.md','导出 320×384 透明 PNG 序列，10 fps。立绘保持原尺寸透明 PNG。')]);
+    assert.equal(f.read().rows[0].expectedSize,'320×384');
+    assert.equal(f.read().rows[1].expectedSize,undefined);
+  }finally{delete root.FoartSetMakers;delete root.fetch;}
+});
+
+test('same-version exports preserve the original animation bytes',async()=>{
+  root.NovaFlowSpineVersion={fromSpine38(){throw Error('lossy round trip');}};
+  try{
+    const src=T.one(new Blob(['{"skeleton":{"spine":"4.2.19"},"bones":[{"name":"root"}]}']),'motion.json');
+    const out=await T.available().get('spine_version').run({inputs:[src],params:{version:'4.2'}});
+    assert.equal(T.first(out),T.first(src));
+  }finally{delete root.NovaFlowSpineVersion;}
+});
+
+test('native particle and sequence tools enforce resource and attachment boundaries',()=>{
+  root.FoartSpineAssemble={create(){}};
+  root.FoartSpineCheck={player(){}};
+  root.NovaFlowSequenceAtlas={createWriter(){}};
+  root.NovaFlowSpineVersion={fromSpine38(){}};
+  root.FoartSetMakers={pictureOf(){}};
+  try{
+    const t=T.available(),params={mode:'burst',seconds:1,count:6,start:32,end:4,speed:120};
+    const step=(id,tool,ref,p)=>({...node(id,[ref],tool),params:p});
+    const plan=[step('n1','particle_spine','s1',params),step('n2','spine_sequence','n1',{width:256,height:256,fps:12}),step('n3','frames_spine','n2',{fps:12})];
+    const rows=W.compile(plan,[{id:'s1',kind:'image'}],t);
+    assert.equal(rows[0].params.spread,360);
+    assert.equal(rows[1].kind,'sequence');
+    for(const extra of [{sprites:[]},{count:300},{spread:361},{end:-1},{mode:'stream',seconds:5,count:70}])
+      assert.throws(()=>t.get('particle_spine').params({...params,...extra}));
+    assert.throws(()=>t.get('video_sequence').params({fps:24,removeBlack:true,removeScreen:true}));
+    assert.throws(()=>W.compile([plan[2]],[{id:'n2',kind:'image'}],t));
+  }finally{
+    for(const k of ['FoartSpineAssemble','FoartSpineCheck','NovaFlowSequenceAtlas','NovaFlowSpineVersion','FoartSetMakers'])delete root[k];
+  }
 });
 
 test('a constrained local result cannot trigger a fresh order, a new bill or a false pass',async()=>{

@@ -89,7 +89,27 @@
           if(!['jpg','jpeg','png','webp'].includes(ext))bad('节点输入需要静态图片');
           return {name:prefix+'_'+i+'.'+ext,kind:'image',bytes:first(x).size};
         });
-        const src=output==='video'?await T.withVideo(first(inputs[0]),v=>({width:v.videoWidth,height:v.videoHeight,seconds:v.duration})):
+        const src=output==='video'?await T.withVideo(first(inputs[0]),async(v,frame)=>{
+          // Keep an in-flight request byte-for-byte compatible, including
+          // legacy takes that were dispatched before source analysis existed.
+          if(!take.creating&&!take.id&&!take.restyle){
+            const detector=root.NovaFlowAifxShapeDetect;
+            if(!detector?.analyse)bad('特效形状检测还没就绪，未套用默认形状。');
+            const samples=[],n=Math.min(48,Math.max(2,Math.round(v.duration*16)));
+            const probe=canvas(128,128),ctx=probe.getContext('2d',{willReadFrequently:true});
+            for(let i=0;i<n;i++){
+              env.check();
+              const c=await frame(v.duration*i/n);
+              ctx.clearRect(0,0,128,128);ctx.drawImage(c,0,0,128,128);
+              samples.push(ctx.getImageData(0,0,128,128));
+            }
+            const shape=detector.analyse(samples);
+            if(!shape?.shape||!(shape.metrics?.frames>=2))bad('没有识别出连续的特效主体，未下单。');
+            take.restyle={shape:shape.shape,plainShape:shape.plainShape||shape.shape,
+              lifecycle:shape.lifecycle,lifecycleClause:shape.lifecycleClause,steps:8};
+          }
+          return {width:v.videoWidth,height:v.videoHeight,seconds:v.duration};
+        }):
           inputs.length?await decode(first(inputs[0])):null;
         if(mask){
           const alpha=await decode(first(inputs[1]));
@@ -172,14 +192,23 @@
   adapter({id:'effect_restyle',section:'特效',input:'video|image+',output:'video',
     module:'NovaFlowAifxRestyleWorkflow',method:'buildWorkflow',
     enabled:()=>ready()&&root.NovaFlowAifxRestyleWorkflow?.buildWorkflow,
-    usage:'AI特效变换材质。首份特效短片，可附参考图。{prompt:英文材质和保留要求,strength?:0~100整数,tint?:#RRGGBB目标色}。强度低更能保留原轮廓和时序，高更换材质。无参考图默认50，保形可用20配目标色。',
+    usage:'AI特效变换材质。首份特效短片，可附参考图。{prompt:英文材质描述,silhouette?:英文形状,strength?:0~100整数,tint?:#RRGGBB目标色,lockMotion?:布尔}。严格保留轮廓和时序时可用lockMotion把原片作为运动参考（仅单视频）并用低强度。高强度更换材质。形状看不清则省略。',
     validate(ids,seen){
       if(seen.get(ids[0]).kind!=='video'||ids.slice(1).some(id=>seen.get(id).kind!=='image')||
         ids.length>1+root.NovaFlowAifxRestyleWorkflow.MAX_REFERENCE_IMAGES)bad('需要一份特效短片，后跟可选风格参考图');
     },
-    params(p){
-      fields(p,['prompt','strength','tint']);
+    params(p,n){
+      fields(p,['prompt','strength','tint','silhouette','lockMotion']);
       const result={prompt:intent(p.prompt)};
+      if(p.lockMotion!==undefined){
+        if(typeof p.lockMotion!=='boolean'||p.lockMotion&&n!==1)bad('运动参考模式只接受单个原视频');
+        if(p.lockMotion)result.lockMotion=true;
+      }
+      if(p.silhouette!==undefined){
+        const shape=intent(p.silhouette);
+        if(shape.length>300||!/[a-z]/i.test(shape))bad('需要简短的英文形状描述');
+        result.silhouette=shape;
+      }
       if(p.strength!==undefined)result.strength=int(p.strength,0,100);
       if(p.tint!==undefined){
         if(typeof p.tint!=='string'||!/^#[0-9a-f]{6}$/i.test(p.tint))bad('特效目标色需要 #RRGGBB');
@@ -189,7 +218,14 @@
     },
     args:([sourceVideo,...referenceImages],prefix,p,take,src)=>({sourceVideo,referenceImages,
       width:src.width,height:src.height,durationSec:num(src.seconds,.1,30),seed:take.seed,
-      filenamePrefix:prefix,supplement:p.prompt,
+      filenamePrefix:prefix,supplement:p.prompt,...take.restyle,
+      ...(p.lockMotion?{motionReference:sourceVideo,prompt:[
+        'summary: [video editing] The target video is an edited version of <Video 1>. Only the surface material of the visible effect changes.',
+        'retention_analysis: <Video 1>: motion_transfer - keep the exact silhouette, timing, trajectory, placement, extent, framing and background of every source frame.',
+        'detailed_description: <Video 1> supplies the moving effect. Preserve its boundaries throughout. '+p.prompt,
+        'overall_soundscape: Silent.'
+      ].join('\n\n')}:{}),
+      ...(p.silhouette?{shape:p.silhouette,plainShape:p.silhouette}:{}),
       ...(p.strength!==undefined?{strength:p.strength}:{}),...(p.tint?{tint:p.tint}:{})})});
 
   // A completion may invent pixels hidden from view. It must not discard
