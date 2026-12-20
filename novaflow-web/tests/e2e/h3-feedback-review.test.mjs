@@ -140,3 +140,22 @@ test('only independently corroborated transition failures can retry a disputed f
     assert.deepEqual(h.seen[2],['take1:8,12,17,20'])
   }
 })
+
+test('a local expression without a carry still needs matching close-up evidence before one retry',async()=>{
+  const face={poses:['睁眼','闭眼','闭眼','闭眼']}
+  const yes={poses:['睁眼','睁眼','睁眼','睁眼']}
+  for(const detail of [missed,pass,{...missed,frames:[8,10]}]){
+    const h=harness([face,missed,detail,yes,pass,pass])
+    const preview=h.options.preview
+    h.options.preview=async id=>({...await preview(id),observation:{ids:[4,6,8,10],image:'face-'+id,actingOnly:true},
+      detailSheet:()=>assert.fail('expected the same labelled close-ups')})
+    if(detail===missed){
+      assert.equal((await h.run()).corrected,true)
+      assert.deepEqual(h.calls,[undefined,missed.reason])
+    }else{
+      await assert.rejects(h.run(),/未取得一致结论/)
+      assert.equal(h.calls.length,1)
+    }
+    assert.deepEqual(h.seen.slice(0,3),[['face-take1'],['original','take1'],['face-original','face-take1']])
+  }
+})
