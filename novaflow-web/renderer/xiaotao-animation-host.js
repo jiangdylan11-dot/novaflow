@@ -40,6 +40,10 @@
         for(const r of job.rows)for(const t of r.takes)s.delete(key(job,t.key));
         if(job.phase==='finished'){
           // Retain a receipt, not the source files, vision responses or a directory handle.
+          if(job.kind==='work'){
+            s.put({kind:job.kind,id:job.id,phase:job.phase,receipt:job.receipt},owner);
+            return;
+          }
           const sources=job.sources.map(({name})=>({name}));
           const rows=job.rows.map(row=>({...row,takes:row.takes.map(({review,...take})=>take)}));
           s.put({...job,doc:'',brief:'',edited:'',directory:null,sources,rows},owner);
@@ -84,10 +88,22 @@
   // generated before that POST and echoed in the owner's task list.
   function matchingTask(tasks,request){
     const p=request.parameters;
+    if(p.__args){
+      const matches=tasks.filter(t=>t.task_type==='renderer_workflow'&&
+        (!t.workflow||t.workflow.module===request.workflow.module&&t.workflow.method===request.workflow.method)&&
+        sameArgs(t.parameters?.__args,p.__args));
+      return matches.length===1?matches[0].id:null;
+    }
     const matches=tasks.filter(t=>t.task_type==='renderer_workflow'&&t.model_id==='minimax-h3'&&
       t.parameters?.seed===p.seed&&t.parameters.profile===p.profile&&t.parameters.mode===p.mode&&
       JSON.stringify(t.parameters.images)===JSON.stringify(p.images));
     return matches.length===1?matches[0].id:null;
+  }
+  // Some control-plane stores reorder JSON object keys.
+  function sameArgs(a,b){
+    if(a===b)return true;
+    if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+    return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&sameArgs(a[k],b[k]));
   }
   function environment(host,ticket,binding,store) {
     const runtime=root.NovaFlowWebRuntime,warehouse=root.NovaFlowWebWarehouse,model=host.model();
@@ -114,27 +130,28 @@
       return thumbCache.get(i);
     }
     return {
-      ...store,check,save,model,uuid,seed,document:documentText,settings,thumb,progress:host.progress,
+      ...store,check,save,model,uuid,seed,document:documentText,settings,thumb,preview:host.thumb,progress:host.progress,
       duration:(seconds,fps)=>root.NovaFlowAiSequenceMiniMaxH3Workflow.normalizeDuration({seconds,fps}).actualDuration,
       say:text=>{if(current())host.say(text);},
       wait:ms=>new Promise(resolve=>root.setTimeout(resolve,ms)),
       ask:(id,text,images)=>{check();return host.ask(id,text,images,()=>current()&&!ticket.paused);},
       async bind(job){
         check();
-        if(!runtime?.control||!runtime?.putTaskInput||!runtime?.fetchTaskOutput)throw pause('请在 FOART 官网连接算力节点。');
+        const compute=job.kind!=='work'||job.rows.some(r=>r.compute);
+        if(compute&&(!runtime?.control||!runtime?.putTaskInput||!runtime?.fetchTaskOutput))throw pause('请在 FOART 官网连接算力节点。');
         const directory=await warehouse?.captureFolder?.();
         if(!directory)throw pause('请到仓库连接文件夹或恢复授权，再回复「开始制作」。');
         if(job.directory&&!await job.directory.isSameEntry(directory))throw pause('仓库目录已改变，请重新连接这批原来的目录。');
         if(job.compute&&(job.compute.mode!==mode||job.compute.node!==node))throw pause('请切回本批原先的算力节点再继续。');
-        if(settings().profile!==job.settings.profile)throw pause('请切回清单中的 H3 版本，没有自动切换。');
-        job.directory=directory;job.compute={mode,node};check();
+        if(job.settings.profile&&settings().profile!==job.settings.profile)throw pause('请切回清单中的 H3 版本，没有自动切换。');
+        job.directory=directory;if(compute)job.compute={mode,node};check();
       },
       async write(job,path,name,blob){
         check();
         const result=await warehouse.saveFolder({path,files:[{name,bytes:blob}],expectedDirectory:job.directory});
         if(!result?.ok){
           if(result?.reason==='error')throw Object.assign(Error(result.error||'仓库写入失败'),{pause:true});
-          throw pause('仓库授权或文件夹已变化，请恢复原目录后回复「继续批量动画」。');
+          throw pause('仓库授权或文件夹已变化，请恢复原目录后回复「'+(job.kind==='work'?'继续批量制作':'继续批量动画')+'」。');
         }
       },
       request:makeRequest,
@@ -146,7 +163,7 @@
       },
       async submit(request){
         check();
-        // Same self-hosted renderer workflow as the H3 video panel. Never fall
+        // Same self-hosted renderer workflow as the original panels. Never fall
         // back to a provider or touch the currently edited board and its uploads.
         const response=await runtime.control('POST','/api/web/tasks',request);
         const id=response?.task?.id;
@@ -157,13 +174,24 @@
         check();
         const result=await runtime.control('GET','/api/web/tasks/'+encodeURIComponent(id));
         check();
-        if(result?.task?.id!==id)throw Error('视频任务尚未找到。');
+        if(result?.task?.id!==id)throw Error('原任务尚未找到。');
         return result.task;
       },
       async upload(id,name,job,row){
         const file=await store.image(job,row.source);check();
         if(!file||file.size!==job.sources[row.source].size)throw pause('找不到原图，未发送其他文件。');
+        return this.uploadFile(id,name,file);
+      },
+      async uploadFile(id,name,file){
+        check();
         await runtime.putTaskInput(id,name,new Uint8Array(await file.arrayBuffer()),undefined,{assertCurrent:check,retryConnection:true,expectedNodeId:node});
+      },
+      async fetchOutput(task,name){
+        check();
+        if(!task.output_manifest?.files?.some(f=>f.name===name)||!/^[-a-zA-Z0-9_.]+$/.test(name))throw pause('文件不属于本次输出清单。');
+        const bytes=await runtime.fetchTaskOutput(task,name,{assertCurrent:check});check();
+        if(!bytes?.byteLength)throw Error('原任务尚未传回文件。');
+        return new root.Blob([bytes],{type:/\.png$/i.test(name)?'image/png':'application/json'});
       },
       async download(task){
         check();
@@ -185,7 +213,7 @@
     };
   }
   function create(host){
-    return root.FoartAnimationBatch.create({...host,async lock(ticket,work){
+    const shared={...host,async lock(ticket,work){
       const binding=host.owner();
       if(!binding?.owner||!binding.current())throw Error('请登录后继续，任务进度只在当前账号使用。');
       if(!root.navigator?.locks||!root.indexedDB)throw Error('请用支持本机存储的 Chrome 或 Edge 打开官网。');
@@ -193,11 +221,22 @@
         if(!lock)throw Error('另一个页面正在处理这批动画，未重复提交。');
         const db=await openStore();
         try{
-          const env=environment(host,ticket,binding,records(db,binding.owner));
+          const env=environment(host,ticket,binding,records(db,binding.owner+(ticket.work?':work':'')));
           env.check();return await work(env);
         }finally{db.close();}
       });
-    }});
+    }};
+    const animation=root.FoartAnimationBatch.create(shared),batch=root.FoartWorkBatch?.create(shared);
+    if(!batch)return animation;
+    return {
+      handle(text,items){
+        const result=batch.handle(text,items);
+        if(result!==null){animation.reset();return result;}
+        return animation.handle(text,items);
+      },
+      reset(){animation.reset();batch.reset();},
+      stop(){return batch.stop()||animation.stop();}
+    };
   }
   root.FoartAnimationHost=Object.freeze({create,makeRequest,documentText,matchingTask});
 })(typeof window==='undefined'?globalThis:window);

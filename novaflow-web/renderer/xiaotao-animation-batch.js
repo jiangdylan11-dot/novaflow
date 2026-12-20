@@ -203,6 +203,12 @@
       if(task.parameters?.images&&JSON.stringify(task.parameters.images)!==JSON.stringify(request.parameters.images))
         throw Error('这条回执的原图与清单不符，未继续。');
       if(task.status==='completed'){
+        if(job.kind==='work'){
+          // A new variant is only eligible after the original node reports
+          // both costs as zero. A file alone is not a billing receipt.
+          take.free=task.charged_credit_cost===0&&task.estimated_credit_cost===0;
+          await env.save(job);
+        }
         const blob=await retry(env,()=>env.download(task));
         if(!blob?.size)throw Error('原任务文件为空，等待取回。');
         await env.saveBlob(job,take,blob);
@@ -417,5 +423,6 @@
     }
     return {handle,stop,reset};
   }
-  root.FoartAnimationBatch=Object.freeze({create,wants,plan,run,grade,report,summary,preview,page});
+  root.FoartAnimationBatch=Object.freeze({create,wants,plan,run,grade,report,summary,preview,page,
+    askOnce,retry,render,clean,part,seq,threshold,briefFile,costs,json});
 })(typeof window==='undefined'?globalThis:window);

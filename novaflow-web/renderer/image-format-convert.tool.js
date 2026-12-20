@@ -611,6 +611,8 @@
 
   // 桃子 reads the real items and outputs and drives the same run / export as the buttons.
   ;(window.NovaFlowProductionTools ||= {})[TOOL_ID] = {
+    // Encode a detached input using the panel's encoder, without changing its queue or settings.
+    encodeFile: (file, format, quality, background) => encode({ file }, format, quality, background),
     snapshot: () => ({
       name: TOOL_ID, active: state.active, busy: state.processing || state.exporting, selectedId: state.selectedId,
       settings: { format: state.format, quality: state.quality, background: state.background, formats: FORMATS.map((format) => format.id) },
