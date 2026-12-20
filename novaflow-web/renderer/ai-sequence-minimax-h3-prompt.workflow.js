@@ -1314,7 +1314,7 @@
     if(/[\r\n]/.test(lead))return previous
     return previous.slice(0,a)+lead+previous.slice(end)
   }
-  function alignNextActing(take, draft, index) {
+  function replaceActingCue(take, draft, index) {
     const old=take.actingCues[index], next=draft.actingCues[index]
     if(!old||!next)return false
     for(const [lang,field,unit] of [['zh','displayPrompt','秒：'],['en','modelPrompt','s:']]){
@@ -1323,7 +1323,7 @@
       const end=text.indexOf(stop?stop.range+unit:'\n',start+marker.length)
       const row=text.slice(start,end<0?undefined:end)
       const at=row.indexOf(old[lang])
-      if(start<0||!old[lang]||!next[lang]||old[lang]===next[lang]||at<0||at!==row.lastIndexOf(old[lang])||
+      if(start<0||(stop&&end<0)||!old[lang]||!next[lang]||old[lang]===next[lang]||at<0||at!==row.lastIndexOf(old[lang])||
          /<Picture|@|【|\[Shot|\d–\d/i.test(next[lang])||!draft[field].includes(next[lang]))return false
       take[field]=text.slice(0,start+at)+next[lang]+text.slice(start+at+old[lang].length)
     }
@@ -1425,6 +1425,9 @@
     if(faceTarget>=0 && (!matches || faceTarget>=cues.length))
       return missingFace
     const target=phraseRevision(intent.requirements)
+    const focused=intent.h3Mode==='first_last'&&intent.requirements?.endsWith('只改目标动作的描述，开头同步消除冲突，整段连续生成。')
+    const faceOnly=focused&&intent.requirements.includes('\n仅改表情和视线，沿用原肢体动作。\n')
+    if(faceOnly&&(!matches||!cues[target]))return missingFace
     if(amplitude){
       if(!matches || previous.durationSeconds!==draft.durationSeconds)return lostTiming
       accepted={...draft}
@@ -1463,11 +1466,17 @@
     } else if (matches && target>=0 && target<cues.length) {
       const binding=intent.h3Mode==='first_last'&&target>0&&target<cues.length-1&&
         /以首帧[^，。\n]{1,48}为界，角色(([左右])侧?(翅膀?|手臂|臂|手|腿|脚))在画面([左右])侧。只用这一侧主动发力/.exec(intent.requirements)
-      const keepActing=/(?:眼神|表情)(?:[、和与及](?:表情|眼神|镜头|音乐|配乐|节奏|其他段落|其他部分))*(?:都|全部)?(?:原样保留|保持原样|保持不变|不变)/.test(intent.requirements)
+      const keepActing=!faceOnly&&/(?:眼神|表情)(?:[、和与及](?:表情|眼神|镜头|音乐|配乐|节奏|其他段落|其他部分))*(?:都|全部)?(?:原样保留|保持原样|保持不变|不变)/.test(intent.requirements)
         ? previous.actingCues[target] : null
-      const displayPrompt=replacePhrase(previous.displayPrompt,draft.displayPrompt,cues,target,'秒：',binding,keepActing)
-      const modelPrompt=replacePhrase(previous.modelPrompt,draft.modelPrompt,cues,target,'s:',binding,keepActing)
-      if (keepActing && (!displayPrompt || !modelPrompt || displayPrompt.length>12000 || modelPrompt.length>12000))
+      // The writer can paraphrase every movement. For a facial edit, only
+      // replace the corresponding text in the original bilingual timeline.
+      const isolated=faceOnly&&previous.actingCues[target].en&&previous.actingCues[target].zh
+      const patch=isolated?{...previous,actingCues:previous.actingCues.slice()}:null
+      if(patch&&!replaceActingCue(patch,draft,target))
+        return {scopeError:'未能单独定位指定表情，已保留原稿。'}
+      const displayPrompt=patch?.displayPrompt??replacePhrase(previous.displayPrompt,draft.displayPrompt,cues,target,'秒：',binding,keepActing)
+      const modelPrompt=patch?.modelPrompt??replacePhrase(previous.modelPrompt,draft.modelPrompt,cues,target,'s:',binding,keepActing)
+      if ((keepActing||faceOnly) && (!displayPrompt || !modelPrompt || displayPrompt.length>12000 || modelPrompt.length>12000))
         return {scopeError:'无法保留指定段落的原表情，本次未改动。'}
       if (displayPrompt && modelPrompt && displayPrompt.length<=12000 && modelPrompt.length<=12000) {
         const actingCues=previous.actingCues.slice()
@@ -1475,11 +1484,10 @@
         accepted={...previous,displayPrompt,modelPrompt,actingCues}
         if (intent.h3Mode==='first_last' &&
             previous.displayPrompt!==displayPrompt && previous.modelPrompt!==modelPrompt) {
-          const focused=intent.requirements.endsWith('只改目标动作的描述，开头同步消除冲突，整段连续生成。')
-          const single=focused&&changedCount(previous,accepted,target)
+          const single=focused&&!faceOnly&&changedCount(previous,accepted,target)
           if(single)accepted=single.revision
           const carry=focused&&intent.requirements.endsWith('\n同步理顺相邻表情的状态衔接。\n只改目标动作的描述，开头同步消除冲突，整段连续生成。')
-          if(carry&&(single||keepActing||!alignNextActing(accepted,draft,target+1)))
+          if(carry&&(single||keepActing||!replaceActingCue(accepted,draft,target+1)))
             return {scopeError:'无法单独核对相邻表情的衔接，已保留原稿。'}
           if(focused&&!single&&!countClause(previous,'modelPrompt',1)){
             for(const [field,unit] of [['displayPrompt','秒：'],['modelPrompt','s:']]){

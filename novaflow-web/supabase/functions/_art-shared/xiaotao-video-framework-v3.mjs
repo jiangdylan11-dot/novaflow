@@ -814,13 +814,21 @@ function directCharacterTake(timing,source,spotlight) {
 
 function performanceDirection(source,feedback,seconds,mode,timing,spotlight) {
   if (timing?.autonomous) return directCharacterTake(timing,source,spotlight);
-  if (timing?.bounded && !/[（(]1[）)]/.test(source) && !isDance(actionText(source))) {
+  const faceOnly=timing?.bounded && feedback.includes('\n仅改表情和视线，沿用原肢体动作。\n');
+  if (timing?.bounded && (faceOnly || (!/[（(]1[）)]/.test(source) && !isDance(actionText(source))))) {
     const row=/^只改第([1-8])段，/.exec(feedback)?.[1];
     return '\n\n'+[
       'Render one continuous full take. Revise the action in row '+row+' in context. Preserve the other rows, timing, character, setting and audio. Keep the opening focused on the situation. Remove any old action in the opening that conflicts with the edit. Return the full bilingual phrases array with exact endSeconds '+timing.ends.join(', ')+'.',
-      feedback.includes('同步理顺相邻表情的状态衔接。')?'In the following row, revise only acting to keep its intended outcome without assuming the old state. Keep its movement, accent and response unchanged.':'',
-      'Carry momentum from the preceding action into the edited movement and connect naturally to what follows. Lead with the requested visible result and carry it through the original action, including the extremum. Distinguish maintaining a state from entering it late. Keep existing support and body timing. Do not add preparatory business.',
-      'For a gaze correction describe visible open eyes and the pupil path to the target while the head moves, unless the request explicitly needs closure. For a held object use the object identified by the user, even if the old text misnamed it. State its visible separation from a body landmark throughout the motion. Use positive spatial descriptions.',
+      feedback.includes('同步理顺相邻表情的状态衔接。')?'The original next facial transition has already happened by the end of the target action. The next acting field MUST contain a complete bilingual continuation. Keep the same resulting expression and timing without any verb of entering that state again. Keep its movement, accent and response unchanged.':'',
+      ...(faceOnly?[
+        ...(feedback.includes('上一次成片未达到要求。')?[
+          'The review describes a failed take, not a new action to perform. Use a different visual strategy. Establish the desired expression as the baseline in the opening and anchor its visible shape to the reference image through the transition. Remove competing signals; keep body timing identical.'
+        ]:[]),
+        'The edit is facial only. Keep the introduction about the character and occasion, with no facial sequence. In the target acting field alone describe the requested expression in positive visible terms, tied to the original motion. Describe a sustained state as a stable visible feature through the extreme and reversal. Do not temper it, add transient exceptions or repeat rejected cues even in negation. For sustained gaze keep a clear view of both pupils tracking the target with the original head path. Express the original emotion through other features, for example the mouth when the eyes are constrained. Keep acting separate from movement, accent and response. Those three fields will be restored from the original.'
+      ]:[
+        'Carry momentum from the preceding action into the edited movement and connect naturally to what follows. Lead with the requested visible result and carry it through the original action, including the extremum. Distinguish maintaining a state from entering it late. Keep existing support and body timing. Do not add preparatory business.',
+        'For a gaze correction describe visible open eyes and the pupil path to the target while the head moves, unless the request explicitly needs closure. For a held object use the object identified by the user, even if the old text misnamed it. State its visible separation from a body landmark throughout the motion. Use positive spatial descriptions.',
+      ]),
       'Keep each field short. Put expression in acting. Leave accent and response empty unless essential. Never repeat the same movement in a second field.'
     ].join(' ');
   }

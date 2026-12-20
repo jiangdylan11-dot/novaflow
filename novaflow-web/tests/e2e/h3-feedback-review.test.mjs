@@ -70,3 +70,35 @@ test('a conflicting detail check blocks acceptance without another render',async
   assert.match(h.seen.at(-1)[0],/^original:/)
   assert.match(h.seen.at(-1)[1],/^take1:/)
 })
+
+test('continued expression checks both sides of the transition even with ample early evidence',async()=>{
+  const early={...pass,frames:[2,4,6,8,10]}
+  const proof={...pass,frames:[2,12,17,20]}
+  for(const detail of [proof,{...pass,frames:[2,12]}]){
+    const h=harness([early,detail])
+    const preview=h.options.preview
+    h.options.preview=async id=>({...await preview(id),frames:[0,2,4,6,8,10,12,14,17,20],transition:[17,20],detailSheet:ids=>id+':'+ids.join()})
+    if(detail===proof)assert.equal((await h.run()).corrected,false)
+    else await assert.rejects(h.run(),/未能同时核实/)
+    assert.deepEqual(h.seen.at(-1),['original:2,12,17,20','take1:2,12,17,20'])
+    assert.equal(h.calls.length,1)
+  }
+})
+
+test('only independently corroborated transition failures can retry a disputed facial edit',async()=>{
+  const detail={...missed,frames:[4,12,17,20]}
+  const check={verdict:'fail',frames:[17,20],reason:'衔接时两帧只看得到闭合的眼睑。'}
+  for(const answer of [check,{...check,frames:[12,17]},pass]){
+    const h=harness([pass,detail,answer,pass,{...pass,frames:[4,12,17,20]}])
+    const preview=h.options.preview
+    h.options.preview=async id=>({...await preview(id),frames:[0,2,4,6,8,10,12,14,17,20],transition:[17,20],detailSheet:ids=>id+':'+ids.join()})
+    if(answer===check){
+      assert.equal((await h.run()).corrected,true)
+      assert.deepEqual(h.calls,[undefined,check.reason])
+    }else{
+      await assert.rejects(h.run(),/未取得一致结论/)
+      assert.equal(h.calls.length,1)
+    }
+    assert.deepEqual(h.seen[2],['take1:8,12,17,20'])
+  }
+})
