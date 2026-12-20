@@ -99,3 +99,22 @@ test('a long opening gaze uses verified tracking once, then checks interior fram
   assert.equal((await h.run()).corrected,true)
   assert.deepEqual(h.calls,[undefined,{kind:'restoreGaze',eyes,lo:2,hi:14}])
 })
+
+test('a vague localisation gets a close look before asking the user for a timestamp',async()=>{
+  const seen=[],result=await media.locatePhrase('source',scope,{},async(_,images)=>{
+    seen.push(images)
+    return seen.length===1?'{}':'{"lo":2,"peak":8,"hi":14}'
+  },()=>true,async()=>({frames:[0,2,4,6,8,10,12,14,16],count:56,dataUrl:'sheet',
+    detailSheet:()=> 'detail',sameSource:async()=>true}))
+  assert.deepEqual(seen,[['sheet'],['sheet','detail']])
+  assert.deepEqual(result.visualRange,[2,14])
+})
+test('middle frames alone cannot clear a gaze edit that cuts back too early',async()=>{
+  const details={observations:[4,6,10,12].map(frame=>({frame,visible:true,fact:'可辨'}))}
+  const h=harness([pass,details,{continuous:false,frames:[10,12,14,15],fact:'提前回到闭眼'}])
+  const preview=h.options.preview
+  h.options.preview=async id=>({...await preview(id),frames:[2,4,6,8,10,12,14],
+    seamIds:[10,12,14,15],restoreGaze:true,detailSheet:ids=>ids.join()})
+  await assert.rejects(h.run(),/接回原片/)
+  assert.equal(h.calls.length,1)
+})

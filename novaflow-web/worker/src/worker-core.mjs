@@ -1299,7 +1299,9 @@ export function createWorker(options) {
     // 3. Run.
     const startedAt = Date.now();
     checkCancelled(task.id);
-    let promptId;
+    // A verified local edit skips ComfyUI. Reuse its stable task identity
+    // for completion retries, just as the local matting path does.
+    let promptId=localCopy?'h3-local-edit-'+task.id:undefined;
     const runGraph=async (graph,retry=false)=>{
       checkCancelled(task.id);
       promptId = await comfy.queuePrompt(graph);
